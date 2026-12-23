@@ -9,7 +9,7 @@ import { formatCount } from "@/lib/format";
 
 type QueueKind = QueueItemView["state"]["kind"];
 
-/** What the queue reads with nothing in {@link queueParts}. */
+/** What the queue reads while nothing in it counts. */
 export const NOTHING_DOWNLOADING = "Nothing downloading";
 
 const IN_FLIGHT = ["downloading", "queued", "paused"] as const satisfies readonly QueueKind[];

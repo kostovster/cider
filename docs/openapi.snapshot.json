@@ -1238,7 +1238,6 @@
         "description": "Which of a series' episodes arrived.",
         "oneOf": [
           {
-            "description": "One.",
             "properties": {
               "id": {
                 "format": "int64",
@@ -1270,7 +1269,6 @@
             "type": "object"
           },
           {
-            "description": "Two or more.",
             "properties": {
               "count": {
                 "format": "int32",
@@ -2244,7 +2242,7 @@
           },
           "state": {
             "$ref": "#/components/schemas/LibraryState",
-            "description": "Its library state, ignoring downloads in flight."
+            "description": "Its library state."
           },
           "title": {
             "description": "Its title.",
@@ -2387,7 +2385,7 @@
           },
           "movie": {
             "$ref": "#/components/schemas/MovieView",
-            "description": "The movie. Its `state` ignores downloads in flight, its\n`best_quality_reached` is `false`, and its `next_search_at` and\n`search_tier` are `null`."
+            "description": "The movie. Its `best_quality_reached` is `false`, and its\n`next_search_at` and `search_tier` are `null`."
           },
           "release": {
             "$ref": "#/components/schemas/CalendarReleaseView",
@@ -2400,7 +2398,7 @@
               },
               {
                 "$ref": "#/components/schemas/SearchOpeningView",
-                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file, as it searches no further."
+                "description": "When cider's search for the movie opens; `null` once cider holds the\nmovie's file."
               }
             ]
           }
@@ -3123,6 +3121,10 @@
       "DeleteFileOutcome": {
         "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on: a file no followed download\nbrought records no grab, so its release is unknown.",
         "properties": {
+          "barred_for_track": {
+            "description": "Whether the originating release was barred for the deleted file's track\nalone, with no blocklist entry: it was downloaded for that one track.",
+            "type": "boolean"
+          },
           "blocklist_unresolved": {
             "description": "Whether the caller asked to blocklist but no originating release could be\nresolved — the request succeeded, the opt-in did not apply.",
             "type": "boolean"
@@ -3134,6 +3136,7 @@
         },
         "required": [
           "blocklisted",
+          "barred_for_track",
           "blocklist_unresolved"
         ],
         "type": "object"
@@ -3312,7 +3315,7 @@
         "type": "object"
       },
       "DownloadingLine": {
-        "description": "A download of the title is in flight.",
+        "description": "A download of the movie, or of an episode of the requested seasons, is in\nflight.",
         "properties": {
           "progress": {
             "description": "The highest completion fraction of its downloads, in `0.0..=1.0`.",
@@ -3639,7 +3642,7 @@
           {
             "properties": {
               "download_progress": {
-                "description": "The highest completion fraction of the series' downloads in flight, in\n`0.0..=1.0`; `null` when none is, or the downloads cannot be read.",
+                "description": "The highest completion fraction, in `0.0..=1.0`, of the downloads in\nflight that cover an episode of the requested seasons; `null` when none\ndoes, or the downloads cannot be read.",
                 "format": "float",
                 "type": [
                   "number",
@@ -4579,7 +4582,7 @@
         "type": "object"
       },
       "LibraryFlags": {
-        "description": "The library-state a browse card / detail carries: the canonical `MediaState`\nplus the two per-caller booleans the UI needs for wording and affordances.",
+        "description": "Where a title of a browse card or title page stands. All of it reads the\nsame for every caller but `requested_by_me`.",
         "properties": {
           "download_progress": {
             "description": "The highest completion fraction, in `0.0..=1.0`, of the in-flight\ndownloads (queued, downloading, paused or relocating) of the open grabs\nof this title's library row, whatever the title's `state`; absent when\nnone is in flight.",
@@ -4634,8 +4637,7 @@
             "type": "boolean"
           },
           "match": {
-            "$ref": "#/components/schemas/NameMatchView",
-            "description": "How well its name matches."
+            "$ref": "#/components/schemas/NameMatchView"
           },
           "title": {
             "$ref": "#/components/schemas/LibraryTitleView"
@@ -8576,7 +8578,7 @@
         "description": "Wire view of a `SearchMissingSummary` — the `POST .../search-missing`\nresponse body across all three media types.",
         "properties": {
           "considered": {
-            "description": "Searches run: one per wanted child, or, for a movie, the movie itself,\nwanted for a file or for a better copy.",
+            "description": "Wanted searches taken up, for a file or for a better copy. One per\nmovie, album, season pack or episode, so a season pack and the episodes\nit covers each count; one of a title not released yet counts without\nasking an indexer.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"
@@ -9363,6 +9365,10 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "whole_series_requestable": {
+                "description": "Whether a request may ask for the whole series: the series takes\nrequests and nothing covers one of its regular seasons, listed here or\nnot.",
+                "type": "boolean"
+              },
               "year": {
                 "description": "First-air year, when known.",
                 "format": "int32",
@@ -9378,6 +9384,7 @@
               "title",
               "genres",
               "season_states",
+              "whole_series_requestable",
               "cast",
               "status",
               "season_count",
@@ -9600,13 +9607,11 @@
         "properties": {
           "new_episodes": {
             "description": "Episodes newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
           "new_seasons": {
             "description": "Seasons newly inserted by this refresh.",
-            "format": "int32",
             "minimum": 0,
             "type": "integer"
           },
@@ -9637,7 +9642,7 @@
             "type": "array"
           },
           "announced_season": {
-            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, and on the add, update,\nrelease-name and refresh responses.",
+            "description": "The first regular season listed with episodes and a date for none of\nthem; `null` with none, for an ended series, in the calendar, and on the\nadd, update, release-name and refresh responses.",
             "format": "int32",
             "minimum": 0,
             "type": [
@@ -9957,7 +9962,7 @@
             ]
           },
           "has_download_client": {
-            "description": "At least one download client is enabled and answering.",
+            "description": "At least one download client is enabled and healthy.",
             "type": "boolean"
           },
           "has_indexer": {
@@ -9990,16 +9995,14 @@
         "description": "An enabled download client that does not answer.",
         "properties": {
           "client_id": {
-            "description": "The client.",
             "format": "int64",
             "type": "integer"
           },
           "name": {
-            "description": "Its name.",
             "type": "string"
           },
           "since": {
-            "description": "When the first unanswered read of its queue was made, Unix seconds.",
+            "description": "When the first unanswered read of its queue, or Test, was made, Unix\nseconds.",
             "format": "int64",
             "type": "integer"
           }
@@ -10350,8 +10353,7 @@
             "description": "The library of the title."
           },
           "outcome": {
-            "$ref": "#/components/schemas/DayOutcomeView",
-            "description": "How the day ended."
+            "$ref": "#/components/schemas/DayOutcomeView"
           },
           "reasons": {
             "description": "Why they failed, newest first; empty on a day something arrived.",
@@ -10369,7 +10371,6 @@
             ]
           },
           "title": {
-            "description": "Its title.",
             "type": "string"
           },
           "titleId": {
@@ -10424,7 +10425,6 @@
         "description": "Titles that got nothing.",
         "properties": {
           "count": {
-            "description": "How many.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
@@ -10474,6 +10474,10 @@
       "TrackFileView": {
         "description": "Read view of one imported track file on an album's per-file surface.\n\nThe row the file-delete UI addresses, carrying its owning track's number and\ntitle so a file lists under the right track without a second lookup.",
         "properties": {
+          "grabbed_alone": {
+            "description": "Whether cider downloaded the file for this one track, out of another\ntitle's release: a delete that blocklists its release then bars it for\nthis track alone.",
+            "type": "boolean"
+          },
           "id": {
             "description": "Surrogate primary key.",
             "format": "int64",
@@ -10523,7 +10527,8 @@
           "track_title",
           "path",
           "size_bytes",
-          "imported_at"
+          "imported_at",
+          "grabbed_alone"
         ],
         "type": "object"
       },
@@ -10640,7 +10645,6 @@
         "description": "Copies of a title that failed for one reason.",
         "properties": {
           "copies": {
-            "description": "How many copies.",
             "format": "int32",
             "minimum": 1,
             "type": "integer"
@@ -11547,7 +11551,7 @@
       "name": "GPL-3.0-only"
     },
     "title": "cider",
-    "version": "0.70.0"
+    "version": "0.71.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -12071,7 +12075,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -12080,7 +12084,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,
@@ -12354,6 +12358,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -12429,6 +12436,9 @@
           },
           "503": {
             "description": "Music library disabled"
+          },
+          "504": {
+            "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
         "security": [
@@ -12482,7 +12492,7 @@
         ],
         "summary": "`GET /api/albums/{id}/plex-link` — where an album with a track on disk\nopens in Plex.",
         "tags": [
-          "music"
+          "albums"
         ]
       }
     },
@@ -13333,7 +13343,7 @@
         ],
         "summary": "`GET /api/artists/{id}/plex-link` — where an artist with an album on disk\nopens in Plex.",
         "tags": [
-          "music"
+          "artists"
         ]
       }
     },
@@ -14536,7 +14546,7 @@
             "description": "Immediate sub-directory entries"
           },
           "400": {
-            "description": "Path is a file, not a directory"
+            "description": "Path is a file, or a folder cider may not open"
           },
           "403": {
             "description": "Path is outside every folder the picker lists, or in cider's own data folder"
@@ -16427,7 +16437,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -16436,7 +16446,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,
@@ -17150,6 +17160,9 @@
           "204": {
             "description": "Removed"
           },
+          "422": {
+            "description": "The download finished and its files still wait for their import"
+          },
           "504": {
             "description": "A download client took no connection or did not answer within a few seconds"
           }
@@ -17452,6 +17465,9 @@
             },
             "description": "Where it opens, or why it does not"
           },
+          "400": {
+            "description": "The id is not a TMDB id"
+          },
           "401": {
             "description": "No active request session"
           },
@@ -17584,6 +17600,9 @@
               }
             },
             "description": "Where it opens, or why it does not"
+          },
+          "400": {
+            "description": "The id is not a TVDB id"
           },
           "401": {
             "description": "No active request session"
@@ -17805,7 +17824,7 @@
             "description": "The series, or a season asked for, is not open to request (held, downloading or already requested)"
           },
           "422": {
-            "description": "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"
+            "description": "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"
           },
           "502": {
             "description": "Metadata provider failure, or a library add failure on auto-approve"
@@ -18715,7 +18734,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -18724,7 +18743,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,

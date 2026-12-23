@@ -169,7 +169,7 @@ function TitlePage({
   );
 }
 
-// A request is what the caller did, so it leads, and the cinema date goes under it.
+// A request, any member's, leads: it is why the title will come, whatever its cinema date.
 function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
   const since = movie.only_in_cinemas_since;
   const requested = movie.state === "requested";
@@ -194,7 +194,6 @@ function MovieState({ movie }: { movie: MovieBrowseDetailView }) {
   );
 }
 
-// What can be watched leads, and a download goes on under it; with nothing ready, its state.
 function SeriesState({ series, closed }: { series: SeriesBrowseDetailView; closed: boolean }) {
   const ready = episodesReadyChip(series.episodes);
   const status = ready ?? (closed ? closedSeriesChip(series) : portalChip(series));
@@ -285,7 +284,11 @@ const SWITCH_BUTTON =
 
 function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
   const { ask, pending, failure } = useAsk(useCreateMovieRequest());
-  const listing = usePortalPlexLink("movie", movie.tmdb_id, movie.state === "have");
+  const listing = usePortalPlexLink({
+    kind: "movie",
+    id: movie.tmdb_id,
+    onDisk: movie.state === "have",
+  });
   const facts = [KIND_LABEL.movie, ...(movie.year != null ? [String(movie.year)] : [])];
   const runtime = movie.runtime_minutes != null ? [runtimeLabel(movie.runtime_minutes)] : [];
 
@@ -520,19 +523,7 @@ function SeasonChoiceRequest({
   );
 }
 
-// How a series can be asked for: not at all (its state stands alone), whole, or by season.
 type SeriesOffer = "state" | "whole" | "choose";
-
-function isClosed(series: SeriesBrowseDetailView): boolean {
-  const seasons = series.season_states;
-  return !series.requestable || (seasons.length > 0 && seasons.every((s) => !s.requestable));
-}
-
-function offersWhole(series: SeriesBrowseDetailView): boolean {
-  return (
-    !isClosed(series) && series.season_states.every((s) => s.number === SPECIALS || s.requestable)
-  );
-}
 
 function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
   const [choosing, setChoosing] = useState(false);
@@ -543,19 +534,16 @@ function SeriesPage({ series }: { series: SeriesBrowseDetailView }) {
   };
   const { ask, pending, failure } = useAsk(useCreateSeriesRequest(), handleWholeSeries);
   const watchable = series.episodes !== null && series.episodes.ready > 0;
-  const listing = usePortalPlexLink("series", series.tvdb_id, watchable);
+  const listing = usePortalPlexLink({ kind: "series", id: series.tvdb_id, onDisk: watchable });
 
   const regular = series.season_states.filter((s) => s.number !== SPECIALS);
   const free = regular.filter((s) => s.requestable).map((s) => s.number);
   // A picked season can be taken since, by this ask or by someone else's.
   const open = series.season_states.filter((s) => s.requestable).map((s) => s.number);
   const chosen = (picked ?? free).filter((number) => open.includes(number));
-  const wholeOffered = offersWhole(series);
-  const offer: SeriesOffer = isClosed(series)
-    ? "state"
-    : choosing || !wholeOffered
-      ? "choose"
-      : "whole";
+  const wholeOffered = series.whole_series_requestable;
+  const offer: SeriesOffer =
+    !wholeOffered && open.length === 0 ? "state" : choosing || !wholeOffered ? "choose" : "whole";
 
   const facts = [
     KIND_LABEL.series,

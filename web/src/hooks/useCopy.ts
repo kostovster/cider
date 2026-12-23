@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { copyToClipboard } from "@/lib/clipboard";
 
@@ -12,10 +12,12 @@ export function useCopy(value: string): {
 } {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
+  const ending = useRef<number | undefined>(undefined);
   const copy = async () => {
     if (await copyToClipboard(value)) {
+      window.clearTimeout(ending.current);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), COPIED_MS);
+      ending.current = window.setTimeout(() => setCopied(false), COPIED_MS);
     } else {
       setFailed(true);
     }

@@ -217,10 +217,14 @@ function History({ gotNothing, layout }: { gotNothing: number; layout: Layout })
   );
 }
 
+// A download turns stuck by time alone, which no frame tells.
+const DOWNLOADS_POLL_MS = 60_000;
+
 function useDownloads() {
   return useQuery({
     queryKey: queryKeys.downloads(),
     queryFn: ({ signal }) => api.getDownloads(signal),
+    refetchInterval: DOWNLOADS_POLL_MS,
   });
 }
 

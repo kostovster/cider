@@ -19,9 +19,10 @@ import { errorMessage, type RootFolderView } from "@/lib/api";
 import { ignoreHeldEnter } from "@/lib/heldEnter";
 import { profileWantsLabel } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
-import { cn } from "@/lib/utils";
+import { cn, unreachable } from "@/lib/utils";
 import {
   answersSchema,
+  currentAnswers,
   firstAnswers,
   SEASON_CHOICES,
   type AddAnswers,
@@ -76,11 +77,16 @@ export function QuestionsStep({ pick, phone, onBack, onLeave }: QuestionsStepPro
     enabled: pick.kind === "artist",
   });
   const error = rootFolders.error ?? profiles.error ?? metadataProfiles.error;
-  const title = pickTitle(pick);
+  const heading = (
+    <>
+      <DialogTitle className="sr-only">{pickTitle(pick)}</DialogTitle>
+      <DialogDescription className="sr-only">{pickMeta(pick)}</DialogDescription>
+    </>
+  );
   if (error !== null) {
     return (
       <div className="p-6">
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {heading}
         <ErrorState
           message={errorMessage(error, "Couldn't load the settings.")}
           onRetry={() => {
@@ -99,7 +105,7 @@ export function QuestionsStep({ pick, phone, onBack, onLeave }: QuestionsStepPro
   if (!rootFolders.data || !profiles.data || (pick.kind === "artist" && !metadataProfiles.data)) {
     return (
       <div className="flex flex-col gap-4 p-6" aria-busy>
-        <DialogTitle className="sr-only">{title}</DialogTitle>
+        {heading}
         <Skeleton className="h-21 w-full rounded-md" />
         <Skeleton className="h-9 w-full rounded-md" />
       </div>
@@ -123,13 +129,13 @@ function QuestionsForm({
   onLeave,
 }: QuestionsStepProps & { lists: AddLists }) {
   const questions = addQuestions(pick, lists);
-  const schema = answersSchema(questions);
+  const schema = answersSchema(questions, lists);
   const form = useForm<AddAnswers>({
     resolver: zodResolver(schema),
     defaultValues: firstAnswers(lists),
   });
   const { add, adding, refusal } = useAddTitle(pick, { onAdded: onLeave });
-  const answers = form.watch();
+  const answers = currentAnswers(questions, lists, form.watch());
   const folder = lists.rootFolders.find(({ id }) => String(id) === answers.rootFolder);
   const obstacle = obstacleTo(pick);
   // Judged at once: a button still off as it appears could not take the focus.
@@ -142,7 +148,13 @@ function QuestionsForm({
       >
         <Notices pick={pick} obstacle={obstacle} lists={lists} folder={folder} onLeave={onLeave} />
         {questions.map((question) => (
-          <QuestionField key={question} question={question} control={form.control} lists={lists} />
+          <QuestionField
+            key={question}
+            question={question}
+            control={form.control}
+            lists={lists}
+            answers={answers}
+          />
         ))}
         {refusal === null ? null : (
           <p
@@ -192,7 +204,7 @@ function PickHeader({
           thumb.shape === "poster" ? "h-21 w-14" : "size-14",
           thumb.shape === "round" && "rounded-full",
         )}
-        glyphClassName="size-[40%]"
+        glyphClassName="size-2/5"
       />
       <div className="min-w-0 flex-1">
         <DialogTitle className="text-section">{pickTitle(pick)}</DialogTitle>
@@ -290,10 +302,12 @@ function QuestionField({
   question,
   control,
   lists,
+  answers,
 }: {
   question: Question;
   control: Control<AddAnswers>;
   lists: AddLists;
+  answers: AddAnswers;
 }) {
   if (question === "seasons") {
     return (
@@ -322,11 +336,12 @@ function QuestionField({
       control={control}
       name={question}
       render={({ field }) => {
-        const { id, label, choices, hint, mono } = selectOf(question, lists, field.value);
+        const answer = answers[question];
+        const { id, label, choices, hint, mono } = selectOf(question, lists, answer);
         return (
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={id}>{label}</Label>
-            <Select value={field.value} onValueChange={field.onChange}>
+            <Select value={answer} onValueChange={field.onChange}>
               <SelectTrigger id={id} className={cn("w-full", mono && "font-mono")}>
                 <SelectValue placeholder="Select…" />
               </SelectTrigger>
@@ -376,6 +391,8 @@ function selectOf(question: Exclude<Question, "seasons">, lists: AddLists, chose
         hint: null,
         mono: false,
       };
+    default:
+      return unreachable(question, `Unknown question: ${String(question)}`);
   }
 }
 

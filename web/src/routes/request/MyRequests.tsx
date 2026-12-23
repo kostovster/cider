@@ -8,6 +8,7 @@ import { useRequestedNotice } from "@/hooks/useRequestedNotice";
 import { cancelFailure, isConflict, requestFailure, type RequestView } from "@/lib/requestApi";
 import { requestPlace, type RequestPlace } from "@/lib/requestPlace";
 import { requestLine } from "@/lib/status";
+import { portalTitlePath } from "@/lib/titlePath";
 import { seasonsName } from "@/lib/seasons";
 import { Heading } from "@/components/primitives/heading";
 import { ErrorState } from "@/components/primitives/error-state";
@@ -32,9 +33,8 @@ function metaOf(request: RequestView): string {
 }
 
 function titlePage(request: RequestView): string {
-  return kindOf(request) === "series"
-    ? `/request/browse/series/${String(request.tvdb_id)}`
-    : `/request/browse/movies/${String(request.tmdb_id)}`;
+  const kind = kindOf(request);
+  return portalTitlePath(kind, Number(kind === "series" ? request.tvdb_id : request.tmdb_id));
 }
 
 const ROW_BUTTON = "relative z-10 h-11 lg:h-8";

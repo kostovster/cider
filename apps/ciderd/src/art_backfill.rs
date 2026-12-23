@@ -4,15 +4,18 @@
 //!
 //! A movie's release dates are otherwise stored once, at add.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 
-use cider_core::Movie;
+use cider_core::{MediaType, Movie};
+use cider_events::LibraryPublisher;
 use cider_import::ImportError;
 use cider_metadata::{Freshness, MetadataError, MovieMetadataProviderCore};
 use cider_storage::{MovieMetadataPatch, Storage, WebhooksSettings};
 
+use crate::library_publisher;
 use crate::movies::MovieCollaborators;
 use crate::tv::TvCollaborators;
 
@@ -34,8 +37,10 @@ const RELEASE_DATES_REFRESH_BATCH: u32 = 50;
 const FAILED_LOOKUP_LOG_SAMPLE: usize = 5;
 
 /// What one backfill tick observed, logged at tick end.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct BackfillMetrics {
+    /// The titles whose stored metadata is another than before.
+    pub changed: BTreeSet<i64>,
     /// Candidates examined this tick: poster-less, never-refreshed rows plus
     /// wanted movies whose release dates are stale.
     pub considered: usize,
@@ -88,17 +93,21 @@ enum RefreshSet {
 
 /// Run the movie art-backfill loop forever. Each cycle re-reads its cadence from
 /// the `webhooks_settings` row, so a change
-/// applies without a restart.
-pub async fn run_art_backfill_loop(collaborators: Arc<MovieCollaborators>) {
-    let collaborators = &collaborators;
+/// applies without a restart. It tells `library` about each movie it changed.
+pub async fn run_art_backfill_loop(
+    collaborators: Arc<MovieCollaborators>,
+    library: Arc<dyn LibraryPublisher>,
+) {
+    let (collaborators, library) = (&collaborators, library.as_ref());
     crate::reload::every(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
         (),
         move |_settings: WebhooksSettings, ()| async move {
             let metadata = collaborators.tmdb();
-            let _metrics =
+            let metrics =
                 backfill_once(collaborators.storage(), &*metadata, Timestamp::now()).await;
+            library_publisher::publish_changed(library, MediaType::Movies, &metrics.changed);
         },
     )
     .await;
@@ -126,7 +135,12 @@ pub async fn backfill_once(
                     .update_metadata(movie.id, &patch, now)
                     .await
                 {
-                    Ok(_) => metrics.refreshed += 1,
+                    Ok(stored) => {
+                        metrics.refreshed += 1;
+                        if stored.is_some_and(|stored| stored != movie) {
+                            metrics.changed.insert(movie.id);
+                        }
+                    }
                     Err(err) => {
                         tracing::warn!(movie_id = movie.id, error = %err, "movie metadata refresh: persisting a refresh failed");
                         metrics.errored += 1;
@@ -209,15 +223,19 @@ async fn stamp_failed_attempt(storage: &Storage, movie_id: i64, now: Timestamp) 
 
 /// Run the series art-backfill loop forever. Each cycle re-reads its cadence from
 /// the `webhooks_settings` row, so a change
-/// applies without a restart.
-pub async fn run_series_art_backfill_loop(collaborators: Arc<TvCollaborators>) {
-    let collaborators = &collaborators;
+/// applies without a restart. It tells `library` about each series it changed.
+pub async fn run_series_art_backfill_loop(
+    collaborators: Arc<TvCollaborators>,
+    library: Arc<dyn LibraryPublisher>,
+) {
+    let (collaborators, library) = (&collaborators, library.as_ref());
     crate::reload::every(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
         (),
         move |_settings: WebhooksSettings, ()| async move {
-            let _metrics = series_backfill_once(collaborators, Timestamp::now()).await;
+            let metrics = series_backfill_once(collaborators, Timestamp::now()).await;
+            library_publisher::publish_changed(library, MediaType::Tv, &metrics.changed);
         },
     )
     .await;
@@ -244,7 +262,12 @@ pub async fn series_backfill_once(
             .refresh_series_from(series.id, now, Freshness::Cached)
             .await
         {
-            Ok(_) => metrics.refreshed += 1,
+            Ok(refresh) => {
+                metrics.refreshed += 1;
+                if refresh.series != series {
+                    metrics.changed.insert(series.id);
+                }
+            }
             Err(ImportError::Metadata(MetadataError::NotFound)) => {
                 match storage
                     .series()
@@ -275,6 +298,8 @@ pub async fn series_backfill_once(
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+    use std::collections::BTreeSet;
 
     use jiff::{SignedDuration, Timestamp};
 
@@ -626,6 +651,7 @@ mod test {
 
         assert_eq!(
             BackfillMetrics {
+                changed: BTreeSet::from([refreshed.id]),
                 considered: 2,
                 refreshed: 1,
                 stamped_not_found: 0,
@@ -674,6 +700,7 @@ mod test {
         assert_eq!(
             [
                 BackfillMetrics {
+                    changed: BTreeSet::new(),
                     considered: 1,
                     refreshed: 0,
                     stamped_not_found: 0,
@@ -681,6 +708,7 @@ mod test {
                 },
                 BackfillMetrics::default(),
                 BackfillMetrics {
+                    changed: BTreeSet::from([movie.id]),
                     considered: 1,
                     refreshed: 1,
                     stamped_not_found: 0,

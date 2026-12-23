@@ -4203,7 +4203,7 @@ export interface components {
              *     `Soundtrack`, `Other`).
              */
             release_type: string;
-            /** @description Its library state, ignoring downloads in flight. */
+            /** @description Its library state. */
             state: components["schemas"]["LibraryState"];
             /** @description Its title. */
             title: string;
@@ -4252,9 +4252,8 @@ export interface components {
             /** @description The day it comes out (RFC3339). */
             date: string;
             /**
-             * @description The movie. Its `state` ignores downloads in flight, its
-             *     `best_quality_reached` is `false`, and its `next_search_at` and
-             *     `search_tier` are `null`.
+             * @description The movie. Its `best_quality_reached` is `false`, and its
+             *     `next_search_at` and `search_tier` are `null`.
              */
             movie: components["schemas"]["MovieView"];
             /** @description The release that comes out. */
@@ -4660,6 +4659,11 @@ export interface components {
          */
         DeleteFileOutcome: {
             /**
+             * @description Whether the originating release was barred for the deleted file's track
+             *     alone, with no blocklist entry: it was downloaded for that one track.
+             */
+            barred_for_track: boolean;
+            /**
              * @description Whether the caller asked to blocklist but no originating release could be
              *     resolved — the request succeeded, the opt-in did not apply.
              */
@@ -4763,7 +4767,10 @@ export interface components {
              */
             updated_at?: number | null;
         };
-        /** @description A download of the title is in flight. */
+        /**
+         * @description A download of the movie, or of an episode of the requested seasons, is in
+         *     flight.
+         */
         DownloadingLine: {
             /**
              * Format: float
@@ -4940,8 +4947,9 @@ export interface components {
         EpisodesLine: components["schemas"]["EpisodesReadyView"] & {
             /**
              * Format: float
-             * @description The highest completion fraction of the series' downloads in flight, in
-             *     `0.0..=1.0`; `null` when none is, or the downloads cannot be read.
+             * @description The highest completion fraction, in `0.0..=1.0`, of the downloads in
+             *     flight that cover an episode of the requested seasons; `null` when none
+             *     does, or the downloads cannot be read.
              */
             download_progress: number | null;
         };
@@ -5430,8 +5438,8 @@ export interface components {
             since: string;
         };
         /**
-         * @description The library-state a browse card / detail carries: the canonical `MediaState`
-         *     plus the two per-caller booleans the UI needs for wording and affordances.
+         * @description Where a title of a browse card or title page stands. All of it reads the
+         *     same for every caller but `requested_by_me`.
          */
         LibraryFlags: {
             /**
@@ -5466,7 +5474,6 @@ export interface components {
         LibraryHitView: {
             /** @description Whether something of it is on disk, as its list counts it. */
             held: boolean;
-            /** @description How well its name matches. */
             match: components["schemas"]["NameMatchView"];
             title: components["schemas"]["LibraryTitleView"];
         };
@@ -7229,8 +7236,10 @@ export interface components {
         SearchMissingView: {
             /**
              * Format: int32
-             * @description Searches run: one per wanted child, or, for a movie, the movie itself,
-             *     wanted for a file or for a better copy.
+             * @description Wanted searches taken up, for a file or for a better copy. One per
+             *     movie, album, season pack or episode, so a season pack and the episodes
+             *     it covers each count; one of a title not released yet counts without
+             *     asking an indexer.
              */
             considered: number;
             /**
@@ -7584,6 +7593,12 @@ export interface components {
              */
             tvdb_id: number;
             /**
+             * @description Whether a request may ask for the whole series: the series takes
+             *     requests and nothing covers one of its regular seasons, listed here or
+             *     not.
+             */
+            whole_series_requestable: boolean;
+            /**
              * Format: int32
              * @description First-air year, when known.
              */
@@ -7693,15 +7708,9 @@ export interface components {
          *     episode is not counted.
          */
         SeriesRefreshView: {
-            /**
-             * Format: int32
-             * @description Episodes newly inserted by this refresh.
-             */
+            /** @description Episodes newly inserted by this refresh. */
             new_episodes: number;
-            /**
-             * Format: int32
-             * @description Seasons newly inserted by this refresh.
-             */
+            /** @description Seasons newly inserted by this refresh. */
             new_seasons: number;
             /** @description The series after its metadata columns were refreshed from the provider. */
             series: components["schemas"]["SeriesView"];
@@ -7718,8 +7727,8 @@ export interface components {
             /**
              * Format: int32
              * @description The first regular season listed with episodes and a date for none of
-             *     them; `null` with none, for an ended series, and on the add, update,
-             *     release-name and refresh responses.
+             *     them; `null` with none, for an ended series, in the calendar, and on the
+             *     add, update, release-name and refresh responses.
              */
             announced_season: number | null;
             /** @description Backdrop artwork URL, when present. */
@@ -7896,7 +7905,7 @@ export interface components {
              *     cleared, so an emptied library does not resurrect the wizard.
              */
             completed_at?: number | null;
-            /** @description At least one download client is enabled and answering. */
+            /** @description At least one download client is enabled and healthy. */
             has_download_client: boolean;
             /** @description At least one enabled indexer exists. */
             has_indexer: boolean;
@@ -7909,16 +7918,13 @@ export interface components {
         };
         /** @description An enabled download client that does not answer. */
         SilentClientView: {
-            /**
-             * Format: int64
-             * @description The client.
-             */
+            /** Format: int64 */
             client_id: number;
-            /** @description Its name. */
             name: string;
             /**
              * Format: int64
-             * @description When the first unanswered read of its queue was made, Unix seconds.
+             * @description When the first unanswered read of its queue, or Test, was made, Unix
+             *     seconds.
              */
             since: number;
         };
@@ -8107,7 +8113,6 @@ export interface components {
             key: string;
             /** @description The library of the title. */
             mediaType: components["schemas"]["ActivityMediaView"];
-            /** @description How the day ended. */
             outcome: components["schemas"]["DayOutcomeView"];
             /** @description Why they failed, newest first; empty on a day something arrived. */
             reasons: components["schemas"]["TriedReasonView"][];
@@ -8116,7 +8121,6 @@ export interface components {
              * @description The season, for one episode or several of one season.
              */
             seasonNumber: number | null;
-            /** @description Its title. */
             title: string;
             /**
              * Format: int64
@@ -8133,10 +8137,7 @@ export interface components {
         };
         /** @description Titles that got nothing. */
         TitlesGotNothingView: {
-            /**
-             * Format: int32
-             * @description How many.
-             */
+            /** Format: int32 */
             count: number;
         };
         /** @description Read view of the files backing an album — one roll-up, not per-file rows. */
@@ -8166,6 +8167,12 @@ export interface components {
          *     title so a file lists under the right track without a second lookup.
          */
         TrackFileView: {
+            /**
+             * @description Whether cider downloaded the file for this one track, out of another
+             *     title's release: a delete that blocklists its release then bars it for
+             *     this track alone.
+             */
+            grabbed_alone: boolean;
             /**
              * Format: int64
              * @description Surrogate primary key.
@@ -8263,10 +8270,7 @@ export interface components {
         };
         /** @description Copies of a title that failed for one reason. */
         TriedReasonView: {
-            /**
-             * Format: int32
-             * @description How many copies.
-             */
+            /** Format: int32 */
             copies: number;
             /** @description The reason (download-client text, sanitised on write). */
             reason: string;
@@ -9165,14 +9169,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */
@@ -9431,6 +9436,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     manual_import: {
@@ -9490,6 +9502,13 @@ export interface operations {
             };
             /** @description Music library disabled */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The download client took no connection or did not answer within a few seconds */
+            504: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -11287,7 +11306,7 @@ export interface operations {
                     "application/json": components["schemas"]["DirEntryView"][];
                 };
             };
-            /** @description Path is a file, not a directory */
+            /** @description Path is a file, or a folder cider may not open */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12827,14 +12846,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */
@@ -13451,6 +13471,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The download finished and its files still wait for their import */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description A download client took no connection or did not answer within a few seconds */
             504: {
                 headers: {
@@ -13683,6 +13710,13 @@ export interface operations {
                     "application/json": components["schemas"]["PlexLinkView"];
                 };
             };
+            /** @description The id is not a TMDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description No active request session */
             401: {
                 headers: {
@@ -13821,6 +13855,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PlexLinkView"];
                 };
+            };
+            /** @description The id is not a TVDB id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description No active request session */
             401: {
@@ -14103,7 +14144,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending */
+            /** @description No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -14805,14 +14846,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */

@@ -2,6 +2,7 @@ import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react
 
 import { bestNamedFirst, musicGroups } from "@/lib/addTitle";
 import { queries } from "@/lib/queries";
+import { lookupFailure, type LookupFailure } from "@/components/blocks/add-title/lookup-failure";
 import type { AddPick, AddTitleKind } from "@/store/add-title";
 
 /** Titles under one heading, `shown` of them until all are asked for. */
@@ -12,11 +13,9 @@ export interface CatalogGroup {
 }
 
 /** One search of a provider, as the dialog shows it. */
-export interface CatalogSearch {
+export interface CatalogSearch extends LookupFailure {
   readonly groups: readonly CatalogGroup[];
   readonly loading: boolean;
-  readonly error: Error | null;
-  readonly partialError: string | null;
   readonly retry: () => void;
 }
 
@@ -62,17 +61,16 @@ function useMusicCatalog(
     artists: (artists.data ?? []).map((candidate) => ({ kind: "artist", candidate })),
     albums: (albums.data ?? []).map((candidate) => ({ kind: "artist", candidate })),
   }).map(({ kind, picks, shown }) => ({ noun: `${kind}s` as const, picks, shown }));
-  // One failed read leaves the other's titles under a notice; with none it is the error.
-  const error = artists.error ?? albums.error;
-  const found = groups.some(({ picks }) => picks.length > 0);
   return {
     groups,
     loading: isFirstLoad(artists) || isFirstLoad(albums),
-    error: found ? null : error,
-    partialError:
-      error && found
-        ? `${artists.error ? "Artist" : "Album"} search failed, so the results are partial.`
-        : null,
+    ...lookupFailure(
+      [
+        { name: "Artist", error: artists.error, data: artists.data },
+        { name: "Album", error: albums.error, data: albums.data },
+      ],
+      groups.some(({ picks }) => picks.length > 0),
+    ),
     retry: () => {
       // refetch never rejects; a failure renders the lookup error again.
       void artists.refetch();

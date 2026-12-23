@@ -5,11 +5,11 @@
 
 use std::collections::HashMap;
 
-use cider_core::{EpisodeHistory, EpisodeHistoryKind, QualityTier};
+use cider_core::{EpisodeHistory, EpisodeHistoryKind, FailureReason, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, QueryBuilder, Sqlite};
 
-use super::convert::{datetime_to_unix, str_to_quality_opt, unix_to_datetime};
+use super::convert::{datetime_to_unix, i64_to_u16, str_to_quality_opt, unix_to_datetime};
 use super::failure_backoff::{ConsecutiveFailures, EPISODE_STREAK_ENDS};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -63,6 +63,8 @@ pub struct NewEpisodeHistory {
 pub struct EpisodeGrabCoverage {
     /// The episode an open grab covers.
     pub episode_id: i64,
+    /// The number of that episode's season.
+    pub season_number: u16,
     /// Client-side handle id (qBittorrent info-hash) of the covering open grab to
     /// intersect with the in-flight queue, or `None` when the client reported
     /// none.
@@ -76,7 +78,7 @@ pub enum EpisodeFailure<'a> {
     /// the stored error.
     Release {
         release_title: &'a str,
-        reason: &'a str,
+        reason: &'a FailureReason,
         grab_id: Option<i64>,
     },
     /// An import of `source` found another file at `destination`, keyed by the
@@ -141,7 +143,7 @@ impl<'a> EpisodeHistoryRepo<'a> {
                 grab_id,
             } => (
                 release_title,
-                redact::sanitize_failure_reason(reason),
+                redact::sanitize_failure_reason(&reason.to_string()),
                 grab_id,
                 true,
             ),
@@ -319,13 +321,11 @@ impl<'a> EpisodeHistoryRepo<'a> {
         Ok(rows.into_iter().map(|row| row.episode_id).collect())
     }
 
-    /// The open-grab download handle per covered episode across `series_id`
-    /// (returned as [`EpisodeGrabCoverage`]): each episode whose `Grabbed` history
-    /// row links to an open (`grabbed`) grab, paired with that grab's
-    /// `external_id`. An episode
-    /// whose grab has gone terminal, or which has no open linked grab, is omitted.
+    /// Each episode of `series_id` an open grab covers, with that grab's download
+    /// handle; an episode no open grab covers is omitted.
     ///
     /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn open_grab_coverage_for_series(
         &self,
@@ -335,9 +335,11 @@ impl<'a> EpisodeHistoryRepo<'a> {
         let rows = sqlx::query!(
             r#"SELECT DISTINCT
                    eh.episode_id AS "episode_id!: i64",
+                   s.number AS "season_number!: i64",
                    gh.external_id AS "external_id?: String"
                FROM episode_history eh
                JOIN episodes e ON e.id = eh.episode_id
+               JOIN seasons s ON s.id = e.season_id
                JOIN grab_history gh ON gh.id = eh.grab_id
                WHERE e.series_id = ?1 AND eh.kind = ?2 AND gh.status = 'grabbed'
                ORDER BY eh.episode_id"#,
@@ -346,13 +348,15 @@ impl<'a> EpisodeHistoryRepo<'a> {
         )
         .fetch_all(self.pool.read())
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|row| EpisodeGrabCoverage {
-                episode_id: row.episode_id,
-                external_id: row.external_id,
+        rows.into_iter()
+            .map(|row| {
+                Ok(EpisodeGrabCoverage {
+                    episode_id: row.episode_id,
+                    season_number: i64_to_u16(row.season_number, "season_number")?,
+                    external_id: row.external_id,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// The episode ids whose `Grabbed` history row links to `grab_id` — exactly
@@ -483,7 +487,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         ConsecutiveFailures, EpisodeFailure, EpisodeGrabCoverage, EpisodeHistoryRepo,
-        NewEpisodeHistory,
+        EpisodeRemoval, NewEpisodeHistory,
     };
     use crate::repo::episode::NewEpisode;
     use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
@@ -494,8 +498,8 @@ mod test {
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, at, storage};
     use cider_core::{
-        EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile,
-        QualityTier, Series, SeriesStatus, TvdbId,
+        EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage,
+        QualityProfile, QualityTier, Series, SeriesStatus, TvdbId,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -590,7 +594,7 @@ mod test {
         let removal = |secs, after_watching| {
             HashMap::from([(
                 id,
-                super::EpisodeRemoval {
+                EpisodeRemoval {
                     at: at(secs),
                     quality: Some(QualityTier::WebDl1080p),
                     after_watching,
@@ -876,7 +880,7 @@ mod test {
     fn release(release_title: &str) -> EpisodeFailure<'_> {
         EpisodeFailure::Release {
             release_title,
-            reason: "stalled",
+            reason: &FailureReason::Stalled,
             grab_id: None,
         }
     }
@@ -911,7 +915,7 @@ mod test {
                 oldest_first: vec![
                     StoredFailure {
                         release_title: Some("Show.S01E01".to_owned()),
-                        error: Some("stalled".to_owned()),
+                        error: Some(FailureReason::Stalled.to_string()),
                     },
                     StoredFailure {
                         release_title: Some("/dl/a.mkv".to_owned()),
@@ -1171,6 +1175,7 @@ mod test {
         assert_eq!(
             vec![EpisodeGrabCoverage {
                 episode_id: live_ep,
+                season_number: 1,
                 external_id: Some("rid-live".to_owned()),
             }],
             coverage,

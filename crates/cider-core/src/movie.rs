@@ -210,9 +210,8 @@ impl RootFolder {
     }
 }
 
-/// Names one library folder for good. A removed folder's id passes to the next
-/// one added, and its path may be added again; its path and the time it was
-/// added together name no other.
+/// Names one library folder for good: no folder removed or added later has the
+/// same key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct RootFolderKey {

@@ -73,10 +73,12 @@ pub struct DirEntryView {
 // Kept distinct from [`CiderError`] so the pure resolver stays framework-agnostic and unit-testable.
 #[derive(Debug, PartialEq, Eq)]
 enum BrowseReject {
-    // The path resolved outside every configured root (or no roots are configured). → 403.
+    // The path resolved outside every folder the picker lists, or into cider's own. → 403.
     Forbidden,
     // The path is lexically inside a root but does not exist on disk. → 404.
     NotFound,
+    // The path is lexically inside a root, but cider may not enter or list it. → 400.
+    NoAccess,
     // The path exists inside a root but is a file, not a directory. → 400.
     NotADirectory,
 }
@@ -86,6 +88,9 @@ impl From<BrowseReject> for CiderError {
         match reject {
             BrowseReject::Forbidden => Self::Forbidden,
             BrowseReject::NotFound => Self::NotFound,
+            BrowseReject::NoAccess => Self::BadRequest(
+                "cider has no access to this folder. Run cider as the user who owns it.".to_owned(),
+            ),
             BrowseReject::NotADirectory => Self::BadRequest("path is not a directory".to_owned()),
         }
     }
@@ -99,7 +104,7 @@ impl From<BrowseReject> for CiderError {
     params(BrowseParams),
     responses(
         (status = 200, description = "Immediate sub-directory entries", body = [DirEntryView]),
-        (status = 400, description = "Path is a file, not a directory"),
+        (status = 400, description = "Path is a file, or a folder cider may not open"),
         (status = 403, description = "Path is outside every folder the picker lists, or in cider's own data folder"),
         (status = 404, description = "Path inside a root does not exist")
     ),
@@ -123,10 +128,11 @@ pub async fn browse(
         let own = OwnFolder::at(&data_dir)?;
         let roots = picker_roots(saved, top, &own)?;
         if requested.as_os_str().is_empty() || requested == top {
-            return Ok(roots_listing(&roots));
+            Ok(roots_listing(&roots))
+        } else {
+            let dir = resolve_within_roots(&requested, &roots, &own)?;
+            list_subdirectories(&dir, &own)
         }
-        let dir = resolve_within_roots(&requested, &roots, &own)?;
-        list_subdirectories(&dir, &own)
     })
     .await?;
     Ok(Json(listing))
@@ -223,12 +229,8 @@ fn resolve_within_roots(
     }
     let canonical = match std::fs::canonicalize(&lexical) {
         Ok(canonical) => canonical,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            return Err(BrowseReject::NotFound);
-        }
-        // A permission error or any other resolution failure is treated as "not
-        // reachable" — fail closed to Forbidden rather than leak a distinction.
-        Err(_) => return Err(BrowseReject::Forbidden),
+        // Any other failure fails closed.
+        Err(err) => return Err(unopened(&err).unwrap_or(BrowseReject::Forbidden)),
     };
     let within_canonical_root = roots
         .iter()
@@ -241,6 +243,14 @@ fn resolve_within_roots(
         return Err(BrowseReject::NotADirectory);
     }
     Ok(canonical)
+}
+
+fn unopened(error: &std::io::Error) -> Option<BrowseReject> {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Some(BrowseReject::NotFound),
+        std::io::ErrorKind::PermissionDenied => Some(BrowseReject::NoAccess),
+        _ => None,
+    }
 }
 
 // A configured root that does not exist or is not canonicalisable is dropped from the comparison set — which fails closed (fewer paths pass).
@@ -275,7 +285,9 @@ fn lexically_normalise(path: &Path) -> PathBuf {
 
 // `dir` is already confirmed to be a directory inside a root and outside cider's own folder.
 fn list_subdirectories(dir: &Path, own: &OwnFolder) -> Result<Vec<DirEntryView>, CiderError> {
-    let entries = std::fs::read_dir(dir).map_err(|err| CiderError::Internal(err.to_string()))?;
+    let entries = std::fs::read_dir(dir).map_err(|err| {
+        unopened(&err).map_or_else(|| CiderError::Internal(err.to_string()), CiderError::from)
+    })?;
     let mut listing: Vec<DirEntryView> = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|file_type| file_type.is_dir()))
@@ -295,10 +307,12 @@ fn is_dotfile(name: &std::ffi::OsStr) -> bool {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     use axum::Json;
     use axum::extract::State;
+    use cider_test_support::as_plain_user;
     use tempfile::TempDir;
 
     use cider_common::api::AppQuery;
@@ -596,6 +610,39 @@ mod test {
             vec![media, unmounted],
             ask(&storage, Path::new("/")).await.expect("the roots list"),
         );
+    }
+
+    #[test]
+    fn a_folder_cider_may_not_open_is_told_apart_from_one_that_is_gone() {
+        let answers = as_plain_user(|| async {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let media = TempDir::new().expect("tempdir");
+            let closed = media.path().join("closed");
+            std::fs::create_dir_all(closed.join("below")).expect("mkdir");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000))
+                .expect("another user's folder");
+            save_roots(&storage, &[media.path().to_path_buf()]).await;
+
+            let mut answers = Vec::new();
+            for path in [
+                closed.clone(),
+                closed.join("below"),
+                media.path().join("gone"),
+            ] {
+                answers.push(match ask(&storage, &path).await {
+                    Err(CiderError::BadRequest(message)) if message.contains("no access") => {
+                        "no access"
+                    }
+                    Err(CiderError::NotFound) => "gone",
+                    _ => "another answer",
+                });
+            }
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755))
+                .expect("the folder unlocks");
+            answers
+        });
+
+        assert_eq!(vec!["no access", "no access", "gone"], answers);
     }
 
     #[test]

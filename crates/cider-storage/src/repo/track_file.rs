@@ -12,7 +12,6 @@ use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection};
 
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::album;
-use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb_opt, str_to_quality_opt, u64_to_i64,
     unix_to_datetime, write_error,
@@ -611,8 +610,8 @@ impl<'a> TrackFileRepo<'a> {
             track_history::insert_with(&mut *tx, history).await?;
             activity_event::forget_search_while_held(&mut tx, LostFile::Track(history.track_id))
                 .await?;
-            if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
-                blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
+            if let Some(rejection) = asked.and_then(OnDelete::rejected) {
+                rejection.write(&mut tx).await?;
             }
             if asked.is_some_and(OnDelete::monitors) {
                 sqlx::query!(

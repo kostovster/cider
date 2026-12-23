@@ -14,6 +14,7 @@ use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams, DeletePurpos
 use crate::movie_routes::handlers;
 use crate::movie_routes::port::MovieLibrary;
 use crate::movie_routes::view::MovieFileView;
+use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/movies/{id}/files` — list the imported files backing a movie.
@@ -91,7 +92,7 @@ pub async fn delete_movie_file(
         .await?
         .filter(|file| file.movie_id == id && params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, None).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Movies,
@@ -113,9 +114,13 @@ pub async fn delete_movie_file(
     )
     .await?;
     file_delete::trace("movie", id, file_id, &file.path, purpose, origin.as_ref());
+    hub.publish_library(LibraryChange::new(
+        MediaType::Movies,
+        LibraryAction::Changed,
+        id,
+    ));
     if let Some(library) = searched_by {
-        let change = LibraryChange::new(MediaType::Movies, LibraryAction::Changed, id);
-        file_delete::search_again(MediaType::Movies, id, hub, change, async move {
+        search_missing::start_after_add(hub, MediaType::Movies, id, async move {
             library.search_missing(id, time::now_whole_second()).await
         });
     }
@@ -167,18 +172,9 @@ mod test {
 
     const RELEASE_ID: &str = "release-that-landed";
     const RELEASE_TITLE: &str = "The Odyssey The Making Of An Epic 2026 1080p WEBRip";
-    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: false,
-    };
-    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: true,
-        blocklist_unresolved: false,
-    };
-    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: true,
-    };
+    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome::NOT_ASKED;
+    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome::BLOCKLISTED;
+    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome::UNRESOLVED;
     const MISSING_GRAB_ID: i64 = 999;
 
     #[derive(Debug, PartialEq, Eq)]
@@ -620,11 +616,7 @@ mod test {
         .expect("delete");
 
         assert_eq!(
-            DeleteFileOutcome {
-                blocklisted: true,
-                blocklist_unresolved: false,
-            },
-            outcome.0,
+            BLOCKLISTED, outcome.0,
             "the opt-in blocklists the release over the reconciler's row",
         );
         let listed = storage.blocklist().list().await.expect("blocklist");
@@ -819,19 +811,52 @@ mod test {
             "the answer comes while the search waits, and the search finds the file gone from \
              disk and library, its release blocklisted and the movie wanted",
         );
-        assert!(
-            frames.try_recv().is_err(),
-            "open pages are told once the search ended, not before"
+        assert_eq!(
+            (Ok(changed(movie_id)), true),
+            (frames.try_recv(), frames.try_recv().is_err()),
+            "open pages are told once of the file that went"
         );
         gate.add_permits(1);
         assert_eq!(
-            ServerEvent::LibraryUpdate(LibraryChange::new(
-                MediaType::Movies,
-                LibraryAction::Changed,
-                movie_id
-            )),
+            changed(movie_id),
             frames.recv().await.expect("a frame"),
+            "and again once the search ended"
         );
+    }
+
+    fn changed(movie_id: i64) -> ServerEvent {
+        ServerEvent::LibraryUpdate(LibraryChange::new(
+            MediaType::Movies,
+            LibraryAction::Changed,
+            movie_id,
+        ))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_file_tells_open_pages_of_its_movie_and_a_refused_one_no_page() {
+        let TestStorage { storage, dir } = storage().await;
+        let (movie_id, file_id) = seeded_movie_with_file(&storage, &dir).await;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+        let params = [
+            DeleteFileParams::echoing(false, false, "/elsewhere.mkv"),
+            listed(&storage, file_id, false).await,
+        ];
+
+        let mut told = Vec::new();
+        for params in params {
+            let _answer = super::delete_movie_file(
+                State(None),
+                State(storage.clone()),
+                State(hub.clone()),
+                Path((movie_id, file_id)),
+                params,
+            )
+            .await;
+            told.push(frames.try_recv().ok());
+        }
+
+        assert_eq!(vec![None, Some(changed(movie_id))], told);
     }
 
     #[tokio::test]

@@ -38,6 +38,8 @@ pub fn map_import_error(err: ImportError) -> CiderError {
         | ImportError::ImplausibleForRuntime { .. }
         | ImportError::NoEpisodeMatch { .. }
         | ImportError::DownloadRefused { .. }
+        | ImportError::NoDownloadClient
+        | ImportError::StillGrabbed
         | ImportError::TooManyReleaseGroups { .. }
         | ImportError::ReleaseGroupNotListed { .. } => CiderError::Unprocessable(err.to_string()),
         ImportError::ProviderRateLimited => CiderError::RateLimited,

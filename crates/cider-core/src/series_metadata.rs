@@ -5,6 +5,8 @@
 //! Fields are public: these are transfer records carrying no invariant beyond
 //! what their construction site enforces.
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use url::Url;
 
@@ -124,6 +126,17 @@ pub struct SeriesFull {
     pub detail: SeriesDetail,
     /// Every episode of the series, in the provider's order.
     pub episodes: Vec<EpisodeDetail>,
+}
+
+impl SeriesFull {
+    /// The seasons the provider lists an episode of.
+    #[must_use]
+    pub fn season_numbers(&self) -> BTreeSet<u16> {
+        self.episodes
+            .iter()
+            .map(|episode| episode.season_number)
+            .collect()
+    }
 }
 
 #[cfg(test)]

@@ -111,7 +111,6 @@ async fn create_download_client(h: &AdminApi, url: &str) -> i64 {
     body["id"].as_i64().expect("client id")
 }
 
-// Every request that carries a connection's address: its save and its Test.
 fn requests_naming(url: &str) -> Vec<(&'static str, &'static str, Value)> {
     vec![
         ("POST", "/api/indexers", indexer_body(url)),

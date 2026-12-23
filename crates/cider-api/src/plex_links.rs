@@ -160,7 +160,7 @@ pub async fn series_plex_link(
 #[utoipa::path(
     get,
     path = "/api/artists/{id}/plex-link",
-    tag = "music",
+    tag = "artists",
     params(("id" = i64, Path, description = "Artist id")),
     responses(
         (status = 200, description = "Where it opens, or why it does not", body = PlexLinkView),
@@ -182,7 +182,7 @@ pub async fn artist_plex_link(
 #[utoipa::path(
     get,
     path = "/api/albums/{id}/plex-link",
-    tag = "music",
+    tag = "albums",
     params(("id" = i64, Path, description = "Album id")),
     responses(
         (status = 200, description = "Where it opens, or why it does not", body = PlexLinkView),
@@ -208,6 +208,7 @@ pub async fn album_plex_link(
     params(("tmdb_id" = u32, Path, description = "TMDB movie id")),
     responses(
         (status = 200, description = "Where it opens, or why it does not", body = PlexLinkView),
+        (status = 400, description = "The id is not a TMDB id"),
         (status = 401, description = "No active request session"),
         (status = 404, description = "Nothing of it on disk"),
         (status = 502, description = "Plex failure")
@@ -237,6 +238,7 @@ pub async fn browse_movie_plex_link(
     params(("tvdb_id" = u32, Path, description = "TVDB series id")),
     responses(
         (status = 200, description = "Where it opens, or why it does not", body = PlexLinkView),
+        (status = 400, description = "The id is not a TVDB id"),
         (status = 401, description = "No active request session"),
         (status = 404, description = "No regular episode of it on disk"),
         (status = 502, description = "Plex failure")

@@ -26,6 +26,7 @@ export function markInLibrary(queryClient: QueryClient, pick: AddPick, place: Li
   const patch = <C>(kind: PickKind, change: (candidate: C) => C) => {
     const queryKey = queryKeys.lookups(kind);
     queryClient.setQueriesData<C[]>({ queryKey }, (answer) => answer?.map(change));
+    // invalidateQueries never rejects; a failed re-read shows in the lookup's own error state.
     void queryClient.invalidateQueries({ queryKey });
   };
   const library = { id: place.id, held: false };

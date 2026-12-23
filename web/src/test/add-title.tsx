@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 import { http, HttpResponse } from "msw";
@@ -12,7 +13,7 @@ import type {
   SeriesCandidateView,
 } from "@/lib/api";
 import { METADATA_PROFILE, QUALITY_PROFILE, ROOT_FOLDER } from "@/test/fixtures";
-import { renderWithProviders } from "@/test/render";
+import { renderWithProviders, testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
 import { Location } from "@/test/where";
 import { AddTitleModalHost } from "@/components/blocks/add-title-modal-host";
@@ -32,13 +33,13 @@ export const MUSIC_FOLDER: RootFolderView = {
   media_type: "music",
   path: "/mnt/media/music",
 };
-export const TV_PROFILE: QualityProfileView = {
+const TV_PROFILE: QualityProfileView = {
   ...QUALITY_PROFILE,
   id: 2,
   media_type: "tv",
   name: "HD TV",
 };
-export const MUSIC_PROFILE: QualityProfileView = {
+const MUSIC_PROFILE: QualityProfileView = {
   ...QUALITY_PROFILE,
   id: 3,
   language: "any",
@@ -115,7 +116,10 @@ export function stubMusicLookups(artists: ArtistCandidateView[], albums: AlbumCa
 }
 
 /** Opens the Add dialog over a list, as the admin shell hosts it, and says where the app is. */
-export function openAddDialog(opening: AddTitleModalState, at = "/admin/movies") {
+export function openAddDialog(
+  opening: AddTitleModalState,
+  queryClient: QueryClient = testQueryClient(),
+) {
   useUiStore.setState({ addTitleModal: opening });
   return renderWithProviders(
     <>
@@ -126,6 +130,7 @@ export function openAddDialog(opening: AddTitleModalState, at = "/admin/movies")
       <Location />
       <Toaster />
     </>,
-    [at],
+    ["/admin/movies"],
+    { queryClient },
   );
 }

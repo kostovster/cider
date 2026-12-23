@@ -20,13 +20,17 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use cider_core::{MediaType, RootFolder};
+use cider_events::LibraryPublisher;
 use cider_import::fs::Presence;
 use cider_import::place;
 use cider_storage::{Storage, StorageError};
 use jiff::Timestamp;
+
+use crate::library_publisher;
 
 // Deliberately slow: an out-of-band deletion is rare and not time-critical, and each sweep stats every file row.
 const SWEEP_INTERVAL: Duration = Duration::from_hours(6);
@@ -99,12 +103,13 @@ struct RetireTally {
 
 /// Run the library file-row reconciliation loop until the process exits. The
 /// first tick fires immediately (a startup sweep), then every [`SWEEP_INTERVAL`].
-pub async fn run_file_reconcile_loop(storage: Storage) {
+/// `library` tells open pages of each title a sweep took a file from.
+pub async fn run_file_reconcile_loop(storage: Storage, library: Arc<dyn LibraryPublisher>) {
     let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         ticker.tick().await;
-        match run_sweep(&storage, Timestamp::now()).await {
+        match run_sweep(&storage, library.as_ref(), Timestamp::now()).await {
             Ok(summary) => {
                 if summary.deleted > 0
                     || summary.changed_since_read > 0
@@ -129,7 +134,11 @@ pub async fn run_file_reconcile_loop(storage: Storage) {
 }
 
 // A probe-task panic or a per-row retirement failure is logged and skipped so one fault never wedges the sweep.
-async fn run_sweep(storage: &Storage, now: Timestamp) -> Result<SweepSummary, StorageError> {
+async fn run_sweep(
+    storage: &Storage,
+    library: &dyn LibraryPublisher,
+    now: Timestamp,
+) -> Result<SweepSummary, StorageError> {
     let roots = storage.root_folders().list().await?;
     let rows = load_rows(storage).await?;
     if rows.is_empty() {
@@ -159,7 +168,18 @@ async fn run_sweep(storage: &Storage, now: Timestamp) -> Result<SweepSummary, St
             "[file-reconcile] half or more of a mounted root's file rows are missing; skipping the root (content/mount fault, not a deletion)"
         );
     }
+    // Read before a row goes, since what it backed goes with it.
+    let titles = titles_of(storage, &plan.delete).await?;
     let tally = retire_rows(storage, &plan.delete, now).await;
+    if 0 < tally.deleted {
+        for (media, ids) in [
+            (MediaType::Movies, titles.movies),
+            (MediaType::Tv, titles.series),
+            (MediaType::Music, titles.artists),
+        ] {
+            library_publisher::publish_changed(library, media, &ids);
+        }
+    }
     Ok(SweepSummary {
         scanned: rows.len(),
         deleted: tally.deleted,
@@ -197,6 +217,43 @@ async fn load_rows(storage: &Storage) -> Result<Vec<FileRow>, StorageError> {
         });
     }
     Ok(rows)
+}
+
+// The titles whose pages show the files, by library.
+#[derive(Debug, Default)]
+struct Titles {
+    movies: BTreeSet<i64>,
+    series: BTreeSet<i64>,
+    artists: BTreeSet<i64>,
+}
+
+async fn titles_of(storage: &Storage, rows: &[FileRow]) -> Result<Titles, StorageError> {
+    let mut titles = Titles::default();
+    for row in rows {
+        match row.table {
+            FileTable::Movie => {
+                let file = storage.movie_files().by_id(row.id).await?;
+                titles.movies.extend(file.map(|file| file.movie_id));
+            }
+            FileTable::Episode => {
+                for id in storage.episode_files().episode_ids(row.id).await? {
+                    let episode = storage.episodes().by_id(id).await?;
+                    titles
+                        .series
+                        .extend(episode.map(|episode| episode.series_id));
+                }
+            }
+            FileTable::Track => {
+                if let Some(file) = storage.track_files().by_id(row.id).await?
+                    && let Some(track) = storage.tracks().by_id(file.track_id).await?
+                {
+                    let album = storage.albums().by_id(track.album_id).await?;
+                    titles.artists.extend(album.map(|album| album.artist_id));
+                }
+            }
+        }
+    }
+    Ok(titles)
 }
 
 // A file on disk again since the sweep's probe is left alone, so no `deleted` row is recorded for media that is present.
@@ -378,17 +435,22 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{
         BRAKE_MIN_ROWS, DiskProbe, FileRow, FileTable, RetireTally, SweepSummary, plan_sweep,
-        probe_disk, retire_row, retire_rows, root_is_mounted, run_sweep,
+        probe_disk, retire_row, retire_rows, root_is_mounted,
     };
     use cider_core::{
         EpisodeHistoryKind, MediaType, MovieHistoryKind, QualityTier, ReleaseType, RootFolder,
         TrackHistoryKind,
     };
+    use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{
         NewAlbum, NewEpisode, NewEpisodeFile, NewMovie, NewSeason, NewSeries, NewTrack, Storage,
+        StorageError,
     };
+    use jiff::Timestamp;
     use tempfile::TempDir;
+
+    use crate::library_publisher::test::RecordingLibrary;
 
     fn root(path: &str, media_type: MediaType) -> RootFolder {
         RootFolder {
@@ -1066,6 +1128,88 @@ mod test {
                 "episode {episode} records the retirement once",
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_sweep_tells_open_pages_once_of_each_title_it_took_files_from() {
+        let TestStorage { storage, dir: _db } = storage().await;
+        let (films, films_id) = mounted_root(&storage, MediaType::Movies).await;
+        let (shows, shows_id) = mounted_root(&storage, MediaType::Tv).await;
+        let (songs, songs_id) = mounted_root(&storage, MediaType::Music).await;
+        let movie_id = movie(&storage, films_id).await;
+        let (e1, e2) = two_episodes(&storage, shows_id).await;
+        let track_id = track(&storage, songs_id).await;
+        let film = landed(&films, "movie.mkv");
+        storage
+            .movie_files()
+            .insert(&test_util::movie_file(
+                movie_id,
+                film.clone(),
+                1,
+                QualityTier::WebDl1080p,
+                at(1),
+            ))
+            .await
+            .expect("the movie's file row");
+        let mut gone = vec![film];
+        for (episode, name) in [(e1, "1.mkv"), (e2, "2.mkv")] {
+            let path = landed(&shows, name);
+            let row = storage
+                .episode_files()
+                .create(&episode_file(&path))
+                .await
+                .expect("the episode's file row");
+            storage
+                .episode_files()
+                .attach(row.id, &[episode])
+                .await
+                .expect("the file backs its episode");
+            gone.push(path);
+        }
+        let song = landed(&songs, "01.flac");
+        storage
+            .track_files()
+            .insert(&test_util::track_file(
+                track_id,
+                song.clone(),
+                1,
+                Some(QualityTier::Flac),
+                None,
+                at(1),
+            ))
+            .await
+            .expect("the track's file row");
+        gone.push(song);
+        let library = RecordingLibrary::default();
+
+        super::run_sweep(&storage, &library, at(10))
+            .await
+            .expect("a sweep that finds every file");
+        let nothing = library.told();
+        for path in gone {
+            std::fs::remove_file(path).expect("the file is deleted out-of-band");
+        }
+        super::run_sweep(&storage, &library, at(20))
+            .await
+            .expect("sweep");
+
+        // Each library is empty but for the one title.
+        let changed = |media| LibraryChange::new(media, LibraryChangeAction::Changed, 1);
+        assert_eq!(
+            (
+                Vec::new(),
+                vec![
+                    changed(MediaType::Movies),
+                    changed(MediaType::Tv),
+                    changed(MediaType::Music),
+                ],
+            ),
+            (nothing, library.told()),
+        );
+    }
+
+    async fn run_sweep(storage: &Storage, now: Timestamp) -> Result<SweepSummary, StorageError> {
+        super::run_sweep(storage, &NoopLibraryPublisher, now).await
     }
 
     // Kept mounted by a sibling file that outlives the one a test deletes.

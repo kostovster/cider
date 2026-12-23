@@ -102,7 +102,7 @@ pub struct ShelfTotals {
     pub albums: u64,
 }
 
-/// What [`AlbumRepo::monitor_studio_albums`] did.
+/// How monitoring an artist's missing studio albums ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudioMonitoring {
     /// As many albums as the caller named are now monitored.
@@ -652,10 +652,11 @@ impl<'a> AlbumRepo<'a> {
         let mut builder = QueryBuilder::new("SELECT COUNT(*) FROM (");
         push_studio_albums_lacking(&mut builder, artist_id)?;
         builder.push(")");
-        Ok(builder
+        builder
             .build_query_scalar()
             .fetch_one(self.pool.read())
-            .await?)
+            .await
+            .map_err(StorageError::from)
     }
 
     /// Monitor every studio album `artist_id` lacks, provided there are exactly
@@ -683,12 +684,8 @@ impl<'a> AlbumRepo<'a> {
         }
     }
 
-    /// Album counts for `artist_ids`, keyed by `artist_id`.
-    ///
-    /// An artist with no albums
-    /// (or one not in the database) has no entry in the returned map; the caller
-    /// defaults its counts to zero. An empty `artist_ids` slice returns an empty
-    /// map without touching the database.
+    /// Album counts for `artist_ids`, keyed by `artist_id`; an artist with no
+    /// albums, or one not in the database, has no entry.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded,
@@ -832,13 +829,9 @@ impl<'a> AlbumRepo<'a> {
         .collect()
     }
 
-    /// Track facets for `album_ids`, keyed by `album_id`.
-    ///
-    /// `have` counts *tracks* that have a file, not files: a track backed by two
-    /// files still counts once, so `have <= total` always holds. An album with no tracks (or one not in the
-    /// database) has no entry in the returned map; the caller defaults its facets to zero.
-    /// An empty `album_ids` slice returns an empty map without touching the
-    /// database.
+    /// Track facets for `album_ids`, keyed by `album_id`; an album with no
+    /// tracks, or one not in the database, has no entry. A track backed by two
+    /// files counts once in `have`, so `have <= total` always holds.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded,
@@ -1273,26 +1266,29 @@ impl<'a> AlbumRepo<'a> {
         &self,
         mb_ids: &[&MbId],
     ) -> Result<HashMap<MbId, HoldingAlbum>, StorageError> {
-        sqlx::query_as::<_, (String, i64, i64, bool)>(
-            "SELECT asked.value, albums.id, albums.artist_id, albums.monitored
+        let asked = mb_id_list(mb_ids)?;
+        sqlx::query!(
+            r#"SELECT CAST(asked.value AS TEXT) AS "mb_id!: String", albums.id AS "id!: i64",
+                      albums.artist_id AS "artist_id!: i64",
+                      albums.monitored AS "monitored!: bool"
                FROM json_each(?1) AS asked
                JOIN albums ON albums.id = COALESCE(
                     (SELECT id FROM albums WHERE mb_id = asked.value),
                     (SELECT merged_into FROM deleted_release_groups
                       WHERE mb_id = asked.value AND merged_into IS NOT NULL
-                      ORDER BY artist_id LIMIT 1))",
+                      ORDER BY artist_id LIMIT 1))"#,
+            asked,
         )
-        .bind(mb_id_list(mb_ids)?)
         .fetch_all(self.pool.read())
         .await?
         .into_iter()
-        .map(|(mb_id, id, artist_id, monitored)| {
+        .map(|row| {
             let holding = HoldingAlbum {
-                id,
-                artist_id,
-                monitored,
+                id: row.id,
+                artist_id: row.artist_id,
+                monitored: row.monitored,
             };
-            str_to_mb(mb_id).map(|mb_id| (mb_id, holding))
+            str_to_mb(row.mb_id).map(|mb_id| (mb_id, holding))
         })
         .collect()
     }
@@ -1481,7 +1477,6 @@ enum FacetScope<'ids> {
     Artists(&'ids str),
 }
 
-// Which tracks an album wants stays the facets' rule.
 fn push_studio_albums_lacking(
     builder: &mut QueryBuilder<Sqlite>,
     artist_id: i64,

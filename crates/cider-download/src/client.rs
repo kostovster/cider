@@ -597,7 +597,6 @@ pub enum DownloadError {
     FolderUnread {
         /// The folder, as cider sees it.
         path: PathBuf,
-        /// Why it cannot be listed.
         #[source]
         source: io::Error,
     },

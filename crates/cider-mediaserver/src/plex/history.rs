@@ -11,11 +11,16 @@ use serde::Deserialize;
 
 use crate::{PlexClient, PlexError};
 
+// Has Plex list each item's external ids.
+pub const INCLUDE_GUIDS: (&str, &str) = ("includeGuids", "1");
+// GUID scheme prefixes on a `Guid` entry (`tmdb://603`).
+pub const GUID_TMDB: &str = "tmdb://";
+pub const GUID_TVDB: &str = "tvdb://";
+
 const SEGMENT_ACCOUNTS: &str = "accounts";
 const SEGMENTS_HISTORY: [&str; 4] = ["status", "sessions", "history", "all"];
 const SEGMENT_LIBRARY: &str = "library";
 const SEGMENT_METADATA: &str = "metadata";
-pub const QUERY_INCLUDE_GUIDS: &str = "includeGuids";
 const HEADER_CONTAINER_START: &str = "X-Plex-Container-Start";
 const HEADER_CONTAINER_SIZE: &str = "X-Plex-Container-Size";
 // `Accept` header value selecting JSON (Plex defaults to XML).
@@ -23,10 +28,6 @@ const ACCEPT_JSON: &str = "application/json";
 
 const TYPE_MOVIE: &str = "movie";
 const TYPE_EPISODE: &str = "episode";
-
-// GUID scheme prefixes on a `Guid` entry (`tmdb://603`).
-pub const GUID_TMDB: &str = "tmdb://";
-pub const GUID_TVDB: &str = "tvdb://";
 
 /// One server-local Plex account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -161,7 +162,7 @@ impl PlexClient {
     /// Maps exactly as [`PlexClient::accounts`] for every non-404 failure.
     pub async fn item_meta(&self, rating_key: &str) -> Result<Option<PlexItemMeta>, PlexError> {
         let mut url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_METADATA, rating_key]);
-        url.query_pairs_mut().append_pair(QUERY_INCLUDE_GUIDS, "1");
+        url.query_pairs_mut().extend_pairs([INCLUDE_GUIDS]);
         let container: MediaContainer<MetadataRow> = match self.fetch_container(&url, &[]).await {
             Ok(container) => container,
             Err(PlexError::NotFound { .. }) => return Ok(None),

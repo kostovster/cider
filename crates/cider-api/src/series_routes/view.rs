@@ -85,8 +85,8 @@ pub struct SeriesView {
     /// to air, and on the add, update, release-name and refresh responses.
     pub next_airing: Option<NextAiringView>,
     /// The first regular season listed with episodes and a date for none of
-    /// them; `null` with none, for an ended series, and on the add, update,
-    /// release-name and refresh responses.
+    /// them; `null` with none, for an ended series, in the calendar, and on the
+    /// add, update, release-name and refresh responses.
     #[schema(required = true)]
     pub announced_season: Option<u16>,
     /// The extra release names the series is known by, in the order they were
@@ -192,7 +192,7 @@ impl SeriesView {
             season_count: counts.season_count,
             missing_episodes: counts.missing_episodes,
             next_airing: to_come.next_airing.map(NextAiringView::from),
-            announced_season: to_come.announced_season.filter(|_| !ended),
+            announced_season: to_come.announced_season.filter(|_season| !ended),
             aliases: series.aliases.iter().map(SeriesAliasView::from).collect(),
             added_at: rfc3339::print(series.added_at),
             last_search_at: series.last_search_at.map(rfc3339::print),
@@ -608,9 +608,9 @@ pub struct SeriesRefreshView {
     /// The series after its metadata columns were refreshed from the provider.
     pub series: SeriesView,
     /// Seasons newly inserted by this refresh.
-    pub new_seasons: u32,
+    pub new_seasons: usize,
     /// Episodes newly inserted by this refresh.
-    pub new_episodes: u32,
+    pub new_episodes: usize,
 }
 
 impl From<SeriesRefresh> for SeriesRefreshView {
@@ -678,16 +678,13 @@ pub struct CalendarEntryView {
 }
 
 impl CalendarEntryView {
-    /// Project a calendar entry onto the wire view at reference time `now`.
-    ///
-    /// The calendar does not read the download queue (a
-    /// secondary surface), so the in-flight overlay is not applied here — an
-    /// aired, file-less entry reads `missing`, a future one `upcoming`.
-    pub(crate) fn with_now(entry: CalendarEntry, now: Timestamp) -> Self {
+    /// The entry as served at `now`; `is_downloading` says whether the episode is.
+    pub(crate) fn new(entry: CalendarEntry, is_downloading: bool, now: Timestamp) -> Self {
         // A calendar entry sits in its window by its own air date, so its
         // season's first air date is never read.
         let airing = EpisodeAiring::new(entry.episode.aired_at, None);
-        let episode_state = cider_core::episode_state(entry.has_file, false, airing, now).into();
+        let episode_state =
+            cider_core::episode_state(entry.has_file, is_downloading, airing, now).into();
         Self {
             episode: EpisodeView::new(
                 entry.episode,

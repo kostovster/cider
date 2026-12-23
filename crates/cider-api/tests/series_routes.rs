@@ -4,13 +4,14 @@
 #![allow(clippy::similar_names)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use cider_api::series_routes::port::{
     CalendarEntry, SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesPatch,
 };
 use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
-use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
+use cider_api::{ClientQueue, EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
     Episode, EpisodeHistory, EpisodeHistoryKind, GrabStatus, GrabTargetKind, ImdbId, MediaType,
@@ -29,6 +30,7 @@ use cider_storage::{
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::sync::broadcast::Receiver;
 
 use axum::http::StatusCode;
 
@@ -467,21 +469,85 @@ async fn a_series_add_tells_open_lists_of_the_series() {
         )
         .await;
 
-    let sent: Vec<Value> = std::iter::from_fn(|| frames.try_recv().ok())
-        .map(|event| serde_json::to_value(event).expect("frame json"))
-        .collect();
+    let sent = [next_frame(&mut frames).await, next_frame(&mut frames).await];
     assert_eq!(
         (
             StatusCode::CREATED,
-            vec![json!({
-                "type": "library.update",
-                "payload": {"media_type": "tv", "action": "added", "id": 7},
-            })],
+            ["added", "changed"].map(|action| tv_frame(action, 7)),
         ),
         (status, sent),
-        "an added series is named in one added frame",
+        "an added series is told once added and once its search ended",
     );
     h.close().await;
+}
+
+#[tokio::test]
+async fn a_new_release_name_tells_open_pages_once_saved_and_once_its_search_ended() {
+    let library = Arc::new(FakeSeriesLibrary::default().seed_series(aliased(7, Vec::new())));
+    let h = harness(library).await;
+    let mut frames = h.hub.subscribe();
+
+    let (status, _body) = h
+        .send(
+            "PUT",
+            "/api/series/7/aliases",
+            Some(json!({"aliases": [{"title": ILIAD, "year": 2019}]})),
+        )
+        .await;
+
+    assert_eq!(
+        (
+            StatusCode::OK,
+            [tv_frame("changed", 7), tv_frame("changed", 7)],
+        ),
+        (
+            status,
+            [next_frame(&mut frames).await, next_frame(&mut frames).await],
+        ),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_edit_of_a_series_tells_open_pages_and_a_refused_one_no_page() {
+    let library = Arc::new(FakeSeriesLibrary::default().seed_series(series(7, "Show")));
+    let h = harness(library).await;
+    let mut frames = h.hub.subscribe();
+
+    let edit = Some(json!({"monitored": false}));
+    let (missing, _body) = h.send("PATCH", "/api/series/8", edit.clone()).await;
+    let (status, _body) = h.send("PATCH", "/api/series/7", edit).await;
+
+    assert_eq!(
+        (
+            StatusCode::NOT_FOUND,
+            StatusCode::OK,
+            tv_frame("changed", 7),
+            true
+        ),
+        (
+            missing,
+            status,
+            next_frame(&mut frames).await,
+            frames.is_empty(),
+        ),
+    );
+    h.close().await;
+}
+
+fn tv_frame(action: &str, series_id: i64) -> Value {
+    json!({
+        "type": "library.update",
+        "payload": {"media_type": "tv", "action": action, "id": series_id},
+    })
+}
+
+async fn next_frame(frames: &mut Receiver<ServerEvent>) -> Value {
+    let event = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+        .await
+        .expect("a frame is sent")
+        .expect("the hub is open");
+    serde_json::to_value(event).expect("frame json")
 }
 
 #[tokio::test]

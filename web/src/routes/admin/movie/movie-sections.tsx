@@ -236,7 +236,7 @@ export function BlocklistedBand({
   const more = status.blocklisted_total - status.blocklisted.length;
   return (
     <>
-      <div className="flex items-baseline justify-between gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <SectionHeading title="Blocklisted" count={status.blocklisted_total} spacing="video" />
         <Link
           to={BLOCKLIST_PATH}

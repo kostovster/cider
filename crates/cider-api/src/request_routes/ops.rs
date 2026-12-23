@@ -21,7 +21,8 @@ pub(crate) const PORTAL_DISABLED: &str =
 pub trait RequestOps: Send + Sync {
     /// The metadata-existence port (TMDB title lookup).
     fn metadata(&self) -> &dyn RequestMetadata;
-    /// The library-add port (add an approved target, monitored).
+    /// The library port: finds or adds an approved target with nothing of it
+    /// monitored, holds a title, and starts its search.
     fn library(&self) -> &dyn RequestLibrary;
     /// The library-change publish port a successful approval add pushes a
     /// `library.update` frame through.

@@ -16,7 +16,7 @@ use cider_common::settings_validation::{
     self, INDEXER_URL_CREDENTIALS_FIX, INDEXER_URL_LABEL, validate_egress_url,
 };
 use cider_core::{Health, IndexerAuth, IndexerCategory, IndexerTimeout, TrackerKind};
-use cider_search::{AdapterCache, probe_indexer, probe_slskd};
+use cider_search::AdapterCache;
 use cider_storage::{
     IndexerRecord, IndexerUpdate, NewDownloadClient, NewIndexer, Prober, SlskdAddresses, Storage,
 };
@@ -27,8 +27,7 @@ use crate::config_routes::view::{
     AuthInput, AuthUpdate, CreateIndexerRequest, IndexerSitOutView, IndexerStats, IndexerView,
     ProbeIndexerRequest, ProbeResult, UpdateIndexerRequest, keeps_stored,
 };
-use crate::config_routes::{download_clients, slskd};
-use crate::config_routes::{render_client_probe, render_indexer_probe};
+use crate::config_routes::{self, download_clients, slskd};
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -238,18 +237,16 @@ fn load_for_create(
 ) -> Result<Create, CiderError> {
     let downloads_dir = request.downloads_dir.take();
     let indexer = validate_create(request, policy, created_at)?;
-    let client = match downloads_dir {
-        None => None,
+    match downloads_dir {
+        None => Ok(None),
         Some(dir) if indexer.kind == TrackerKind::Soulseek => {
-            Some(slskd::client_of(&indexer, dir, policy)?)
+            slskd::client_of(&indexer, dir, policy).map(Some)
         }
-        Some(_) => {
-            return Err(CiderError::BadRequest(
-                "downloads_dir is for a soulseek indexer alone".to_owned(),
-            ));
-        }
-    };
-    Ok(Create { indexer, client })
+        Some(_) => Err(CiderError::BadRequest(
+            "downloads_dir is for a soulseek indexer alone".to_owned(),
+        )),
+    }
+    .map(|client| Create { indexer, client })
 }
 
 /// The indexer `request` creates, once every check of it passed.
@@ -529,7 +526,7 @@ pub async fn test_indexer(
         Prober::Operator,
     )
     .await?;
-    Ok(render_indexer_probe(&stored.probe))
+    Ok(config_routes::render_indexer_probe(&stored.probe))
 }
 
 /// `POST /api/indexers/test` — probe indexer settings before they are saved.
@@ -563,8 +560,8 @@ pub async fn test_unsaved_indexer(
         ProbeIndexerRequest::Existing { id, changes } => {
             let Edit { stored, update } = load_for_update(&storage, &policy, id, changes).await?;
             let candidate = stored.with_update(&update)?;
-            Ok(render_indexer_probe(
-                &probe_indexer(&candidate, policy.egress()).await,
+            Ok(config_routes::render_indexer_probe(
+                &cider_search::probe_indexer(&candidate, policy.egress()).await,
             ))
         }
     }
@@ -584,15 +581,17 @@ async fn probe_new(
     };
     let source = unsaved_record(indexer);
     Ok(match client_too {
-        Some(client) => render_client_probe(
-            &probe_slskd(
+        Some(client) => config_routes::render_client_probe(
+            &cider_search::probe_slskd(
                 &source,
                 &download_clients::unsaved_record(client),
                 policy.egress(),
             )
             .await,
         ),
-        None => render_indexer_probe(&probe_indexer(&source, policy.egress()).await),
+        None => config_routes::render_indexer_probe(
+            &cider_search::probe_indexer(&source, policy.egress()).await,
+        ),
     })
 }
 

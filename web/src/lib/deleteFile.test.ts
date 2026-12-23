@@ -3,15 +3,22 @@ import { describe, expect, it } from "vitest";
 import { anotherCopySearch, commonFolder, deleteFileMessage } from "@/lib/deleteFile";
 
 describe("deleteFileMessage", () => {
-  const nothing = { blocklisted: false, blocklist_unresolved: false };
-  const blocked = { blocklisted: true, blocklist_unresolved: false };
+  const nothing = { blocklisted: false, barred_for_track: false, blocklist_unresolved: false };
+  const blocked = { ...nothing, blocklisted: true };
+  const forTheSong = { ...nothing, barred_for_track: true };
   // The operator asked for the release to be blocked and none was found; a message that
   // reads like success would be the silent no-op.
-  const unresolved = { blocklisted: false, blocklist_unresolved: true };
+  const unresolved = { ...nothing, blocklist_unresolved: true };
 
   it.each([
     ["delete", nothing, "File deleted"],
     ["delete", blocked, "File deleted; the release it came from won't be downloaded again"],
+    [
+      "delete",
+      forTheSong,
+      "File deleted; the release it came from won't be downloaded for this song again",
+    ],
+    ["get_another", forTheSong, "File deleted, searching for another copy"],
     [
       "delete",
       unresolved,

@@ -1,11 +1,12 @@
 use cider_core::{
-    EpisodeHistoryKind, GrabTargetKind, MovieFile, MovieHistoryKind, QualityTier, TrackHistoryKind,
+    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MovieFile, MovieHistoryKind, QualityTier,
+    TrackHistoryKind,
 };
 use cider_storage::repo::{Arrivals, ArrivedEpisodes, ArrivedMovie, ArrivedSeries};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
-    GrabTarget, GrabbedBy, NewEpisodeFile, NewGrab, NewMovieFile, NewMovieImport, NewTrackFile,
-    Storage,
+    GrabTarget, GrabbedBy, NewEpisodeFile, NewEpisodeHistory, NewGrab, NewMovieFile,
+    NewMovieImport, NewTrackFile, Storage,
 };
 
 use crate::feed::{
@@ -105,6 +106,57 @@ async fn a_better_copy_is_no_arrival() {
     movie_event(&storage, movie, MovieHistoryKind::Upgraded, 1_010).await;
     episode_event(&storage, episodes[0], EpisodeHistoryKind::Upgraded, 1_010).await;
     track_event(&storage, tracks[0], TrackHistoryKind::Upgraded, None, 1_010).await;
+
+    assert_eq!(nothing(), arrived(&storage).await);
+}
+
+#[tokio::test]
+async fn a_better_copy_of_an_adopted_file_is_no_arrival() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie = seed_movie(&storage, "Furiosa").await;
+    let (_, _, episodes) = seed_series(&storage, "Severance", 1).await;
+    movie_event(&storage, movie, MovieHistoryKind::Imported, 1_010).await;
+    episode_event(&storage, episodes[0], EpisodeHistoryKind::Imported, 1_010).await;
+
+    better_copy_lands(&storage, movie, episodes[0], 1_100).await;
+
+    assert_eq!(nothing(), arrived(&storage).await);
+}
+
+#[tokio::test]
+async fn a_download_and_its_better_copy_arrive_once_on_the_day_the_first_came() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie = seed_movie(&storage, "Furiosa").await;
+    let (_, _, episodes) = seed_series(&storage, "Severance", 1).await;
+    download_ends(&storage, movie, episodes[0], 1_005).await;
+    movie_event(&storage, movie, MovieHistoryKind::Imported, 1_010).await;
+    episode_event(&storage, episodes[0], EpisodeHistoryKind::Imported, 1_010).await;
+
+    better_copy_lands(&storage, movie, episodes[0], 1_100).await;
+
+    let arrivals = arrived(&storage).await;
+    assert_eq!(
+        (vec![(movie, 1_010)], 1),
+        (
+            arrivals
+                .movies
+                .iter()
+                .map(|movie| (movie.movie_id, movie.arrived_at))
+                .collect::<Vec<_>>(),
+            arrivals.series.len(),
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_file_adopted_while_its_better_copy_downloads_is_no_arrival() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie = seed_movie(&storage, "Furiosa").await;
+    let (_, _, episodes) = seed_series(&storage, "Severance", 1).await;
+    movie_event(&storage, movie, MovieHistoryKind::Imported, 1_102).await;
+    episode_event(&storage, episodes[0], EpisodeHistoryKind::Imported, 1_102).await;
+
+    better_copy_lands(&storage, movie, episodes[0], 1_100).await;
 
     assert_eq!(nothing(), arrived(&storage).await);
 }
@@ -223,6 +275,51 @@ async fn arrived(storage: &Storage) -> Arrivals {
         .arrivals_since(SINCE)
         .await
         .expect("the arrivals read")
+}
+
+// A grab of each, begun at `from` and ended as imported ten seconds later.
+async fn download_ends(storage: &Storage, movie: i64, episode: i64, from: i64) -> [i64; 2] {
+    let series = storage
+        .episodes()
+        .by_id(episode)
+        .await
+        .expect("the episode reads")
+        .expect("the episode is stored")
+        .series_id;
+    let mut grabs = [0; 2];
+    for (grabbed, (kind, id)) in grabs.iter_mut().zip([
+        (GrabTargetKind::Movie, movie),
+        (GrabTargetKind::Series, series),
+    ]) {
+        *grabbed = grab(storage, "download", Some(GrabTarget { kind, id }), from).await;
+        storage
+            .grab_history()
+            .mark_status(*grabbed, GrabStatus::Imported, from + 10)
+            .await
+            .expect("the grab is imported");
+    }
+    storage
+        .episode_history()
+        .record(&NewEpisodeHistory {
+            episode_id: episode,
+            kind: EpisodeHistoryKind::Grabbed,
+            release_title: None,
+            quality: None,
+            error: None,
+            grab_id: Some(grabs[1]),
+            created_at: at(from),
+        })
+        .await
+        .expect("the grab names its episode");
+    grabs
+}
+
+async fn better_copy_lands(storage: &Storage, movie: i64, episode: i64, from: i64) {
+    let [of_movie, of_episode] = download_ends(storage, movie, episode, from).await;
+    hold_movie(storage, movie, Some(of_movie)).await;
+    hold_episode(storage, episode, Some(of_episode)).await;
+    movie_event(storage, movie, MovieHistoryKind::Upgraded, from + 5).await;
+    episode_event(storage, episode, EpisodeHistoryKind::Upgraded, from + 5).await;
 }
 
 const fn nothing() -> Arrivals {

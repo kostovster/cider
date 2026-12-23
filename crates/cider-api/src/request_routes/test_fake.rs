@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use cider_core::{RequestTarget, SeasonPartial, TargetSummary, TmdbId, TvdbId};
 use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
-    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold,
+    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
 use cider_storage::repo::ApprovedTitle;
 
@@ -97,14 +97,17 @@ impl RequestMetadata for FakeRequestInner {
             poster_url: Some("https://image.example/fake.jpg".to_owned()),
         }))
     }
-    async fn series_summary(
+    async fn series_listing(
         &self,
         _tvdb_id: TvdbId,
-    ) -> Result<Option<TargetSummary>, MetadataLookupError> {
-        Ok(Some(TargetSummary {
-            title: "Fake Series".to_owned(),
-            year: Some(2008),
-            poster_url: None,
+    ) -> Result<Option<SeriesListing>, MetadataLookupError> {
+        Ok(Some(SeriesListing {
+            summary: TargetSummary {
+                title: "Fake Series".to_owned(),
+                year: Some(2008),
+                poster_url: None,
+            },
+            seasons: BTreeSet::from([1, 2]),
         }))
     }
 }

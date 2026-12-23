@@ -17,7 +17,9 @@
 
 use std::fmt;
 
-use cider_core::{EpisodeHistoryKind, GrabTargetKind, MovieHistoryKind, TrackHistoryKind};
+use cider_core::{
+    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MovieHistoryKind, TrackHistoryKind,
+};
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use crate::error::StorageError;
@@ -223,7 +225,6 @@ pub struct Arrivals {
     pub albums: u32,
 }
 
-/// A movie that arrived.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArrivedMovie {
     pub movie_id: i64,
@@ -242,7 +243,6 @@ pub struct ArrivedSeries {
     pub episodes: ArrivedEpisodes,
 }
 
-/// Which episodes of a series arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArrivedEpisodes {
     One {
@@ -419,9 +419,9 @@ impl<'a> ActivityRepo<'a> {
     }
 
     /// What arrived at or after `since` (Unix seconds): every movie, episode and
-    /// album recorded as imported from then on that still holds a file a grab
-    /// brought. A copy picked by hand over a held one arrives when it is recorded
-    /// as imported; a better copy of a held title, a file the library scan adopted
+    /// album a grab brought from then on that still holds a file a grab brought.
+    /// A copy picked by hand over a held one arrives when it is recorded as
+    /// imported; a file the library scan adopted, a better copy of any held file
     /// and one deleted since are no arrivals.
     ///
     /// # Errors
@@ -434,8 +434,11 @@ impl<'a> ActivityRepo<'a> {
         })
     }
 
+    // The file held now tells what an import brought only until a better copy
+    // replaces it; from then on the grab whose span holds the import does, with
+    // no better copy in that span, since that one would be what the grab brought.
     async fn movies_arrived(&self, since: i64) -> Result<Vec<ArrivedMovie>, StorageError> {
-        Ok(sqlx::query_as!(
+        sqlx::query_as!(
             ArrivedMovie,
             r#"SELECT m.id AS "movie_id!: i64", m.title AS "title!: String",
                       m.poster_url AS "poster_url?: String",
@@ -445,13 +448,27 @@ impl<'a> ActivityRepo<'a> {
                 WHERE mh.event = ?1 AND mh.created_at >= ?2
                   AND EXISTS (SELECT 1 FROM movie_files f
                                WHERE f.movie_id = m.id AND f.grab_id IS NOT NULL)
+                  AND (NOT EXISTS (SELECT 1 FROM movie_history better
+                                    WHERE better.movie_id = m.id AND better.event = ?3
+                                      AND better.id > mh.id)
+                       OR EXISTS (SELECT 1 FROM grab_history g
+                                   WHERE g.movie_id = m.id AND g.status = ?4
+                                     AND mh.created_at BETWEEN g.grabbed_at AND g.finished_at
+                                     AND NOT EXISTS (
+                                         SELECT 1 FROM movie_history better
+                                          WHERE better.movie_id = m.id AND better.event = ?3
+                                            AND better.id > mh.id
+                                            AND better.created_at <= g.finished_at)))
                 GROUP BY m.id
                 ORDER BY MAX(mh.created_at) DESC, m.id DESC"#,
             MovieHistoryKind::Imported.as_str(),
             since,
+            MovieHistoryKind::Upgraded.as_str(),
+            GrabStatus::Imported.as_str(),
         )
         .fetch_all(self.pool.read())
-        .await?)
+        .await
+        .map_err(StorageError::from)
     }
 
     async fn series_arrived(&self, since: i64) -> Result<Vec<ArrivedSeries>, StorageError> {
@@ -470,10 +487,26 @@ impl<'a> ActivityRepo<'a> {
                   AND EXISTS (SELECT 1 FROM episode_file_episodes held
                                 JOIN episode_files f ON f.id = held.episode_file_id
                                WHERE held.episode_id = e.id AND f.grab_id IS NOT NULL)
+                  AND (NOT EXISTS (SELECT 1 FROM episode_history better
+                                    WHERE better.episode_id = e.id AND better.kind = ?3
+                                      AND better.id > eh.id)
+                       OR EXISTS (SELECT 1 FROM episode_history grabbed
+                                    JOIN grab_history g ON g.id = grabbed.grab_id
+                                   WHERE grabbed.episode_id = e.id AND grabbed.kind = ?4
+                                     AND g.status = ?5
+                                     AND eh.created_at BETWEEN g.grabbed_at AND g.finished_at
+                                     AND NOT EXISTS (
+                                         SELECT 1 FROM episode_history better
+                                          WHERE better.episode_id = e.id AND better.kind = ?3
+                                            AND better.id > eh.id
+                                            AND better.created_at <= g.finished_at)))
                 GROUP BY s.id
                 ORDER BY MAX(eh.created_at) DESC, s.id DESC"#,
             EpisodeHistoryKind::Imported.as_str(),
             since,
+            EpisodeHistoryKind::Upgraded.as_str(),
+            EpisodeHistoryKind::Grabbed.as_str(),
+            GrabStatus::Imported.as_str(),
         )
         .fetch_all(self.pool.read())
         .await?;
@@ -497,7 +530,7 @@ impl<'a> ActivityRepo<'a> {
     }
 
     async fn albums_arrived(&self, since: i64) -> Result<u32, StorageError> {
-        Ok(sqlx::query_scalar!(
+        sqlx::query_scalar!(
             r#"SELECT COUNT(DISTINCT t.album_id) AS "albums!: u32"
                  FROM track_history th
                  JOIN tracks t ON t.id = th.track_id
@@ -508,7 +541,8 @@ impl<'a> ActivityRepo<'a> {
             since,
         )
         .fetch_one(self.pool.read())
-        .await?)
+        .await
+        .map_err(StorageError::from)
     }
 }
 

@@ -339,7 +339,47 @@ impl Harness {
         request.id
     }
 
-    async fn open_grab(&self, kind: GrabTargetKind, id: i64, handle: &str) {
+    // A download of every episode of `seasons`, recorded as a grab records them.
+    async fn open_season_grab(&self, series_id: i64, seasons: &[u16], handle: &str) {
+        let grab_id = self
+            .open_grab(GrabTargetKind::Series, series_id, handle)
+            .await;
+        let covered: Vec<i64> = self
+            .storage
+            .seasons()
+            .by_series(series_id)
+            .await
+            .expect("seasons")
+            .into_iter()
+            .filter(|season| seasons.contains(&season.number))
+            .map(|season| season.id)
+            .collect();
+        for episode in self
+            .storage
+            .episodes()
+            .by_series(series_id)
+            .await
+            .expect("episodes")
+            .into_iter()
+            .filter(|episode| covered.contains(&episode.season_id))
+        {
+            self.storage
+                .episode_history()
+                .record(&NewEpisodeHistory {
+                    episode_id: episode.id,
+                    kind: EpisodeHistoryKind::Grabbed,
+                    release_title: Some(format!("Release.{handle}")),
+                    quality: None,
+                    error: None,
+                    grab_id: Some(grab_id),
+                    created_at: self.now,
+                })
+                .await
+                .expect("coverage");
+        }
+    }
+
+    async fn open_grab(&self, kind: GrabTargetKind, id: i64, handle: &str) -> i64 {
         self.storage
             .grab_history()
             .insert(&NewGrab {
@@ -355,7 +395,8 @@ impl Harness {
                 grabbed_at: self.now.as_second(),
             })
             .await
-            .expect("grab");
+            .expect("grab")
+            .id
     }
 
     fn client_down(&self) {
@@ -532,7 +573,7 @@ async fn a_part_delivered_series_serves_its_ready_and_aired_episodes() {
             ],
         )
         .await;
-    h.open_grab(GrabTargetKind::Series, series, "pack").await;
+    h.open_season_grab(series, &[1, 2], "pack").await;
     h.queue(&[("pack", 0.5)]);
     let whole = h
         .request(series_target(2), None, RequestStatus::Approved, 2)
@@ -581,6 +622,56 @@ async fn a_part_delivered_series_serves_its_ready_and_aired_episodes() {
         (h.admin_progress().await, progress_by_id(&portal)),
         "each request counts its own seasons, the specials left out, a download beside them; the \
          operator reads the complete seasons too",
+    );
+}
+
+#[tokio::test]
+async fn a_download_of_another_season_is_on_no_requests_line() {
+    let h = harness().await;
+    let held = h
+        .series(8, &[(1, &[(-30, true)]), (2, &[(-2, false)])])
+        .await;
+    let removed = h
+        .series(9, &[(1, &[(-30, false)]), (2, &[(-2, false)])])
+        .await;
+    h.unmonitor_aired(removed).await;
+    let special = h
+        .series(10, &[(0, &[(-3, false)]), (1, &[(-30, false)])])
+        .await;
+    h.open_season_grab(held, &[2], "a").await;
+    h.open_season_grab(removed, &[2], "b").await;
+    h.open_season_grab(special, &[0], "c").await;
+    h.queue(&[("a", 0.5), ("b", 0.5), ("c", 0.5)]);
+    let mut requests = Vec::new();
+    for (tvdb, partial, status) in [
+        (8, Some([1].as_slice()), RequestStatus::Completed),
+        (8, Some([2].as_slice()), RequestStatus::Approved),
+        (9, Some([1].as_slice()), RequestStatus::Completed),
+        (10, None, RequestStatus::Approved),
+    ] {
+        requests.push(h.request(series_target(tvdb), partial, status, 2).await);
+    }
+
+    let (_text, portal) = h.portal().await;
+    let episodes = |ready: u32| {
+        json!({
+            "kind": "episodes", "ready": ready, "aired": 1, "next_airs_at": null,
+            "download_progress": null,
+        })
+    };
+    assert_eq!(
+        requests
+            .into_iter()
+            .zip([
+                episodes(1),
+                json!({"kind": "downloading", "progress": 0.5}),
+                json!({"kind": "gone"}),
+                episodes(0),
+            ])
+            .collect::<Vec<_>>(),
+        progress_by_id(&portal),
+        "season 1 on disk, season 2 downloading, season 1 removed while season 2 downloads, and \
+         a whole series of which only a special downloads",
     );
 }
 
@@ -959,7 +1050,7 @@ async fn a_downloading_title_serves_its_furthest_download() {
     let series = h.series(5, &[(1, &[(-30, false)])]).await;
     h.open_grab(GrabTargetKind::Movie, movie, "low").await;
     h.open_grab(GrabTargetKind::Movie, movie, "high").await;
-    h.open_grab(GrabTargetKind::Series, series, "pack").await;
+    h.open_season_grab(series, &[1], "pack").await;
     h.queue(&[("low", 0.25), ("high", 0.75), ("pack", 0.5)]);
     let movie_request = h
         .request(movie_target(552), None, RequestStatus::Approved, 2)

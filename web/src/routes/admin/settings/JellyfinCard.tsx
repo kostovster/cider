@@ -117,8 +117,7 @@ export function JellyfinRow({
       save: (values) =>
         saveOrAsk(
           () => api.updateJellyfinSettings(buildBody(values)),
-          // test never rejects: it only shows the verdict it is given.
-          (result) => void connection.test(() => Promise.resolve({ result, url: values.url })),
+          (result) => connection.saveRefused({ result, url: values.url }),
         ),
       invalidate: [queryKeys.jellyfinSettings()],
       onSaved: () => {
@@ -137,6 +136,12 @@ export function JellyfinRow({
     // test never rejects: a failed probe is the verdict it shows.
     void connection.test(() => checkJellyfin(buildBody(form.getValues())));
   };
+  const handleAllowed = () =>
+    connection.runAgain({
+      // handleSubmit never rejects; a failed save lands in jellyfinForm.saveError, which the bar shows.
+      save: () => void jellyfinForm.handleSubmit(),
+      retest: handleTest,
+    });
 
   const host = saved === null ? null : serverHost(saved.url);
   const chip = connectionChip(connection.check, "server");
@@ -189,7 +194,7 @@ export function JellyfinRow({
               <StatusChip status={chip} variant="line" className="text-small" />
             </div>
             {connection.latest && checkAsksForHome(connection.check) ? (
-              <HomeNetworkAsk url={connection.latest.url} onAllowed={handleTest} />
+              <HomeNetworkAsk url={connection.latest.url} onAllowed={handleAllowed} />
             ) : null}
             <RestartSaveBar
               form={{

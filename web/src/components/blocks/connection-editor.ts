@@ -35,20 +35,18 @@ interface PaneEditorOptions<V extends FieldValues, T extends Stored, N> {
   guardLabel: (target: EditorTarget<T, N> | null) => string;
   create: (values: V) => Promise<unknown>;
   update: (values: V, stored: T) => Promise<unknown>;
-  /** The list a save changes. */
   listKey: QueryKey;
-  /** A refused save's message when the server gives none. */
+  // Where the server gives no message.
   saveFailed: (stored: T | undefined) => string;
-  /** The stored list as last read; a held record missing from it is dropped, edits and all. */
+  // As last read; a held record missing from it is dropped, edits and all.
   listed?: readonly T[] | undefined;
-  /** The target an idle editor holds: a dialog always edits its one record. */
+  // A dialog always edits its one record.
   idle?: EditorTarget<T, N> | null;
   onClosed?: () => void;
-  /** Runs whenever the editor switches to another target or closes. */
   onSwitch?: () => void;
-  /** Runs when the operator asks to close or to open another, before any discard prompt. */
+  // Runs before any discard prompt.
   onCloseAsked?: () => void;
-  /** Whether the caller shows this refused save itself, so `error` stays empty. */
+  // Whether the caller shows this refused save itself, so `error` stays empty.
   showsRefusal?: (error: unknown) => boolean;
 }
 
@@ -208,7 +206,7 @@ interface ConnectionEditorOptions<V extends FieldValues, T extends Stored, N> ex
   probeNew: (values: V) => Promise<ProbeAnswer>;
   probeStored: (stored: T) => Promise<ProbeAnswer>;
   probeChanged: (values: V, stored: T) => Promise<ProbeAnswer>;
-  /** The Tests that give a new record its first health, and what was added with it. */
+  // One for each record the save added.
   firstTests: (created: T) => readonly FirstTest[];
 }
 
@@ -218,12 +216,12 @@ interface FirstTest {
   readonly readsItself: boolean;
 }
 
-/** A new indexer's first Test, without which it reads Unknown until a re-probe minutes away. */
+/** The first Test of a new indexer. */
 export function indexerFirstTest(id: number): FirstTest {
   return { run: () => api.testIndexer(id), readsItself: false };
 }
 
-/** A new download client's first Test, which the queue poll makes needless within seconds. */
+/** The first Test of a new download client. */
 export function downloadClientFirstTest(id: number): FirstTest {
   return { run: () => api.testDownloadClient(id), readsItself: true };
 }
@@ -295,6 +293,7 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     if (passed.current) {
       await testCreated(tests.filter((test) => !test.readsItself));
     } else {
+      // Runs on after the save; a failed Test shows on the record's row.
       void testCreated(tests);
     }
   };
@@ -304,6 +303,7 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     create,
     update: async (values, stored) => {
       await options.update(values, stored);
+      // Never rejects, and the save does not wait for it.
       void connectionsChanged();
     },
     showsRefusal: (err) => {
@@ -366,6 +366,7 @@ export function useConnectionEditor<V extends FieldValues, T extends Stored, N>(
     }
     setTestingRun((current) => (current?.id === id ? null : current));
     if (asStored) {
+      // Never rejects, and the verdict does not wait for it.
       void connectionsChanged();
     }
     return stands ? result : undefined;

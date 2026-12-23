@@ -7,12 +7,14 @@ import type { HomeView } from "@/lib/api";
 import {
   apiError,
   makeArrived,
+  makeCalendarAlbum,
   makeCalendarEntry,
   makeCalendarMovie,
   makeEpisodeView,
   makeHomeMockup,
   makeHomeView,
   makeMovie,
+  makeQueueItem,
   makeReleaseSearch,
   makeSeriesView,
   makeUpcomingMockup,
@@ -285,6 +287,42 @@ describe("Home's list", () => {
     const dialog = await screen.findByRole("dialog", { name: "Releases" });
     expect(within(dialog).getByText(/Wildwood/)).toBeInTheDocument();
     await waitFor(() => expect(searched).toEqual(["25"]));
+  });
+
+  it("says how far a movie and an album are that download now, and offers no releases", async () => {
+    stubDesktop();
+    const downloading = { kind: "downloading" } as const;
+    const movie = (id: number, title: string, date: Date) =>
+      makeCalendarMovie({
+        movie: makeMovie({ id, title, state: "downloading" }),
+        release: "digital",
+        date: date.toISOString(),
+        search: { kind: "open" },
+      });
+    serveHome({
+      queue: [
+        makeQueueItem({ id: "q1", movie_id: 25, progress: 0.45, state: downloading }),
+        makeQueueItem({ id: "q2", album_id: 31, progress: 0.8, state: downloading }),
+      ],
+      calendar: {
+        past: [movie(26, "Caught Stealing", new Date(2026, 10, 9))],
+        next: [
+          movie(25, "Wildwood", homeToday),
+          makeCalendarAlbum({ id: 31, state: "downloading", date: homeToday.toISOString() }),
+        ],
+        after: [],
+      },
+    });
+    renderHome();
+
+    const region = await nextWeeks();
+    expect(await within(region).findByText("Downloading 45%")).toBeVisible();
+    expect(within(region).getByText("Downloading 80%")).toBeVisible();
+    expect(within(region).getByRole("link", { name: /^Wildwood/ })).toHaveTextContent(
+      /^WildwoodDigital release$/,
+    );
+    expect(within(region).queryByText("Caught Stealing")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Find releases/ })).toBeNull();
   });
 
   it("says where the list failed, beside the rest of the page", async () => {

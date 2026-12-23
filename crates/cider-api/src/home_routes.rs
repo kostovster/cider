@@ -99,11 +99,10 @@ pub struct AttentionView {
 /// An enabled download client that does not answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SilentClientView {
-    /// The client.
     pub client_id: i64,
-    /// Its name.
     pub name: String,
-    /// When the first unanswered read of its queue was made, Unix seconds.
+    /// When the first unanswered read of its queue, or Test, was made, Unix
+    /// seconds.
     pub since: i64,
 }
 
@@ -197,7 +196,6 @@ pub struct GrabsStuckView {
 /// Titles that got nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TitlesGotNothingView {
-    /// How many.
     #[schema(value_type = u32, minimum = 1)]
     pub count: NonZeroU32,
 }
@@ -271,13 +269,11 @@ pub struct ArrivedSeriesView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ArrivedEpisodesView {
-    /// One.
     One {
         id: i64,
         season_number: u16,
         number: u16,
     },
-    /// Two or more.
     Several {
         #[schema(minimum = 2)]
         count: u32,

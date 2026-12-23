@@ -626,11 +626,14 @@ pub struct TrackFileView {
     pub quality: Option<String>,
     /// When the file was imported (RFC3339).
     pub imported_at: String,
+    /// Whether cider downloaded the file for this one track, out of another
+    /// title's release: a delete that blocklists its release then bars it for
+    /// this track alone.
+    pub grabbed_alone: bool,
 }
 
 impl TrackFileView {
-    /// Project a [`TrackFile`] carrying its owning [`Track`]'s number and title.
-    pub(crate) fn new(file: TrackFile, track: &Track) -> Self {
+    pub(crate) fn new(file: TrackFile, track: &Track, grabbed_alone: bool) -> Self {
         Self {
             id: file.id,
             track_id: file.track_id,
@@ -640,6 +643,7 @@ impl TrackFileView {
             size_bytes: file.size_bytes,
             quality: file.quality.map(|tier| tier.as_str().to_owned()),
             imported_at: rfc3339::print(file.imported_at),
+            grabbed_alone,
         }
     }
 }
@@ -1188,7 +1192,7 @@ mod test {
             imported_at: at(1_000),
             grab_id: None,
         };
-        let view = TrackFileView::new(file, &track);
+        let view = TrackFileView::new(file, &track, false);
         assert_eq!(42, view.id);
         assert_eq!(3, view.track_id);
         assert_eq!(4, view.track_number);
@@ -1220,7 +1224,7 @@ mod test {
             imported_at: at(0),
             grab_id: None,
         };
-        assert_eq!(None, TrackFileView::new(file, &track).quality);
+        assert_eq!(None, TrackFileView::new(file, &track, false).quality);
     }
 
     #[test]

@@ -667,7 +667,7 @@ async fn judged_releases(
     judged.extend(
         storage
             .grab_refusals()
-            .refused_twice_for_track(track_id, now.as_second())
+            .barred_for_track(track_id, now.as_second())
             .await?,
     );
     Ok(judged)

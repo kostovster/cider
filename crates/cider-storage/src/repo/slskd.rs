@@ -210,7 +210,6 @@ pub struct SlskdRepo<'a> {
 }
 
 impl<'a> SlskdRepo<'a> {
-    /// Bind a repo to `pool` and `encryptor`.
     #[must_use]
     pub const fn new(pool: &'a Pool, encryptor: &'a Encryptor) -> Self {
         Self { pool, encryptor }
@@ -228,8 +227,9 @@ impl<'a> SlskdRepo<'a> {
     /// client yet; a client it has is left as it is.
     ///
     /// # Errors
-    /// Those of [`SlskdAddresses::check_new_source`], or a failure of either
-    /// write; nothing is stored then.
+    /// [`StorageError::SlskdTaken`] when the slskd is a source already,
+    /// [`StorageError::SlskdWithoutFolder`] when it is no client yet and comes
+    /// with none, else a failure of either write; nothing is stored then.
     pub async fn add_source(
         &self,
         source: &NewIndexer,
@@ -252,8 +252,8 @@ impl<'a> SlskdRepo<'a> {
     /// source it has is left as it is.
     ///
     /// # Errors
-    /// Those of [`SlskdAddresses::check_new_client`], or a failure of either
-    /// write; nothing is stored then.
+    /// [`StorageError::SlskdTaken`] when the slskd is a client already, else a
+    /// failure of either write; nothing is stored then.
     pub async fn add_client(
         &self,
         client: &NewDownloadClient,

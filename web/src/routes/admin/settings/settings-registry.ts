@@ -308,7 +308,12 @@ export function settingsPageLabel(e: SettingsEntry): string {
 
 const MIN_SETTINGS_QUERY = 2;
 
-function rank(e: SettingsEntry, query: NameQuery, needle: string): number | null {
+interface TypedWords {
+  readonly query: NameQuery;
+  readonly needle: string;
+}
+
+function rank(e: SettingsEntry, { query, needle }: TypedWords): number | null {
   const label = foldName(e.label);
   if (label.startsWith(needle)) {
     return 0;
@@ -335,7 +340,7 @@ export function searchSettings(typed: string, limit = Infinity): SettingsEntry[]
     return [];
   }
   return SETTINGS_REGISTRY.flatMap((entry) => {
-    const r = rank(entry, query, needle);
+    const r = rank(entry, { query, needle });
     return r === null ? [] : [{ entry, r }];
   })
     .sort((a, b) => a.r - b.r)

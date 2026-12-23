@@ -25,7 +25,7 @@ use tower_http::limit::RequestBodyLimitLayer;
 use crate::acquisition_routes::album::album_acquisition;
 use crate::acquisition_routes::episode::episode_acquisition;
 use crate::acquisition_routes::movie::movie_acquisition;
-use crate::activity_routes::{list_activity, list_activity_days};
+use crate::activity_routes::{self, list_activity};
 use crate::artwork::ArtworkCache;
 use crate::auth_routes::{
     self, bootstrap, bootstrap_status, change_my_password, login, logout, require_admin,
@@ -95,8 +95,8 @@ use crate::movie_routes::handlers::{
 use crate::music_routes::ArtistLibrary;
 use crate::music_routes::files::{delete_album_file, list_album_files};
 use crate::music_routes::handlers::{
-    add_artist, add_to_artist, artist_history, create_metadata_profile, delete_album,
-    delete_artist, delete_metadata_profile, get_album, get_artist, get_studio_albums, grab_album,
+    self as music_handlers, add_artist, add_to_artist, artist_history, create_metadata_profile,
+    delete_album, delete_artist, delete_metadata_profile, get_album, get_artist, grab_album,
     list_albums, list_artists, list_metadata_profiles, lookup_albums, lookup_artists,
     refresh_album, search_album, search_album_missing, search_artist, search_artist_missing,
     set_album_monitored, set_track_monitored, update_artist, update_metadata_profile,
@@ -129,6 +129,7 @@ use crate::openapi::OPENAPI_JSON;
 use crate::plex_links::{self, PlexLinks};
 use crate::ready::ready_handler;
 use crate::spa::spa_handler;
+use crate::title_writes;
 use crate::version::version_handler;
 use crate::ws::{EventHub, ws_handler};
 #[cfg(feature = "test-util")]
@@ -439,6 +440,10 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
         .into_router()
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            title_writes::tell,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             require_admin_either,
         ));
 
@@ -682,7 +687,10 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
         .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
         .route(ROUTE_ACTIVITY, get(list_activity))
-        .route(ROUTE_ACTIVITY_DAYS, get(list_activity_days))
+        .route(
+            ROUTE_ACTIVITY_DAYS,
+            get(activity_routes::list_activity_days),
+        )
         .route(ROUTE_BLOCKLIST, get(list_blocklist))
         .route(
             ROUTE_BLOCKLIST_BY_RELEASE,
@@ -751,7 +759,10 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_ARTIST_SEARCH, post(search_artist))
         .route(ROUTE_ARTIST_SEARCH_MISSING, post(search_artist_missing))
         .route(ROUTE_ARTIST_ALBUMS, post(add_to_artist))
-        .route(ROUTE_ARTIST_STUDIO_ALBUMS, post(get_studio_albums))
+        .route(
+            ROUTE_ARTIST_STUDIO_ALBUMS,
+            post(music_handlers::get_studio_albums),
+        )
         .route(ROUTE_ARTIST_ALBUM, patch(set_album_monitored))
         .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
         .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))

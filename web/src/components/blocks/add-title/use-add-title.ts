@@ -4,7 +4,7 @@ import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-quer
 import { toast } from "sonner";
 
 import { addQuestions, albumOf, obstacleTo, pickKey, pickTitle } from "@/lib/addTitle";
-import { ApiError, errorMessage } from "@/lib/api";
+import { errorMessage, isConflict } from "@/lib/api";
 import { TITLE_LIBRARY } from "@/lib/libraryMedia";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
@@ -20,23 +20,17 @@ import {
 } from "@/components/blocks/add-title/send-add";
 import type { AddPick } from "@/store/add-title";
 
-const CONFLICT = 409;
-
 type Outcome =
   | { readonly kind: "asks" }
   | ({ readonly kind: "added" } & Added)
   // Its own request has said so in a notice.
   | { readonly kind: "got"; readonly place: LibraryPlace }
-  | ({ readonly kind: "held" } & Held);
-
-function isConflict(error: unknown): boolean {
-  return error instanceof ApiError && error.status === CONFLICT;
-}
+  | Held;
 
 function refusalMessage(pick: AddPick, error: unknown): string {
   // The server names the album by its MusicBrainz id alone.
   return albumOf(pick) !== null && isConflict(error)
-    ? "Another artist in the library has this album, so nothing was added."
+    ? "The library already has this album or its artist, so nothing was added."
     : errorMessage(error, `Couldn't add ${pickTitle(pick)}.`);
 }
 
@@ -62,12 +56,15 @@ export function useAddTitle(
     };
   }, []);
 
+  const getFrom = async (artistId: number, releaseGroup: string): Promise<Outcome> => {
+    const { id } = await getAlbum.mutateAsync({ artistId, releaseGroup });
+    return { kind: "got", place: { kind: "album", id, artistId } };
+  };
+
   const send = async (answers: AddAnswers | null): Promise<Outcome> => {
     const album = albumOf(pick);
     if (album !== null && album.artist_id !== null) {
-      const artistId = album.artist_id;
-      const { id } = await getAlbum.mutateAsync({ artistId, releaseGroup: album.mb_id });
-      return { kind: "got", place: { kind: "album", id, artistId } };
+      return getFrom(album.artist_id, album.mb_id);
     }
     if (answers !== null) {
       return { kind: "added", ...(await sendAdd(queryClient, { pick, answers })) };
@@ -87,11 +84,11 @@ export function useAddTitle(
       try {
         return await send(answers);
       } catch (error) {
-        const held = isConflict(error) ? await inLibraryMeanwhile(pick).catch(() => null) : null;
-        if (held === null) {
+        const found = isConflict(error) ? await inLibraryMeanwhile(pick).catch(() => null) : null;
+        if (found === null) {
           throw error;
         }
-        return { kind: "held", ...held };
+        return found.kind === "held" ? found : getFrom(found.artistId, found.releaseGroup);
       }
     },
     onSuccess: (outcome) => {
@@ -101,6 +98,7 @@ export function useAddTitle(
         }
         return;
       }
+      // Never rejects: a failed re-read shows in that query's own error state.
       void invalidateLibrary(queryClient, TITLE_LIBRARY[pick.kind]);
       markInLibrary(queryClient, pick, outcome.place);
       if (outcome.kind === "added") {

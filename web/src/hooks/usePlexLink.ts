@@ -11,6 +11,12 @@ import type { TitleKind } from "@/lib/titlePath";
 // How often Plex is asked again for a title whose newest file it may still be scanning for.
 const PLEX_LISTS_POLL_MS = 30_000;
 
+interface PlexSubject<K> {
+  readonly kind: K;
+  readonly id: number;
+  readonly onDisk: boolean;
+}
+
 interface PlexRead {
   queryKey: QueryKey;
   queryFn: (context: { signal: AbortSignal }) => Promise<PlexLinkView>;
@@ -38,7 +44,7 @@ function useListing(read: PlexRead, onDisk: boolean): PlexListing | null {
  * Where a title of the library opens in Plex; `null` while it does not. Plex is asked only for
  * a title with something `onDisk`.
  */
-export function usePlexLink(kind: TitleKind, id: number, onDisk: boolean): PlexListing | null {
+export function usePlexLink({ kind, id, onDisk }: PlexSubject<TitleKind>): PlexListing | null {
   return useListing(
     {
       queryKey: queryKeys.plexLink(kind, id),
@@ -48,16 +54,19 @@ export function usePlexLink(kind: TitleKind, id: number, onDisk: boolean): PlexL
   );
 }
 
-/** {@link usePlexLink} for a portal title, `id` its provider's. */
-export function usePortalPlexLink(
-  kind: PortalKind,
-  id: number,
-  onDisk: boolean,
-): PlexListing | null {
+/**
+ * Where a title of the request portal opens in Plex, `id` its provider's; `null` while it does
+ * not. Plex is asked only for a title with something `onDisk`.
+ */
+export function usePortalPlexLink({
+  kind,
+  id,
+  onDisk,
+}: PlexSubject<PortalKind>): PlexListing | null {
   return useListing(
     {
       queryKey: requestKeys.plexLink(kind, id),
-      queryFn: ({ signal }) => requestApi.plexLink(kind, id, signal),
+      queryFn: ({ signal }) => requestApi.plexLink({ kind, id, signal }),
     },
     onDisk,
   );

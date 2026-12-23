@@ -1,9 +1,10 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 
-import type { ArtistDetailView } from "@/lib/api";
+import type { AlbumCandidateView } from "@/lib/api";
 import {
   ALBUMS_ONLY,
   DUNE,
@@ -28,6 +29,7 @@ import {
   QUALITY_PROFILE,
 } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
+import { testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
 import { useUiStore } from "@/store";
 import type { AddPick, AddTitleKind } from "@/store/add-title";
@@ -46,8 +48,8 @@ function openSearch(kind: AddTitleKind, query: string) {
   return openAddDialog({ step: "search", kind, query });
 }
 
-function openPick(pick: AddPick) {
-  return openAddDialog({ step: "add", pick });
+function openPick(pick: AddPick, queryClient: QueryClient = testQueryClient()) {
+  return openAddDialog({ step: "add", pick }, queryClient);
 }
 
 function stubPost(route: string, answer: () => Response | Promise<Response>) {
@@ -392,10 +394,10 @@ describe("what an add asks", () => {
     openPick({ kind: "movie", candidate: DUNE });
 
     const dialog = await screen.findByRole("dialog", { name: "Dune: Part Two" });
-    expect(await within(dialog).findByText("Movie · 2024 · TMDB")).toBeInTheDocument();
-    expect(within(dialog).getByRole("combobox", { name: "Quality profile" })).toHaveTextContent(
-      "HD English",
-    );
+    expect(
+      await within(dialog).findByRole("combobox", { name: "Quality profile" }),
+    ).toHaveTextContent("HD English");
+    expect(within(dialog).getByText("Movie · 2024 · TMDB")).toBeInTheDocument();
     expect(within(dialog).getByText("Wants WEB-DL 1080p in English")).toBeInTheDocument();
     expect(within(dialog).queryByRole("combobox", { name: "Root folder" })).toBeNull();
     expect(within(dialog).queryByRole("button", { name: /Back to results/ })).toBeNull();
@@ -529,6 +531,7 @@ describe("what an add asks", () => {
     openPick({ kind: "movie", candidate: DUNE });
 
     expect(await screen.findByText("The library is locked.")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription("Movie · 2024 · TMDB");
     await user.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: "Add movie" })).toBeEnabled();
@@ -608,6 +611,39 @@ describe("what stands in an add's way", () => {
   });
 });
 
+describe("lists that change while the questions stand", () => {
+  it.each([
+    [
+      "the folder that was missing",
+      { folders: [], profiles: [QUALITY_PROFILE, SECOND_PROFILE] },
+      { profiles: [QUALITY_PROFILE, SECOND_PROFILE] },
+    ],
+    ["the profile that was missing", { profiles: [] }, { profiles: [QUALITY_PROFILE] }],
+    [
+      "two folders where there was none",
+      { folders: [] },
+      { folders: [MOVIES_FOLDER, SECOND_FOLDER] },
+    ],
+  ])("adds with %s", async (_case, before, after) => {
+    stubLists(before);
+    const sent = stubPost("/api/movies", added({ id: 42, title: "Dune", release_gate: null }));
+    const queryClient = testQueryClient();
+    const user = userEvent.setup();
+    openPick({ kind: "movie", candidate: DUNE }, queryClient);
+    await screen.findByText(/^No (root folder is configured|quality profile is set up)/);
+
+    stubLists(after);
+    await act(() => queryClient.invalidateQueries());
+
+    await waitFor(() => expect(screen.queryByText(/^No (root folder|quality profile)/)).toBeNull());
+    await user.click(screen.getByRole("button", { name: "Add movie" }));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/movies/42"));
+    expect(sent).toEqual([
+      { tmdb_id: 693_134, root_folder_id: 1, quality_profile_id: 1, monitored: true },
+    ]);
+  });
+});
+
 describe("a title added elsewhere meanwhile", () => {
   const refuse = () => apiError(409, "conflict", "already there: b1392450");
 
@@ -642,26 +678,23 @@ describe("a title added elsewhere meanwhile", () => {
     ).toBeInTheDocument();
   });
 
-  it.each<[string, ArtistDetailView["albums"], string]>([
-    [
-      "the album",
-      [makeAlbum({ id: 88, artist_id: 12, mb_id: OK_COMPUTER.mb_id })],
-      "/admin/albums/88",
-    ],
-    ["the artist, when the album is stored under another id", [], "/admin/artists/12"],
-  ])("opens %s of the artist who has it, and names him", async (_case, albums, path) => {
-    stubLists();
+  function stubLookupsThen(later: Partial<AlbumCandidateView>) {
     let lookups = 0;
     server.use(
       http.get("/api/artists/lookup", () => HttpResponse.json([])),
       http.get("/api/albums/lookup", () => {
         lookups += 1;
-        return HttpResponse.json([lookups === 1 ? OK_COMPUTER : { ...OK_COMPUTER, artist_id: 12 }]);
+        return HttpResponse.json([lookups === 1 ? OK_COMPUTER : { ...OK_COMPUTER, ...later }]);
       }),
+    );
+  }
+
+  it("opens the album of the artist who has it, and names him", async () => {
+    stubLists();
+    stubLookupsThen({ artist_id: 12, library: { id: 88, held: false } });
+    server.use(
       http.get("/api/artists/12", () =>
-        HttpResponse.json(
-          makeArtistDetail({ artist: makeArtist({ id: 12, name: "Thom Yorke" }), albums }),
-        ),
+        HttpResponse.json(makeArtistDetail({ artist: makeArtist({ id: 12, name: "Thom Yorke" }) })),
       ),
     );
     stubPost("/api/artists", refuse);
@@ -670,12 +703,31 @@ describe("a title added elsewhere meanwhile", () => {
 
     await user.click(await row(/OK Computer/));
 
-    await waitFor(() => expect(at()).toHaveTextContent(path));
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/88"));
     expect(
       await screen.findByText(
         "“OK Computer” is already in the library under Thom Yorke, so it opens instead.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("gets an album of an artist the library has since", async () => {
+    stubLists();
+    stubLookupsThen({ artist_id: 9 });
+    stubPost("/api/artists", refuse);
+    const sent = stubPost(
+      "/api/artists/9/albums",
+      added(makeAlbum({ id: 31, artist_id: 9, title: "OK Computer" })),
+    );
+    const user = userEvent.setup();
+    openSearch("artist", "ok computer");
+
+    await user.click(await row(/OK Computer/));
+
+    await waitFor(() => expect(at()).toHaveTextContent("/admin/albums/31"));
+    expect(sent).toEqual([{ release_group_mb_id: OK_COMPUTER.mb_id }]);
+    expect(await screen.findByText("Added “OK Computer”, searching now")).toBeInTheDocument();
+    expect(screen.queryByText(/already in the library/)).toBeNull();
   });
 
   it("says so in words when it cannot tell where", async () => {
@@ -688,7 +740,7 @@ describe("a title added elsewhere meanwhile", () => {
     await user.click(await row(/OK Computer/));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      /^Another artist in the library has this album, so nothing was added\.$/,
+      /^The library already has this album or its artist, so nothing was added\.$/,
     );
   });
 });

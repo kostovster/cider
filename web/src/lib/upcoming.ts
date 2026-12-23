@@ -161,11 +161,15 @@ function onlyInCinemas(row: UpcomingRow): boolean {
 /**
  * The row's state, or `null` where it says no more than that the release is coming: an
  * upcoming one, or a movie out in cinemas alone. A drop's is the first of its episodes'
- * states in the order downloading, missing, upcoming, available.
+ * states in the order downloading, missing, upcoming, available. `progress` (0–1) adds the
+ * percent to a downloading one.
  */
-export function rowChip(row: UpcomingRow): ChipStatus | null {
+export function rowChip(
+  row: UpcomingRow,
+  { progress }: { progress: number | null },
+): ChipStatus | null {
   const state = rowState(row);
-  return state === "upcoming" || onlyInCinemas(row) ? null : libraryChip(state);
+  return state === "upcoming" || onlyInCinemas(row) ? null : libraryChip(state, { progress });
 }
 
 /** The row's title: the series, the movie, or the artist and the album. */
@@ -273,8 +277,9 @@ export function rowLine(
         .join(" · ");
     }
     case "movie":
-      // A missing movie's search phrase is its reason, which `rowReason` gives.
-      return searchedWhileMissing(row.item)
+      // A missing movie's search phrase is its reason, which `rowReason` gives; a
+      // downloading one is searched for no more.
+      return searchedWhileMissing(row.item) || row.item.movie.state === "downloading"
         ? releasePhrase(row.item, now)
         : `${releasePhrase(row.item, now)} · ${searchPhrase(row.item, now)}`;
     case "album": {
@@ -333,7 +338,7 @@ export function phoneLines(
   row: UpcomingRow,
   now: Date = new Date(),
 ): { readonly line: string; readonly afterState: string | null } {
-  if (rowChip(row) === null) {
+  if (rowChip(row, { progress: null }) === null) {
     return { line: rowLine(row, { now }), afterState: null };
   }
   const reason = rowReason(row, { now, short: true });

@@ -227,7 +227,17 @@ describe("Requests (R2-16)", () => {
 
   it("draws a bar for a series only while it downloads", async () => {
     stubDesktop();
-    const series = (id: number, title: string, ready: number, download: number | null) =>
+    const series = ({
+      id,
+      title,
+      ready,
+      download,
+    }: {
+      id: number;
+      title: string;
+      ready: number;
+      download?: number;
+    }) =>
       makeAdminRequestView({
         id,
         kind: "series",
@@ -240,15 +250,15 @@ describe("Requests (R2-16)", () => {
         progress: {
           kind: "episodes",
           ...makeEpisodesReady(ready, 9),
-          download_progress: download,
+          download_progress: download ?? null,
           complete_seasons: 0,
         },
       });
     serveRequests({
       approved: [
-        series(30, "Severance", 0, null),
-        series(31, "Slow Horses", 3, 0.33),
-        series(32, "The Promised Land", 8, null),
+        series({ id: 30, title: "Severance", ready: 0 }),
+        series({ id: 31, title: "Slow Horses", ready: 3, download: 0.33 }),
+        series({ id: 32, title: "The Promised Land", ready: 8 }),
       ],
     });
     renderRequests();
@@ -268,12 +278,17 @@ describe("Requests (R2-16)", () => {
 
   it("lists what is gone from the library after the other completed requests", async () => {
     stubDesktop();
-    const completed = (
-      id: number,
-      title: string,
-      daysAgo: number,
-      progress: AdminRequestView["progress"],
-    ) =>
+    const completed = ({
+      id,
+      title,
+      daysAgo,
+      progress,
+    }: {
+      id: number;
+      title: string;
+      daysAgo: number;
+      progress: AdminRequestView["progress"];
+    }) =>
       makeAdminRequestView({
         id,
         status: "completed",
@@ -283,13 +298,18 @@ describe("Requests (R2-16)", () => {
       });
     serveRequests({
       completed: [
-        completed(1, "Steps", 5, { kind: "gone" }),
-        completed(2, "Stargate", 20, { kind: "gone" }),
-        completed(3, "12 12 12", 30, {
-          kind: "episodes",
-          ...makeEpisodesReady(1, 7),
-          download_progress: null,
-          complete_seasons: 0,
+        completed({ id: 1, title: "Steps", daysAgo: 5, progress: { kind: "gone" } }),
+        completed({ id: 2, title: "Stargate", daysAgo: 20, progress: { kind: "gone" } }),
+        completed({
+          id: 3,
+          title: "12 12 12",
+          daysAgo: 30,
+          progress: {
+            kind: "episodes",
+            ...makeEpisodesReady(1, 7),
+            download_progress: null,
+            complete_seasons: 0,
+          },
         }),
       ],
     });
@@ -566,6 +586,37 @@ describe("Requests (R2-16)", () => {
       "TMDB is not configured",
     );
     expect(screen.queryByText("Approved The Altruists")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { act: "Approve", path: "approve" },
+    { act: "Decline", path: "decline" },
+  ])("$act of a request that is gone says so and lets its row go", async ({ act, path }) => {
+    stubDesktop();
+    serveRequests();
+    server.use(
+      http.post(`/api/admin/requests/1/${path}`, () => {
+        // What the lists answer from then on, without that request.
+        serveRequests({ pending: [] });
+        return apiError(404, "not_found", "not found");
+      }),
+    );
+    renderRequests();
+
+    await userEvent.click(await screen.findByRole("button", { name: `${act} The Altruists` }));
+    if (act === "Decline") {
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(within(dialog).getByRole("button", { name: "Decline" }));
+    }
+
+    expect(
+      await screen.findByText("The request for The Altruists no longer exists"),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: `${act} The Altruists` })).toBeNull(),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("declines with a reason, and keeps a refused decline in its dialog", async () => {

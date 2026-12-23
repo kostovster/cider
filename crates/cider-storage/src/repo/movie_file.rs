@@ -13,7 +13,6 @@ use jiff::Timestamp;
 use sqlx::{Executor, Sqlite};
 
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
-use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u64, refuse_unrecorded_name, str_to_quality, u64_to_i64,
     unix_to_datetime, write_error,
@@ -356,8 +355,8 @@ impl<'a> MovieFileRepo<'a> {
             movie_history::insert_with(&mut *tx, history).await?;
             activity_event::forget_search_while_held(&mut tx, LostFile::Movie(history.movie_id))
                 .await?;
-            if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
-                blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
+            if let Some(rejection) = asked.and_then(OnDelete::rejected) {
+                rejection.write(&mut tx).await?;
             }
             if asked.is_some_and(OnDelete::monitors) {
                 sqlx::query!(
@@ -576,6 +575,7 @@ mod test {
     use crate::repo::grab_history::{GrabTarget, NewGrab};
     use crate::repo::movie::NewMovie;
     use crate::repo::movie_history::NewMovieHistory;
+    use crate::repo::rejection::Rejection;
     use crate::storage::Storage;
     use crate::test_util::{self, Placement, TestStorage, at, seed_title, storage};
     use cider_core::{
@@ -1117,7 +1117,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
+                Some(OnDelete::Reject(&rejected("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1168,7 +1168,7 @@ mod test {
                 &file.path,
                 Some(resolved),
                 &deleted(movie_id),
-                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
+                Some(OnDelete::Reject(&rejected("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1213,7 +1213,7 @@ mod test {
                     path,
                     file.grab_id,
                     &deleted(owner),
-                    Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
+                    Some(OnDelete::Reject(&rejected("rid-x"))),
                 )
                 .await
                 .expect("delete_recorded");
@@ -1234,7 +1234,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(OnDelete::Blocklist(&blocklisted("rid-x"))),
+                Some(OnDelete::Reject(&rejected("rid-x"))),
             )
             .await
             .expect("delete_recorded");
@@ -1323,7 +1323,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(OnDelete::Blocklist(&entry)),
+                Some(OnDelete::Reject(&Rejection::Release(entry))),
             )
             .await
             .expect("delete_recorded");
@@ -1342,12 +1342,12 @@ mod test {
 
     #[tokio::test]
     async fn only_a_delete_asking_for_another_copy_monitors_its_movie() {
-        let entry = blocklisted("rid-x");
+        let rejection = rejected("rid-x");
         for (asked, monitored, releases) in [
             (None, false, vec![]),
-            (Some(OnDelete::Blocklist(&entry)), false, vec!["rid-x"]),
+            (Some(OnDelete::Reject(&rejection)), false, vec!["rid-x"]),
             (
-                Some(OnDelete::GetAnother(Some(&entry))),
+                Some(OnDelete::GetAnother(Some(&rejection))),
                 true,
                 vec!["rid-x"],
             ),
@@ -1392,7 +1392,7 @@ mod test {
             .insert(&sample(movie_id, "/x.mkv"))
             .await
             .expect("insert");
-        let entry = blocklisted("rid-x");
+        let rejection = rejected("rid-x");
 
         let mut matched = Vec::new();
         for (path, grab_id) in [("/before.mkv", None), ("/x.mkv", Some(77))] {
@@ -1402,7 +1402,7 @@ mod test {
                     path,
                     grab_id,
                     &deleted(movie_id),
-                    Some(OnDelete::GetAnother(Some(&entry))),
+                    Some(OnDelete::GetAnother(Some(&rejection))),
                 )
                 .await
                 .expect("delete_recorded"),
@@ -1444,7 +1444,7 @@ mod test {
         .execute(storage.pool().write())
         .await
         .expect("fail the delete's last write");
-        let entry = blocklisted("rid-x");
+        let rejection = rejected("rid-x");
 
         let deletion = repo
             .delete_recorded(
@@ -1452,7 +1452,7 @@ mod test {
                 &file.path,
                 file.grab_id,
                 &deleted(movie_id),
-                Some(OnDelete::GetAnother(Some(&entry))),
+                Some(OnDelete::GetAnother(Some(&rejection))),
             )
             .await;
 
@@ -1729,6 +1729,10 @@ mod test {
             indexer: None,
             blocklisted_at: 500,
         }
+    }
+
+    fn rejected(release_id: &str) -> Rejection {
+        Rejection::Release(blocklisted(release_id))
     }
 
     async fn record_move(storage: &Storage, relocation: MovieRelocation) -> bool {

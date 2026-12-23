@@ -92,7 +92,10 @@ function ReleaseCard({ album, progress }: { album: AlbumView; progress: number |
         <span className="block text-small text-muted-foreground empty:hidden">
           {cardLine(album)}
         </span>
-        <StatusChip status={albumChip(album, { progress })} className="mt-2" />
+        <StatusChip
+          status={albumChip(album, { progress })}
+          className="mt-2 h-auto min-h-6 max-w-full py-0.5 whitespace-normal"
+        />
       </Link>
     </li>
   );

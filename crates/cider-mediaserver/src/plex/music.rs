@@ -64,14 +64,6 @@ impl HeldArtist {
     }
 }
 
-// Which of the entries read so far holds the most of an album's files.
-struct EntryChoice<'album> {
-    album: &'album HeldAlbum,
-    locations: &'album [PathBuf],
-    seen: HashSet<&'album Path>,
-    best: Option<Candidate>,
-}
-
 struct Candidate {
     held: usize,
     place: usize,
@@ -82,6 +74,13 @@ impl Candidate {
     const fn rank(&self) -> (usize, Reverse<usize>) {
         (self.held, Reverse(self.place))
     }
+}
+
+struct EntryChoice<'album> {
+    album: &'album HeldAlbum,
+    locations: &'album [PathBuf],
+    seen: HashSet<&'album Path>,
+    best: Option<Candidate>,
 }
 
 impl<'album> EntryChoice<'album> {
@@ -132,7 +131,9 @@ impl PlexClient {
     /// 30 in all.
     ///
     /// # Errors
-    /// As [`PlexClient::find_movie`].
+    /// [`PlexError`] as Plex failed a request of the lookup;
+    /// [`PlexError::Unreachable`] also for an id of the server or an entry no
+    /// address can carry, and past the lookup's deadline.
     pub async fn find_album(&self, album: &HeldAlbum) -> Result<PlexLookup, PlexError> {
         self.lookup(MediaType::Music, |section| self.album_key(section, album))
             .await
@@ -143,7 +144,9 @@ impl PlexClient {
     /// and never Various Artists for anyone else.
     ///
     /// # Errors
-    /// As [`PlexClient::find_movie`].
+    /// [`PlexError`] as Plex failed a request of the lookup;
+    /// [`PlexError::Unreachable`] also for an id of the server or an entry no
+    /// address can carry, and past the lookup's deadline.
     pub async fn find_artist(&self, artist: &HeldArtist) -> Result<PlexLookup, PlexError> {
         self.lookup(MediaType::Music, |section| self.artist_key(section, artist))
             .await
@@ -251,7 +254,6 @@ fn same_name(one: &str, other: &str) -> bool {
     SearchName::new(one).folded_title() == SearchName::new(other).folded_title()
 }
 
-// As written, then with its typographic marks written plainly where it has any.
 fn spellings(title: &str) -> Vec<Cow<'_, str>> {
     let plain = PLAIN_MARKS
         .iter()
@@ -276,7 +278,7 @@ mod test {
 
     use crate::{HeldAlbum, PlexError, PlexSections};
 
-    use super::super::mock::{self, answers, asked, client, listed, plex};
+    use super::super::mock;
     use super::{EntryChoice, EntryRow, HeldArtist, PlexLookup, TrackRow};
 
     const ALBUM_SEARCH: &str = include_str!("../../tests/fixtures/plex/album-search.json");
@@ -287,13 +289,13 @@ mod test {
 
     #[tokio::test]
     async fn an_album_is_the_entry_whose_tracks_are_its_files() {
-        let server = plex().await;
+        let server = mock::plex().await;
         found_by(&server, ALBUMS, "Animals", ALBUM_SEARCH).await;
         tracks(&server, "401", &["Pink Floyd/Animals/01 Dogs.flac"]).await;
 
-        let found = client(&server).find_album(&animals()).await;
+        let found = mock::client(&server).find_album(&animals()).await;
 
-        assert_eq!(listed("401"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("401"), found.expect("the lookup ends"));
         assert_eq!(
             vec![
                 "/library/sections",
@@ -301,13 +303,13 @@ mod test {
                 "/library/metadata/401/children",
                 "/identity",
             ],
-            asked(&server).await,
+            mock::asked(&server).await,
         );
     }
 
     #[tokio::test]
     async fn an_album_is_the_entry_holding_the_most_of_its_files_whoever_plex_files_it_under() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let entries = [
             entry("501", "Animals", "Pink Floyd"),
             entry("502", "Animals (Remastered)", "Pink Floyd + Roger Waters"),
@@ -327,26 +329,26 @@ mod test {
         .await;
         tracks(&server, "503", &["Someone Else/Animals/01 Cat.flac"]).await;
 
-        let found = client(&server).find_album(&animals()).await;
+        let found = mock::client(&server).find_album(&animals()).await;
 
-        assert_eq!(listed("502"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("502"), found.expect("the lookup ends"));
     }
 
     #[tokio::test]
     async fn an_entry_of_the_title_holding_no_file_of_the_album_is_not_it() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let entries = [entry("503", "Animals", "Pink Floyd")];
         found_by(&server, ALBUMS, "Animals", &container(&entries)).await;
         tracks(&server, "503", &["Someone Else/Animals/01 Dogs.flac"]).await;
 
-        let found = client(&server).find_album(&animals()).await;
+        let found = mock::client(&server).find_album(&animals()).await;
 
         assert_eq!(PlexLookup::NotListed, found.expect("the lookup ends"));
     }
 
     #[tokio::test]
     async fn entries_holding_as_many_of_the_files_go_to_the_one_plex_lists_first() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let entries = [
             entry("501", "Animals (Live)", "Pink Floyd"),
             entry("502", "Animals", "Pink Floyd"),
@@ -355,15 +357,15 @@ mod test {
         tracks(&server, "501", &["Pink Floyd/Animals/01 Dogs.flac"]).await;
         tracks(&server, "502", &["Pink Floyd/Animals/02 Pigs.flac"]).await;
 
-        let found = client(&server).find_album(&animals()).await;
+        let found = mock::client(&server).find_album(&animals()).await;
 
-        assert_eq!(listed("501"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("501"), found.expect("the lookup ends"));
     }
 
     // One title in a library of thousands stands in hundreds of others.
     #[tokio::test]
     async fn a_short_title_reads_no_entry_that_cannot_hold_more() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let mut entries: Vec<_> = (0..60)
             .map(|number| entry(&format!("6{number:02}"), "Audio", "Many"))
             .collect();
@@ -371,21 +373,21 @@ mod test {
         found_by(&server, ALBUMS, "IO", &container(&entries)).await;
         tracks(&server, "700", &["Pink Floyd/IO/01 In.flac"]).await;
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_album(&album("IO", &["Pink Floyd/IO/01 In.flac"]))
             .await;
 
-        assert_eq!(listed("700"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("700"), found.expect("the lookup ends"));
         assert_eq!(
             4,
-            asked(&server).await.len(),
+            mock::asked(&server).await.len(),
             "the entry of the very title is read first, and it holds every file",
         );
     }
 
     #[tokio::test]
     async fn a_short_title_plex_does_not_list_costs_a_bounded_number_of_requests() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let entries: Vec<_> = (600..660)
             .map(|key| entry(&key.to_string(), "Audio", "Many"))
             .collect();
@@ -394,14 +396,14 @@ mod test {
             tracks(&server, &key.to_string(), &["Many/Audio/01 One.flac"]).await;
         }
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_album(&album("IO", &["Pink Floyd/IO/01 In.flac"]))
             .await;
 
         assert_eq!(PlexLookup::NotListed, found.expect("the lookup ends"));
         assert_eq!(
             32,
-            asked(&server).await.len(),
+            mock::asked(&server).await.len(),
             "the folders, the search and the first 30 entries",
         );
     }
@@ -447,7 +449,7 @@ mod test {
 
     #[tokio::test]
     async fn an_album_plex_spells_with_plain_marks_is_found_by_them() {
-        let server = plex().await;
+        let server = mock::plex().await;
         found_by(&server, ALBUMS, "Rock ’n’ Roll – Live…", &container(&[])).await;
         let entries = [entry("801", "Rock 'n' Roll - Live...", "Led Zeppelin")];
         found_by(
@@ -459,49 +461,51 @@ mod test {
         .await;
         tracks(&server, "801", &["Led Zeppelin/Live/01 Intro.flac"]).await;
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_album(&album(
                 "Rock ’n’ Roll – Live…",
                 &["Led Zeppelin/Live/01 Intro.flac"],
             ))
             .await;
 
-        assert_eq!(listed("801"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("801"), found.expect("the lookup ends"));
     }
 
     #[tokio::test]
     async fn an_album_with_no_file_under_a_root_folder_asks_plex_nothing() {
-        let server = plex().await;
+        let server = mock::plex().await;
 
-        let found = client(&server).find_album(&album("Animals", &[])).await;
+        let found = mock::client(&server)
+            .find_album(&album("Animals", &[]))
+            .await;
 
         assert_eq!(PlexLookup::NotListed, found.expect("the lookup ends"));
-        assert_eq!(Vec::<String>::new(), asked(&server).await);
+        assert_eq!(Vec::<String>::new(), mock::asked(&server).await);
     }
 
     #[tokio::test]
     async fn an_artist_is_the_one_entry_of_his_name() {
-        let server = plex().await;
+        let server = mock::plex().await;
         found_by(&server, ARTISTS, "Pink Floyd", ARTIST_SEARCH).await;
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_artist(&artist("Pink Floyd", vec![animals()]))
             .await;
 
-        assert_eq!(listed("301"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("301"), found.expect("the lookup ends"));
         assert_eq!(
             vec![
                 "/library/sections/7/search?title=Pink Floyd&type=8",
                 "/identity",
             ],
-            asked(&server).await,
+            mock::asked(&server).await,
             "one entry of his name settles it, so none of his albums is looked for",
         );
     }
 
     #[tokio::test]
     async fn an_artist_s_name_is_compared_as_names_are() {
-        let server = plex().await;
+        let server = mock::plex().await;
         found_by(&server, ARTISTS, "Guns N’ Roses", &container(&[])).await;
         let entries = [
             entry("311", "GUNS N' ROSES", ""),
@@ -509,16 +513,16 @@ mod test {
         ];
         found_by(&server, ARTISTS, "Guns N' Roses", &container(&entries)).await;
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_artist(&artist("Guns N’ Roses", Vec::new()))
             .await;
 
-        assert_eq!(listed("311"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("311"), found.expect("the lookup ends"));
     }
 
     #[tokio::test]
     async fn an_artist_plex_lists_twice_is_the_one_holding_his_album() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let twice = [
             entry("301", "Pink Floyd", ""),
             entry("309", "Pink Floyd", ""),
@@ -538,12 +542,12 @@ mod test {
         tracks(&server, "401", &["Pink Floyd/Animals/01 Dogs.flac"]).await;
         let pulse = album("Pulse", &["Pink Floyd/Pulse/01 Shine On.flac"]);
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_artist(&artist("Pink Floyd", vec![pulse, animals()]))
             .await;
 
         assert_eq!(
-            listed("309"),
+            mock::listed("309"),
             found.expect("the lookup ends"),
             "an entry of another name is passed over for the next album",
         );
@@ -551,7 +555,7 @@ mod test {
 
     #[tokio::test]
     async fn an_artist_plex_calls_otherwise_is_the_one_its_album_is_filed_under() {
-        let server = plex().await;
+        let server = mock::plex().await;
         found_by(&server, ARTISTS, "Burial", &container(&[])).await;
         let entries = [json!({
             "ratingKey": "421", "title": "Untrue",
@@ -561,11 +565,11 @@ mod test {
         tracks(&server, "421", &["Burial/Untrue/02 Archangel.flac"]).await;
         let untrue = album("Untrue", &["Burial/Untrue/02 Archangel.flac"]);
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_artist(&artist("Burial", vec![untrue]))
             .await;
 
-        assert_eq!(listed("321"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("321"), found.expect("the lookup ends"));
     }
 
     #[tokio::test]
@@ -573,9 +577,9 @@ mod test {
         let compilation = "Various Artists";
         for (name, found_as) in [
             ("Danny Breaks", PlexLookup::NotListed),
-            (compilation, listed("399")),
+            (compilation, mock::listed("399")),
         ] {
-            let server = plex().await;
+            let server = mock::plex().await;
             found_by(&server, ARTISTS, name, &container(&[])).await;
             let entries = [json!({
                 "ratingKey": "431", "title": "Dope",
@@ -584,7 +588,7 @@ mod test {
             found_by(&server, ALBUMS, "Dope", &container(&entries)).await;
             tracks(&server, "431", &["Dope/01 One.flac"]).await;
 
-            let found = client(&server)
+            let found = mock::client(&server)
                 .find_artist(&artist(name, vec![album("Dope", &["Dope/01 One.flac"])]))
                 .await;
 
@@ -594,7 +598,7 @@ mod test {
 
     #[tokio::test]
     async fn music_with_no_library_asks_plex_nothing() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let plex = mock::client_over(&server, PlexSections::default());
 
         let found = [
@@ -606,16 +610,16 @@ mod test {
         for lookup in found {
             assert_eq!(PlexLookup::NoLibrary, lookup.expect("nothing can fail"));
         }
-        assert_eq!(Vec::<String>::new(), asked(&server).await);
+        assert_eq!(Vec::<String>::new(), mock::asked(&server).await);
     }
 
     #[tokio::test]
     async fn an_entry_keyed_by_no_number_is_a_failure_and_no_link() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let entries = [entry("../../accounts", "Animals", "Pink Floyd")];
         found_by(&server, ALBUMS, "Animals", &container(&entries)).await;
 
-        let failed = client(&server).find_album(&animals()).await;
+        let failed = mock::client(&server).find_album(&animals()).await;
 
         assert!(
             matches!(failed, Err(PlexError::Unreachable { .. })),
@@ -623,7 +627,7 @@ mod test {
         );
         assert_eq!(
             2,
-            asked(&server).await.len(),
+            mock::asked(&server).await.len(),
             "the key reaches no request path",
         );
     }
@@ -681,7 +685,7 @@ mod test {
 
     async fn tracks(server: &MockServer, key: &str, files: &[&str]) {
         let tracks: Vec<_> = files.iter().map(|file| playing(file)).collect();
-        answers(
+        mock::answers(
             server,
             &format!("/library/metadata/{key}/children"),
             &container(&tracks),

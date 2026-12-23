@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use cider_core::{GrabStatus, GrabTargetKind};
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 use sqlx::{Executor, Sqlite};
 
 use super::grab_history::{GrabRecord, GrabTarget, TitleColumns};
@@ -294,7 +294,7 @@ impl BlocklistSnapshot {
 
 /// Persistence for the `download_blocklist` table.
 pub struct BlocklistRepo<'a> {
-    pool: &'a Pool,
+    pub(super) pool: &'a Pool,
 }
 
 impl<'a> BlocklistRepo<'a> {
@@ -327,12 +327,12 @@ impl<'a> BlocklistRepo<'a> {
     pub async fn insert_for_grab(
         &self,
         grab: &GrabRecord,
-        reason: &str,
+        reason: impl Into<FailureReason>,
         blocklisted_at: i64,
         kind: BlocklistKind,
     ) -> Result<bool, StorageError> {
         let title = TitleColumns::of(grab.media_target);
-        let reason = redact::sanitize_failure_reason(reason);
+        let reason = redact::sanitize_failure_reason(&reason.into().to_string());
         let columns = kind.columns();
         // The new entry's title replaces the stored one whole, so the two never
         // mix into a row naming two titles.

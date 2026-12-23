@@ -1,5 +1,4 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-// A title deleted or a grab ended while its import waited lands nothing.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -122,8 +121,6 @@ fn files_under(folder: &Path) -> usize {
         .sum()
 }
 
-// Ends grab `id` on the library's turn, as a request taken back does, while the import asks
-// the client where the download is.
 fn end_during_queue(
     client: &FakeDownloadClient,
     storage: &Storage,

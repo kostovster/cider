@@ -176,6 +176,7 @@ function useDeleteTrackFile({ album, tracks }: AlbumDetailView) {
       anotherCopy: optional
         ? null
         : { missingTracks: tracks.filter((track) => track.state === "missing").length },
+      forOneSong: file.grabbed_alone,
       remove: (purpose) => api.deleteAlbumFile(album.id, file, purpose),
       refresh: () => void invalidateLibrary(queryClient, "music"),
     });
@@ -219,6 +220,7 @@ function TrackTable({ detail, discs, folder, onFindReleases }: TrackTableProps) 
                   row={row}
                   detail={detail}
                   onFindReleases={onFindReleases}
+                  // handleDelete settles its own failures in the delete dialog.
                   onDelete={(file) => void handleDelete(file)}
                 />
               ))}

@@ -37,6 +37,7 @@ pub mod spa;
 pub mod state;
 #[cfg(feature = "test-util")]
 pub mod test_util;
+mod title_writes;
 pub mod trust;
 pub mod user_routes;
 pub mod version;
@@ -87,5 +88,5 @@ pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{
     EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanDeferral, ScanProgressPayload, ScanRootView, ServerEvent,
+    ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView, ServerEvent,
 };

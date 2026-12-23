@@ -72,15 +72,15 @@ export interface ServerProbed extends Probed {
 type Tested<V> =
   | { readonly kind: "none" }
   | { readonly kind: "testing" }
-  | { readonly kind: "tested"; readonly verdict: V | null };
+  | { readonly kind: "tested"; readonly verdict: V | null; readonly stoppedSave: boolean };
 
 /**
  * A connection's state on Settings › Media servers: what is saved is probed
- * when the page opens and again whenever the saved row changes. `test`'s
- * verdict for the form as typed (`null`, for a form with nothing to probe,
- * reads as unset) stands until the next Test or `reset`; a Test still running
- * when `reset` is called is dropped. `test` answers the verdict it shows,
- * `null` for a dropped one.
+ * when the page opens and whenever the saved row changes. `test`'s verdict for
+ * the form as typed (`null` reads as unset), or a refused save's, stands until
+ * the next Test or `reset`, which drop a Test still running. `test` answers the
+ * verdict it shows, `null` for a dropped one. `runAgain` runs what the shown
+ * verdict refused, the save or the Test.
  */
 export function useConnectionCheck<S extends object, V extends Probed>({
   target,
@@ -115,12 +115,24 @@ export function useConnectionCheck<S extends object, V extends Probed>({
     if (generation.current !== started) {
       return null;
     }
-    setTested({ kind: "tested", verdict });
+    setTested({ kind: "tested", verdict, stoppedSave: false });
     return verdict;
+  };
+  const saveRefused = (verdict: V) => {
+    generation.current += 1;
+    setTested({ kind: "tested", verdict, stoppedSave: true });
   };
   const reset = () => {
     generation.current += 1;
     setTested({ kind: "none" });
   };
-  return { check, latest, testing, test, reset };
+  const runAgain = ({ save, retest }: { save: () => void; retest: () => void }) => {
+    if (tested.kind === "tested" && tested.stoppedSave) {
+      reset();
+      save();
+    } else {
+      retest();
+    }
+  };
+  return { check, latest, testing, test, saveRefused, reset, runAgain };
 }

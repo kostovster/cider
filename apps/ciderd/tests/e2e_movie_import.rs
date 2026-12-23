@@ -160,11 +160,13 @@ async fn real_binary_add_search_grab_imports_and_delivers_webhook() {
     )
     .await;
 
-    // 4b. The import told open library views that the movie changed, once.
-    assert_eq!(
-        vec![json!({ "media_type": "movies", "action": "changed", "id": movie_id })],
-        library_frames(&mut socket).await,
-        "the import pushes exactly one library.update frame naming the movie",
+    // 4b. The import told open library views that the movie changed. The queue
+    // poll says so too when it sees the download begin or end.
+    let frames = library_frames(&mut socket).await;
+    let changed = json!({ "media_type": "movies", "action": "changed", "id": movie_id });
+    assert!(
+        !frames.is_empty() && frames.iter().all(|frame| *frame == changed),
+        "every library.update frame of the grab and the import names the movie: {frames:?}",
     );
 
     // 5a. The file landed as a hardlink at the Radarr-standard target path.

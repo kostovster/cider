@@ -478,6 +478,21 @@ describe("the indexer pane's type", () => {
     expect(within(editor()).getByLabelText("Address")).toHaveValue("https://tracker.example");
   });
 
+  it("a typed name stays when the next type has a name and an address of its own", async () => {
+    const user = userEvent.setup();
+    await renderOpen(user);
+    await chooseType(user, "Torrent (Torznab)");
+    await fillNameAndUrl(user);
+
+    await chooseType(user, "RuTracker");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("tracker");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("https://rutracker.org/");
+
+    await chooseType(user, "Soulseek (slskd)");
+    expect(within(editor()).getByLabelText("Name")).toHaveValue("tracker");
+    expect(within(editor()).getByLabelText("Address")).toHaveValue("");
+  });
+
   it("asks for at least one tick in the group's own words", async () => {
     const user = userEvent.setup();
     const probed = captureProbe(() => HttpResponse.json({ status: "healthy" }));

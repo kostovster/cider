@@ -16,7 +16,7 @@ import { renderWithProviders } from "@/test/render";
 import { Location } from "@/test/where";
 import { makeAlbumListItem, makeMovie } from "@/test/fixtures";
 import { useUiStore } from "@/store";
-import { CommandPaletteBody } from "@/components/blocks/command-palette/palette";
+import { CommandPalette } from "@/components/blocks/command-palette/palette";
 
 /** Nothing in the library, no dialog open: what every palette test starts from. */
 export function resetPalette() {
@@ -93,8 +93,15 @@ export function albumCandidate(overrides: Partial<AlbumCandidateView> = {}): Alb
   };
 }
 
-export function renderBody() {
+/** The palette open over a page; `onClose` is called once it closes. */
+export function renderOpenPalette() {
   const onClose = vi.fn();
+  useUiStore.getState().setCommandPaletteOpen(true);
+  useUiStore.subscribe(({ commandPaletteOpen }) => {
+    if (!commandPaletteOpen) {
+      onClose();
+    }
+  });
   const utils = renderWithProviders(
     <>
       <Routes>
@@ -102,7 +109,7 @@ export function renderBody() {
           path="/admin/*"
           element={
             <>
-              <CommandPaletteBody onClose={onClose} />
+              <CommandPalette />
               <Location />
             </>
           }

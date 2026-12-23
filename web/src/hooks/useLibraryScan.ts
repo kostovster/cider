@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, ApiError, type ScanStatusView } from "@/lib/api";
+import { api, isConflict, type ScanStatusView } from "@/lib/api";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 
-const CONFLICT = 409;
 const SCAN_POLL_MS = 1500;
 
 /** The library scan's status, read again every 1.5 s while a scan runs. */
@@ -25,17 +24,13 @@ export function useStartScan() {
     mutationFn: () => api.startScan(),
     onSuccess: (next) => queryClient.setQueryData(queryKeys.scanStatus(), next),
     onError: (err: unknown) => {
-      if (isAlreadyRunning(err)) {
+      if (isConflict(err)) {
         // invalidateQueries never rejects; a failed refetch lands in the status query's error.
         void queryClient.invalidateQueries({ queryKey: queryKeys.scanStatus() });
       }
     },
   });
-  return { start, failed: start.isError && !isAlreadyRunning(start.error) };
-}
-
-function isAlreadyRunning(err: unknown): boolean {
-  return err instanceof ApiError && err.status === CONFLICT;
+  return { start, failed: start.isError && !isConflict(start.error) };
 }
 
 export function hasRun(view: ScanStatusView): boolean {

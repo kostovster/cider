@@ -86,7 +86,7 @@ function listRowOf(element: HTMLElement): HTMLElement {
   return row;
 }
 
-describe("ReleasePicker", () => {
+describe("ReleasePickerDialog", () => {
   // Every search also reads the indexer list (it names the Usenet indexers).
   beforeEach(() => server.use(http.get("/api/indexers", () => HttpResponse.json([INDEXER]))));
 
@@ -667,7 +667,7 @@ describe("ReleasePicker", () => {
   });
 });
 
-describe("ReleasePicker palette A contrast", () => {
+describe("ReleasePickerDialog palette A contrast", () => {
   it("keeps the failed-indexer lines at AA on their tint", async () => {
     server.use(
       http.get("/api/indexers", () => HttpResponse.json([INDEXER])),
@@ -1026,7 +1026,7 @@ describe("ReleasePickerDialog, the R2-05 season packs", () => {
   });
 });
 
-describe("ReleasePicker, the movie target", () => {
+describe("ReleasePickerDialog, the movie target", () => {
   it("searches the movie by hand and grabs through its own route", async () => {
     const user = userEvent.setup();
     let searches = 0;

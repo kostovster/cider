@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use cider_core::{MediaType, RootFolder};
 
-use super::convert::{datetime_to_unix, unix_to_datetime, unix_to_datetime_opt, write_error};
+use super::convert::{self, datetime_to_unix, unix_to_datetime, unix_to_datetime_opt};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -103,7 +103,7 @@ impl<'a> RootFolderRepo<'a> {
         .bind(created_at)
         .fetch_one(self.pool.write())
         .await
-        .map_err(|err| write_error(err, &format!("root folder {path}")))?;
+        .map_err(|err| convert::write_error(err, &format!("root folder {path}")))?;
         Self::decode_row(row)
     }
 

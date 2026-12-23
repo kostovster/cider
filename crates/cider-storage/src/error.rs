@@ -44,7 +44,7 @@ pub enum StorageError {
     KeyOwnerNotAdmin,
 
     /// A write that would give one address a second slskd source or download
-    /// client was refused, writing nothing. Maps to a 409 Conflict.
+    /// client was refused, writing nothing.
     #[cfg(feature = "crypto")]
     #[error("The slskd at {url} is already {half}.")]
     SlskdTaken {

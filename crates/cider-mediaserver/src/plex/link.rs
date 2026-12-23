@@ -8,7 +8,7 @@ use serde::Deserialize;
 use crate::{PlexClient, PlexError};
 
 use super::albums::{self, EntryRow};
-use super::history::{self, GUID_TMDB, GUID_TVDB, GuidRow, MediaContainer, QUERY_INCLUDE_GUIDS};
+use super::history::{self, GUID_TMDB, GUID_TVDB, GuidRow, INCLUDE_GUIDS, MediaContainer};
 use super::{SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
 /// The longest one lookup of a title may take, whatever number of requests it
@@ -56,12 +56,10 @@ impl PlexItemLink {
     }
 }
 
-/// What a lookup of a title found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlexLookup {
     /// No library of the title's kind is chosen; Plex was asked nothing.
     NoLibrary,
-    /// Plex lists no such title.
     NotListed,
     Listed(PlexItemLink),
 }
@@ -78,9 +76,9 @@ impl PlexClient {
     /// The movie with TMDB id `id`.
     ///
     /// # Errors
-    /// Maps exactly as [`PlexClient::accounts`]; an id of the server or the
-    /// item no address can carry, and a lookup past [`PLEX_LOOKUP_DEADLINE`],
-    /// are [`PlexError::Unreachable`].
+    /// [`PlexError`] as Plex failed a request of the lookup;
+    /// [`PlexError::Unreachable`] also for an id of the server or the item no
+    /// address can carry, and past [`PLEX_LOOKUP_DEADLINE`].
     pub async fn find_movie(&self, id: TmdbId) -> Result<PlexLookup, PlexError> {
         self.lookup(MediaType::Movies, |section| {
             self.video_key(section, format!("{GUID_TMDB}{id}"))
@@ -91,7 +89,9 @@ impl PlexClient {
     /// The series with TVDB id `id`.
     ///
     /// # Errors
-    /// As [`PlexClient::find_movie`].
+    /// [`PlexError`] as Plex failed a request of the lookup;
+    /// [`PlexError::Unreachable`] also for an id of the server or the item no
+    /// address can carry, and past [`PLEX_LOOKUP_DEADLINE`].
     pub async fn find_series(&self, id: TvdbId) -> Result<PlexLookup, PlexError> {
         self.lookup(MediaType::Tv, |section| {
             self.video_key(section, format!("{GUID_TVDB}{id}"))
@@ -136,27 +136,28 @@ impl PlexClient {
 
     async fn video_key(&self, section: &str, guid: String) -> Result<Option<String>, PlexError> {
         let mut url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_ALL]);
-        url.query_pairs_mut().append_pair(QUERY_INCLUDE_GUIDS, "1");
-        let mut start = 0;
-        loop {
+        url.query_pairs_mut().extend_pairs([INCLUDE_GUIDS]);
+        let mut start = 0_u64;
+        let listed = loop {
             let page: MediaContainer<VideoRow> = self
                 .fetch_container(&url, &history::page_of(start, PAGE_SIZE))
                 .await?;
             let total = page.total();
-            let rows = u64::try_from(page.metadata.len()).unwrap_or(u64::MAX);
+            let next = page
+                .metadata
+                .iter()
+                .fold(start, |next, _row| next.strict_add(1));
             let listed = page.metadata.into_iter().find(|row| {
                 row.guids
                     .iter()
                     .any(|own| own.id.as_deref() == Some(guid.as_str()))
             });
-            if let Some(row) = listed {
-                return item_key(row.rating_key).map(Some);
+            if listed.is_some() || next == start || total <= next {
+                break listed;
             }
-            start = start.saturating_add(rows);
-            if rows == 0 || total <= start {
-                return Ok(None);
-            }
-        }
+            start = next;
+        };
+        listed.map(|row| item_key(row.rating_key)).transpose()
     }
 }
 
@@ -187,7 +188,7 @@ mod test {
 
     use crate::{PlexError, PlexSections};
 
-    use super::super::mock::{self, answers, asked, client, listed, plex};
+    use super::super::mock;
     use super::{PLEX_LOOKUP_DEADLINE, PlexItemLink, PlexLookup};
 
     const MOVIES_1: &str = include_str!("../../tests/fixtures/plex/movies-1.json");
@@ -196,66 +197,66 @@ mod test {
 
     #[tokio::test]
     async fn a_movie_is_found_by_its_tmdb_id_on_a_later_page() {
-        let server = plex().await;
+        let server = mock::plex().await;
         page(&server, "1", "0", MOVIES_1).await;
         page(&server, "1", "3", MOVIES_2).await;
 
-        let found = client(&server).find_movie(tmdb(273_481)).await;
+        let found = mock::client(&server).find_movie(tmdb(273_481)).await;
 
-        assert_eq!(listed("104"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("104"), found.expect("the lookup ends"));
         assert_eq!(
             vec![
                 "/library/sections/1/all?includeGuids=1",
                 "/library/sections/1/all?includeGuids=1",
                 "/identity",
             ],
-            asked(&server).await,
+            mock::asked(&server).await,
         );
     }
 
     #[tokio::test]
     async fn a_series_is_found_by_its_tvdb_id() {
-        let server = plex().await;
+        let server = mock::plex().await;
         page(&server, "2", "0", SERIES).await;
 
-        let found = client(&server).find_series(tvdb(280_619)).await;
+        let found = mock::client(&server).find_series(tvdb(280_619)).await;
 
-        assert_eq!(listed("202"), found.expect("the lookup ends"));
+        assert_eq!(mock::listed("202"), found.expect("the lookup ends"));
     }
 
     #[tokio::test]
     async fn an_entry_with_another_id_is_not_the_movie() {
-        let server = plex().await;
+        let server = mock::plex().await;
         page(&server, "1", "0", MOVIES_1).await;
         page(&server, "1", "3", MOVIES_2).await;
 
         // Arrival's own TVDB id, which no movie has as its TMDB id.
-        let found = client(&server).find_movie(tmdb(2283)).await;
+        let found = mock::client(&server).find_movie(tmdb(2283)).await;
 
         assert_eq!(PlexLookup::NotListed, found.expect("the lookup ends"));
         assert_eq!(
             2,
-            asked(&server).await.len(),
+            mock::asked(&server).await.len(),
             "both pages are read, and the server's id is not asked for",
         );
     }
 
     #[tokio::test]
     async fn a_library_that_ends_short_of_its_own_count_is_read_once() {
-        let server = plex().await;
+        let server = mock::plex().await;
         page(&server, "1", "0", MOVIES_1).await;
         let nothing = json!({ "MediaContainer": { "size": 0, "totalSize": 4 } }).to_string();
         page(&server, "1", "3", &nothing).await;
 
-        let found = client(&server).find_movie(tmdb(273_481)).await;
+        let found = mock::client(&server).find_movie(tmdb(273_481)).await;
 
         assert_eq!(PlexLookup::NotListed, found.expect("the lookup ends"));
-        assert_eq!(2, asked(&server).await.len(), "an empty page ends it");
+        assert_eq!(2, mock::asked(&server).await.len(), "an empty page ends it");
     }
 
     #[tokio::test]
     async fn a_video_with_no_library_asks_plex_nothing() {
-        let server = plex().await;
+        let server = mock::plex().await;
         let plex = mock::client_over(&server, PlexSections::default());
 
         let found = [
@@ -266,7 +267,7 @@ mod test {
         for lookup in found {
             assert_eq!(PlexLookup::NoLibrary, lookup.expect("nothing can fail"));
         }
-        assert_eq!(Vec::<String>::new(), asked(&server).await);
+        assert_eq!(Vec::<String>::new(), mock::asked(&server).await);
     }
 
     #[test]
@@ -313,10 +314,10 @@ mod test {
             json!({ "MediaContainer": { "size": 0 } }),
         ] {
             let server = MockServer::start().await;
-            answers(&server, "/identity", &identity.to_string()).await;
+            mock::answers(&server, "/identity", &identity.to_string()).await;
             page(&server, "1", "0", MOVIES_1).await;
 
-            let failed = client(&server).find_movie(tmdb(329_865)).await;
+            let failed = mock::client(&server).find_movie(tmdb(329_865)).await;
 
             assert!(
                 matches!(
@@ -332,10 +333,10 @@ mod test {
 
     #[tokio::test]
     async fn the_links_never_carry_the_token_nor_the_server_s_address() {
-        let server = plex().await;
+        let server = mock::plex().await;
         page(&server, "1", "0", MOVIES_1).await;
 
-        let found = client(&server)
+        let found = mock::client(&server)
             .find_movie(tmdb(329_865))
             .await
             .expect("the lookup ends");

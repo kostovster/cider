@@ -1,17 +1,20 @@
 //! What the calendar lists in a window: episodes airing, the cinema and first
 //! home release of each movie, and albums releasing.
 
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
 use cider_common::error::CiderError;
-use cider_core::{ReleaseDate, SearchOpening};
+use cider_core::{GrabTargetKind, ReleaseDate, SearchOpening};
 use cider_storage::{AlbumRelease, AlbumTrackFacets};
 use cider_storage::{MovieFilter, Storage, TrackedMovie};
 use jiff::Timestamp;
 
+use crate::library_state;
 use crate::movie_routes::error;
 use crate::series_routes::port::{CalendarEntry, SeriesLibrary};
+use crate::ws::EventHub;
 
 /// One release on the calendar.
 pub enum CalendarItem {
@@ -38,7 +41,7 @@ pub struct MovieDay {
 
 impl MovieDay {
     /// When the movie's search opens, as of `now`; `None` once cider holds its
-    /// file and searches for it no more.
+    /// file.
     pub fn search_opening(&self, now: Timestamp) -> Option<SearchOpening> {
         let movie = &self.movie.movie;
         (!self.has_file()).then(|| movie.release_dates().opening(now))
@@ -57,6 +60,51 @@ fn holds_file(movie: &TrackedMovie) -> bool {
 pub struct AlbumDay {
     pub release: AlbumRelease,
     pub facets: AlbumTrackFacets,
+}
+
+/// Which of a window's releases download now.
+pub struct Downloading {
+    titles: HashSet<(GrabTargetKind, i64)>,
+    episodes: HashSet<i64>,
+}
+
+impl Downloading {
+    /// As the download clients were last read.
+    ///
+    /// # Errors
+    /// [`CiderError`] on a storage failure.
+    pub async fn among(
+        items: &[CalendarItem],
+        storage: &Storage,
+        hub: &EventHub,
+    ) -> Result<Self, CiderError> {
+        let handles = library_state::in_flight_handles(storage, hub).await?;
+        let titles = library_state::downloading_targets(storage, &handles).await?;
+        let series: BTreeSet<i64> = items
+            .iter()
+            .filter_map(|item| match item {
+                CalendarItem::Episode(entry) => Some(entry.series.id),
+                CalendarItem::Movie(_) | CalendarItem::Album(_) => None,
+            })
+            .collect();
+        let series: Vec<i64> = series.into_iter().collect();
+        let episodes =
+            library_state::downloading_episodes(storage, &handles, &titles, &series).await?;
+        Ok(Self { titles, episodes })
+    }
+
+    /// Whether `item` is among them.
+    pub fn holds(&self, item: &CalendarItem) -> bool {
+        match item {
+            CalendarItem::Episode(entry) => self.episodes.contains(&entry.episode.id),
+            CalendarItem::Movie(day) => self
+                .titles
+                .contains(&(GrabTargetKind::Movie, day.movie.movie.id)),
+            CalendarItem::Album(day) => self
+                .titles
+                .contains(&(GrabTargetKind::Album, day.release.album.id)),
+        }
+    }
 }
 
 /// The releases in `window`, ordered by date; when `monitored_only`, monitored

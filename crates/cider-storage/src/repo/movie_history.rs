@@ -6,7 +6,7 @@
 //! a typed error on an unrecognised value. A history row's `movie_id` is `ON
 //! DELETE CASCADE`, so a movie's trail is removed with the movie.
 
-use cider_core::{MovieHistory, MovieHistoryKind};
+use cider_core::{FailureReason, MovieHistory, MovieHistoryKind};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite};
 
@@ -36,7 +36,7 @@ pub enum MovieFailure<'a> {
     /// while that grab still names the movie.
     Retired {
         grab_id: i64,
-        reason: &'a str,
+        reason: &'a FailureReason,
         release_title: &'a str,
     },
     /// An import found another file at `destination`.
@@ -259,7 +259,7 @@ mod test {
     use crate::repo::movie::NewMovie;
     use crate::storage::Storage;
     use crate::test_util::{self, Placement, TestStorage, at, storage};
-    use cider_core::{MediaType, MovieHistoryKind, QualityTier};
+    use cider_core::{FailureReason, MediaType, MovieHistoryKind, QualityTier};
 
     async fn movie(storage: &Storage, tmdb: u32) -> i64 {
         let placement = Placement::seed(
@@ -318,7 +318,7 @@ mod test {
         let repo = storage.movie_history();
         let retired = MovieFailure::Retired {
             grab_id,
-            reason: "stalled",
+            reason: &FailureReason::Stalled,
             release_title: "Movie.1999.1080p",
         };
         let conflict = MovieFailure::ImportConflict {
@@ -345,7 +345,7 @@ mod test {
                 vec![
                     (
                         MovieHistoryKind::Failed,
-                        Some("stalled (Movie.1999.1080p)".to_owned())
+                        Some(format!("{} (Movie.1999.1080p)", FailureReason::Stalled))
                     ),
                     (
                         MovieHistoryKind::Failed,
@@ -420,7 +420,7 @@ mod test {
                 movie_id,
                 MovieFailure::Retired {
                     grab_id,
-                    reason: "stalled",
+                    reason: &FailureReason::Stalled,
                     release_title: "Movie.1999.1080p",
                 },
                 at(100),

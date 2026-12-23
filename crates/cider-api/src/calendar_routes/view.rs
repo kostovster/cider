@@ -9,8 +9,7 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::acquisition_routes::view::AwaitedReleaseView;
-use crate::calendar_routes::items::AlbumDay;
-use crate::calendar_routes::items::{CalendarItem, MovieDay};
+use crate::calendar_routes::items::{AlbumDay, CalendarItem, Downloading, MovieDay};
 use crate::library_state::LibraryStateView;
 use crate::movie_routes::view::{MovieView, Searches};
 use crate::music_routes::view;
@@ -26,12 +25,18 @@ pub enum CalendarItemView {
 }
 
 impl CalendarItemView {
-    pub(crate) fn new(item: CalendarItem, now: Timestamp) -> Self {
+    pub(crate) fn new(item: CalendarItem, downloading: &Downloading, now: Timestamp) -> Self {
+        let is_downloading = downloading.holds(&item);
         match item {
-            CalendarItem::Episode(entry) => Self::Episode(CalendarEntryView::with_now(*entry, now)),
-            CalendarItem::Movie(day) => Self::Movie(CalendarMovieView::new(day, now)),
+            CalendarItem::Episode(entry) => {
+                Self::Episode(CalendarEntryView::new(*entry, is_downloading, now))
+            }
+            CalendarItem::Movie(day) => {
+                Self::Movie(CalendarMovieView::new(day, is_downloading, now))
+            }
             CalendarItem::Album(AlbumDay { release, facets }) => Self::Album(CalendarAlbumView {
-                state: view::album_library_state(&release.album, facets, false, now).into(),
+                state: view::album_library_state(&release.album, facets, is_downloading, now)
+                    .into(),
                 id: release.album.id,
                 title: release.album.title,
                 release_type: release.album.release_type.as_str().to_owned(),
@@ -49,28 +54,27 @@ impl CalendarItemView {
 /// A movie's cinema release or its first home release.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct CalendarMovieView {
-    /// The movie. Its `state` ignores downloads in flight, its
-    /// `best_quality_reached` is `false`, and its `next_search_at` and
-    /// `search_tier` are `null`.
+    /// The movie. Its `best_quality_reached` is `false`, and its
+    /// `next_search_at` and `search_tier` are `null`.
     pub movie: MovieView,
     /// The release that comes out.
     pub release: CalendarReleaseView,
     /// The day it comes out (RFC3339).
     pub date: String,
     /// When cider's search for the movie opens; `null` once cider holds the
-    /// movie's file, as it searches no further.
+    /// movie's file.
     #[schema(required = true)]
     pub search: Option<SearchOpeningView>,
 }
 
 impl CalendarMovieView {
-    fn new(day: MovieDay, now: Timestamp) -> Self {
+    fn new(day: MovieDay, is_downloading: bool, now: Timestamp) -> Self {
         let opening = day.search_opening(now);
         let has_file = day.has_file();
         let tracked = Arc::unwrap_or_clone(day.movie);
         let state = cider_core::movie_state(
             has_file,
-            false,
+            is_downloading,
             matches!(opening, Some(SearchOpening::Open)),
         );
         Self {
@@ -161,6 +165,6 @@ pub struct CalendarAlbumView {
     /// Its tracks, an optional one (not on the standard edition) not counted
     /// unless every track is one.
     pub track_count: u32,
-    /// Its library state, ignoring downloads in flight.
+    /// Its library state.
     pub state: LibraryStateView,
 }

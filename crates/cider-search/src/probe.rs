@@ -1680,6 +1680,8 @@ mod test {
             let server = MockServer::start().await;
             Mock::given(method("POST"))
                 .and(path("/api/v2/auth/login"))
+                .and(matchers::body_string_contains("username=admin"))
+                .and(matchers::body_string_contains("password=wrong"))
                 .respond_with(refusal)
                 .expect(1)
                 .mount(&server)

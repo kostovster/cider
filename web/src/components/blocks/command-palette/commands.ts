@@ -48,7 +48,6 @@ export function namedCommands(typed: string, commands: readonly Command[]): read
   const nameOf = ({ label }: Command) => ({ title: label });
   return byMatch(
     commands.filter((command) => query.match(nameOf(command)) !== null),
-    query,
-    nameOf,
+    { query, nameOf },
   );
 }

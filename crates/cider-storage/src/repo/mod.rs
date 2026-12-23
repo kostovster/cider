@@ -36,8 +36,10 @@ macro_rules! with_sql {
 }
 pub(crate) use with_sql;
 
+use cider_core::FailureReason;
+
 pub mod activity;
-pub mod activity_days;
+mod activity_days;
 pub mod activity_event;
 pub mod album;
 pub mod api_key;
@@ -82,6 +84,7 @@ mod optional_secret;
 pub mod plex_settings;
 pub mod quality_profile;
 pub mod reconcile_settings;
+mod rejection;
 pub mod request;
 pub mod root_folder;
 pub mod scan;
@@ -164,9 +167,7 @@ pub use grab_history::{
     OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
-pub use grab_track::{
-    Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack, TRACK_DELETED_REASON,
-};
+pub use grab_track::{Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack};
 #[cfg(feature = "crypto")]
 pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};
 pub use indexer_health_settings::{
@@ -198,6 +199,7 @@ pub use quality_profile::{
     QualityProfileUpdate,
 };
 pub use reconcile_settings::{ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate};
+pub use rejection::Rejection;
 pub use request::{
     ActiveRequest, ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, RequestRepo,
     TakeBack, TakenBack, TitleChange,
@@ -255,5 +257,8 @@ fn vanished_note(path: &str) -> String {
 const IMPORT_CONFLICT_LEAD: &str = "import conflict: ";
 
 fn import_conflict_note(path: &str) -> String {
-    format!("{IMPORT_CONFLICT_LEAD}{path} already exists")
+    FailureReason::ImportConflict {
+        destination: path.to_owned(),
+    }
+    .to_string()
 }

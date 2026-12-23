@@ -120,10 +120,11 @@ function useDeleteArtist(detail: ArtistDetailView) {
     const releases = detail.albums.length;
     await deleteTitle({
       name: artist.name,
-      noun: "artist",
+      kind: "artist",
+      id: artist.id,
       leaving: `${artist.name}, ${releases === 1 ? "its release" : `its ${formatCount(releases)} releases`} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteArtist(artist.id, deleteFiles),
-      leave: { to: "/admin/artists", titleKey: queryKeys.artist(artist.id), media: "music" },
+      leaveFor: "/admin/artists",
     });
   };
   return { handleDelete, dialog };
@@ -133,7 +134,7 @@ function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
   const onDisk = detail.albums.some((album) => album.have_track_count > 0);
-  const plexListing = usePlexLink("artist", artist.id, onDisk);
+  const plexListing = usePlexLink({ kind: "artist", id: artist.id, onDisk });
   const stopWatching = useStopWatching(artist.id);
   const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
@@ -192,6 +193,7 @@ function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
             Get all studio albums ({formatCount(lacking)} more)
           </DropdownMenuItem>
         ) : null}
+        {/* handleDelete settles its own failures in the delete dialog. */}
         <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
           <Trash2 />
           Delete artist

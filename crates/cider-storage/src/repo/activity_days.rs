@@ -11,9 +11,9 @@ use sqlx::sqlite::SqliteRow;
 use sqlx::{QueryBuilder, Row as _, Sqlite};
 
 use super::activity::{
-    ACTIVITY_PAGE_MAX, ActivityCursor, ActivityMedia, ActivityRepo, UNION_SQL, malformed,
+    self, ACTIVITY_PAGE_MAX, ActivityCursor, ActivityMedia, ActivityRepo, UNION_SQL,
 };
-use super::convert::unix_to_datetime;
+use super::convert;
 use crate::error::StorageError;
 
 const DAY_SECS: i64 = 86_400;
@@ -152,6 +152,7 @@ struct DayRow {
     arrived_later: bool,
     arrived: Option<NonZeroU32>,
     lone_episode_id: Option<i64>,
+    lone_season: Option<i64>,
     // Newest first.
     tries: Vec<Try>,
 }
@@ -184,8 +185,10 @@ impl ActivityRepo<'_> {
         let mut builder = page_query(show, before, limit, offset);
         let joined = builder.build().fetch_all(self.pool.read()).await?;
         let mut rows = gather(&joined)?;
-        let next = if i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit {
-            rows.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        let next = if let Ok(shown) = usize::try_from(limit)
+            && shown < rows.len()
+        {
+            rows.truncate(shown);
             rows.last().map(|row| row.cursor)
         } else {
             None
@@ -295,7 +298,9 @@ impl DayRow {
             return self
                 .lone_episode_id
                 .and_then(|id| arrived.get(&id))
-                .map_or(DayAbout::Title, |episode| episode.clone().into());
+                .map(|episode| episode.clone().into())
+                .or_else(|| self.lone_season.map(DayAbout::Season))
+                .unwrap_or(DayAbout::Title);
         }
         // A grab whose episodes are not recorded may have been for any of them.
         let covered: Option<Vec<&NamedEpisode>> = self
@@ -316,7 +321,7 @@ impl DayRow {
     }
 
     fn into_title_day(self, about: DayAbout) -> Result<TitleDay, StorageError> {
-        let start = unix_to_datetime(self.day * DAY_SECS, "activity day")?;
+        let start = convert::unix_to_datetime(self.day * DAY_SECS, "activity day")?;
         let tried = copies_by_reason(&self.tries);
         Ok(TitleDay {
             cursor: self.cursor,
@@ -412,7 +417,8 @@ pub(super) fn push_day_of(
     builder.push(column);
     builder.push(" + ");
     builder.push_bind(offset.seconds());
-    builder.push(") / 86400");
+    builder.push(") / ");
+    builder.push_bind(DAY_SECS);
 }
 
 fn page_query(
@@ -443,7 +449,7 @@ fn page_query(
     builder.push_bind(limit + 1);
     builder.push(
         ") SELECT page.*, page.last_arrival_day > page.day AS arrived_later, \
-                  arrived.items, arrived.lone_episode_id, \
+                  arrived.items, arrived.lone_episode_id, arrived.lone_season, \
                   failed.id AS grab_id, failed.reason, grabbed.release_id \
              FROM page \
              LEFT JOIN (",
@@ -475,9 +481,12 @@ fn push_arrived_items(builder: &mut QueryBuilder<Sqlite>, offset: DayOffset) {
     builder.push(
         "SELECT p.media_type, p.title_id, p.day, COUNT(DISTINCT eh.episode_id) AS items, \
                 CASE WHEN COUNT(DISTINCT eh.episode_id) = 1 THEN MAX(eh.episode_id) END \
-                  AS lone_episode_id \
+                  AS lone_episode_id, \
+                CASE WHEN COUNT(DISTINCT se.number) = 1 THEN MAX(se.number) END \
+                  AS lone_season \
            FROM page p \
            JOIN episodes e ON e.series_id = p.title_id \
+           JOIN seasons se ON se.id = e.season_id \
            JOIN episode_history eh ON eh.episode_id = e.id \
           WHERE p.media_type = 'series' AND eh.kind IN ('imported', 'upgraded') AND p.day = ",
     );
@@ -485,7 +494,7 @@ fn push_arrived_items(builder: &mut QueryBuilder<Sqlite>, offset: DayOffset) {
     builder.push(
         " GROUP BY p.title_id, p.day \
          UNION ALL \
-         SELECT p.media_type, p.title_id, p.day, COUNT(DISTINCT th.track_id), NULL \
+         SELECT p.media_type, p.title_id, p.day, COUNT(DISTINCT th.track_id), NULL, NULL \
            FROM page p \
            JOIN tracks t ON t.album_id = p.title_id \
            JOIN track_history th ON th.track_id = t.id \
@@ -534,8 +543,8 @@ fn gather(joined: &[SqliteRow]) -> Result<Vec<DayRow>, StorageError> {
 
 fn day_row(row: &SqliteRow, cursor: ActivityCursor) -> Result<DayRow, StorageError> {
     let media: String = row.try_get("media_type")?;
-    let media =
-        ActivityMedia::parse(&media).ok_or_else(|| malformed(&format!("media {media:?}")))?;
+    let media = ActivityMedia::parse(&media)
+        .ok_or_else(|| activity::malformed(&format!("media {media:?}")))?;
     let arrived_at: Option<i64> = row.try_get("arrived_at")?;
     let items: Option<u32> = row.try_get("items")?;
     Ok(DayRow {
@@ -552,6 +561,7 @@ fn day_row(row: &SqliteRow, cursor: ActivityCursor) -> Result<DayRow, StorageErr
         // A movie arrives whole.
         arrived: arrived_at.map(|_at| items.and_then(NonZeroU32::new).unwrap_or(NonZeroU32::MIN)),
         lone_episode_id: row.try_get("lone_episode_id")?,
+        lone_season: row.try_get("lone_season")?,
         tries: Vec::new(),
     })
 }

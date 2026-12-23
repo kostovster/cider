@@ -21,6 +21,7 @@ use cider_common::error::CiderError;
 use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
+use cider_events::EventBus;
 use cider_requests::RequestService;
 use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
@@ -244,7 +245,7 @@ pub(super) fn season_numbers(partial: Option<SeasonPartial>) -> Vec<u16> {
 pub async fn create_movie_request(
     State(storage): State<cider_storage::Storage>,
     State(hub): State<EventHub>,
-    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(event_bus): State<Arc<EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     body: AppJson<CreateMovieRequest>,
@@ -278,7 +279,7 @@ pub async fn create_movie_request(
         (status = 401, description = "No active request session"),
         (status = 403, description = "CSRF check failed"),
         (status = 409, description = "The series, or a season asked for, is not open to request (held, downloading or already requested)"),
-        (status = 422, description = "No such series, or on auto-approve a season asked for that the provider does not list; the request then stays pending"),
+        (status = 422, description = "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "TV library disabled, or missing its root folder or quality profile on auto-approve")
     )
@@ -286,7 +287,7 @@ pub async fn create_movie_request(
 pub async fn create_series_request(
     State(storage): State<cider_storage::Storage>,
     State(hub): State<EventHub>,
-    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(event_bus): State<Arc<EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     body: AppJson<CreateSeriesRequest>,
@@ -346,17 +347,19 @@ async fn create(
     ))
 }
 
-// What a request asks for, by the title's own key: a series is known by its
-// TVDB id alone, whatever cross-reference a request carries.
-fn asked(request: &Request) -> (RequestTarget, Option<SeasonPartial>) {
-    let target = match request.target {
-        RequestTarget::Movie { .. } => request.target,
-        RequestTarget::Series { tvdb_id, .. } => RequestTarget::Series {
-            tvdb_id,
-            tmdb_id: None,
-        },
-    };
-    (target, request.partial.clone())
+#[derive(PartialEq, Eq, Hash)]
+struct Asked {
+    title: RequestTarget,
+    seasons: Option<SeasonPartial>,
+}
+
+impl Asked {
+    fn by(request: &Request) -> Self {
+        Self {
+            title: request.target.by_own_id(),
+            seasons: request.partial.clone(),
+        }
+    }
 }
 
 /// `GET /api/request/me/requests` — the caller's own requests, newest first,
@@ -386,7 +389,7 @@ pub async fn my_requests(
     let mut listed = HashSet::new();
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
-        if listed.insert(asked(&row)) {
+        if listed.insert(Asked::by(&row)) {
             views.push(RequestView::read(row, &reads).await);
         }
     }
@@ -414,16 +417,16 @@ pub async fn my_requests(
 pub async fn cancel_my_request(
     State(storage): State<cider_storage::Storage>,
     State(clients): State<AdapterCache>,
-    State(event_bus): State<Arc<cider_events::EventBus>>,
+    State(event_bus): State<Arc<EventBus>>,
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     axum::Extension(session): axum::Extension<crate::auth_routes::AuthenticatedSession>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
     let ops = require_request_ops(ops.as_ref())?;
-    let (request, taken_back) = ops::request_service(&storage, &event_bus, ops)
+    let taken_back = ops::request_service(&storage, &event_bus, ops)
         .take_back(id, session.user_id)
         .await?;
-    take_back::follow_up(storage, clients, &request, taken_back);
+    take_back::follow_up(storage, clients, taken_back);
     Ok(StatusCode::NO_CONTENT)
 }
 

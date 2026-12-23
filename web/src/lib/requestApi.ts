@@ -169,9 +169,17 @@ export const requestApi = {
     });
   },
   /** Where the title with this TMDB (movie) or TVDB (series) id opens in Plex. */
-  plexLink(kind: PortalKind, id: number, signal?: AbortSignal): Promise<PlexLinkView> {
+  plexLink({
+    kind,
+    id,
+    signal,
+  }: {
+    kind: PortalKind;
+    id: number;
+    signal: AbortSignal;
+  }): Promise<PlexLinkView> {
     return call<PlexLinkView>(`/api/request/browse/${TITLE_SEGMENTS[kind]}/${id}/plex-link`, {
-      ...(signal ? { signal } : {}),
+      signal,
     });
   },
 

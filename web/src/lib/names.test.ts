@@ -63,7 +63,7 @@ describe("byMatch", () => {
   it("puts exact names first, then those starting so, and keeps the rest in their order", () => {
     const titles = ["Dune Drifter", "Children of Dune", "Dune", "Arrakis", "Dune: Part Two"];
 
-    expect(byMatch(titles, nameQuery("dune"), nameOf)).toEqual([
+    expect(byMatch(titles, { query: nameQuery("dune"), nameOf })).toEqual([
       "Dune",
       "Dune Drifter",
       "Dune: Part Two",
@@ -73,7 +73,7 @@ describe("byMatch", () => {
   });
 
   it("keeps the order of a list nothing was typed for", () => {
-    expect(byMatch(["b", "a"], nameQuery(""), nameOf)).toEqual(["b", "a"]);
+    expect(byMatch(["b", "a"], { query: nameQuery(""), nameOf })).toEqual(["b", "a"]);
   });
 });
 

@@ -6,7 +6,6 @@ export function caption(...parts: (string | number | null | undefined)[]): strin
   return parts.filter((part) => part !== null && part !== undefined && part !== "").join(" · ");
 }
 
-/** The value of a looked-up title's row. */
 export function pickValue(pick: AddPick): string {
   return `pick-${pickKey(pick)}`;
 }

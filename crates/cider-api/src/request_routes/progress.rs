@@ -19,7 +19,8 @@ use crate::acquisition_routes::view::{
 use crate::library_state;
 use crate::ws::EventHub;
 
-/// A download of the title is in flight.
+/// A download of the movie, or of an episode of the requested seasons, is in
+/// flight.
 #[derive(Debug, Clone, PartialEq, Serialize, ToSchema)]
 pub struct DownloadingLine {
     /// The highest completion fraction of its downloads, in `0.0..=1.0`.
@@ -82,8 +83,9 @@ pub struct EpisodesLine {
     /// The episodes of the requested seasons.
     #[serde(flatten)]
     pub episodes: EpisodesReadyView,
-    /// The highest completion fraction of the series' downloads in flight, in
-    /// `0.0..=1.0`; `null` when none is, or the downloads cannot be read.
+    /// The highest completion fraction, in `0.0..=1.0`, of the downloads in
+    /// flight that cover an episode of the requested seasons; `null` when none
+    /// does, or the downloads cannot be read.
     #[schema(required = true)]
     pub download_progress: Option<f32>,
 }
@@ -238,23 +240,36 @@ pub struct ProgressReads<'reads> {
     // `None` while a download client does not answer or when the open-grab read
     // failed: an approved row with nothing ready then has no line, never "not
     // downloading".
-    downloading: Option<HashMap<(GrabTargetKind, i64), f32>>,
+    downloads: Option<Downloads>,
     now: Timestamp,
+}
+
+struct Downloads {
+    handles: HashMap<String, f32>,
+    titles: HashMap<(GrabTargetKind, i64), f32>,
+}
+
+impl Downloads {
+    async fn read(storage: &Storage, hub: &EventHub) -> Result<Option<Self>, CiderError> {
+        let Some(handles) = library_state::known_in_flight_handles(storage, hub).await? else {
+            return Ok(None);
+        };
+        let titles = library_state::downloading_progress(storage, &handles).await?;
+        Ok(Some(Self { handles, titles }))
+    }
 }
 
 impl<'reads> ProgressReads<'reads> {
     /// Reads the downloads in flight at `now`; a failed read is logged.
     pub async fn read(storage: &'reads Storage, hub: &'reads EventHub, now: Timestamp) -> Self {
-        let downloading = library_state::known_downloading_now(storage, hub)
-            .await
-            .unwrap_or_else(|err| {
-                tracing::warn!(error = %err, "request status lines could not read the open grabs");
-                None
-            });
+        let downloads = Downloads::read(storage, hub).await.unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "request status lines could not read the open grabs");
+            None
+        });
         Self {
             storage,
             hub,
-            downloading,
+            downloads,
             now,
         }
     }
@@ -276,7 +291,9 @@ impl<'reads> ProgressReads<'reads> {
         Eligibility::read(
             self.storage,
             request.target,
-            self.downloading.as_ref().unwrap_or(&nothing),
+            self.downloads
+                .as_ref()
+                .map_or(&nothing, |downloads| &downloads.titles),
             self.now,
         )
         .await
@@ -312,33 +329,60 @@ impl<'reads> ProgressReads<'reads> {
     }
 
     async fn progress(&self, request: &Request) -> Result<Option<RequestProgressView>, CiderError> {
-        let completed = match request.status {
-            RequestStatus::Pending | RequestStatus::Declined => return Ok(None),
-            RequestStatus::Approved => false,
-            RequestStatus::Completed => true,
-        };
-        let line = match request.target {
+        match request.status {
+            RequestStatus::Pending | RequestStatus::Declined => Ok(None),
+            RequestStatus::Approved => self.decided(request, false).await,
+            RequestStatus::Completed => self.decided(request, true).await,
+        }
+    }
+
+    async fn decided(
+        &self,
+        request: &Request,
+        completed: bool,
+    ) -> Result<Option<RequestProgressView>, CiderError> {
+        match request.target {
             RequestTarget::Movie { tmdb_id } => {
                 match self.storage.movies().tracked_by_tmdb_id(tmdb_id).await? {
-                    Some(tracked) if completed => self.completed_movie(request, &tracked).await?,
-                    Some(tracked) => self.sought_movie(&tracked.movie, false).await?,
-                    None => completed.then_some(RequestProgressView::Gone),
+                    Some(tracked) if completed => self.completed_movie(request, &tracked).await,
+                    Some(tracked) => self.sought_movie(&tracked.movie, false).await,
+                    None => Ok(completed.then_some(RequestProgressView::Gone)),
                 }
             }
             RequestTarget::Series { tvdb_id, .. } => {
                 match self.storage.series().by_tvdb_id(tvdb_id).await? {
-                    Some(series) => self.series(series.id, request, completed).await?,
-                    None => completed.then_some(RequestProgressView::Gone),
+                    Some(series) => self.series(series.id, request, completed).await,
+                    None => Ok(completed.then_some(RequestProgressView::Gone)),
                 }
             }
-        };
-        Ok(line)
+        }
     }
 
-    fn download(&self, kind: GrabTargetKind, id: i64) -> Option<f32> {
-        self.downloading
+    fn movie_download(&self, id: i64) -> Option<f32> {
+        self.downloads
             .as_ref()
-            .and_then(|downloading| downloading.get(&(kind, id)).copied())
+            .and_then(|downloads| downloads.titles.get(&(GrabTargetKind::Movie, id)).copied())
+    }
+
+    // Only of the seasons asked for: another season's download says nothing of
+    // this request.
+    async fn seasons_download(
+        &self,
+        series_id: i64,
+        request: &Request,
+    ) -> Result<Option<f32>, CiderError> {
+        let Some(downloads) = &self.downloads else {
+            return Ok(None);
+        };
+        let seasons =
+            library_state::downloading_seasons(self.storage, &downloads.handles, series_id).await?;
+        Ok(seasons
+            .into_iter()
+            .filter(|&(number, _fraction)| {
+                cider_core::asks_for_season(request.partial.as_ref(), number)
+            })
+            .map(|(_number, fraction)| fraction)
+            .reduce(f32::max))
     }
 
     async fn completed_movie(
@@ -367,11 +411,11 @@ impl<'reads> ProgressReads<'reads> {
         movie: &Movie,
         completed: bool,
     ) -> Result<Option<RequestProgressView>, CiderError> {
-        if let Some(progress) = self.download(GrabTargetKind::Movie, movie.id) {
+        if let Some(progress) = self.movie_download(movie.id) {
             Ok(Some(RequestProgressView::Downloading(DownloadingLine {
                 progress,
             })))
-        } else if self.downloading.is_none() && !completed {
+        } else if self.downloads.is_none() && !completed {
             Ok(None)
         } else {
             let status = movie::movie_status(self.storage, self.hub, movie.id, self.now).await?;
@@ -415,7 +459,7 @@ impl<'reads> ProgressReads<'reads> {
     ) -> Result<Option<RequestProgressView>, CiderError> {
         let delivery = self.delivery(id, request).await?;
         let episodes = delivery.episodes();
-        let download_progress = self.download(GrabTargetKind::Series, id);
+        let download_progress = self.seasons_download(id, request).await?;
         let nothing_ready = episodes.ready() == 0;
         let line = if let Some(progress) = download_progress.filter(|_progress| nothing_ready) {
             Some(RequestProgressView::Downloading(DownloadingLine {
@@ -423,7 +467,7 @@ impl<'reads> ProgressReads<'reads> {
             }))
         } else if nothing_ready && completed && !self.wants_any(id, request).await? {
             Some(RequestProgressView::Gone)
-        } else if nothing_ready && !completed && self.downloading.is_none() {
+        } else if nothing_ready && !completed && self.downloads.is_none() {
             None
         } else if episodes.has_aired() {
             Some(RequestProgressView::Episodes(OperatorEpisodesLine {

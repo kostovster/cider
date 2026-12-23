@@ -8,6 +8,7 @@ import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { byMatch, inTurn, nameQuery } from "@/lib/names";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
+import { portalTitlePath } from "@/lib/titlePath";
 import { Heading } from "@/components/primitives/heading";
 import { PageTitle } from "@/components/primitives/page-title";
 import { Segment } from "@/components/primitives/segment";
@@ -48,7 +49,7 @@ function movieCard(card: MovieCardView): Card {
     key: `movie-${card.tmdb_id}`,
     kind: "movie",
     title: card,
-    to: `/request/browse/movies/${card.tmdb_id}`,
+    to: portalTitlePath("movie", card.tmdb_id),
   };
 }
 
@@ -57,11 +58,13 @@ function seriesCard(card: SeriesCardView): Card {
     key: `series-${card.tvdb_id}`,
     kind: "series",
     title: card,
-    to: `/request/browse/series/${card.tvdb_id}`,
+    to: portalTitlePath("series", card.tvdb_id),
   };
 }
 
-const GRID = "grid grid-cols-3 gap-x-3 gap-y-4 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
+// Two columns where enlarged text leaves three no room for a state's longest word.
+const GRID =
+  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
 
 function GridSkeleton() {
   return (
@@ -134,9 +137,10 @@ function Results({
   }
   const movieCards = wantMovies ? (movies.data ?? []).map(movieCard) : [];
   const seriesCards = wantSeries ? (series.data ?? []).map(seriesCard) : [];
-  const cards = byMatch(inTurn(movieCards, seriesCards), nameQuery(term), ({ title }) => ({
-    title: title.title,
-  }));
+  const cards = byMatch(inTurn(movieCards, seriesCards), {
+    query: nameQuery(term),
+    nameOf: ({ title }) => ({ title: title.title }),
+  });
   const movieError = wantMovies && movies.error != null;
   const seriesError = wantSeries && series.error != null;
 
@@ -225,7 +229,7 @@ export function Browse() {
     );
   }
   return (
-    <div className="mx-auto w-full max-w-3xl lg:max-w-286">
+    <div className="@container mx-auto w-full max-w-3xl lg:max-w-286">
       {title}
       <div className="flex flex-col gap-3 lg:mb-8 lg:flex-row lg:items-center lg:gap-4">
         <SearchField value={draft} onChange={setDraft} />

@@ -37,7 +37,7 @@ const MAX_CONSECUTIVE_DEFERRALS: usize = 30;
 // Log one deferral line on entry and every Nth retry after it, instead of one per 2s tick.
 const DEFERRAL_LOG_EVERY: usize = 10;
 
-// A probe re-walks the root's whole directory tree, so probing one per drain tick is ~40x the I/O for a wait that only an operator supplying the setting can end.
+// How often a root that waits for a setting, or that was passed over as gone or closed, is looked at again. A look re-walks the root's whole directory tree, so one per drain tick is ~40x the I/O.
 const POLL: Duration = Duration::from_secs(2);
 
 // Yield between ticks that still have units to drain — short enough that the walk is not the bottleneck, long enough to leave the runtime to others.
@@ -840,7 +840,7 @@ impl LibraryScanEngine {
         let shown = position
             .progress(&roots)
             .into_iter()
-            .map(|(_folder, shown)| shown)
+            .map(|root| root.view)
             .collect();
         self.publish_tick_frame(shown, current_root, current_unit)
             .await;
@@ -911,7 +911,7 @@ impl LibraryScanEngine {
         }
     }
 
-    // One probe re-walks the root's whole tree, and nothing it can find changes until an operator supplies the setting.
+    // What a look at a waiting or passed-over root finds changes only once an operator supplies the setting or the folder is back, and a look re-walks the whole tree of a root that is there.
     fn waiting_probe_due(&self, now: i64) -> bool {
         let elapsed = now.saturating_sub(self.waiting_probe_at.load(atomic::Ordering::Acquire));
         i64::try_from(POLL.as_secs()).unwrap_or(i64::MAX) <= elapsed
@@ -972,10 +972,8 @@ impl LibraryScanEngine {
         let run = self.storage.scan_run().get().await?;
         if run.state != ScanPhase::Running {
             let roots = self.storage.root_folders().list().await?;
-            self.hub.set_scan_roots(
-                run.started_at,
-                ScanPosition::of(&run, &roots).result(&roots),
-            );
+            self.hub
+                .set_scan_roots(run.started_at, ScanPosition::result(&run, &roots));
         }
         Ok(())
     }
@@ -2083,6 +2081,40 @@ mod tests {
                 paths(shown(&resumed).await),
             ),
             "the new root takes the removed one's id, not its result, with or without a restart",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_lists_the_root_it_never_reached_and_none_added_since() {
+        let pipeline = FakePipeline {
+            defer_first: AtomicUsize::new(1),
+            ..FakePipeline::default()
+        };
+        let staged = two_root_scan(pipeline, 1, 1).await;
+        staged.engine.scan_tick(1_100).await.expect("the one tick");
+        staged
+            .engine
+            .storage
+            .scan_run()
+            .finish(ScanEnd::Failed, 1_200, Some("TMDB did not answer"))
+            .await
+            .expect("the run fails");
+        let before = shown(&staged.engine).await;
+        let since = TempDir::new().expect("tempdir");
+        add_root(&staged.engine.storage, since.path(), MediaType::Music).await;
+        let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+
+        resumed.recall().await.expect("the last run");
+
+        let walks_of = |roots: &[ScanRootView]| -> Vec<RootWalk> {
+            roots.iter().map(|root| root.walk).collect()
+        };
+        assert_eq!(
+            (
+                vec![RootWalk::Waiting { waiting_for: None }, RootWalk::Queued],
+                before.clone(),
+            ),
+            (walks_of(&before), shown(&resumed).await),
         );
     }
 

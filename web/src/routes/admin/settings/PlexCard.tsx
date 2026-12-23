@@ -276,8 +276,7 @@ function usePlexSettings({ guardId, onSaved, onSavingChange }: PlexSettingsOptio
       save: (values) =>
         saveOrAsk(
           () => api.updatePlexSettings(buildBody(values)),
-          // test never rejects: it only shows the verdict it is given.
-          (result) => void connection.test(() => Promise.resolve(failedCheck(result, values.url))),
+          (result) => connection.saveRefused(failedCheck(result, values.url)),
         ),
       invalidate: [queryKeys.plexSettings()],
       onSaved: () => {
@@ -314,6 +313,12 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
   };
   // testForm never rejects: a failed probe is the verdict it shows.
   const handleTest = () => void testForm();
+  const handleAllowed = () =>
+    connection.runAgain({
+      // handleSubmit never rejects; a failed save lands in plexForm.saveError, which the bar shows.
+      save: () => void plex.plexForm.handleSubmit(),
+      retest: handleTest,
+    });
   return (
     <>
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -357,7 +362,7 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
         </span>
       </div>
       {connection.latest && checkAsksForHome(connection.check) ? (
-        <HomeNetworkAsk url={connection.latest.url} onAllowed={handleTest} />
+        <HomeNetworkAsk url={connection.latest.url} onAllowed={handleAllowed} />
       ) : null}
     </>
   );

@@ -1,4 +1,4 @@
-// The lines have to reach the production log, whose filter holds the rest of `cider_api` at WARN.
+// The lines have to reach the production log, whose filter holds `cider_api` at WARN unless a directive names the module.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
@@ -17,7 +17,7 @@ use cider_core::{
 };
 use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
-    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold,
+    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
 use cider_storage::repo::ApprovedTitle;
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
@@ -38,10 +38,10 @@ impl RequestMetadata for QuietLibrary {
     ) -> Result<Option<TargetSummary>, MetadataLookupError> {
         Ok(None)
     }
-    async fn series_summary(
+    async fn series_listing(
         &self,
         _tvdb_id: TvdbId,
-    ) -> Result<Option<TargetSummary>, MetadataLookupError> {
+    ) -> Result<Option<SeriesListing>, MetadataLookupError> {
         Ok(None)
     }
 }

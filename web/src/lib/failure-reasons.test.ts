@@ -1,6 +1,17 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { failureLabel, triedSentence } from "@/lib/failure-reasons";
+import { upperFirst } from "@/lib/format";
+
+// One of each reason the server can store, held to its own list there.
+const STORED_BY_THE_SERVER = JSON.parse(
+  readFileSync(
+    resolve(import.meta.dirname, "../../../crates/cider-core/tests/failure_reasons.json"),
+    "utf8",
+  ),
+) as readonly string[];
 
 const SONG = "the download holds no copy of the wanted track";
 const SONGS =
@@ -191,6 +202,33 @@ const REASONS: readonly (readonly [
     "their files were deleted before the import",
     "the last one's files were deleted before the import",
   ],
+  [
+    "completed download with no library target imported nothing within a day of its grab",
+    "Fitted nothing in the library",
+    "it fitted nothing in the library",
+    "neither fitted anything in the library",
+    "none fitted anything in the library",
+    "the last one fitted nothing in the library",
+  ],
+  ...(
+    [
+      ["its library title was deleted", "Its title was deleted", "the title was deleted"],
+      ["the track it was grabbed for was deleted", "Its song was deleted", "the song was deleted"],
+      [
+        "the request it was grabbed for was taken back",
+        "Its request was cancelled",
+        "the request was cancelled",
+      ],
+    ] as const
+  ).map(([reason, label, words]) => [reason, label, words, words, words, words] as const),
+  [
+    "its download was imported for another title",
+    "Went to another title",
+    "it went to another title",
+    "they went to another title",
+    "they went to another title",
+    "the last one went to another title",
+  ],
   ...[
     "download client reported an error: unregistered torrent",
     "download client reported an error: Post-processing was aborted",
@@ -213,8 +251,14 @@ describe("failureLabel", () => {
     expect(failureLabel(reason)).toBe(label);
   });
 
+  it.each(STORED_BY_THE_SERVER)("has words for %s, as the server stores it", (reason) => {
+    expect(failureLabel(reason)).not.toBe(upperFirst(reason));
+  });
+
   it.each([
     ["deleted by operator", "Deleted by you"],
+    ["grab completed without landing this episode", "Didn't have this episode"],
+    ["grab failed before it could be recorded", "cider couldn't record the download"],
     [
       "import conflict: /library/tv/Show/Season 1/Show - S01E01.mkv already exists",
       "Another file has its name",
@@ -265,6 +309,10 @@ describe("triedSentence", () => {
       "3 copies tried, none had the missing song",
       "3 copies tried, the last one didn't have the missing song",
     ]);
+  });
+
+  it("ends after the count where the newest copy's grab stored no reason", () => {
+    expect([tried(1, ""), tried(3, "", SONGS)]).toEqual(["1 copy tried", "3 copies tried"]);
   });
 
   it("shows a reason it does not know as stored", () => {

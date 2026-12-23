@@ -3,7 +3,7 @@
 use cider_core::{Request, RequestStatus, RequestTarget};
 use sqlx::SqliteConnection;
 
-use super::monitoring::{self, EPISODES, MOVIES, SEASONS};
+use super::monitoring::{self, Subject};
 use crate::error::StorageError;
 use crate::repo::{movie, season};
 
@@ -34,7 +34,9 @@ pub(super) async fn switch_on(
     match request.target {
         RequestTarget::Movie { .. } => {
             movie::monitor_fileless(&mut *conn, title.id).await?;
-            MOVIES.record(conn, request.id, &[title.id], since).await?;
+            Subject::Movie
+                .record(conn, request.id, &[title.id], since)
+                .await?;
         }
         RequestTarget::Series { .. } => {
             if request.partial.is_none() {
@@ -46,8 +48,12 @@ pub(super) async fn switch_on(
             .await?;
             season::set_monitored_with_episodes(conn, &seasons, true).await?;
             let episodes = super::episode_ids(conn, &seasons).await?;
-            SEASONS.record(conn, request.id, &seasons, since).await?;
-            EPISODES.record(conn, request.id, &episodes, since).await?;
+            Subject::Season
+                .record(conn, request.id, &seasons, since)
+                .await?;
+            Subject::Episode
+                .record(conn, request.id, &episodes, since)
+                .await?;
         }
     }
     if title.added {

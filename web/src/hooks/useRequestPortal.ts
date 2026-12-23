@@ -22,9 +22,9 @@ import { requestPlace } from "@/lib/requestPlace";
 import { requestKeys } from "@/lib/requestQueryKeys";
 
 // No `/ws` frame tells a page that a request or a download moved, so what can
-// still move is asked again by polling: a request list while a request is open, a title
-// page while its title downloads or is requested, a browse list only while a title on it
-// downloads.
+// still move is asked again by polling: a request list while a request is on the way or
+// downloads, a title page while its title downloads or is requested, a browse list only while
+// a title on it downloads.
 /** How often, in milliseconds, a read that can still move is asked again. */
 export const REQUESTS_POLL_MS = 5_000;
 
@@ -120,12 +120,17 @@ export function useSeriesDetail(tvdbId: number): UseQueryResult<SeriesBrowseDeta
 
 const isOnTheWay = (request: RequestView): boolean => requestPlace(request) === "on_the_way";
 
+// A finished series request goes on downloading its next episodes, so its row can move too.
+const canStillMove = (request: RequestView): boolean =>
+  isOnTheWay(request) ||
+  (request.progress?.kind === "episodes" && request.progress.download_progress !== null);
+
 export function useMyRequests(): UseQueryResult<RequestView[], unknown> {
   return useQuery({
     queryKey: requestKeys.myRequests(),
     queryFn: ({ signal }) => requestApi.myRequests(signal),
     retry: retryUnlessAuth,
-    refetchInterval: pollWhile((requests: RequestView[]) => requests.some(isOnTheWay)),
+    refetchInterval: pollWhile((requests: RequestView[]) => requests.some(canStillMove)),
   });
 }
 

@@ -2,18 +2,16 @@
 //! the title it added goes with it.
 
 use cider_core::{
-    EpisodeHistoryKind, GrabStatus, MovieHistoryKind, Request, RequestStatus, RequestTarget,
-    SeasonPartial,
+    EpisodeHistoryKind, FailureReason, GrabStatus, MovieHistoryKind, Request, RequestStatus,
+    RequestTarget, SeasonPartial,
 };
 use sqlx::SqliteConnection;
 
-use super::monitoring::{EPISODES, MOVIES, SEASONS};
+use super::monitoring::{self, Subject};
 use crate::error::StorageError;
 use crate::repo::convert;
 use crate::repo::title_delete::{LeftDownload, RetiredGrab};
 use crate::repo::{movie, series};
-
-pub(super) const REQUEST_TAKEN_BACK_REASON: &str = "the request it was grabbed for was taken back";
 
 /// How taking a request back ended; every outcome but the first wrote nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,7 +222,7 @@ async fn other_requests(
     conn: &mut SqliteConnection,
     request: &Request,
 ) -> Result<OtherRequests, StorageError> {
-    let title = super::encode_target(super::natural_key(request.target));
+    let title = super::encode_target(request.target.by_own_id());
     let pending = RequestStatus::Pending.as_str();
     let approved = RequestStatus::Approved.as_str();
     let rows = sqlx::query!(
@@ -260,7 +258,9 @@ async fn stop_movie(
     others: &OtherRequests,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
     if others.approved.is_empty() {
-        MOVIES.switch_off(conn, request.id, &[movie_id]).await?;
+        Subject::Movie
+            .switch_off(conn, request.id, &[movie_id])
+            .await?;
         retire_movie_grabs(conn, request, movie_id).await
     } else {
         Ok(Vec::new())
@@ -272,6 +272,7 @@ async fn retire_movie_grabs(
     request: &Request,
     movie_id: i64,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
+    let reason = FailureReason::RequestTakenBack.to_string();
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
     let since = decided_at(request)?;
@@ -283,7 +284,7 @@ async fn retire_movie_grabs(
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         movie_id,
         failed,
-        REQUEST_TAKEN_BACK_REASON,
+        reason,
         grabbed,
         since,
     )
@@ -298,14 +299,19 @@ async fn stop_series(
     series_id: i64,
     others: &OtherRequests,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
-    let asked = super::season_ids(conn, series_id, |number| {
-        cider_core::asks_for_season(request.partial.as_ref(), number)
+    let brought = monitoring::seasons_brought(conn, request.id).await?;
+    let its_own = super::season_ids(conn, series_id, |number| {
+        (cider_core::asks_for_season(request.partial.as_ref(), number) || brought.contains(&number))
             && !others.cover_season(number)
     })
     .await?;
-    let episodes = super::episode_ids(conn, &asked).await?;
-    EPISODES.switch_off(conn, request.id, &episodes).await?;
-    SEASONS.switch_off(conn, request.id, &asked).await?;
+    let episodes = super::episode_ids(conn, &its_own).await?;
+    Subject::Episode
+        .switch_off(conn, request.id, &episodes)
+        .await?;
+    Subject::Season
+        .switch_off(conn, request.id, &its_own)
+        .await?;
     if request.turned_on_new_seasons && !others.approved.iter().any(Option::is_none) {
         sqlx::query!(
             "UPDATE series SET monitors_new_seasons = 0 WHERE id = ?1",
@@ -314,19 +320,20 @@ async fn stop_series(
         .execute(&mut *conn)
         .await?;
     }
-    retire_series_grabs(conn, request, series_id, &serde_json::to_string(&asked)?).await
+    retire_series_grabs(conn, request, series_id, &serde_json::to_string(&its_own)?).await
 }
 
 // A grab cider made since the decision goes when it covers only episodes of the
-// seasons `asked`, one of them switched off and none still wanted. One the
+// seasons `its_own`, one of them switched off and none still wanted. One the
 // operator picked stays, and so does one that covers an episode of another
 // season or records no episode.
 async fn retire_series_grabs(
     conn: &mut SqliteConnection,
     request: &Request,
     series_id: i64,
-    asked: &str,
+    its_own: &str,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
+    let reason = FailureReason::RequestTakenBack.to_string();
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
     let since = decided_at(request)?;
@@ -350,11 +357,11 @@ async fn retire_series_grabs(
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         series_id,
         failed,
-        REQUEST_TAKEN_BACK_REASON,
+        reason,
         grabbed,
         since,
         covers,
-        asked,
+        its_own,
     )
     .fetch_all(&mut *conn)
     .await

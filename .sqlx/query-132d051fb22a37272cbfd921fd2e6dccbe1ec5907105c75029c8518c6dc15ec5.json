@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM grab_refusal WHERE refused_at <= ?1 AND reason <> ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "132d051fb22a37272cbfd921fd2e6dccbe1ec5907105c75029c8518c6dc15ec5"
+}

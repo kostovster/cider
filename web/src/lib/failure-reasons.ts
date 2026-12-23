@@ -1,7 +1,6 @@
 import { formatCountOf, upperFirst } from "@/lib/format";
 
-/** Copies that failed for one stored reason. */
-export interface TriedReason {
+interface TriedReason {
   readonly reason: string;
   readonly copies: number;
 }
@@ -18,9 +17,8 @@ interface TriedWords {
 
 interface Cause {
   readonly test: RegExp;
-  /** What it says of one release. */
   readonly label: string;
-  /** `null` for a cause no download ends with. */
+  // `null` for a cause no download ends with.
   readonly tried: TriedWords | null;
 }
 
@@ -192,6 +190,49 @@ const CAUSES: readonly Cause[] = [
     },
   },
   {
+    test: /^its download was imported for another title/i,
+    label: "Went to another title",
+    tried: {
+      one: "it went to another title",
+      every: () => "they went to another title",
+      last: "the last one went to another title",
+    },
+  },
+  {
+    test: /no library target/i,
+    label: "Fitted nothing in the library",
+    tried: {
+      one: "it fitted nothing in the library",
+      every: (none) => `${none} fitted anything in the library`,
+      last: "the last one fitted nothing in the library",
+    },
+  },
+  {
+    test: /^its library title was deleted$/i,
+    label: "Its title was deleted",
+    tried: alike("the title was deleted"),
+  },
+  {
+    test: /^the track it was grabbed for was deleted$/i,
+    label: "Its song was deleted",
+    tried: alike("the song was deleted"),
+  },
+  {
+    test: /^the request it was grabbed for was taken back$/i,
+    label: "Its request was cancelled",
+    tried: alike("the request was cancelled"),
+  },
+  {
+    test: /without landing this episode$/i,
+    label: "Didn't have this episode",
+    tried: null,
+  },
+  {
+    test: /^grab failed before it could be recorded$/i,
+    label: "cider couldn't record the download",
+    tried: null,
+  },
+  {
     test: /^download client reported an error/i,
     label: "The download client gave an error",
     tried: alike("the download client gave an error"),
@@ -219,7 +260,8 @@ export function failureLabel(reason: string): string {
 
 /**
  * How `copies` copies of one title failed: "2 copies tried, neither had the missing song".
- * `reasons` come newest first, at least one; when they differ, the newest speaks.
+ * `reasons` come newest first, at least one; when they differ, the newest speaks, and one
+ * stored empty leaves the count alone.
  */
 export function triedSentence(copies: number, reasons: readonly TriedReason[]): string {
   const tried = `${formatCountOf(copies, { one: "copy", many: "copies" })} tried`;
@@ -231,6 +273,10 @@ export function triedSentence(copies: number, reasons: readonly TriedReason[]): 
   const words = newest?.tried;
   if (!words) {
     const stored = reasons[0]?.reason ?? "";
+    // A grab retired before reasons were stored has none.
+    if (stored === "") {
+      return tried;
+    }
     return copies === 1 ? `${tried}: ${stored}` : `${tried}, the last one: ${stored}`;
   }
   if (older.some((cause) => cause !== newest)) {

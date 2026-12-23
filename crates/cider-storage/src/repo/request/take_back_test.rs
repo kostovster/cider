@@ -2,13 +2,12 @@
 use std::collections::BTreeSet;
 
 use cider_core::{
-    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, Request,
-    RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+    EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind,
+    Request, RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use super::take_back::REQUEST_TAKEN_BACK_REASON;
 use super::{
     ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
 };
@@ -432,7 +431,7 @@ fn taken_back(title: TitleChange, handles: &[&str]) -> TakeBack {
 fn retired() -> (GrabStatus, Option<String>) {
     (
         GrabStatus::Failed,
-        Some(REQUEST_TAKEN_BACK_REASON.to_owned()),
+        Some(FailureReason::RequestTakenBack.to_string()),
     )
 }
 
@@ -892,6 +891,55 @@ async fn what_the_series_gained_since_the_approval_goes_off_with_what_brought_it
         (gained, home.flags(series).await),
         "an episode came on by its season and season 3 by the switch, both the approval's; \
          season 2 was on before, and so is what it gains",
+    );
+}
+
+// Migration 0135 credits New seasons to a request for chosen seasons approved before it.
+#[tokio::test]
+async fn a_season_gained_outside_the_chosen_ones_goes_with_the_request_that_brought_it() {
+    let mut ended = Vec::new();
+    for also_asked in [false, true] {
+        let home = Household::new().await;
+        let series = home.series(SERIES, &[(2, false, vec![false])]).await;
+        home.set_new_seasons(series, true).await;
+        let request = home
+            .ask(home.member, series_target(SERIES), Some(&[2]))
+            .await;
+        home.approve(request, added(series)).await;
+        sqlx::query("UPDATE requests SET turned_on_new_seasons = 1")
+            .execute(home.storage.pool().write())
+            .await
+            .expect("the switch is the request's");
+        home.refresh(series, &[(2, 1), (3, 1)]).await;
+        if also_asked {
+            let other = home
+                .ask(home.other, series_target(SERIES), Some(&[3]))
+                .await;
+            home.approve(other, found(series)).await;
+        }
+        let covered = home.episodes(series, 3).await;
+        let grab = home.grab(a_series(series), "hash", 1_600, &covered).await;
+
+        let outcome = home.take_back(request).await;
+
+        ended.push((
+            outcome == taken_back(TitleChange::Removed(series), &["hash"]),
+            home.flags(series).await,
+            home.grab_ended(grab).await,
+        ));
+    }
+    assert_eq!(
+        vec![
+            (true, vec![], retired()),
+            (
+                false,
+                vec![(2, false, vec![false]), (3, true, vec![true])],
+                open(),
+            ),
+        ],
+        ended,
+        "the season New seasons brought goes with its download and leaves the series to nobody, \
+         unless another approved request asks for it",
     );
 }
 

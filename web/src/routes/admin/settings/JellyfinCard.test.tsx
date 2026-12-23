@@ -289,17 +289,18 @@ describe("JellyfinCard", () => {
     );
   });
 
-  it("a save refused for the home network asks for it once, and saves after the switch is on", async () => {
+  it("a save refused for the home network asks for it once, and saves once it is allowed", async () => {
     stubDesktop();
     const user = userEvent.setup();
     serve();
     const home = serveHomeSwitch();
+    const saves: string[] = [];
     server.use(
       http.put("/api/jellyfin-settings", () =>
-        home.answer(() => HttpResponse.json(JELLYFIN_MOCKUP)),
-      ),
-      http.post("/api/jellyfin-settings/test", () =>
-        home.answer(() => HttpResponse.json({ status: "healthy" })),
+        home.answer(() => {
+          saves.push("saved");
+          return HttpResponse.json(JELLYFIN_MOCKUP);
+        }),
       ),
     );
     renderCard();
@@ -317,12 +318,10 @@ describe("JellyfinCard", () => {
 
     await user.click(screen.getByRole("button", { name: "Allow home network" }));
 
-    expect(await screen.findAllByText("Connected")).not.toHaveLength(0);
-    expect(home.puts).toEqual([allowedRow()]);
-    expect(screen.queryByText("Allow your home network first.")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Save and restart" }));
     expect(await screen.findByText("cider is back")).toBeInTheDocument();
+    expect(home.puts).toEqual([allowedRow()]);
+    expect(saves).toEqual(["saved"]);
+    expect(screen.queryByText("Allow your home network first.")).toBeNull();
   });
 
   it("says a failed load failed, and Retry loads the row", async () => {

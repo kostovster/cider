@@ -361,7 +361,6 @@ impl QbitClient {
             .map_err(failed)
     }
 
-    // Asks for no login a refusal it knows still stands for.
     async fn login(&self) -> Result<(), DownloadError> {
         let QbitAuth::Credentials { username, password } = &self.config.auth else {
             return Ok(());

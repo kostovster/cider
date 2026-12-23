@@ -295,7 +295,6 @@ pub enum DayOutcomeView {
 pub struct TriedReasonView {
     /// The reason (download-client text, sanitised on write).
     pub reason: String,
-    /// How many copies.
     #[schema(minimum = 1)]
     pub copies: u32,
 }
@@ -312,7 +311,6 @@ pub struct TitleDayView {
     pub media_type: ActivityMediaView,
     /// The movie, series or album id.
     pub title_id: i64,
-    /// Its title.
     pub title: String,
     /// The album's artist.
     #[schema(required = true)]
@@ -329,7 +327,6 @@ pub struct TitleDayView {
     /// The episode's title, for one episode that has a non-empty one.
     #[schema(required = true)]
     pub episode_title: Option<String>,
-    /// How the day ended.
     pub outcome: DayOutcomeView,
     /// How many episodes or tracks arrived; 1 for a movie, 0 when nothing did.
     pub count: u32,

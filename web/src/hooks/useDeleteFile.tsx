@@ -14,6 +14,8 @@ interface FileDelete {
   // What else its search looks for: the tracks its album already lacks. `null` for a file
   // cider never searches for, which is offered no other copy.
   anotherCopy: { readonly missingTracks: number } | null;
+  // Downloaded for this one song: blocking its release then holds for the song alone.
+  forOneSong?: boolean;
   remove: (purpose: FileDeletePurpose) => Promise<DeleteFileOutcome>;
   // Runs after a delete, or when the file was already gone.
   refresh: () => void;
@@ -50,8 +52,12 @@ export function useDeleteFile(): UseDeleteFile {
           confirmLabel: "Delete file",
           checkboxLabel: "Delete from disk",
           checkboxDefault: true,
-          extraCheckboxLabel: "Blocklist this release",
-          extraCheckboxDetail: "It won’t be grabbed again",
+          extraCheckboxLabel: file.forOneSong
+            ? "Block this release for this song"
+            : "Blocklist this release",
+          extraCheckboxDetail: file.forOneSong
+            ? "It won’t be grabbed for this song again"
+            : "It won’t be grabbed again",
           takeover:
             file.anotherCopy === null
               ? undefined

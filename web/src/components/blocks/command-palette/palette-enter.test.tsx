@@ -13,7 +13,7 @@ import {
   movieCandidate,
   movieHit,
   optionsIn,
-  renderBody,
+  renderOpenPalette,
   resetPalette,
   selectedRow,
   stubLibrary,
@@ -26,7 +26,7 @@ beforeEach(resetPalette);
 
 describe("CommandPalette with nothing typed", () => {
   it("lists every page and action, the first selected", async () => {
-    renderBody();
+    renderOpenPalette();
 
     expect(optionsIn(screen.getByRole("group", { name: "Go to" }))).toEqual([
       "Home",
@@ -52,7 +52,7 @@ describe("CommandPalette with nothing typed", () => {
     ["Account", "/admin/settings/account"],
   ])("opens %s", async (name, path) => {
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
 
     await user.click(screen.getByRole("option", { name }));
 
@@ -62,7 +62,7 @@ describe("CommandPalette with nothing typed", () => {
 
   it("moves with the arrow keys and runs the selected row on Enter", async () => {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Home"));
 
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
@@ -78,7 +78,7 @@ describe("CommandPalette actions", () => {
     ["album", "Add artist or album…", "artist"],
   ])("opens the Add dialog empty from “%s”", async (typed, name, kind) => {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), typed);
     await user.click(await screen.findByRole("option", { name }));
@@ -88,7 +88,7 @@ describe("CommandPalette actions", () => {
 
   it("has no Search releases", async () => {
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
     expect(screen.queryByRole("option", { name: /Search releases/ })).toBeNull();
 
     await user.type(field(), "search releases");
@@ -103,7 +103,7 @@ describe("CommandPalette, what Enter does", () => {
     const lookups = stubTmdb([]);
     stubLibrary({ tulsa: [movieHit({ id: 42, title: "Tulsa King" }, { match: "starts" })] });
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
 
     await user.type(field(), "tulsa");
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Tulsa King"));
@@ -120,7 +120,7 @@ describe("CommandPalette, what Enter does", () => {
       movies: [albumHit({ id: 7, title: "Music for Movies" }, { match: "words" })],
     });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "movies");
     await waitFor(() => expect(selectedRow()).toHaveTextContent(/^Movies$/));
@@ -134,7 +134,7 @@ describe("CommandPalette, what Enter does", () => {
   it("opens a held album named like a page", async () => {
     stubLibrary({ home: [albumHit({ id: 9, title: "Home", artist_name: "Caribou" })] });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "home");
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Caribou"));
@@ -151,7 +151,7 @@ describe("CommandPalette, what Enter does", () => {
       }),
     );
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "home{Enter}");
 
@@ -162,7 +162,7 @@ describe("CommandPalette, what Enter does", () => {
   it("asks TMDB when the library turns out to have nothing, and adds nothing", async () => {
     const lookups = stubTmdb([movieCandidate({ title: "Gladiator", tmdb_id: 98 })]);
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "gladiator{Enter}");
 
@@ -178,7 +178,7 @@ describe("CommandPalette, what Enter does", () => {
       homeland: [movieHit({ id: 2, title: "Homeland" })],
     });
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "home{Enter}land");
 
@@ -190,7 +190,7 @@ describe("CommandPalette, what Enter does", () => {
     const lookups = stubTmdb([]);
     server.use(http.get("/api/library/search", () => apiError(500, "internal", "broken")));
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
 
     await user.type(field(), "gladiator{Enter}");
 
@@ -218,7 +218,7 @@ describe("CommandPalette, what Enter does", () => {
       }),
     );
     const user = userEvent.setup();
-    const { onClose } = renderBody();
+    const { onClose } = renderOpenPalette();
     await user.type(field(), "gladiator");
     await waitFor(() => expect(selectedRow()).toHaveTextContent("Search TMDB"));
 
@@ -248,7 +248,7 @@ describe("CommandPalette, what Enter does", () => {
     );
     const lookups = stubTmdb([]);
     const user = userEvent.setup();
-    renderBody();
+    renderOpenPalette();
     await user.type(field(), "dune");
     (await screen.findByRole("button", { name: "Retry" })).focus();
 

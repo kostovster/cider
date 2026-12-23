@@ -11,7 +11,7 @@ use cider_core::{SPECIALS_SEASON_NUMBER, Season, SeasonNumbers};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite, SqliteConnection};
 
-use super::convert::{datetime_to_unix, i64_to_u16, i64_to_u32, u16_to_i64};
+use super::convert::{self, i64_to_u16, i64_to_u32, u16_to_i64};
 use super::search_outcome::{self, CycleItems, SearchCycle};
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -275,7 +275,7 @@ pub(super) async fn set_yet_to_start_monitored(
     monitored: bool,
     now: Timestamp,
 ) -> Result<(), StorageError> {
-    let now = datetime_to_unix(now);
+    let now = convert::datetime_to_unix(now);
     let specials = i64::from(SPECIALS_SEASON_NUMBER);
     super::with_sql!(sqlx::query {
         "UPDATE episodes SET monitored = ?2

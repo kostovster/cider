@@ -6,6 +6,7 @@ import type {
 } from "@/lib/api";
 import { byMatch, nameQuery, type SearchedName } from "@/lib/names";
 import { titlePath } from "@/lib/titlePath";
+import { unreachable } from "@/lib/utils";
 import type { AddPick } from "@/store/add-title";
 
 /** What a looked-up title is. */
@@ -110,12 +111,14 @@ function searchedName({ kind, candidate }: AddPick): SearchedName {
       return "release_type" in candidate
         ? { title: candidate.title, credit: candidate.artist_name ?? "" }
         : { title: candidate.name };
+    default:
+      return unreachable(kind, `Unhandled pick kind: ${String(kind)}`);
   }
 }
 
 /** A provider's answer with what is named as typed first, else in the order it came. */
 export function bestNamedFirst(typed: string, picks: readonly AddPick[]): AddPick[] {
-  return byMatch(picks, nameQuery(typed), searchedName);
+  return byMatch(picks, { query: nameQuery(typed), nameOf: searchedName });
 }
 
 /** MusicBrainz's answer of one kind, best named first, and how many of it show unasked. */

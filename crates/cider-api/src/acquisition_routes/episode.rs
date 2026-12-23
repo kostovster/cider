@@ -187,7 +187,9 @@ pub(crate) async fn seeking_better_copies(
 /// the search back.
 ///
 /// # Errors
-/// As [`seeking_better_copies`].
+/// [`CiderError::NotFound`] when the series is gone while it holds files,
+/// [`CiderError::Internal`] when its quality profile is; a storage error
+/// otherwise.
 pub(crate) async fn wants_better_copy(
     storage: &Storage,
     series_id: i64,

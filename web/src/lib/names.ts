@@ -77,8 +77,7 @@ const RANK: Readonly<Record<NameMatch, number>> = { exact: 0, starts: 1, words: 
 /** `items` with the exactly named first, then those starting as typed, then the rest, each in its order. */
 export function byMatch<T>(
   items: readonly T[],
-  query: NameQuery | null,
-  nameOf: (item: T) => SearchedName,
+  { query, nameOf }: { query: NameQuery | null; nameOf: (item: T) => SearchedName },
 ): T[] {
   const rank = (item: T) => RANK[query?.match(nameOf(item)) ?? "words"];
   return items

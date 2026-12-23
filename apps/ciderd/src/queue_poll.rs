@@ -3,15 +3,17 @@
 //!
 //! qBittorrent has no push API, so live queue updates are poll-backed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::time::Duration;
 
 use cider_api::{ClientQueue, EventHub};
+use cider_core::{GrabTargetKind, MediaType};
 use cider_search::{AdapterCache, QueueItemView, SearchService, SearchServiceError};
-use cider_storage::{DownloadClientRecord, Storage, StorageError, UnreadRun};
+use cider_storage::{DownloadClientRecord, OpenDownload, Storage, StorageError, UnreadRun};
 use jiff::{SignedDuration, Timestamp};
 use tokio::task::{AbortHandle, Id as TaskId, JoinError, JoinSet};
 
+use crate::library_publisher::{self, HubLibraryPublisher};
 use crate::music::DownloadKey;
 
 // qBittorrent's web UI refreshes on a similar cadence; 2s keeps the queue page responsive without hammering the client.
@@ -21,9 +23,10 @@ const NOT_ANSWERING_AFTER: SignedDuration = SignedDuration::from_mins(1);
 
 /// Read each enabled download client's queue every two seconds, forever,
 /// whether or not a `/ws` client listens: stamp the progress of each moving
-/// download, publish the client's downloads, and store whether it answers. The
-/// clients are read side by side, so one that takes long holds up only its own
-/// next read.
+/// download, publish the client's downloads, tell open pages of each title
+/// whose download began, ended or left its client, and store whether the client
+/// answers. The clients are read side by side, so one that takes long holds up
+/// only its own next read.
 pub async fn run(storage: Storage, adapter_cache: AdapterCache, events: EventHub) {
     let mut ticker = tokio::time::interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -46,6 +49,16 @@ struct Poll {
     events: EventHub,
     watched: HashMap<i64, Watched>,
     reads: JoinSet<Queue>,
+    // As they stood at the last tick; `None` before the first.
+    open: Option<BTreeSet<Download>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Download {
+    grab: i64,
+    kind: GrabTargetKind,
+    title: i64,
+    on_client: bool,
 }
 
 // What the poll knows of one enabled client.
@@ -80,19 +93,25 @@ impl Poll {
             events,
             watched: HashMap::new(),
             reads: JoinSet::new(),
+            open: None,
+        }
+    }
+
+    async fn ask(&mut self, now: Timestamp) {
+        match self.due().await {
+            Ok((enabled, newest_grab)) => self.read_each(enabled, newest_grab, now).await,
+            Err(err) => tracing::warn!(error = %err, "queue poll failed; retrying next tick"),
         }
     }
 
     // Starts a read of every enabled client but those whose last one is still
     // under way. A client edited since starts over, one switched off is dropped.
-    async fn ask(&mut self, now: Timestamp) {
-        let (enabled, newest_grab) = match self.due().await {
-            Ok(due) => due,
-            Err(err) => {
-                tracing::warn!(error = %err, "queue poll failed; retrying next tick");
-                return;
-            }
-        };
+    async fn read_each(
+        &mut self,
+        enabled: Vec<DownloadClientRecord>,
+        newest_grab: i64,
+        now: Timestamp,
+    ) {
         self.watched.retain(|id, watched| {
             enabled
                 .iter()
@@ -100,6 +119,9 @@ impl Poll {
         });
         self.events
             .keep_clients(&enabled.iter().map(|record| record.id).collect());
+        if let Err(err) = self.tell_of_downloads(&enabled).await {
+            tracing::warn!(error = %err, "open downloads could not be read; retrying next tick");
+        }
         for record in enabled {
             let watched = self.watched.entry(record.id).or_insert_with(|| Watched {
                 record: record.clone(),
@@ -123,6 +145,83 @@ impl Poll {
         }
     }
 
+    async fn tell_of_downloads(
+        &mut self,
+        enabled: &[DownloadClientRecord],
+    ) -> Result<(), StorageError> {
+        let open = self.open_downloads(enabled).await?;
+        if let Some(before) = &self.open {
+            self.tell_of_moves(before, &open).await?;
+        }
+        self.open = Some(open);
+        Ok(())
+    }
+
+    // Tells open pages of each title a grab began or ended for since the last
+    // tick, whoever did it, and of one whose download its client stopped or
+    // began listing.
+    async fn tell_of_moves(
+        &self,
+        before: &BTreeSet<Download>,
+        open: &BTreeSet<Download>,
+    ) -> Result<(), StorageError> {
+        let moved = |kind| {
+            before
+                .symmetric_difference(open)
+                .filter(move |download| download.kind == kind)
+                .map(|download| download.title)
+        };
+        let albums: Vec<i64> = moved(GrabTargetKind::Album).collect();
+        let artists = self.storage.albums().artists_for(&albums).await?;
+        let library = HubLibraryPublisher::new(self.events.clone());
+        for (media, ids) in [
+            (MediaType::Movies, moved(GrabTargetKind::Movie).collect()),
+            (MediaType::Tv, moved(GrabTargetKind::Series).collect()),
+            (MediaType::Music, artists.into_values().collect()),
+        ] {
+            library_publisher::publish_changed(&library, media, &ids);
+        }
+        Ok(())
+    }
+
+    async fn open_downloads(
+        &self,
+        enabled: &[DownloadClientRecord],
+    ) -> Result<BTreeSet<Download>, StorageError> {
+        let queues = self.events.client_queues();
+        let listed: BTreeSet<(i64, String)> = queues
+            .items()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| (item.client_id, item.id))
+            .collect();
+        let grabs = self.storage.grab_history().open_grabs().await?;
+        Ok(grabs
+            .into_iter()
+            .filter_map(|grab| {
+                let title = grab.media_target?;
+                let on_client = grab.external_id.is_some_and(|handle| {
+                    let download = OpenDownload {
+                        grab_id: grab.id,
+                        download_client: grab.download_client,
+                        external_id: handle,
+                    };
+                    enabled
+                        .iter()
+                        .any(|client| client.id == grab.download_client)
+                        && (queues.awaits(&download)
+                            || listed.contains(&(grab.download_client, download.external_id)))
+                });
+                Some(Download {
+                    grab: grab.id,
+                    kind: title.kind,
+                    title: title.id,
+                    on_client,
+                })
+            })
+            .collect())
+    }
+
     async fn due(&self) -> Result<(Vec<DownloadClientRecord>, i64), StorageError> {
         Ok((
             self.storage.download_clients().enabled().await?,
@@ -140,46 +239,54 @@ impl Poll {
                 (err.id(), None)
             }
         };
-        let Some(watched) = self.watched.values_mut().find(|watched| {
+        let asked = self.watched.values_mut().find(|watched| {
             watched
                 .reading
                 .as_ref()
                 .is_some_and(|reading| reading.task.id() == task)
-        }) else {
-            return;
-        };
-        let (Some(reading), Some(queue)) = (watched.reading.take(), queue) else {
-            return;
-        };
-        let client = &watched.record;
+        });
+        if let Some(watched) = asked
+            && let Some(reading) = watched.reading.take()
+            && let Some(queue) = queue
+        {
+            watched
+                .settle(&self.storage, &self.events, &reading, queue, now)
+                .await;
+        }
+    }
+}
+
+impl Watched {
+    async fn settle(
+        &mut self,
+        storage: &Storage,
+        events: &EventHub,
+        reading: &Reading,
+        queue: Queue,
+        now: Timestamp,
+    ) {
+        let client = &self.record;
         match queue {
             Ok(items) => {
-                watched.silent_since = None;
-                record_progress(
-                    &self.storage,
-                    &items,
-                    &mut watched.downloaded,
-                    now.as_second(),
-                )
-                .await;
-                self.events.publish_client_queue(
+                self.silent_since = None;
+                record_progress(storage, &items, &mut self.downloaded, now.as_second()).await;
+                events.publish_client_queue(
                     client.id,
                     ClientQueue::Answered {
                         items,
                         newest_grab: reading.newest_grab,
                     },
                 );
-                note_answered(&self.storage, client, now).await;
+                note_answered(storage, client, now).await;
             }
             // The client answered; what its downloads are for did not read.
             Err(SearchServiceError::Storage(err)) => {
                 tracing::warn!(error = %err, "queue poll failed; retrying next tick");
             }
             Err(failure) => {
-                let since = *watched.silent_since.get_or_insert(reading.started);
-                self.events
-                    .publish_client_queue(client.id, ClientQueue::Unread);
-                note_silent(&self.storage, client, &failure, since, now).await;
+                let since = *self.silent_since.get_or_insert(reading.started);
+                events.publish_client_queue(client.id, ClientQueue::Unread);
+                note_silent(storage, client, &failure, since, now).await;
             }
         }
     }
@@ -197,7 +304,6 @@ fn configured_alike(a: &DownloadClientRecord, b: &DownloadClientRecord) -> bool 
     configuration(a) == configuration(b)
 }
 
-// Writes only what the answer changes, which for a healthy client is nothing.
 // A failed write is retried by the next read, which finds the same row.
 async fn note_answered(storage: &Storage, client: &DownloadClientRecord, now: Timestamp) {
     if client.unread_since.is_none() && client.health.is_some() {
@@ -296,17 +402,27 @@ async fn record_progress(
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::time::Duration;
 
-    use cider_api::EventHub;
+    use cider_api::ws::LibraryAction;
+    use cider_api::{EventHub, ServerEvent};
     use cider_common::settings_validation::EgressPolicy;
-    use cider_core::{DownloadClientAuthKind, DownloadClientKind, GrabStatus, Health};
+    use cider_core::{
+        DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind, Health,
+    };
     use cider_search::{AdapterCache, QueueItemView, QueueStateView};
-    use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{ClientVerdict, DownloadClientRecord, GrabbedBy, Storage};
+    use cider_storage::test_util::{self, TestStorage, seed_title, storage};
+    use cider_storage::{
+        ClientVerdict, DownloadClientRecord, DownloadClientUpdate, GrabTarget, GrabbedBy,
+        NewDownloadClient, NewGrab, Storage,
+    };
     use jiff::Timestamp;
+    use tempfile::TempDir;
+    use tokio::sync::broadcast::Receiver;
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers};
 
     use crate::music::DownloadKey;
 
@@ -421,7 +537,6 @@ mod test {
         // download. A progress observation on each must stamp that client's own
         // grab — neither snapshot may shadow the other's progress by keying on the
         // handle alone.
-        use cider_storage::NewGrab;
         let TestStorage { storage, dir: _dir } = storage().await;
         let grab = |client: i64, release: &str| NewGrab {
             release_id: release.to_owned(),
@@ -484,14 +599,14 @@ mod test {
         );
     }
 
-    async fn qbittorrent_downloading(hash: &str) -> wiremock::MockServer {
-        let server = wiremock::MockServer::start().await;
-        let reads = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    async fn qbittorrent_downloading(hash: &str) -> MockServer {
+        let server = MockServer::start().await;
+        let reads = Arc::new(AtomicU64::new(0));
         let hash = hash.to_owned();
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-            .respond_with(move |_request: &wiremock::Request| {
-                let read = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+        Mock::given(matchers::path("/api/v2/torrents/info"))
+            .respond_with(move |_request: &Request| {
+                let read = reads.fetch_add(1, Ordering::SeqCst);
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
                     "hash": hash, "name": "Moving", "category": "cider", "progress": 0.1,
                     "state": "downloading", "size": 1000, "downloaded": 100 * (read + 1),
                     "dlspeed": 1, "eta": 60, "save_path": "/downloads",
@@ -528,10 +643,10 @@ mod test {
         );
     }
 
-    async fn store_qbittorrent(storage: &cider_storage::Storage, url: &str) -> i64 {
+    async fn store_qbittorrent(storage: &Storage, url: &str) -> i64 {
         storage
             .download_clients()
-            .create(&cider_storage::NewDownloadClient {
+            .create(&NewDownloadClient {
                 name: url.to_owned(),
                 kind: DownloadClientKind::Qbittorrent,
                 url: url.to_owned(),
@@ -548,22 +663,20 @@ mod test {
             .id
     }
 
-    async fn qbittorrent_down() -> wiremock::MockServer {
-        let server = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-            .respond_with(wiremock::ResponseTemplate::new(500))
+    async fn qbittorrent_down() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(matchers::path("/api/v2/torrents/info"))
+            .respond_with(ResponseTemplate::new(500))
             .mount(&server)
             .await;
         server
     }
 
     // Takes each connection and never answers.
-    async fn qbittorrent_hanging() -> wiremock::MockServer {
-        let server = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::any())
-            .respond_with(
-                wiremock::ResponseTemplate::new(200).set_delay(std::time::Duration::from_hours(1)),
-            )
+    async fn qbittorrent_hanging() -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(matchers::any())
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_hours(1)))
             .mount(&server)
             .await;
         server
@@ -614,10 +727,10 @@ mod test {
             events,
         ));
 
-        let moved = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            let mut sizes = std::collections::BTreeSet::new();
+        let moved = tokio::time::timeout(Duration::from_secs(10), async {
+            let mut sizes = BTreeSet::new();
             while sizes.len() < 3 {
-                if let Ok(cider_api::ServerEvent::QueueUpdate(items)) = frames.recv().await {
+                if let Ok(ServerEvent::QueueUpdate(items)) = frames.recv().await {
                     sizes.extend(items.iter().map(|item| item.downloaded_bytes));
                 }
             }
@@ -627,7 +740,7 @@ mod test {
         poll.abort();
 
         assert_eq!(
-            (Ok(std::collections::BTreeSet::from([100, 200, 300])), true),
+            (Ok(BTreeSet::from([100, 200, 300])), true),
             (
                 moved,
                 storage
@@ -644,7 +757,7 @@ mod test {
     async fn open_grab_on(storage: &Storage, client: i64, handle: &str) -> i64 {
         storage
             .grab_history()
-            .insert(&cider_storage::NewGrab {
+            .insert(&NewGrab {
                 release_id: "rid".to_owned(),
                 title: "Moving".to_owned(),
                 indexer: None,
@@ -661,6 +774,125 @@ mod test {
             .id
     }
 
+    async fn qbittorrent_listing(hash: &'static str, lists: &Arc<AtomicBool>) -> MockServer {
+        let server = MockServer::start().await;
+        let lists = Arc::clone(lists);
+        Mock::given(matchers::path("/api/v2/torrents/info"))
+            .respond_with(move |_request: &Request| {
+                let item = serde_json::json!({
+                    "hash": hash, "name": "Moving", "category": "cider", "progress": 0.1,
+                    "state": "downloading", "size": 1000, "downloaded": 100, "dlspeed": 1,
+                    "eta": 60, "save_path": "/downloads", "content_path": "/downloads/Moving"
+                });
+                let listed = lists.load(Ordering::SeqCst).then_some(item);
+                ResponseTemplate::new(200).set_body_json(listed.into_iter().collect::<Vec<_>>())
+            })
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn told(frames: &mut Receiver<ServerEvent>) -> Vec<(String, i64)> {
+        std::iter::from_fn(|| frames.try_recv().ok())
+            .filter_map(|event| match event {
+                ServerEvent::LibraryUpdate(change) => {
+                    assert_eq!(LibraryAction::Changed, change.action);
+                    Some((change.media_type, change.id))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn open_pages_are_told_of_a_title_when_its_download_begins_leaves_its_client_and_ends() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+        for (kind, media) in [
+            (GrabTargetKind::Movie, "movies"),
+            (GrabTargetKind::Series, "tv"),
+            (GrabTargetKind::Album, "music"),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let target = GrabTarget { kind, id: 7 };
+            seed_title(&storage, target).await;
+            let page = match kind {
+                GrabTargetKind::Movie | GrabTargetKind::Series => 7,
+                GrabTargetKind::Album => storage
+                    .albums()
+                    .artists_for(&[7])
+                    .await
+                    .expect("the album's artist")[&7],
+            };
+            let lists = Arc::new(AtomicBool::new(true));
+            let server = qbittorrent_listing(HASH, &lists).await;
+            let client = store_qbittorrent(&storage, &server.uri()).await;
+            let mut poll = poll_of(&storage);
+            let mut frames = poll.events.subscribe();
+            tick(&mut poll, second(1_000)).await;
+
+            let before = told(&mut frames);
+            let grab = storage
+                .grab_history()
+                .insert(&NewGrab {
+                    download_client: client,
+                    external_id: Some(HASH.to_owned()),
+                    media_target: Some(target),
+                    ..test_util::new_grab("rid", "Moving", 10)
+                })
+                .await
+                .expect("the grab is recorded")
+                .id;
+            tick(&mut poll, second(1_002)).await;
+            let begun = told(&mut frames);
+            tick(&mut poll, second(1_004)).await;
+            let running = told(&mut frames);
+            lists.store(false, Ordering::SeqCst);
+            tick(&mut poll, second(1_006)).await;
+            tick(&mut poll, second(1_008)).await;
+            let left = told(&mut frames);
+            storage
+                .grab_history()
+                .mark_status(grab, GrabStatus::Failed, 1_009)
+                .await
+                .expect("the grab is retired");
+            tick(&mut poll, second(1_010)).await;
+            let ended = told(&mut frames);
+
+            let title = vec![(media.to_owned(), page)];
+            assert_eq!(
+                [Vec::new(), title.clone(), Vec::new(), title.clone(), title],
+                [before, begun, running, left, ended],
+                "once at each step, and never while it runs"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_download_already_running_at_the_start_is_told_to_no_one() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let target = GrabTarget {
+            kind: GrabTargetKind::Movie,
+            id: 7,
+        };
+        seed_title(&storage, target).await;
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                media_target: Some(target),
+                ..test_util::new_grab("rid", "Moving", 10)
+            })
+            .await
+            .expect("the grab is recorded");
+        let mut poll = poll_of(&storage);
+        let mut frames = poll.events.subscribe();
+
+        for at in [1_000, 1_002] {
+            tick(&mut poll, second(at)).await;
+        }
+
+        assert_eq!(Vec::<(String, i64)>::new(), told(&mut frames));
+    }
+
     #[tokio::test]
     async fn an_edited_client_is_read_anew_while_its_old_address_hangs() {
         const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -670,9 +902,9 @@ mod test {
         let client = store_qbittorrent(&storage, &hanging.uri()).await;
         let mut poll = poll_of(&storage);
         poll.ask(second(1_000)).await;
-        let update = cider_storage::DownloadClientUpdate {
+        let update = DownloadClientUpdate {
             url: Some(live.uri()),
-            ..cider_storage::DownloadClientUpdate::default()
+            ..DownloadClientUpdate::default()
         };
         storage
             .download_clients()
@@ -710,30 +942,28 @@ mod test {
         );
     }
 
-    // One qBittorrent that answers while `answers` is on and refuses its login
-    // while it is off, polled by a clock the test sets.
     struct Polled {
         storage: Storage,
         client: i64,
         answers: Arc<AtomicBool>,
         policy: EgressPolicy,
         poll: Poll,
-        _dir: tempfile::TempDir,
-        _server: wiremock::MockServer,
+        _dir: TempDir,
+        _server: MockServer,
     }
 
     impl Polled {
         async fn new(answers: bool, allow_private: bool) -> Self {
             let TestStorage { storage, dir } = storage().await;
             let answers = Arc::new(AtomicBool::new(answers));
-            let server = wiremock::MockServer::start().await;
+            let server = MockServer::start().await;
             let answering = Arc::clone(&answers);
-            wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-                .respond_with(move |_request: &wiremock::Request| {
+            Mock::given(matchers::path("/api/v2/torrents/info"))
+                .respond_with(move |_request: &Request| {
                     if answering.load(Ordering::SeqCst) {
-                        wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
+                        ResponseTemplate::new(200).set_body_json(serde_json::json!([]))
                     } else {
-                        wiremock::ResponseTemplate::new(401)
+                        ResponseTemplate::new(401)
                     }
                 })
                 .mount(&server)
@@ -884,20 +1114,22 @@ mod test {
 
     // Refuses the login with `status`, which is a wrong password's or, with
     // 403, the ban of cider's address.
-    async fn qbittorrent_refusing_the_login(status: u16) -> wiremock::MockServer {
-        let server = wiremock::MockServer::start().await;
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/auth/login"))
-            .respond_with(wiremock::ResponseTemplate::new(status))
+    async fn qbittorrent_refusing_the_login(status: u16) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(matchers::path("/api/v2/auth/login"))
+            .and(matchers::body_string_contains("username=admin"))
+            .and(matchers::body_string_contains("password="))
+            .respond_with(ResponseTemplate::new(status))
             .mount(&server)
             .await;
-        wiremock::Mock::given(wiremock::matchers::path("/api/v2/torrents/info"))
-            .respond_with(wiremock::ResponseTemplate::new(403))
+        Mock::given(matchers::path("/api/v2/torrents/info"))
+            .respond_with(ResponseTemplate::new(403))
             .mount(&server)
             .await;
         server
     }
 
-    async fn logins(server: &wiremock::MockServer) -> usize {
+    async fn logins(server: &MockServer) -> usize {
         server
             .received_requests()
             .await
@@ -910,30 +1142,22 @@ mod test {
     async fn store_with_a_password(storage: &Storage, url: &str) -> i64 {
         storage
             .download_clients()
-            .create(&cider_storage::NewDownloadClient {
+            .create(&NewDownloadClient {
                 auth_kind: DownloadClientAuthKind::Password,
                 username: Some("admin".to_owned()),
                 password: Some("mistyped".to_owned()),
-                ..cider_storage::test_util::new_download_client(
-                    "qbit",
-                    DownloadClientKind::Qbittorrent,
-                    url,
-                )
+                ..test_util::new_download_client("qbit", DownloadClientKind::Qbittorrent, url)
             })
             .await
             .expect("the client is stored")
             .id
     }
 
-    const MINUTE: std::time::Duration = std::time::Duration::from_mins(1);
-    const HOUR: std::time::Duration = std::time::Duration::from_hours(1);
+    const MINUTE: Duration = Duration::from_mins(1);
+    const HOUR: Duration = Duration::from_hours(1);
 
     // The logins `server` met once 40 polls ran after each of `steps`.
-    async fn logins_after(
-        poll: &mut Poll,
-        server: &wiremock::MockServer,
-        steps: &[std::time::Duration],
-    ) -> Vec<usize> {
+    async fn logins_after(poll: &mut Poll, server: &MockServer, steps: &[Duration]) -> Vec<usize> {
         let mut met = Vec::new();
         for step in steps {
             tokio::time::advance(*step).await;
@@ -1018,9 +1242,9 @@ mod test {
         let client = store_with_a_password(&storage, &server.uri()).await;
         let mut poll = poll_of(&storage);
         tick(&mut poll, second(1_000)).await;
-        let update = cider_storage::DownloadClientUpdate {
+        let update = DownloadClientUpdate {
             password: Some("another".to_owned()),
-            ..cider_storage::DownloadClientUpdate::default()
+            ..DownloadClientUpdate::default()
         };
         storage
             .download_clients()
@@ -1110,9 +1334,9 @@ mod test {
         let mut polled = Polled::new(false, true).await;
         polled.tick(1_000).await;
         for enabled in [false, true] {
-            let update = cider_storage::DownloadClientUpdate {
+            let update = DownloadClientUpdate {
                 enabled: Some(enabled),
-                ..cider_storage::DownloadClientUpdate::default()
+                ..DownloadClientUpdate::default()
             };
             polled
                 .storage
@@ -1137,9 +1361,9 @@ mod test {
         const NAME: &str = "MARK_queue_poll_dead_client";
         let capture = crate::acquire::shared::test::capture();
         let mut polled = Polled::new(false, true).await;
-        let named = cider_storage::DownloadClientUpdate {
+        let named = DownloadClientUpdate {
             name: Some(NAME.to_owned()),
-            ..cider_storage::DownloadClientUpdate::default()
+            ..DownloadClientUpdate::default()
         };
         polled
             .storage

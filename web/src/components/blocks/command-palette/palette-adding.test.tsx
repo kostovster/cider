@@ -8,7 +8,7 @@ import {
   expectAt,
   field,
   movieCandidate,
-  renderBody,
+  renderOpenPalette,
   resetPalette,
   selectedRow,
   stubTmdb,
@@ -36,7 +36,7 @@ function stubAdd(answered: Promise<void> = Promise.resolve()) {
 
 async function askTmdbByKey(typed: string) {
   const user = userEvent.setup();
-  const { onClose } = renderBody();
+  const { onClose } = renderOpenPalette();
   await user.type(field(), typed);
   await waitFor(() => expect(selectedRow()).toHaveTextContent("Search TMDB"));
   await user.keyboard("{Enter}");

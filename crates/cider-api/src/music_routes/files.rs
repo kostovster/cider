@@ -15,6 +15,7 @@ use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
 use crate::music_routes::handlers;
 use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::view::TrackFileView;
+use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/albums/{album_id}/files` — list every imported file backing the
@@ -38,14 +39,24 @@ pub async fn list_album_files(
         return Err(CiderError::NotFound);
     }
     let tracks = storage.tracks().by_album(album_id).await?;
-    let files = storage.track_files();
-    let mut views = Vec::new();
+    let mut files = Vec::new();
     for track in &tracks {
-        let backing = files.by_track(track.id).await?;
-        for file in backing {
-            views.push(TrackFileView::new(file, track));
+        for file in storage.track_files().by_track(track.id).await? {
+            files.push((track, file));
         }
     }
+    let grabs: Vec<i64> = files
+        .iter()
+        .filter_map(|(_track, file)| file.grab_id)
+        .collect();
+    let item_grabs = storage.grab_tracks().item_grabs_among(&grabs).await?;
+    let views = files
+        .into_iter()
+        .map(|(track, file)| {
+            let grabbed_alone = file.grab_id.is_some_and(|grab| item_grabs.contains(&grab));
+            TrackFileView::new(file, track, grabbed_alone)
+        })
+        .collect();
     Ok(Json(views))
 }
 
@@ -119,7 +130,8 @@ pub async fn delete_album_file(
     if purpose.gets_another() {
         refuse_unsearched(&storage, &track).await?;
     }
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
+    let origin =
+        file_delete::resolve_origin(&storage, purpose, file.grab_id, Some(track.id)).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Music,
@@ -148,9 +160,13 @@ pub async fn delete_album_file(
         purpose,
         origin.as_ref(),
     );
+    hub.publish_library(LibraryChange::new(
+        MediaType::Music,
+        LibraryAction::Changed,
+        artist_id,
+    ));
     if let Some(library) = searched_by {
-        let change = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
-        file_delete::search_again(MediaType::Music, album_id, hub, change, async move {
+        search_missing::start_after_add(hub, MediaType::Music, artist_id, async move {
             library
                 .search_album_missing(album_id, time::now_whole_second())
                 .await
@@ -200,10 +216,7 @@ mod test {
     use crate::music_routes::test_fake::FakeArtistLibrary;
     use crate::ws::ServerEvent;
 
-    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: false,
-    };
+    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome::NOT_ASKED;
 
     fn mbid(s: &str) -> MbId {
         MbId::try_from(s).expect("valid mbid")
@@ -422,19 +435,12 @@ mod test {
             .artist_id;
         assert_eq!(
             (
-                DeleteFileOutcome {
-                    blocklisted: false,
-                    blocklist_unresolved: true,
-                },
+                DeleteFileOutcome::UNRESOLVED,
                 false,
                 None,
                 true,
                 [Some(format!("album {album}")), None],
-                ServerEvent::LibraryUpdate(LibraryChange::new(
-                    MediaType::Music,
-                    LibraryAction::Changed,
-                    artist,
-                )),
+                [changed(artist), changed(artist)],
             ),
             (
                 outcome.0,
@@ -442,11 +448,50 @@ mod test {
                 storage.track_files().by_id(file_id).await.expect("by_id"),
                 is_monitored(&storage, album).await,
                 searched,
-                frames.recv().await.expect("a frame"),
+                [
+                    frames.recv().await.expect("a frame"),
+                    frames.recv().await.expect("a frame"),
+                ],
             ),
             "the file goes, its album is wanted, only that album is searched, and open pages \
-             are told of the artist once the search ended",
+             are told of the artist at once and when the search ended",
         );
+    }
+
+    fn changed(artist: i64) -> ServerEvent {
+        ServerEvent::LibraryUpdate(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            artist,
+        ))
+    }
+
+    #[tokio::test]
+    async fn deleting_a_file_tells_open_pages_of_its_artist() {
+        let TestStorage { storage, dir } = storage().await;
+        let (album, track) = seeded_album(&storage).await;
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        let artist = storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .artist_id;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+
+        let _outcome = super::delete_album_file(
+            State(None),
+            State(storage.clone()),
+            State(hub),
+            Path((album, file_id)),
+            DeleteFileParams::echoing(false, false, &path.to_string_lossy()),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(Ok(changed(artist)), frames.try_recv());
     }
 
     #[tokio::test]
@@ -949,25 +994,22 @@ mod blocklist_grain_test {
 
     use axum::extract::{Path, State};
     use cider_common::api::AppQuery;
-    use cider_core::{GrabStatus, GrabTargetKind};
+    use cider_core::{GrabStatus, GrabTargetKind, ReleaseType};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewTrack, Storage};
+    use cider_storage::{
+        GrabTarget, GrabbedBy, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage,
+    };
     use cider_test_support::file_grab_link::FileTable;
 
+    use super::list_album_files;
     use super::test::{
         delete_album_file, library_root, searching_library, seeded_album, seeded_file,
     };
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
     use crate::ws::EventHub;
 
-    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: true,
-        blocklist_unresolved: false,
-    };
-    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: true,
-    };
+    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome::BLOCKLISTED;
+    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome::UNRESOLVED;
     const MISSING_GRAB_ID: i64 = 999;
 
     fn blocklisting(listed: &std::path::Path) -> AppQuery<DeleteFileParams> {
@@ -995,6 +1037,76 @@ mod blocklist_grain_test {
         assert_eq!(1, listed.len());
         assert_eq!("rid-album", listed[0].release_id);
         assert_eq!(Some("mixtapetorrent".to_owned()), listed[0].indexer);
+    }
+
+    #[tokio::test]
+    async fn blocking_the_release_of_a_file_grabbed_for_one_track_bars_it_for_that_track_alone() {
+        let TestStorage { storage, dir } = storage().await;
+        let (album, track) = seeded_album(&storage).await;
+        // Grabbed for another album, whose merge into this one brought the file here.
+        let artist_id = storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .artist_id;
+        let merged = storage
+            .albums()
+            .create(&NewAlbum {
+                artist_id,
+                mb_id: None,
+                title: "Animals (Remastered)".to_owned(),
+                release_type: ReleaseType::Album,
+                released_at: None,
+                monitored: true,
+            })
+            .await
+            .expect("the other album")
+            .id;
+        let its_track = seeded_second_track(&storage, merged).await;
+        let landed = album_grab(&storage, merged, "rid-mix", GrabStatus::Imported, 1_000).await;
+        let _recorded = storage
+            .grab_tracks()
+            .insert(&NewGrabTrack {
+                grab_id: landed,
+                track_id: its_track,
+                file: "05 - Pigs.flac",
+            })
+            .await
+            .expect("the item grab's track");
+        let (file_id, path) = seeded_file(&storage, &dir, "01.flac", track).await;
+        link_file(&storage, file_id, Some(landed)).await;
+        let listed = list_album_files(State(storage.clone()), Path(album))
+            .await
+            .expect("the files list");
+
+        let outcome = delete_album_file(
+            State(storage.clone()),
+            Path((album, file_id)),
+            blocklisting(&path),
+        )
+        .await
+        .expect("delete");
+
+        assert_eq!(
+            (
+                vec![true],
+                DeleteFileOutcome::BARRED_FOR_TRACK,
+                Vec::<String>::new(),
+                vec!["rid-mix".to_owned()],
+            ),
+            (
+                listed.0.iter().map(|file| file.grabbed_alone).collect(),
+                outcome.0,
+                blocklisted_releases(&storage).await,
+                storage
+                    .grab_refusals()
+                    .barred_for_track(track, i64::MAX)
+                    .await
+                    .expect("the track's barred copies"),
+            ),
+        );
     }
 
     #[tokio::test]

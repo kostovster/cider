@@ -940,7 +940,7 @@ export function makeMovieBrowseDetail(
 export function makeSeriesBrowseDetail(
   overrides: Partial<SeriesBrowseDetailView> = {},
 ): SeriesBrowseDetailView {
-  return {
+  const series = {
     tvdb_id: 371980,
     tmdb_id: 95396,
     title: "Severance",
@@ -975,11 +975,23 @@ export function makeSeriesBrowseDetail(
     season_count: 2,
     episode_count: 18,
     episodes: null,
-    state: "missing",
+    state: "missing" as const,
     monitored: false,
     requested_by_me: false,
     requestable: true,
     ...overrides,
+  };
+  // As the server serves them: a series that takes no request has no open season.
+  const season_states = series.season_states.map((season) => ({
+    ...season,
+    requestable: season.requestable && series.requestable,
+  }));
+  return {
+    whole_series_requestable:
+      series.requestable &&
+      season_states.every(({ number, requestable }) => number === 0 || requestable),
+    ...series,
+    season_states,
   };
 }
 
@@ -2705,6 +2717,7 @@ export function makeAlbumPageMockup(now: Date): {
             size_bytes: bytes,
             quality: "Mp3_320",
             imported_at: imported,
+            grabbed_alone: false,
           },
         ],
   );

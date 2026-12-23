@@ -423,6 +423,33 @@ describe("MyRequests", () => {
     },
   );
 
+  it("moves the bar of a download under a finished request", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let progress = 0.4;
+    serve(() =>
+      HttpResponse.json([
+        makeRequestView({
+          kind: "series",
+          tvdb_id: 361,
+          tmdb_id: null,
+          status: "completed",
+          progress: {
+            kind: "episodes",
+            ...makeEpisodesReady(8, 9),
+            download_progress: progress,
+          },
+        }),
+      ]),
+    );
+    renderPage();
+    expect(await screen.findByText("Downloading, 40%")).toBeInTheDocument();
+    progress = 0.9;
+
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    expect(await screen.findByText("Downloading, 90%")).toBeInTheDocument();
+  });
+
   it("asks once in 30 s when every request is completed or declined", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const closed = serve([

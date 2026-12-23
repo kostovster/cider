@@ -1,6 +1,6 @@
 //! `/api/request/browse/*` — the request-portal discovery surface.
 //!
-//! A signed-in Plex user browses the metadata catalogue to find something to
+//! A signed-in account browses the metadata catalogue to find something to
 //! request: movie / series search, default discovery (trending) when no query is
 //! given, and a per-title detail view (a series detail carries its season list).
 //!
@@ -9,7 +9,7 @@
 //! The catalogue lives in `cider-metadata`, an adapter crate `cider-api` may not
 //! name (`xtask deps:check`). So the surface depends on this trait.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -125,9 +125,10 @@ fn require_browse(
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MediaState {
-    /// Everything monitored is imported (movie file; every episode has a file).
+    /// A movie with its file, or a series whose regular seasons hold a file for
+    /// every episode that has aired.
     Have,
-    /// Some but not all imported (a series with some episode files).
+    /// A series whose regular seasons hold some of those files.
     Partial,
     /// An open grab of this title's library row has its download in flight.
     Downloading,
@@ -154,8 +155,8 @@ impl From<Standing> for MediaState {
     }
 }
 
-/// The library-state a browse card / detail carries: the canonical `MediaState`
-/// plus the two per-caller booleans the UI needs for wording and affordances.
+/// Where a title of a browse card or title page stands. All of it reads the
+/// same for every caller but `requested_by_me`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct LibraryFlags {
     /// The canonical title-scoped state (global — identical for every user).
@@ -327,6 +328,10 @@ pub struct SeriesBrowseDetailView {
     /// (`0` is the specials season). Drives the request selector: a season
     /// that is not `requestable` renders disabled.
     pub season_states: Vec<SeasonRequestState>,
+    /// Whether a request may ask for the whole series: the series takes
+    /// requests and nothing covers one of its regular seasons, listed here or
+    /// not.
+    pub whole_series_requestable: bool,
     /// YouTube trailer key, when the provider surfaces one.
     pub trailer_key: Option<String>,
     /// Top cast member names, in billing order.
@@ -538,12 +543,11 @@ pub async fn browse_series_detail(
     let full = provider.get_series(tvdb_id).await?;
     let downloading = library_state::downloading_now(&storage, &hub).await?;
     let eligibility = read_eligibility(&storage, series_target(tvdb_id), &downloading).await?;
-    let season_states = season_states(&eligibility, &season_episode_counts(&full));
     Ok(Json(series_detail_view(
         tvdb_id,
         full,
-        LibraryFlags::of(&eligibility, session.user_id),
-        season_states,
+        &eligibility,
+        session.user_id,
     )))
 }
 
@@ -633,9 +637,10 @@ fn movie_detail_view(
 fn series_detail_view(
     tvdb_id: TvdbId,
     full: SeriesFull,
-    flags: LibraryFlags,
-    season_states: Vec<SeasonRequestState>,
+    eligibility: &Eligibility,
+    request_user_id: i64,
 ) -> SeriesBrowseDetailView {
+    let season_states = season_states(eligibility, &season_episode_counts(&full));
     let season_count = u16::try_from(
         season_states
             .iter()
@@ -678,13 +683,14 @@ fn series_detail_view(
         poster_url: poster_url.map(|u| u.to_string()),
         backdrop_url: backdrop_url.map(|u| u.to_string()),
         season_states,
+        whole_series_requestable: eligibility.admits(None),
         trailer_key,
         cast,
         certification,
         status: series_status_str(status),
         season_count,
         episode_count,
-        flags,
+        flags: LibraryFlags::of(eligibility, request_user_id),
     }
 }
 
@@ -698,12 +704,7 @@ fn series_status_str(status: SeriesStatus) -> String {
 }
 
 fn season_episode_counts(full: &SeriesFull) -> BTreeMap<u16, usize> {
-    let numbers: BTreeSet<u16> = full
-        .episodes
-        .iter()
-        .map(|episode| episode.season_number)
-        .collect();
-    numbers
+    full.season_numbers()
         .into_iter()
         .map(|number| {
             let episodes = full
@@ -1741,7 +1742,7 @@ mod test {
         open_grab(&storage, "h", movie_id).await;
         storage
             .grab_history()
-            .mark_imported_by_client_handle(1, "h", 3)
+            .mark_imported_by_client_handle(1, "h", None, 3)
             .await
             .expect("close the grab");
         hub.publish_client_queue(
@@ -1809,6 +1810,50 @@ mod test {
         assert!(body.contains("\"network\":\"AMC\""), "{body}");
         assert!(body.contains("\"trailer_key\":\"bbTrailerKey\""), "{body}");
         assert!(body.contains("\"episode_count\":3"), "{body}");
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_series_offers_itself_whole_only_while_the_write_would_take_it() {
+        let (app, _key, storage, _dir) = router_with_portal().await;
+        let uid = seed_user(&storage, "seed").await;
+        let (session, _csrf) = seed_session(&storage, uid).await;
+        let tvdb = TvdbId::try_from(81189_u32).expect("tvdb");
+        let series_id = seed_series(&storage, tvdb, &[true, false]).await;
+        storage
+            .series()
+            .set_series_monitored(series_id, false)
+            .await
+            .expect("unmonitor");
+        let offers = async || {
+            let (_status, text) =
+                browse_get(&app, &session, "/api/request/browse/series/81189").await;
+            let body: serde_json::Value = serde_json::from_str(&text).expect("a body");
+            (
+                body["whole_series_requestable"].clone(),
+                body["season_states"][1]["requestable"].clone(),
+            )
+        };
+
+        let before = offers().await;
+        // A season the provider lists no more, or never did.
+        request_series(
+            &storage,
+            uid,
+            tvdb,
+            Some(SeasonPartial {
+                season_numbers: BTreeSet::from([9]),
+            }),
+        )
+        .await;
+
+        assert_eq!(
+            (
+                (serde_json::json!(true), serde_json::json!(true)),
+                (serde_json::json!(false), serde_json::json!(true)),
+            ),
+            (before, offers().await),
+        );
         storage.close().await;
     }
 

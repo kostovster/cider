@@ -263,11 +263,11 @@ export function isDeleted(episode: EpisodeStatus): boolean {
 }
 
 /**
- * The chip of an episode's file: for an unmonitored episode with no file Deleted once it aired
- * and held one, else Not monitored; for any other its served state.
+ * The chip of an episode's file: for an unmonitored episode with no file and none downloading
+ * Deleted once it aired and held one, else Not monitored; for any other its served state.
  */
 export function episodeChip(episode: EpisodeStatus): ChipStatus {
-  if (episode.has_file || episode.monitored) {
+  if (episode.has_file || episode.monitored || episode.state === "downloading") {
     return libraryChip(episode.state);
   }
   return chip("off", isDeleted(episode) ? "Deleted" : NOT_MONITORED);
@@ -308,11 +308,7 @@ export function releaseDayChip(
     : chip("upcoming", formatDayMonth(gate.opens_at, nowMs));
 }
 
-/**
- * How many episodes can be watched: "8 of 9 episodes ready", or "3 episodes ready" when that
- * is every one that has aired.
- */
-export function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
+function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
   const count = ready === aired ? "" : `${formatCount(ready)} of `;
   return `${count}${formatCountOf(aired, EPISODES)} ready`;
 }
@@ -938,11 +934,15 @@ function approvedEpisodesLine({
     : line({ tone: "missing", word: "Partly downloaded", condition: "partly_ready" });
 }
 
-function completedEpisodesLine(
-  progress: Extract<OperatorProgress, { kind: "episodes" }>,
-  decidedAt: number | null | undefined,
-  nowMs: number,
-): RequestLine {
+function completedEpisodesLine({
+  progress,
+  decidedAt,
+  nowMs,
+}: {
+  progress: Extract<OperatorProgress, { kind: "episodes" }>;
+  decidedAt: number | null | undefined;
+  nowMs: number;
+}): RequestLine {
   const { ready, aired, next_airs_at: next, complete_seasons: seasons } = progress;
   if (ready === 0) {
     return next === null
@@ -960,11 +960,15 @@ function completedEpisodesLine(
   });
 }
 
-function portalEpisodesLine(
-  progress: Extract<PortalProgress, { kind: "episodes" }>,
-  status: RequestView["status"],
-  nowMs: number,
-): RequestLine {
+function portalEpisodesLine({
+  progress,
+  status,
+  nowMs,
+}: {
+  progress: Extract<PortalProgress, { kind: "episodes" }>;
+  status: RequestView["status"];
+  nowMs: number;
+}): RequestLine {
   const { ready, download_progress: download } = progress;
   const next = nextEpisodeText(progress, nowMs);
   if (ready > 0) {
@@ -983,11 +987,15 @@ function portalEpisodesLine(
 
 const GONE = { tone: "off", word: "No longer in the library", condition: "gone" } as const;
 
-function operatorLine(
-  progress: OperatorProgress,
-  request: OperatorRequest,
-  nowMs: number,
-): RequestLine {
+function operatorLine({
+  progress,
+  request,
+  nowMs,
+}: {
+  progress: OperatorProgress;
+  request: OperatorRequest;
+  nowMs: number;
+}): RequestLine {
   switch (progress.kind) {
     case "available":
       return line({
@@ -997,7 +1005,7 @@ function operatorLine(
       });
     case "episodes":
       return request.status === "completed"
-        ? completedEpisodesLine(progress, request.decided_at, nowMs)
+        ? completedEpisodesLine({ progress, decidedAt: request.decided_at, nowMs })
         : approvedEpisodesLine(progress);
     case "gone":
       return line(GONE);
@@ -1006,11 +1014,15 @@ function operatorLine(
   }
 }
 
-function portalLine(
-  progress: PortalProgress,
-  request: Pick<RequestView, "status" | "year">,
-  nowMs: number,
-): RequestLine {
+function portalLine({
+  progress,
+  request,
+  nowMs,
+}: {
+  progress: PortalProgress;
+  request: Pick<RequestView, "status" | "year">;
+  nowMs: number;
+}): RequestLine {
   switch (progress.kind) {
     case "available":
       return line({
@@ -1019,7 +1031,7 @@ function portalLine(
         condition: "available",
       });
     case "episodes":
-      return portalEpisodesLine(progress, request.status, nowMs);
+      return portalEpisodesLine({ progress, status: request.status, nowMs });
     case "gone":
       return line(GONE);
     default: {
@@ -1058,10 +1070,10 @@ export function requestLine(
     return line({ tone: "failed", word: "Declined", condition: "declined" });
   }
   if (subject.audience === "operator" && subject.request.progress != null) {
-    return operatorLine(subject.request.progress, subject.request, nowMs);
+    return operatorLine({ progress: subject.request.progress, request: subject.request, nowMs });
   }
   if (subject.audience === "requester" && subject.request.progress != null) {
-    return portalLine(subject.request.progress, subject.request, nowMs);
+    return portalLine({ progress: subject.request.progress, request: subject.request, nowMs });
   }
   return unservedLine(subject);
 }

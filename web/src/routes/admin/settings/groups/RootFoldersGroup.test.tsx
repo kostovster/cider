@@ -596,7 +596,6 @@ describe("AddRootFolderDialog", () => {
     expect(within(addDialog).getByRole("button", { name: "Add" })).toBeDisabled();
   });
 
-  // Opens the dialog, types a path and presses Add; the server answers `refusal`.
   async function addRefused(refusal: () => Response) {
     const user = userEvent.setup();
     serveRoots([]);

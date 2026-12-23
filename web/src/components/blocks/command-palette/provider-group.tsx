@@ -6,6 +6,7 @@ import type { LibraryMediaView } from "@/lib/api";
 import { useUiStore } from "@/store";
 import type { AddPick } from "@/store/add-title";
 import { AddWord } from "@/components/blocks/add-title/add-word";
+import { PartialResults } from "@/components/blocks/add-title/partial-results";
 import { useAddTitle } from "@/components/blocks/add-title/use-add-title";
 import {
   GROUP,
@@ -38,7 +39,6 @@ function pickRow(pick: AddPick): { title: string; caption: string; imageUrl: str
     : { title: candidate.name, caption: caption(word, candidate.disambiguation), imageUrl: null };
 }
 
-// It opens the title the library has, else adds it, or hands it to the Add dialog to ask.
 function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
   const navigate = useNavigate();
   const openAddPick = useUiStore((s) => s.openAddPick);
@@ -77,7 +77,6 @@ function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
   );
 }
 
-// How many titles a group shows until all are asked for, and the row that asks.
 interface Fold {
   readonly shown: number;
   readonly value: string;
@@ -103,7 +102,7 @@ export function ProviderGroup({
   fold?: Fold | null;
   onLeave: () => void;
 }) {
-  const { picks, loading, error, retry } = answer;
+  const { picks, loading, error, partialError, retry } = answer;
   const shown = fold === null ? picks : picks.slice(0, fold.shown);
   return (
     <CommandGroup
@@ -128,7 +127,12 @@ export function ProviderGroup({
       ) : picks.length === 0 ? (
         <p className="px-2 py-2 text-small text-muted-foreground">{nothing}</p>
       ) : (
-        shown.map((pick) => <PickRow key={pickValue(pick)} pick={pick} onLeave={onLeave} />)
+        <>
+          {partialError === null ? null : <PartialResults message={partialError} onRetry={retry} />}
+          {shown.map((pick) => (
+            <PickRow key={pickValue(pick)} pick={pick} onLeave={onLeave} />
+          ))}
+        </>
       )}
       {fold !== null && picks.length > shown.length ? (
         <CommandItem value={fold.value} onSelect={fold.onOpen} className={ITEM}>

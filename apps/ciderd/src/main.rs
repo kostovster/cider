@@ -300,11 +300,9 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     };
     let events = EventHub::new();
     let restart = cider_api::RestartTrigger::new();
-    // The `library.update` publish port: the composition-root adapter over
-    // the `/ws` hub, injected into the request service so a request-approved
-    // title refreshes open library views. The hub is a broadcast sender (cheap
-    // clone) — the router keeps its own copy.
-    let library_publisher: Arc<dyn cider_events::LibraryPublisher> =
+    // The `library.update` publish port the loops tell open pages through, over
+    // the `/ws` hub: a broadcast sender, of which the router keeps its own clone.
+    let loop_publisher: Arc<dyn cider_events::LibraryPublisher> =
         Arc::new(library_publisher::HubLibraryPublisher::new(events.clone()));
 
     // Webhook delivery bus, built from the enabled stored subscribers.
@@ -434,8 +432,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             library
         });
 
-    let loop_publisher = Arc::clone(&library_publisher);
-
     // The credential probes the metadata, Plex and Jellyfin settings routes run
     // before they store a row; a save that passes restarts cider.
     let probe: Arc<dyn cider_api::CredentialProbe> = Arc::new(credential_probe::Prober::new(
@@ -453,7 +449,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         Arc::clone(&event_bus),
         collaborators.clone(),
         tv_collaborators.clone(),
-        library_publisher,
+        events.clone(),
     ));
     let removal_reconcile = Arc::clone(&request_collaborators);
     // The unsize coercion happens at the typed binding (no `as` cast).
@@ -615,7 +611,10 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // Library file-row reconciliation: retire `*_files` rows whose file was
     // deleted out-of-band so the media goes file-less and re-acquirable again. Its
     // own slow, guarded sweep loop, independent of the grab reconciler above.
-    tokio::spawn(file_reconcile::run_file_reconcile_loop(storage.clone()));
+    tokio::spawn(file_reconcile::run_file_reconcile_loop(
+        storage.clone(),
+        Arc::clone(&loop_publisher),
+    ));
     tokio::spawn(requests::run_removal_reconcile_loop(removal_reconcile));
     // Background indexer health re-probe, so a dead indexer is found without a
     // manual `/test`.

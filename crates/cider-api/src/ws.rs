@@ -71,9 +71,9 @@ pub enum ServerEvent {
     /// dotted event name the SPA expects).
     #[serde(rename = "queue.update")]
     QueueUpdate(Vec<QueueItemView>),
-    /// A library row was added, removed or gained a file. The SPA refreshes
-    /// any open view of the named library so the change appears without a
-    /// manual reload. Serializes as `{"type":"library.update","payload":…}`.
+    /// A library row was added or removed, or what its page shows changed. The
+    /// SPA refreshes any open view of the named library so the change appears
+    /// without a manual reload. Serializes as `{"type":"library.update","payload":…}`.
     #[serde(rename = "library.update")]
     LibraryUpdate(LibraryChange),
     /// Live first-run library-scan progress. Serializes as
@@ -217,6 +217,15 @@ pub struct ScanRootView {
     pub total: Option<usize>,
 }
 
+/// A scan run's progress in the root folder it names, whatever id that has.
+#[derive(Debug, Clone)]
+pub struct ScanRootProgress {
+    /// The root folder.
+    pub folder: RootFolderKey,
+    /// Its progress as it is served.
+    pub view: ScanRootView,
+}
+
 /// Whether imports from one download client into one root folder hard-link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HardlinkVerdict {
@@ -261,7 +270,7 @@ pub enum LibraryAction {
     Added,
     /// A row was deleted.
     Removed,
-    /// What the row's page shows changed: its files, its tracklists or a search of it that ended.
+    /// What the row's page shows changed.
     Changed,
 }
 
@@ -356,7 +365,10 @@ impl EventHub {
     }
 
     // Broadcasts the downloads once `change` says they changed.
-    fn publish_queues(&self, change: impl FnOnce(&mut ClientQueues) -> bool) {
+    fn publish_queues<Change>(&self, change: Change)
+    where
+        Change: FnOnce(&mut ClientQueues) -> bool,
+    {
         let mut queues = self
             .client_queues
             .lock()
@@ -368,7 +380,7 @@ impl EventHub {
         }
     }
 
-    /// Broadcast a library add/remove to every current subscriber.
+    /// Broadcast a change of the library to every current subscriber.
     ///
     /// Not cached: a late joiner loads lists over REST, so only live sockets
     /// need the nudge. A send with no receivers is a no-op, not an error.
@@ -403,11 +415,7 @@ impl EventHub {
 
     /// Record each root folder's progress in the scan run that started at
     /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(
-        &self,
-        run_started_at: Option<i64>,
-        roots: Vec<(RootFolderKey, ScanRootView)>,
-    ) {
+    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
         let kept = RunRoots {
             run_started_at,
             roots,
@@ -438,8 +446,8 @@ impl EventHub {
                     let named = folder.key();
                     kept.roots
                         .iter()
-                        .find(|(key, _progress)| *key == named)
-                        .map(|(_key, progress)| progress.clone())
+                        .find(|root| root.folder == named)
+                        .map(|root| root.view.clone())
                 })
                 .collect()
         } else {
@@ -698,7 +706,7 @@ async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), (
 #[derive(Debug, Clone, Default)]
 struct RunRoots {
     run_started_at: Option<i64>,
-    roots: Vec<(RootFolderKey, ScanRootView)>,
+    roots: Vec<ScanRootProgress>,
 }
 
 #[cfg(test)]

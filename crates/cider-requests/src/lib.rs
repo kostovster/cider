@@ -16,5 +16,9 @@ mod service;
 pub use delivery::SeriesRequestDelivery;
 pub use eligibility::{Eligibility, SeasonCoverage, Standing};
 pub use error::RequestError;
-pub use ports::{LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, TitleHold};
-pub use service::{Approver, ImportedTarget, RemovedTargetsReconcile, RequestService};
+pub use ports::{
+    LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
+};
+pub use service::{
+    Approver, ImportedTarget, RemovedTargetsReconcile, RequestService, UndoneRequest,
+};

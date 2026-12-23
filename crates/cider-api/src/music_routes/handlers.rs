@@ -65,37 +65,43 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
 
-// The artists and the albums downloading.
+/// The ids of the albums downloading, and of their artists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DownloadingMusic {
+    pub(crate) artists: HashSet<i64>,
+    pub(crate) albums: HashSet<i64>,
+}
+
 pub(crate) async fn downloading_music(
     storage: &Storage,
     hub: &EventHub,
-) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
+) -> Result<DownloadingMusic, CiderError> {
     let handles = in_flight_handles(storage, hub).await?;
-    music_targets(storage, &downloading_targets(storage, &handles).await?).await
+    music_among(storage, &downloading_targets(storage, &handles).await?).await
 }
 
-/// The artists, then the albums, among the in-flight grab `targets`.
+/// The music among the in-flight grab `targets`.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
-pub(crate) async fn music_targets(
+pub(crate) async fn music_among(
     storage: &Storage,
     targets: &HashSet<(GrabTargetKind, i64)>,
-) -> Result<(HashSet<i64>, HashSet<i64>), CiderError> {
-    let album_ids: HashSet<i64> = targets
+) -> Result<DownloadingMusic, CiderError> {
+    let albums: HashSet<i64> = targets
         .iter()
         .copied()
         .filter(|(kind, _)| *kind == GrabTargetKind::Album)
         .map(|(_, id)| id)
         .collect();
-    let id_slice: Vec<i64> = album_ids.iter().copied().collect();
-    let artist_ids = storage
+    let id_slice: Vec<i64> = albums.iter().copied().collect();
+    let artists = storage
         .albums()
         .artists_for(&id_slice)
         .await?
         .into_values()
         .collect();
-    Ok((artist_ids, album_ids))
+    Ok(DownloadingMusic { artists, albums })
 }
 
 async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, CiderError> {
@@ -153,13 +159,13 @@ pub async fn list_artists(
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
-    let (downloading_artists, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     artist_views(
         &storage,
         library.as_ref(),
         artists,
-        &downloading_artists,
-        &downloading_albums,
+        &downloading.artists,
+        &downloading.albums,
         time::now_whole_second(),
     )
     .await
@@ -327,12 +333,12 @@ pub async fn get_artist(
         .await
         .map_err(map_import_error)?;
     detail.artist = with_cover_fallback(detail.artist, &covers);
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
     let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
-        &downloading_albums,
+        &downloading.albums,
         &notes,
         new_release_types,
         time::now_whole_second(),
@@ -381,8 +387,8 @@ pub async fn get_album(
     else {
         return Err(CiderError::NotFound);
     };
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
-    let album_is_downloading = downloading_albums.contains(&id);
+    let downloading = downloading_music(&storage, &hub).await?;
+    let album_is_downloading = downloading.albums.contains(&id);
     let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
         detail,
@@ -417,13 +423,24 @@ pub async fn get_album(
 )]
 pub async fn delete_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
+    State(storage): State<Storage>,
+    State(hub): State<EventHub>,
     Path(id): Path<i64>,
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
-    require(library)?
+    let library = require(library)?;
+    let album = storage.albums().by_id(id).await?;
+    library
         .delete_album(id, params.into_inner().delete_files)
         .await
         .map_err(map_import_error)?;
+    if let Some(album) = album {
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            album.artist_id,
+        ));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -487,11 +504,11 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let (_, downloading_albums) = downloading_music(&storage, &hub).await?;
+    let downloading = downloading_music(&storage, &hub).await?;
     album_views(
         &storage,
         filtered,
-        &downloading_albums,
+        &downloading.albums,
         time::now_whole_second(),
     )
     .await
@@ -591,31 +608,27 @@ enum MissingOf {
 }
 
 // An album is added without its tracklist, so a search before the fill would find nothing to
-// search for. An open page polls nothing: it learns of the tracklists and of the search's end,
-// a failed one's too, from the frames.
+// search for. An open page polls nothing, so it is told of the tracklists as soon as they are in.
 fn start_fill_and_search(
     library: Arc<dyn ArtistLibrary>,
     hub: EventHub,
     artist_id: i64,
     searched: MissingOf,
 ) {
-    let id = match searched {
-        MissingOf::Artist => artist_id,
-        MissingOf::Album(album_id) => album_id,
-    };
-    search_missing::start_after_add(MediaType::Music, id, async move {
+    search_missing::start_after_add(hub.clone(), MediaType::Music, artist_id, async move {
         library
             .fill_tracklists(artist_id, time::now_whole_second())
             .await?;
-        let changed = LibraryChange::new(MediaType::Music, LibraryAction::Changed, artist_id);
-        hub.publish_library(changed.clone());
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            artist_id,
+        ));
         let now = time::now_whole_second();
-        let summary = match searched {
+        match searched {
             MissingOf::Artist => library.search_missing(artist_id, now).await,
             MissingOf::Album(album_id) => library.search_album_missing(album_id, now).await,
-        };
-        hub.publish_library(changed);
-        summary
+        }
     });
 }
 

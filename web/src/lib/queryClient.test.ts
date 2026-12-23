@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api";
 import { createAppQueryClient } from "@/lib/queryClient";
-import { RequestApiError } from "@/lib/requestApi";
+import { queryKeys } from "@/lib/queryKeys";
+import { RequestApiError, RequestAuthError } from "@/lib/requestApi";
+import { requestKeys } from "@/lib/requestQueryKeys";
 
 function observe(client: QueryClient, queryKey: readonly string[]) {
   client.mount();
@@ -65,6 +67,63 @@ describe("createAppQueryClient", () => {
     expect(client.getQueryData(["movies"])).toBe("data");
     await vi.advanceTimersByTimeAsync(2 * 60_000);
     expect(client.getQueryData(["movies"])).toBeUndefined();
+  });
+
+  describe("the signed-in account", () => {
+    const PORTAL_ME = requestKeys.me();
+    const SIDES = [
+      ["the admin app", queryKeys.me(), new ApiError(401, "unauthorized", "no session")],
+      ["the request portal", PORTAL_ME, new RequestAuthError()],
+    ] as const;
+    const identity = (queryKey: readonly string[], id: number) =>
+      queryKey === PORTAL_ME ? { id } : { kind: "operator", user: { id } };
+
+    async function signedInWithReads(queryKey: readonly string[]) {
+      const client = createAppQueryClient();
+      const read = (answer: () => Promise<unknown>) =>
+        client
+          .fetchQuery({ queryKey, queryFn: answer, retry: false, staleTime: 0 })
+          .catch(() => undefined);
+      await read(() => Promise.resolve(identity(queryKey, 1)));
+      client.setQueryData(["movies"], "theirs");
+      client.setQueryData(["request", "browse", "movies", ""], "theirs");
+      client.setQueryData(["request", "me", "requests"], "theirs");
+      const held = () =>
+        [["movies"], ["request", "browse", "movies", ""], ["request", "me", "requests"]].map(
+          (key) => client.getQueryData(key),
+        );
+      return { client, read, held };
+    }
+
+    it.each(SIDES)("takes what it read with it when its session ends in %s", async (...side) => {
+      const [, queryKey, unauthorized] = side;
+      const { read, held } = await signedInWithReads(queryKey);
+
+      await read(() => Promise.reject(unauthorized));
+
+      expect(held()).toEqual([undefined, undefined, undefined]);
+    });
+
+    it.each(SIDES)("leaves nothing to the next one in %s", async (_side, queryKey) => {
+      const { client, read, held } = await signedInWithReads(queryKey);
+      const reRead = vi.fn(() => Promise.resolve("mine"));
+      const open = new QueryObserver(client, { queryKey: ["movies"], queryFn: reRead });
+      const stop = open.subscribe(() => undefined);
+
+      await read(() => Promise.resolve(identity(queryKey, 2)));
+
+      await vi.waitFor(() => expect(held()).toEqual(["mine", undefined, undefined]));
+      stop();
+    });
+
+    it.each(SIDES)("keeps what it read when asked again in %s", async (_side, queryKey) => {
+      const { read, held } = await signedInWithReads(queryKey);
+
+      await read(() => Promise.resolve(identity(queryKey, 1)));
+      await read(() => Promise.reject(new Error("the server is away")));
+
+      expect(held()).toEqual(["theirs", "theirs", "theirs"]);
+    });
   });
 
   it("retries a failed query once before surfacing the error", async () => {

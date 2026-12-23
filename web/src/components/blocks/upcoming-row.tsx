@@ -77,7 +77,7 @@ function DropEpisodes({ row, id }: { row: Extract<Row, { kind: "drop" }>; id: st
     <ul id={id} className="border-t border-border">
       {row.episodes.map((item) => {
         const episode: Row = { kind: "episode", item };
-        const chip = rowChip(episode);
+        const chip = rowChip(episode, { progress: null });
         return (
           <li key={item.episode.id}>
             <Link
@@ -114,14 +114,20 @@ function useDrop(row: Row) {
 const LINK_FOCUS =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
 
+interface UpcomingRowProps {
+  readonly row: Row;
+  readonly progress: number | null;
+  readonly action?: ReactNode;
+}
+
 /**
  * A phone row: its body one link (artwork, title, what comes out, and a state worth
  * telling as a line with a missing row's short reason or a drop's network after it),
- * and `action` or a drop's expander a 44 px sibling.
+ * and `action` or a drop's expander a 44 px sibling. `progress` (0–1) is its download's.
  */
-export function UpcomingPhoneRow({ row, action }: { row: Row; action?: ReactNode }) {
+export function UpcomingPhoneRow({ row, progress, action }: UpcomingRowProps) {
   const drop = useDrop(row);
-  const chip = rowChip(row);
+  const chip = rowChip(row, { progress });
   const { line, afterState } = phoneLines(row);
   return (
     <li>
@@ -186,11 +192,12 @@ function DesktopAction({ row, action }: { row: Row; action?: ReactNode }) {
 
 /**
  * A desktop row: artwork and title (one link), the chip of a state worth telling, then
- * `action`, a drop's expander, or an arrived episode's size.
+ * `action`, a drop's expander, or an arrived episode's size. `progress` (0–1) is its
+ * download's.
  */
-export function UpcomingDesktopRow({ row, action }: { row: Row; action?: ReactNode }) {
+export function UpcomingDesktopRow({ row, progress, action }: UpcomingRowProps) {
   const drop = useDrop(row);
-  const chip = rowChip(row);
+  const chip = rowChip(row, { progress });
   const reason = rowReason(row);
   return (
     <li>

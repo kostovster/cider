@@ -103,6 +103,22 @@ impl RejectImport {
     }
 }
 
+pub enum AtDestination<Row, Outcome> {
+    Free,
+    // A row an earlier pass recorded for the source and never renamed it onto.
+    Unfinished(Row),
+    // A file the pick replaces, whose name the source takes.
+    ReplacedFile,
+    Collided(Collided<Outcome>),
+}
+
+pub enum Collided<Outcome> {
+    Settled(Outcome),
+    // An unrecorded file of the source's bytes holds the destination: the one
+    // an earlier pass placed and never recorded.
+    TakeOver,
+}
+
 /// Whether a track, movie or episode file row records `path`.
 ///
 /// # Errors
@@ -218,23 +234,6 @@ where
     })
 }
 
-// What stands at the name a movie or TV landing takes.
-pub enum AtDestination<Row, Outcome> {
-    Free,
-    // A row an earlier pass recorded for the source and never renamed it onto.
-    Unfinished(Row),
-    // A file the pick replaces, whose name the source takes.
-    ReplacedFile,
-    Collided(Collided<Outcome>),
-}
-
-pub enum Collided<Outcome> {
-    Settled(Outcome),
-    // An unrecorded file of the source's bytes holds the destination: the one
-    // an earlier pass placed and never recorded.
-    TakeOver,
-}
-
 // Only a pick takes the name of a file it replaces: to a copy cider chose, a
 // taken name is a conflict. `collision` is awaited for every other taken name.
 pub async fn at_destination<Row, Outcome, Colliding>(
@@ -266,8 +265,6 @@ where
     }
 }
 
-// Rename `source` onto `destination`: its record, `recorded`, is already
-// written and the rename is all that is left.
 pub async fn finish<Row>(
     storage: &Storage,
     media: MediaType,

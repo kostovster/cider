@@ -13,11 +13,11 @@ use cider_api::request_routes::browse::ResolvedSeries;
 use cider_api::search_missing;
 use cider_api::series_routes::handlers::SERIES_DISABLED;
 use cider_api::{
-    AddSeries, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor, SeriesLibrary,
-    SeriesSource,
+    AddSeries, EventHub, MovieLibrary, RequestOps, SearchMissingSummary, SeasonMonitor,
+    SeriesLibrary, SeriesSource,
 };
 use cider_core::{
-    MediaType, RequestTarget, SeasonPartial, SeriesStatus, TargetSummary, TmdbId, TvdbId,
+    MediaType, RequestTarget, SeasonPartial, Series, SeriesStatus, TargetSummary, TmdbId, TvdbId,
 };
 use cider_events::{EventBus, LibraryPublisher};
 use cider_import::{AddMovie, ImportError};
@@ -28,7 +28,7 @@ use cider_metadata::{
 };
 use cider_requests::{
     ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
-    RequestService, TitleHold,
+    RequestService, SeriesListing, TitleHold,
 };
 use cider_storage::repo::ApprovedTitle;
 use cider_storage::{GrabClaim, Storage, StorageError, WebhooksSettings};
@@ -37,6 +37,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use tokio::sync::MutexGuard;
 
+use crate::library_publisher::HubLibraryPublisher;
 use crate::movies::{self, MovieCollaborators};
 use crate::tv::{self, TvCollaborators};
 
@@ -63,24 +64,26 @@ pub struct RequestCollaborators {
     events: Arc<EventBus>,
     movies: Option<Arc<MovieCollaborators>>,
     tv: Option<Arc<TvCollaborators>>,
-    library_publisher: Arc<dyn LibraryPublisher>,
+    hub: EventHub,
+    library_publisher: HubLibraryPublisher,
 }
 
 impl RequestCollaborators {
     #[must_use]
-    pub const fn new(
+    pub fn new(
         storage: Storage,
         events: Arc<EventBus>,
         movies: Option<Arc<MovieCollaborators>>,
         tv: Option<Arc<TvCollaborators>>,
-        library_publisher: Arc<dyn LibraryPublisher>,
+        hub: EventHub,
     ) -> Self {
         Self {
             storage,
             events,
             movies,
             tv,
-            library_publisher,
+            library_publisher: HubLibraryPublisher::new(hub.clone()),
+            hub,
         }
     }
 
@@ -143,6 +146,59 @@ impl RequestCollaborators {
             .collect();
         Ok(season_numbers.difference(&listed).next().copied())
     }
+
+    async fn list_requested_seasons(
+        &self,
+        held: &Series,
+        partial: Option<&SeasonPartial>,
+    ) -> Result<(), LibraryError> {
+        let tv = self.tv()?;
+        let lacks_one = match partial {
+            // The next sync brings a running series the seasons it lacks,
+            // monitored; none reads an ended one.
+            None => matches!(held.status, SeriesStatus::Ended),
+            Some(asked) => self
+                .first_unlisted(held.id, &asked.season_numbers)
+                .await?
+                .is_some(),
+        };
+        if lacks_one {
+            tv.refresh_series(held.id, Timestamp::now())
+                .await
+                .map_err(add_failure)?;
+        }
+        let unlisted = match partial {
+            Some(asked) => self.first_unlisted(held.id, &asked.season_numbers).await?,
+            None => None,
+        };
+        unlisted.map_or(Ok(()), |number| {
+            Err(LibraryError::SeasonNotListed { number })
+        })
+    }
+
+    // A season announced since the provider was last read is not in the cache.
+    async fn require_provider_lists(
+        &self,
+        tvdb_id: TvdbId,
+        asked: &SeasonPartial,
+    ) -> Result<(), LibraryError> {
+        let provider = self.tv()?.series();
+        let mut unlisted = None;
+        for freshness in [Freshness::Cached, Freshness::Fresh] {
+            let listed = provider
+                .get_series_full(tvdb_id, freshness)
+                .await
+                .map_err(|err| add_failure(err.into()))?
+                .season_numbers();
+            unlisted = asked.season_numbers.difference(&listed).next().copied();
+            if unlisted.is_none() {
+                break;
+            }
+        }
+        unlisted.map_or(Ok(()), |number| {
+            Err(LibraryError::SeasonNotListed { number })
+        })
+    }
 }
 
 #[async_trait]
@@ -162,14 +218,14 @@ impl RequestMetadata for RequestCollaborators {
             })
     }
 
-    async fn series_summary(
+    async fn series_listing(
         &self,
         tvdb_id: TvdbId,
-    ) -> Result<Option<TargetSummary>, MetadataLookupError> {
+    ) -> Result<Option<SeriesListing>, MetadataLookupError> {
         let Some(tv) = &self.tv else {
             return Err(MetadataLookupError::Unconfigured(SERIES_DISABLED));
         };
-        tv.series_summary(tvdb_id)
+        tv.series_listing(tvdb_id)
             .await
             .map_err(|err| MetadataLookupError::Failed {
                 reason: err.to_string(),
@@ -232,41 +288,20 @@ impl RequestLibrary for RequestCollaborators {
         tvdb_id: TvdbId,
         partial: Option<&SeasonPartial>,
     ) -> Result<ApprovedTitle, LibraryError> {
-        let held = self.storage.series().by_tvdb_id(tvdb_id).await?;
-        let title = match &held {
-            Some(series) => ApprovedTitle {
+        if let Some(series) = self.storage.series().by_tvdb_id(tvdb_id).await? {
+            self.list_requested_seasons(&series, partial).await?;
+            Ok(ApprovedTitle {
                 id: series.id,
                 added: false,
-            },
-            None => self.add_new_series(tvdb_id).await?,
-        };
-        let tv = self.tv()?;
-        match partial {
-            None => {
-                // The next sync brings a running series the seasons it lacks,
-                // monitored; none reads an ended one.
-                if held.is_some_and(|series| matches!(series.status, SeriesStatus::Ended)) {
-                    tv.refresh_series(title.id, Timestamp::now())
-                        .await
-                        .map_err(add_failure)?;
-                }
+            })
+        } else {
+            // Asked before the insert, so a refused approval leaves no series
+            // behind that only its request brought.
+            if let Some(asked) = partial {
+                self.require_provider_lists(tvdb_id, asked).await?;
             }
-            Some(SeasonPartial { season_numbers }) => {
-                if self
-                    .first_unlisted(title.id, season_numbers)
-                    .await?
-                    .is_some()
-                {
-                    tv.refresh_series(title.id, Timestamp::now())
-                        .await
-                        .map_err(add_failure)?;
-                    if let Some(number) = self.first_unlisted(title.id, season_numbers).await? {
-                        return Err(LibraryError::SeasonNotListed { number });
-                    }
-                }
-            }
+            self.add_new_series(tvdb_id).await
         }
-        Ok(title)
     }
 
     async fn hold(&self, target: RequestTarget) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
@@ -275,7 +310,7 @@ impl RequestLibrary for RequestCollaborators {
 
     fn start_search(&self, target: RequestTarget, id: i64) {
         if let Some(approval) = self.search_after_approval(target, id, Timestamp::now()) {
-            search_missing::start_after_add(approval.media, id, approval.search);
+            search_missing::start_after_add(self.hub.clone(), approval.media, id, approval.search);
         }
     }
 }
@@ -409,7 +444,7 @@ impl RequestOps for RequestCollaborators {
         self
     }
     fn library_publisher(&self) -> &dyn LibraryPublisher {
-        self.library_publisher.as_ref()
+        &self.library_publisher
     }
 }
 
@@ -657,7 +692,7 @@ impl cider_api::BrowseProvider for BrowseCollaborators {
     }
 }
 
-// The detailed cause is logged server-side, never returned to the (untrusted, any-signed-in-Plex-user) caller.
+// The detailed cause is logged server-side, never returned to the caller, who may be any signed-in account.
 const BROWSE_UPSTREAM_PUBLIC_MSG: &str = "metadata provider request failed";
 
 // A transport error can carry the api_key in its URL: log the detail, answer a fixed 502.
@@ -693,14 +728,16 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::RequestCollaborators;
-    use cider_api::BrowseProvider;
+    use cider_api::ws::{LibraryAction, LibraryChange};
+    use cider_api::{BrowseProvider, EventHub, ServerEvent};
     use cider_common::base_url::BaseUrl;
+    use cider_common::error::CiderError;
     use cider_core::{
         EpisodeDetail, MediaType, Movie, QualityProfile, QualityTier, Request, RequestStatus,
         RequestTarget, Role, SeasonPartial, SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId,
         TvdbId,
     };
-    use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
+    use cider_events::{BusConfig, EventBus};
     use cider_import::AdoptionLock;
     use cider_requests::{
         Approver, ImportedTarget, LibraryError, RequestError, RequestLibrary, TitleHold,
@@ -762,7 +799,7 @@ mod tests {
             Arc::new(events),
             None,
             None,
-            Arc::new(cider_events::NoopLibraryPublisher),
+            EventHub::new(),
         );
         (collaborators, storage, dir)
     }
@@ -938,13 +975,8 @@ mod tests {
             Arc::clone(&events),
             cider_search::AdapterCache::default(),
         ));
-        let collaborators = RequestCollaborators::new(
-            storage.clone(),
-            events,
-            Some(movies),
-            None,
-            Arc::new(cider_events::NoopLibraryPublisher),
-        );
+        let collaborators =
+            RequestCollaborators::new(storage.clone(), events, Some(movies), None, EventHub::new());
 
         let title = collaborators
             .add_movie(tmdb(550))
@@ -1062,7 +1094,7 @@ mod tests {
             .series()
             .create(&cider_storage::NewSeries {
                 year: Some(2002),
-                status: cider_core::SeriesStatus::Continuing,
+                status: SeriesStatus::Continuing,
                 added_at: Timestamp::now(),
                 ..test_util::new_series(
                     tvdb_id.get(),
@@ -1587,7 +1619,7 @@ mod tests {
                 "tv library disabled: set a TMDB API key in Settings → Media servers",
             ),
         ] {
-            let response = cider_common::error::CiderError::from(err).into_response();
+            let response = CiderError::from(err).into_response();
             let status = response.status();
             let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
                 .await
@@ -1608,7 +1640,6 @@ mod tests {
     #[tokio::test]
     async fn a_dark_leg_answers_503_naming_its_setting() {
         use axum::http::StatusCode;
-        use cider_common::error::CiderError;
         use cider_requests::RequestMetadata as _;
 
         let (collaborators, storage, _dir) = storage_only_collaborators().await;
@@ -1644,7 +1675,7 @@ mod tests {
                 "series lookup",
                 RequestError::from(
                     collaborators
-                        .series_summary(series)
+                        .series_listing(series)
                         .await
                         .expect_err("a dark tv leg cannot look up"),
                 ),
@@ -1689,7 +1720,6 @@ mod tests {
     #[tokio::test]
     async fn a_store_failure_in_a_library_add_answers_500() {
         use axum::http::StatusCode;
-        use cider_common::error::CiderError;
 
         let (collaborators, storage, _dir) = storage_only_collaborators().await;
         storage.close().await;
@@ -1726,7 +1756,7 @@ mod tests {
     fn wired_collaborators(storage: &Storage, server: &MockServer) -> RequestCollaborators {
         use std::sync::Arc;
 
-        use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
+        use cider_events::{BusConfig, EventBus};
         use cider_search::AdapterCache;
 
         let (events, _dispatcher) =
@@ -1750,7 +1780,7 @@ mod tests {
             events,
             Some(movies),
             Some(tv),
-            Arc::new(NoopLibraryPublisher),
+            EventHub::new(),
         )
     }
 
@@ -1794,6 +1824,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_approved_titles_search_tells_open_pages_once_it_ended() {
+        let server = MockServer::start().await;
+        let TestStorage { storage, dir: _dir } = storage().await;
+        seed_movie(&storage, tmdb(550)).await;
+        let collaborators = wired_collaborators(&storage, &server);
+        let mut frames = collaborators.hub.subscribe();
+
+        collaborators.start_search(RequestTarget::Movie { tmdb_id: tmdb(550) }, 1);
+
+        let told = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+            .await
+            .expect("a frame is sent");
+        assert_eq!(
+            Ok(ServerEvent::LibraryUpdate(LibraryChange::new(
+                MediaType::Movies,
+                LibraryAction::Changed,
+                1,
+            ))),
+            told,
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
     async fn an_approved_titles_search_does_nothing_on_an_unwired_leg() {
         let (collaborators, storage, _dir) = storage_only_collaborators().await;
         for target in [
@@ -1816,7 +1870,6 @@ mod tests {
     #[tokio::test]
     async fn a_library_add_without_its_setup_answers_503_naming_the_setting() {
         use axum::http::StatusCode;
-        use cider_common::error::CiderError;
         use cider_storage::NewRootFolder;
 
         let server = MockServer::start().await;
@@ -1908,7 +1961,6 @@ mod tests {
     #[tokio::test]
     async fn a_store_failure_inside_a_library_add_answers_500() {
         use axum::http::StatusCode;
-        use cider_common::error::CiderError;
         use cider_storage::NewRootFolder;
         use cider_test_support::fault;
 
@@ -1973,7 +2025,6 @@ mod tests {
     #[tokio::test]
     async fn a_failed_library_add_answers_502() {
         use axum::http::StatusCode;
-        use cider_common::error::CiderError;
         use cider_storage::NewRootFolder;
 
         let server = MockServer::start().await;
@@ -2150,13 +2201,8 @@ mod tests {
             Arc::clone(&events),
             AdapterCache::default(),
         ));
-        let collaborators = RequestCollaborators::new(
-            storage.clone(),
-            events,
-            None,
-            Some(tv),
-            Arc::new(NoopLibraryPublisher),
-        );
+        let collaborators =
+            RequestCollaborators::new(storage.clone(), events, None, Some(tv), EventHub::new());
         Harness {
             collaborators,
             storage,
@@ -2552,9 +2598,7 @@ mod tests {
             assert_eq!(
                 (status, RequestStatus::Pending, Some(&(1, false))),
                 (
-                    cider_common::error::CiderError::from(refused)
-                        .status()
-                        .as_u16(),
+                    CiderError::from(refused).status().as_u16(),
                     request_status(&harness, request_id).await,
                     stored_seasons(&harness)
                         .await
@@ -2562,6 +2606,44 @@ mod tests {
                         .find(|(number, _)| *number == 1),
                 ),
                 "season 1 is not turned on alone: {label}",
+            );
+            harness.storage.close().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_approval_leaves_no_series_that_only_its_request_brought() {
+        use cider_test_support::fake_series_metadata::SeriesCall;
+
+        let unread = seasons_fake(four_seasons())
+            .failing(SeriesCall::Series, FakeFailure::Unreachable(String::new()));
+        for (provider, asked, status) in [
+            (unread, [3].as_slice(), 502),
+            (seasons_fake(four_seasons()), [1, 9].as_slice(), 422),
+        ] {
+            let harness = harness(provider).await;
+            let request_id = pending_series_request(&harness, Some(asked)).await;
+
+            let refused = harness
+                .collaborators
+                .service(&harness.collaborators.events)
+                .approve_request(request_id, Approver::Operator, Timestamp::now())
+                .await
+                .expect_err("the approval fails");
+
+            let label = refused.to_string();
+            assert_eq!(
+                (status, RequestStatus::Pending, None),
+                (
+                    CiderError::from(refused).status().as_u16(),
+                    request_status(&harness, request_id).await,
+                    harness
+                        .collaborators
+                        .series_id(tvdb())
+                        .await
+                        .expect("the series read"),
+                ),
+                "{label}",
             );
             harness.storage.close().await;
         }

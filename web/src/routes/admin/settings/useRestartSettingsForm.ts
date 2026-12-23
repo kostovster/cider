@@ -26,7 +26,7 @@ export function useRestartSettingsForm<S extends FormSchema, TServer, TSaved = T
     ...options,
     save: (values, fresh) => restart(() => options.save(values, fresh)),
   });
-  const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event?: SubmitEvent<HTMLFormElement>) => {
     onSavingChange?.(true);
     try {
       await submit(event);

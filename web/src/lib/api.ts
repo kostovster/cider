@@ -259,6 +259,7 @@ interface RequestOptions {
 const NO_CONTENT = 204;
 const UNAUTHORIZED = 401;
 const NOT_FOUND = 404;
+const CONFLICT = 409;
 const SERVICE_UNAVAILABLE = 503;
 const UNAVAILABLE_CODE = "unavailable";
 const LOCAL_NETWORK_REFUSED_CODE = "local_network_refused";
@@ -267,6 +268,11 @@ const UPSTREAM_CODE = "upstream";
 /** Whether `error` is the API's 404: the resource does not exist, so asking again cannot succeed. */
 export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === NOT_FOUND;
+}
+
+/** Whether `error` is the API's 409: what was asked no longer fits what the server holds. */
+export function isConflict(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status === CONFLICT;
 }
 
 /**
@@ -494,7 +500,7 @@ export const api = {
   getDownloads(signal?: AbortSignal): Promise<DownloadsView> {
     return get<DownloadsView>("/api/downloads", signal);
   },
-  /** One newest-first page of the activity timeline, narrowed to `kinds` (every kind when empty). */
+  /** One newest-first page of the history by title and day, narrowed to `show`; every day without it. */
   listTitleDays(
     params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,

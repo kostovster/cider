@@ -7,7 +7,7 @@ import { useLocation } from "react-router";
  */
 export function useOpenOnAnchor(
   anchor: string,
-  startOpen = false,
+  { startOpen = false }: { startOpen?: boolean } = {},
 ): readonly [boolean, (open: boolean) => void] {
   const location = useLocation();
   const targeted = location.hash === `#${anchor}`;

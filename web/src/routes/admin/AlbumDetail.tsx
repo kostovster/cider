@@ -230,14 +230,11 @@ function useDeleteAlbum(detail: AlbumDetailView) {
   const handleDelete = async () => {
     await deleteTitle({
       name: album.title,
-      noun: "album",
+      kind: "album",
+      id: album.id,
       leaving: `${album.title}, its ${tracks} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteAlbum(album.id, deleteFiles),
-      leave: {
-        to: titlePath("artist", detail.artist_id),
-        titleKey: queryKeys.album(album.id),
-        media: "music",
-      },
+      leaveFor: titlePath("artist", detail.artist_id),
     });
   };
   return { handleDelete, dialog };
@@ -299,6 +296,7 @@ function AlbumMenu({
 function useAlbumMutations(detail: AlbumDetailView) {
   const album = detail.album;
   const queryClient = useQueryClient();
+  // Never rejects: a failed re-read shows in that query's own error state.
   const reread = () => void invalidateLibrary(queryClient, "music");
   const search = useSearchMissing({ kind: "album", id: album.id, title: album.title });
   const getAlbum = useGetAlbum();
@@ -328,7 +326,11 @@ function useAlbumActions(detail: AlbumDetailView) {
   const mutations = useAlbumMutations(detail);
   const { handleDelete, dialog } = useDeleteAlbum(detail);
   const manualImport = useManualImport(detail.album.id);
-  const plexListing = usePlexLink("album", detail.album.id, detail.album.have_track_count > 0);
+  const plexListing = usePlexLink({
+    kind: "album",
+    id: detail.album.id,
+    onDisk: detail.album.have_track_count > 0,
+  });
   return {
     ...mutations,
     plexListing,
@@ -426,6 +428,7 @@ function AlbumActionRow({
         {...(phone && offersMonitor ? { onMonitor: handleMonitor } : {})}
         onRefresh={() => refresh.mutate()}
         refreshing={refresh.isPending}
+        // handleDelete settles its own failures in the delete dialog.
         onDelete={() => void handleDelete()}
       />
     </>

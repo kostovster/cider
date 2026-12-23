@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use cider_core::{GrabStatus, GrabTargetKind};
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 use cider_download::{DownloadClient, QueueItem};
 use cider_import::ImportError;
 use cider_import::music::{
@@ -14,7 +14,7 @@ use cider_storage::{GrabRecord, MatcherVersion};
 use crate::acquire::LoopClaim;
 use crate::music::{DownloadKey, MusicCollaborators};
 
-use super::{DrainReason, Fact, ZERO_PROGRESS_RETIRE_TICKS, ZeroProgressTracker};
+use super::{Fact, ZERO_PROGRESS_RETIRE_TICKS, ZeroProgressTracker};
 
 /// One tick's walk of a completed download the music import loop claimed.
 pub struct CompletedDownload<'a> {
@@ -221,7 +221,7 @@ impl CompletedDownload<'_> {
     async fn retire(&self, grab: &ItemGrab<'_>, end: ItemEnd) {
         let grab_history = self.collaborators.storage().grab_history();
         match grab_history
-            .fail_by_id(grab.record.id, &end.label(), self.now.as_second())
+            .fail_by_id(grab.record.id, end.stored(), self.now.as_second())
             .await
         {
             Ok(()) => {
@@ -235,7 +235,7 @@ impl CompletedDownload<'_> {
                 {
                     tracing::warn!(grab_id = grab.record.id, error = %err, "music import loop could not record the matcher's verdict on an item grab");
                 }
-                tracing::warn!(external_id = %self.external_id(), grab_id = grab.record.id, reason = %end.label(), "music import loop retired an item grab");
+                tracing::warn!(external_id = %self.external_id(), grab_id = grab.record.id, reason = %end.stored(), "music import loop retired an item grab");
                 self.remove_download(grab, "a retired item grab").await;
             }
             Err(err) => {
@@ -288,16 +288,12 @@ pub enum ItemEnd {
 
 impl ItemEnd {
     /// The grab's failure reason.
-    pub fn label(self) -> String {
+    pub const fn stored(self) -> FailureReason {
         match self {
-            Self::SourceGone => DrainReason::SourceGone.label(),
-            Self::NoImportableAudio => DrainReason::NoImportableAudio.label(),
-            Self::NotLanded { name_taken: false } => {
-                "the download holds no copy of the wanted track".to_owned()
-            }
-            Self::NotLanded { name_taken: true } => {
-                "another file holds the wanted track's name in its album's folder".to_owned()
-            }
+            Self::SourceGone => FailureReason::SourceGone,
+            Self::NoImportableAudio => FailureReason::NoAudioFile,
+            Self::NotLanded { name_taken: false } => FailureReason::WantedTrackMissing,
+            Self::NotLanded { name_taken: true } => FailureReason::TrackNameTaken,
         }
     }
 

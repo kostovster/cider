@@ -24,8 +24,13 @@ pub async fn remove_from_client(
     remove_on_request(storage, client, handle, delete_files).await
 }
 
-/// As [`remove_from_client`], for the operator, who may stop a download a grab
-/// waits on; only a finished job's completed output waits for its import.
+/// Remove `handle`'s download from `client` at the operator's request, with its
+/// files when `delete_files`, also while a grab waits on it.
+///
+/// # Errors
+/// [`SearchServiceError::StillGrabbed`] for a finished job whose completed
+/// output still waits for its import, else a failed read, a client failure or a
+/// refused delete. It is kept then.
 pub async fn remove_on_request(
     storage: &Storage,
     client: &dyn DownloadClient,
@@ -296,7 +301,11 @@ mod test {
             ));
         }
 
-        assert_eq!(vec![(true, 1), (false, 0)], kept);
+        assert_eq!(
+            vec![(true, 1), (false, 0)],
+            kept,
+            "the download stays until its last open grab ended",
+        );
         storage.close().await;
     }
 
@@ -326,7 +335,7 @@ mod test {
                 answers.as_slice(),
                 [Ok(()), Err(SearchServiceError::StillGrabbed)]
             ) && kept(&job.folder),
-            "{answers:?}",
+            "a running download is removed, a finished one kept for its import: {answers:?}",
         );
         storage.close().await;
     }

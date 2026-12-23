@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE movies SET monitored = 0\n              WHERE monitored = 1 AND id IN (SELECT value FROM json_each(?2))\n                AND EXISTS (SELECT 1 FROM request_monitoring own\n                             WHERE own.request_id = ?1 AND own.movie_id = movies.id\n                               AND own.switched_on_event_id IS (SELECT max(event.id) FROM activity_event event\n               WHERE event.subject_kind = 'movie'\n                 AND event.subject_id = movies.id\n                 AND event.kind = 'remonitored'))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "c9b6d88ad069cc935295c3bcadf85876fd7a92a90aa744dfb0f30551a2aef61f"
+}
