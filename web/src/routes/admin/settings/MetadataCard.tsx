@@ -10,7 +10,7 @@ import { countries, type Country } from "@/lib/countries";
 import { applySecret } from "@/lib/secret";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { connectionChip } from "@/lib/status";
+import { connectionChip } from "@/lib/status/connections";
 import { useLayout } from "@/hooks/useLayout";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";

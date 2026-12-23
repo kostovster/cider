@@ -10,20 +10,16 @@ use lofty::flac::FlacFile;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::mpeg::MpegFile;
 use lofty::ogg::VorbisComments;
-use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::{Accessor as _, TagExt as _};
 use lofty::tag::{ItemKey, Tag, TagType};
 use tempfile::TempDir;
 
-use crate::audio_fixtures::{self, atom, minimal_m4a};
+use crate::audio_fixtures::{self, RECORDING, flac_with_extras, minimal_m4a};
 use crate::music::parse::read_tags;
+use crate::music::payload::verify_audio_blocking;
 
-use super::{
-    RetagError, SourceRelease, TitleTags, same_payload, verify_audio_blocking,
-    write_title_tags_blocking,
-};
+use super::{RetagError, SourceRelease, TitleTags, write_title_tags_blocking};
 
-const RECORDING: &str = "5b11f4ce-a62d-471e-81fc-a69a8278c7da";
 const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
     ("BARCODE", "5056391741133"),
@@ -232,81 +228,6 @@ fn a_retag_keeps_the_audio_of_each_format() {
         vec![Ok(()), Ok(()), Ok(())],
         verdicts,
         "a retagged copy's audio is its source's"
-    );
-}
-
-#[test]
-fn a_changed_audio_byte_fails_the_audio_check() {
-    let dir = TempDir::new().expect("tempdir");
-    let source = flac_with_extras(&dir);
-    let copy = dir.path().join("copy.flac");
-    let mut bytes = std::fs::read(&source).expect("bytes");
-    *bytes.last_mut().expect("audio") ^= 0x01;
-    std::fs::write(&copy, bytes).expect("copy");
-
-    assert!(
-        matches!(
-            verify_audio_blocking(&source, &copy),
-            Err(RetagError::AudioChanged)
-        ),
-        "one flipped audio byte is caught",
-    );
-}
-
-#[test]
-fn a_64_bit_atom_size_near_the_top_of_u64_fails_the_check() {
-    let atom = [
-        1_u32.to_be_bytes().as_slice(),
-        b"mdat",
-        &(u64::MAX - 3).to_be_bytes(),
-        b"audio",
-    ]
-    .concat();
-
-    assert!(
-        refused_as_mp4(&atom),
-        "a size whose end would wrap is refused, never walked",
-    );
-}
-
-#[test]
-fn a_zero_length_atom_fails_the_check() {
-    let atom = [
-        1_u32.to_be_bytes().as_slice(),
-        b"free",
-        &0_u64.to_be_bytes(),
-        &atom(b"mdat", b"audio"),
-    ]
-    .concat();
-
-    assert!(
-        refused_as_mp4(&atom),
-        "an atom shorter than its own header would stall the walk and is refused",
-    );
-}
-
-#[test]
-fn an_atom_running_past_the_file_end_fails_the_check() {
-    let atom = [1_000_u32.to_be_bytes().as_slice(), b"mdat", b"audio"].concat();
-
-    assert!(
-        refused_as_mp4(&atom),
-        "a size past the end of the file is refused",
-    );
-}
-
-#[test]
-fn a_flac_block_running_past_the_file_end_fails_the_check() {
-    let dir = TempDir::new().expect("tempdir");
-    let path = dir.path().join("01.flac");
-    std::fs::write(&path, b"fLaC\x80\xFF\xFF\xFFfar too short").expect("flac");
-
-    assert!(
-        matches!(
-            verify_audio_blocking(&path, &path),
-            Err(RetagError::AudioChanged)
-        ),
-        "a metadata block longer than the file is refused",
     );
 }
 
@@ -559,77 +480,6 @@ fn title_tags() -> TitleTags {
 
 fn mbid(raw: &str) -> MbId {
     MbId::try_from(raw).expect("a valid mbid")
-}
-
-#[tokio::test]
-async fn only_a_file_holding_audio_shares_its_payload_with_another() {
-    let dir = TempDir::new().expect("tempdir");
-    let tagged = |name: &str, stream: &[u8], title: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, stream).expect("flac");
-        let mut tag = Tag::new(TagType::VorbisComments);
-        tag.set_title(title.to_owned());
-        tag.insert_text(ItemKey::MusicBrainzRecordingId, RECORDING.to_owned());
-        tag.save_to_path(&path, WriteOptions::default())
-            .expect("flac tags");
-        path
-    };
-    let frameless = &audio_fixtures::flac_stream()[..42];
-    let other_audio = [frameless, b"\xFF\xF8 other audio frames".as_slice()].concat();
-    let held = tagged("held.flac", &audio_fixtures::flac_stream(), "Live at 2:37");
-    let retagged = tagged("copy.flac", &audio_fixtures::flac_stream(), "Live at 2-37");
-    let other = tagged("other.flac", &other_audio, "Live at 2:37");
-    let empty_held = tagged("empty-held.flac", frameless, "Live at 2:37");
-    let empty_copy = tagged("empty-copy.flac", frameless, "Live at 2-37");
-
-    let mut shared = Vec::new();
-    for (copy, of) in [
-        (&retagged, &held),
-        (&other, &held),
-        (&empty_copy, &empty_held),
-    ] {
-        shared.push(same_payload(copy, of).await.expect("the comparison"));
-    }
-
-    assert_eq!(
-        vec![true, false, false],
-        shared,
-        "a copy holds the held file's audio under other tags; other frames do not, and two \
-             streams holding no audio share no content",
-    );
-}
-
-// An MP4 of `ftyp` and `atoms`, checked against itself: a layout the walk
-// refuses fails the check even between identical files.
-fn refused_as_mp4(atoms: &[u8]) -> bool {
-    let dir = TempDir::new().expect("tempdir");
-    let path = dir.path().join("01.m4a");
-    let ftyp = atom(b"ftyp", b"M4A \0\0\0\0M4A isom");
-    std::fs::write(&path, [ftyp.as_slice(), atoms].concat()).expect("m4a");
-    matches!(
-        verify_audio_blocking(&path, &path),
-        Err(RetagError::AudioChanged)
-    )
-}
-
-fn flac_with_extras(dir: &TempDir) -> PathBuf {
-    let path = dir.path().join("02 - Sonic Bloom.flac");
-    std::fs::write(&path, audio_fixtures::flac_stream()).expect("flac");
-    let mut tag = Tag::new(TagType::VorbisComments);
-    tag.set_title("Sonic Bloom (Instrumental)".to_owned());
-    tag.set_artist("Camo & Krooked, TC".to_owned());
-    tag.set_album("Old Folder Name".to_owned());
-    tag.set_comment("ripped from the original CD".to_owned());
-    tag.insert_text(ItemKey::ReplayGainTrackGain, "-6.20 dB".to_owned());
-    tag.push_picture(
-        Picture::unchecked(b"\x89PNG art".to_vec())
-            .pic_type(PictureType::CoverFront)
-            .mime_type(MimeType::Png)
-            .build(),
-    );
-    tag.save_to_path(&path, WriteOptions::default())
-        .expect("flac tags");
-    path
 }
 
 fn chunk_offsets(bytes: &[u8]) -> Vec<usize> {

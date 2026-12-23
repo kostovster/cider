@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 
-import { TONE_TEXT, type ChipStatus, type StatusTone } from "@/lib/status";
+import { TONE_TEXT, type ChipStatus, type StatusTone } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 
 const TONE_DOT: Readonly<Record<StatusTone, string>> = {

@@ -7,7 +7,7 @@ import { useBrowseMovies, useBrowseSeries, useRequestIdentity } from "@/hooks/us
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { byMatch, inTurn, nameQuery } from "@/lib/names";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
-import { portalChip } from "@/lib/status";
+import { portalChip } from "@/lib/status/portal";
 import { portalTitlePath } from "@/lib/titlePath";
 import { BackLink } from "@/components/primitives/back-link";
 import { Heading } from "@/components/primitives/heading";

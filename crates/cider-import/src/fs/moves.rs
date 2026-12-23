@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::music::payload;
 use crate::music::tags::{self, RetagError, TitleTags};
 
 use super::roots::ReachableRoots;
@@ -260,7 +261,7 @@ where
         "postcondition: the copy is the only name of its inode",
     );
     edit(dst_tmp)
-        .and_then(|_rewritten| tags::verify_audio_blocking(src, dst_tmp))
+        .and_then(|_rewritten| payload::verify_audio_blocking(src, dst_tmp))
         .map_err(|source| {
             staging::remove_staged_blocking(dst_tmp);
             FileOpError::Retag {

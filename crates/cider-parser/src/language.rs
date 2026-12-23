@@ -23,8 +23,8 @@ const COMMA: char = ',';
 const BRACKET_CLOSERS: [char; 2] = [')', ']'];
 
 // The movie identity predicate keeps its own, wider language list
-// (`IGNORABLE_TITLE_TOKENS` in cider-core `similarity.rs`): sharing one table
-// would change what that predicate ignores.
+// (`IGNORABLE_TITLE_TOKENS` in cider-core `similarity/film_name.rs`): sharing
+// one table would change what that predicate ignores.
 const LANGUAGE_SPELLINGS: &[(&str, Language)] = &[
     ("ENGLISH", Language::English),
     ("ENG", Language::English),

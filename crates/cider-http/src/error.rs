@@ -1,19 +1,19 @@
 //! HTTP-layer error type used by `cider-http` clients.
 
-use std::borrow::Cow;
 use std::fmt;
 use std::time::Duration;
 
-use base64ct::{Base64, Encoding as _};
-use cider_common::config::SECRET_DISPLAY;
 use jiff::Timestamp;
-use reqwest::header::{COOKIE, HeaderMap, RETRY_AFTER};
-use reqwest::{Request, RequestBuilder, Response, StatusCode};
-use serde_json::Value;
+use reqwest::header::{HeaderMap, RETRY_AFTER};
+use reqwest::{RequestBuilder, Response, StatusCode};
 use thiserror::Error;
-use url::{Url, form_urlencoded};
 
 use crate::egress::{self, EgressRefused};
+
+mod credentials;
+mod excerpt;
+
+use self::credentials::SentCredentials;
 
 /// Upper bound on retained upstream-error body bytes.
 ///
@@ -45,18 +45,6 @@ const MIN_SERVER_ERROR: u16 = 500;
 
 // Stands in for an upstream error body whose request `map_response` cannot account for: the response did not come through `send`, or the request body was a stream (a multipart upload) whose credentials cannot be read back.
 const WITHHELD_BODY: &str = "<body withheld>";
-const HTML_MARKERS: &[&str] = &["<!doctype html", "<html"];
-const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
-// Stands in for the text of an HTML page that shows none: a script-only page, or one whose head runs past the body cap.
-const TEXTLESS_PAGE: &str = "<web page with no visible text>";
-const CREDENTIAL_NAME_MARKERS: &[&str] = &[
-    "auth", "cookie", "key", "pass", "secret", "session", "token",
-];
-// A flag or preference (`bb_ssl=1`, `theme=dark`) would otherwise strike every occurrence of its value from the body; an opaque session value under an unmarked name (`PHPSESSID`, `remember_web_…`) runs far longer.
-const MIN_UNNAMED_COOKIE_CREDENTIAL_BYTES: usize = 8;
-const BASIC_SCHEME: &str = "Basic";
-const BASIC_LOGIN_SEPARATOR: char = ':';
-const TOKEN68_PUNCTUATION: &[u8] = b"-._~+/";
 const CF_MITIGATED: &str = "cf-mitigated";
 const CF_CHALLENGE: &[u8] = b"challenge";
 const CF_CHALLENGE_PAGE_MARKERS: &[&[u8]] =
@@ -79,7 +67,7 @@ pub enum HttpError {
     /// — one escaped line, cut to a bounded length — because that rendering
     /// is what every wrapping error, log line and stored status message
     /// carries, and the body is remote text. The full body stays in `body`.
-    #[error("upstream {status}: {}", body_excerpt(.body))]
+    #[error("upstream {status}: {}", excerpt::body_excerpt(.body))]
     Upstream {
         /// HTTP status code returned by the upstream.
         status: StatusCode,
@@ -191,79 +179,6 @@ impl fmt::Debug for HttpError {
     }
 }
 
-// Any other body as received (XML and JSON errors carry their diagnosis in the markup).
-fn body_excerpt(body: &str) -> String {
-    let is_html = HTML_MARKERS.iter().any(|marker| {
-        body.as_bytes()
-            .windows(marker.len())
-            .any(|window| window.eq_ignore_ascii_case(marker.as_bytes()))
-    });
-    if is_html {
-        let text = html_text(body);
-        cider_common::redact::log_excerpt(if text.is_empty() {
-            TEXTLESS_PAGE
-        } else {
-            &text
-        })
-    } else {
-        cider_common::redact::log_excerpt(body)
-    }
-}
-
-// Each dropped tag leaves a space, so stripping never joins two fragments of an echoed credential that `map_response`'s strike saw apart.
-fn html_text(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut text = String::new();
-    let mut at = 0;
-    while let Some(open) = lower[at..].find('<').map(|offset| at + offset) {
-        text.push_str(&html[at..open]);
-        let tag = &lower[open..];
-        let resume = if tag.starts_with(SECRET_DISPLAY) {
-            text.push_str(SECRET_DISPLAY);
-            Some(SECRET_DISPLAY.len())
-        } else {
-            text.push(' ');
-            if tag.starts_with("<!--") {
-                tag.find("-->").map(|end| end + "-->".len())
-            } else if let Some(element) = RAW_TEXT_ELEMENTS
-                .iter()
-                .find(|element| opens_element(tag, element))
-            {
-                tag.find(&format!("</{element}"))
-                    .and_then(|close| tag_len(&tag[close..]).map(|len| close + len))
-            } else {
-                tag_len(tag)
-            }
-        };
-        let Some(len) = resume else {
-            at = html.len();
-            break;
-        };
-        at = open + len;
-    }
-    text.push_str(&html[at..]);
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-// Whether `tag` opens `element` itself, not a custom element whose name merely starts with it (`<style-guide>`).
-fn opens_element(tag: &str, element: &str) -> bool {
-    tag[1..].strip_prefix(element).is_some_and(|rest| {
-        rest.starts_with(|c: char| c == '>' || c == '/' || c.is_ascii_whitespace())
-    })
-}
-
-// A `SECRET_DISPLAY` mark the strike left in an attribute does not close the tag.
-fn tag_len(tag: &str) -> Option<usize> {
-    let mut from = 1;
-    loop {
-        let end = from + tag[from..].find('>')? + 1;
-        if !tag[..end].ends_with(SECRET_DISPLAY) {
-            return Some(end);
-        }
-        from = end;
-    }
-}
-
 /// Convert a reqwest error into an [`HttpError`].
 ///
 /// The request URL is stripped via [`reqwest::Error::without_url`] before
@@ -293,183 +208,6 @@ impl From<reqwest::Error> for HttpError {
             },
         )
     }
-}
-
-#[derive(Clone)]
-enum SentCredentials {
-    Known(Vec<String>),
-    Unknown,
-}
-
-impl SentCredentials {
-    fn of(request: &Request) -> Self {
-        match request.body().map(reqwest::Body::as_bytes) {
-            Some(None) => Self::Unknown,
-            body => Self::Known(renderings(
-                header_credentials(request.headers())
-                    .into_iter()
-                    .chain(named_credentials(request.url().query_pairs()))
-                    .chain(raw_query_credentials(request.url()))
-                    .chain(body.flatten().map(body_credentials).unwrap_or_default())
-                    .collect(),
-            )),
-        }
-    }
-}
-
-fn is_credential_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    CREDENTIAL_NAME_MARKERS
-        .iter()
-        .any(|marker| name.contains(marker))
-}
-
-fn header_credentials(headers: &HeaderMap) -> Vec<String> {
-    headers
-        .iter()
-        .filter(|(name, value)| value.is_sensitive() || is_credential_name(name.as_str()))
-        .flat_map(|(name, value)| {
-            let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
-            let parts = if *name == COOKIE {
-                cookie_credentials(&value)
-            } else {
-                value
-                    .split_once(' ')
-                    .map(|(scheme, credential)| {
-                        let credential = credential.trim();
-                        basic_login(scheme, credential)
-                            .into_iter()
-                            .chain(auth_param_credentials(credential))
-                            .chain([credential.to_owned()])
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
-            parts.into_iter().chain([value])
-        })
-        .collect()
-}
-
-fn auth_param_credentials(credential: &str) -> Vec<String> {
-    // A token68's `=` padding is no separator: split there, it yields `=`.
-    if is_token68(credential) {
-        return Vec::new();
-    }
-    credential
-        .split(',')
-        .filter_map(|param| param.split_once('='))
-        .filter(|(name, _)| is_credential_name(name.trim()))
-        .filter_map(|(_, value)| {
-            let value = value.trim();
-            let value = if value.starts_with('"') {
-                value.strip_prefix('"')?.strip_suffix('"')?.trim()
-            } else {
-                value
-            };
-            (!value.is_empty()).then(|| value.to_owned())
-        })
-        .collect()
-}
-
-fn is_token68(credential: &str) -> bool {
-    let token = credential.trim_end_matches('=');
-    !token.is_empty()
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || TOKEN68_PUNCTUATION.contains(&byte))
-}
-
-fn basic_login(scheme: &str, credential: &str) -> Vec<String> {
-    if scheme.eq_ignore_ascii_case(BASIC_SCHEME) {
-        Base64::decode_vec(credential)
-            .ok()
-            .and_then(|login| String::from_utf8(login).ok())
-            .and_then(|login| {
-                login
-                    .split_once(BASIC_LOGIN_SEPARATOR)
-                    .map(|(username, password)| vec![username.to_owned(), password.to_owned()])
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    }
-}
-
-fn cookie_credentials(cookies: &str) -> Vec<String> {
-    cookies
-        .split(';')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(name, value)| (name.trim(), value.trim()))
-        .filter(|(name, value)| {
-            is_credential_name(name) || value.len() >= MIN_UNNAMED_COOKIE_CREDENTIAL_BYTES
-        })
-        .map(|(_, value)| value.to_owned())
-        .collect()
-}
-
-fn named_credentials<'a, I>(pairs: I) -> impl Iterator<Item = String> + use<'a, I>
-where
-    I: Iterator<Item = (Cow<'a, str>, Cow<'a, str>)>,
-{
-    pairs
-        .filter(|(name, _)| is_credential_name(name))
-        .map(|(_, value)| value.into_owned())
-}
-
-// Credential query values exactly as the URL carries them, which an echo of the request line repeats undecoded.
-fn raw_query_credentials(url: &Url) -> impl Iterator<Item = String> + use<'_> {
-    url.query()
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .filter_map(|pair| pair.split_once('='))
-        .filter(|(name, _)| is_credential_name(name))
-        .map(|(_, value)| value.to_owned())
-}
-
-fn body_credentials(bytes: &[u8]) -> Vec<String> {
-    serde_json::from_slice::<Value>(bytes).map_or_else(
-        |_| named_credentials(form_urlencoded::parse(bytes)).collect(),
-        |json| json_credentials(json, false),
-    )
-}
-
-fn json_credentials(json: Value, under_credential: bool) -> Vec<String> {
-    match json {
-        Value::Object(fields) => fields
-            .into_iter()
-            .flat_map(|(name, field)| {
-                json_credentials(field, under_credential || is_credential_name(&name))
-            })
-            .collect(),
-        Value::Array(items) => items
-            .into_iter()
-            .flat_map(|item| json_credentials(item, under_credential))
-            .collect(),
-        Value::String(value) if under_credential => vec![value],
-        Value::Number(value) if under_credential => vec![value.to_string()],
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => Vec::new(),
-    }
-}
-
-fn renderings(values: Vec<String>) -> Vec<String> {
-    let mut needles: Vec<String> = values
-        .into_iter()
-        .filter(|value| !value.is_empty())
-        .flat_map(|value| {
-            let form: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
-            let percent = form.replace('+', "%20");
-            let json = serde_json::to_string(value.as_str()).ok().and_then(|json| {
-                json.strip_prefix('"')
-                    .and_then(|quoted| quoted.strip_suffix('"'))
-                    .map(str::to_owned)
-            });
-            [Some(value), Some(form), Some(percent), json]
-        })
-        .flatten()
-        .collect();
-    needles.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
-    needles.dedup();
-    needles
 }
 
 /// Send `request`, recording the credentials it carries so [`map_response`]
@@ -512,7 +250,7 @@ pub async fn map_response(mut resp: Response) -> HttpError {
     let body = match credentials {
         Some(SentCredentials::Known(needles)) => read.map_or_else(
             |e| format!("<body read failed: {}>", e.without_url()),
-            |buf| strike(&buf, &needles),
+            |buf| credentials::strike(&buf, &needles),
         ),
         Some(SentCredentials::Unknown) | None => WITHHELD_BODY.to_owned(),
     };
@@ -601,35 +339,6 @@ async fn read_error_body(resp: &mut Response) -> Result<Vec<u8>, reqwest::Error>
             Err(e) => break Err(e),
         }
     }
-}
-
-// A buffer that reached the cap also drops what no whole needle covers of its last (longest needle − 1) bytes: a needle the cap cut can only sit there.
-fn strike(buf: &[u8], needles: &[String]) -> String {
-    let mut covered = vec![false; buf.len()];
-    for needle in needles.iter().map(String::as_bytes) {
-        for start in 0..buf.len().saturating_sub(needle.len().saturating_sub(1)) {
-            if buf[start..].starts_with(needle) {
-                covered[start..start + needle.len()].fill(true);
-            }
-        }
-    }
-    let kept = if buf.len() >= MAX_UPSTREAM_BODY_BYTES {
-        let longest = needles.first().map_or(0, String::len);
-        buf.len().saturating_sub(longest.saturating_sub(1))
-    } else {
-        buf.len()
-    };
-    let mut out = Vec::with_capacity(buf.len());
-    for (at, &byte) in buf.iter().enumerate() {
-        if covered[at] {
-            if at == 0 || !covered[at - 1] {
-                out.extend_from_slice(SECRET_DISPLAY.as_bytes());
-            }
-        } else if at < kept {
-            out.push(byte);
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Whether a response is a Cloudflare bot challenge rather than the origin's

@@ -28,6 +28,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
+use crate::held;
 use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
 use crate::length::{self, Ruler};
 use crate::naming::destination_path;
@@ -520,7 +521,7 @@ impl<'a> ImportPipeline<'a> {
             .map(|files| {
                 files
                     .into_iter()
-                    .filter(|held| !video::is_extra(Path::new(&held.path)))
+                    .filter(|held| !held::is_extra(Path::new(&held.path)))
                     .collect()
             })
             .map_err(Into::into)
@@ -765,7 +766,7 @@ impl<'a> ImportPipeline<'a> {
         now: Timestamp,
     ) -> Result<ImportOutcome, ImportError> {
         let held = self.held_files(movie.id).await?;
-        if !held.is_empty() && !video::is_extra(file) {
+        if !held.is_empty() && !held::is_extra(file) {
             let profile =
                 reference::quality_profile(self.storage, movie.quality_profile_id).await?;
             return video::MovieCopies::read(self.storage, movie, profile, held, now)
@@ -779,7 +780,7 @@ impl<'a> ImportPipeline<'a> {
                 movie,
                 file,
                 size_bytes,
-                video::adopted_tier(file),
+                held::adopted_tier(file),
                 &Landing::in_place_monitoring(),
                 now,
             )

@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { LucideIcon } from "lucide-react";
 
-import type { ChipStatus } from "@/lib/status";
+import type { ChipStatus } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
 import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
