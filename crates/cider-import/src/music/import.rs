@@ -246,14 +246,11 @@ impl<'a> MusicImportPipeline<'a> {
         Ok(ResolvedFile { tags, slot })
     }
 
-    /// Explain why `source`, imported for album `album_id`, resolved no track
-    /// of it: the disc and number it resolved to, its title tag, the title of
-    /// the album's track at that slot, and the
-    /// [`RefusalReason`](super::RefusalReason). It reads the
-    /// tags and resolves the numbers the way the import does, but does not
-    /// re-run the title rules: a file whose slot exists is reported as
-    /// disagreeing with it. Meant for a file the import pinned to the album
-    /// reported as [`MusicImportOutcome::NoTrackMatch`].
+    /// Explain why `source`, a file the import pinned to album `album_id` and
+    /// reported as [`MusicImportOutcome::NoTrackMatch`], resolved no track of it.
+    ///
+    /// The title rules are not run again: a titled file whose slot exists is
+    /// reported as disagreeing with it.
     ///
     /// # Errors
     /// A tag read or storage failure.
