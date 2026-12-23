@@ -7,7 +7,7 @@ import { api, type AdminRequestView, type UserView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { requestLine, type RequestCondition, type RequestLine } from "@/lib/status";
+import { requestLine, type RequestCondition, type RequestLine } from "@/lib/status/requests";
 import { cn } from "@/lib/utils";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useOpenParts } from "@/hooks/useOpenParts";

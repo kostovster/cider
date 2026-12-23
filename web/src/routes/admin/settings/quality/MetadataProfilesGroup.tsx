@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import type { MetadataProfileView } from "@/lib/api";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { CANT_EDIT } from "@/lib/status";
+import { CANT_EDIT } from "@/lib/status/chip";
 import { QueryBand } from "@/components/blocks/query-band";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
