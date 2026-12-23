@@ -10,7 +10,7 @@ import {
   mediaIcon,
   refusedCandidateId,
 } from "@/lib/scanReview";
-import { REFUSED } from "@/lib/status";
+import { REFUSED } from "@/lib/status/scan";
 import { cn } from "@/lib/utils";
 import { StatusChip } from "@/components/primitives/status-chip";
 
