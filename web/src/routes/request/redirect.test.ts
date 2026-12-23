@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { PORTAL_HOME, portalRedirectTo } from "@/routes/request/redirect";
+import { PORTAL_HOME } from "@/lib/pages";
+import { portalRedirectTo } from "@/routes/request/redirect";
 
 describe("portalRedirectTo", () => {
   it("restores a deep link inside the portal", () => {

@@ -10,6 +10,7 @@ import {
 } from "@/hooks/useRequestPortal";
 import { useRequestedNotice } from "@/hooks/useRequestedNotice";
 import { runtimeLabel } from "@/lib/movieMeta";
+import { PORTAL_HOME, PORTAL_REQUESTS } from "@/lib/pages";
 import {
   isConflict,
   isPortalOff,
@@ -47,14 +48,12 @@ type SeasonState = SeriesBrowseDetailView["season_states"][number];
 
 const SEASONS = { one: "season", many: "seasons" } as const;
 const EPISODES = { one: "episode", many: "episodes" } as const;
-const BROWSE = "/request/browse";
-const MY_REQUESTS = "/request/me";
 
 function TitleBack() {
-  return usePreviousPath() === MY_REQUESTS ? (
-    <BackLink label="My requests" to={MY_REQUESTS} />
+  return usePreviousPath() === PORTAL_REQUESTS ? (
+    <BackLink label="My requests" to={PORTAL_REQUESTS} />
   ) : (
-    <BackLink label="Browse" to={BROWSE} />
+    <BackLink label="Browse" to={PORTAL_HOME} />
   );
 }
 

@@ -1,5 +1,6 @@
 import { useForcedNavigate } from "@/components/primitives/unsaved-changes";
 import { useLogout } from "@/hooks/useRequestPortal";
+import { PORTAL_ROOT } from "@/lib/pages";
 
 interface PortalLogout {
   logOut: () => void;
@@ -13,7 +14,7 @@ export function usePortalLogout(): PortalLogout {
   return {
     logOut: () =>
       logout.mutate(undefined, {
-        onSettled: () => forcedNavigate("/request", { replace: true }),
+        onSettled: () => forcedNavigate(PORTAL_ROOT, { replace: true }),
       }),
     pending: logout.isPending,
   };

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useRequestIdentity } from "@/hooks/useRequestPortal";
 import type { ChangePasswordRequest } from "@/lib/api";
+import { PORTAL_ROOT } from "@/lib/pages";
 import { RequestAuthError, requestApi } from "@/lib/requestApi";
 import { requestKeys } from "@/lib/requestQueryKeys";
 import { usePortalLogout } from "@/routes/request/logout";
@@ -61,7 +62,7 @@ export function Account() {
         role={user.role}
         changePassword={changePassword}
         isAuthError={isAuthError}
-        loginPath="/request"
+        loginPath={PORTAL_ROOT}
       />
     </ContentContainer>
   );
