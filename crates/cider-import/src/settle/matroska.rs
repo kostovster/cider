@@ -44,7 +44,9 @@ pub enum Unread {
 }
 
 /// The duration the one segment of the Matroska file `reader`, `len` bytes
-/// long, states, to the millisecond; a file of several states none.
+/// long, states, to the millisecond; a file of several states none, but where
+/// the first is of unknown size, which cannot be told from one that ends the
+/// file.
 ///
 /// # Errors
 /// [`Unread`] when the header does not read or states no length.
