@@ -15,7 +15,6 @@ import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
 import { CalendarFeedButton, CalendarFeedRow } from "@/components/blocks/calendar-feed-dialog";
 import { LensChips } from "@/components/blocks/lens-chips";
-import { SetupWizardGate } from "@/components/blocks/setup-wizard-gate";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -25,6 +24,7 @@ import { ArrivedCard } from "@/routes/admin/home/arrived-card";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
 import { UpcomingList } from "@/routes/admin/home/upcoming-list";
 import { LENSES, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
+import { SetupWizardGate } from "@/routes/admin/setup/setup-wizard-gate";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 
 function HomePhoneActions() {

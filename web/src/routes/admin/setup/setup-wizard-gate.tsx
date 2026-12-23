@@ -7,7 +7,7 @@ import { queries } from "@/lib/queries";
 const CLIENT_POLL_MS = 3_000;
 
 const wizardPart = lazyPart(
-  async () => (await import("@/components/blocks/setup-wizard")).SetupWizard,
+  async () => (await import("@/routes/admin/setup/setup-wizard")).SetupWizard,
 );
 
 /**
