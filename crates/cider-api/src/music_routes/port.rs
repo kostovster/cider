@@ -329,8 +329,9 @@ pub trait ArtistLibrary: Send + Sync {
     /// absent or the album is another artist's.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no client is enabled or the client
-    /// rejects the push, or [`ImportError`] on a persistence failure.
+    /// [`ImportError::NoDownloadClient`] when none is enabled,
+    /// [`ImportError::Download`] when the client rejects the push, or
+    /// [`ImportError`] on a persistence failure.
     async fn grab_album(
         &self,
         artist_id: i64,
@@ -406,8 +407,8 @@ pub trait ArtistLibrary: Send + Sync {
     /// not return a ranked picker.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_missing(
         &self,
         id: i64,
@@ -418,8 +419,8 @@ pub trait ArtistLibrary: Send + Sync {
     /// tally, or `None` when no album has `album_id`.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_album_missing(
         &self,
         album_id: i64,

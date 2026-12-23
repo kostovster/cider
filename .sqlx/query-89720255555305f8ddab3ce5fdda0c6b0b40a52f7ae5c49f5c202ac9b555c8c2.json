@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT DISTINCT c.grab_id\n               FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id\n              WHERE g.album_id = ?1",
+  "query": "SELECT DISTINCT grab_id FROM grab_tracks\n              WHERE grab_id IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "cf081c0f4ab8f36e264b799577d1ab8eca7e8d5faac30175057b48f323f7081d"
+  "hash": "89720255555305f8ddab3ce5fdda0c6b0b40a52f7ae5c49f5c202ac9b555c8c2"
 }

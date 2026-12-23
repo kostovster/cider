@@ -293,8 +293,9 @@ pub trait SeriesLibrary: Send + Sync {
     ///
     /// # Errors
     /// [`ImportError::InvalidReference`] for an episode that is not of the
-    /// series, [`ImportError::Download`] when no client is enabled or it rejects
-    /// the push, or [`ImportError`] on a persistence failure.
+    /// series, [`ImportError::NoDownloadClient`] when no client is enabled,
+    /// [`ImportError::Download`] when it rejects the push, or [`ImportError`] on
+    /// a persistence failure.
     async fn grab(
         &self,
         series_id: i64,
@@ -341,8 +342,8 @@ pub trait SeriesLibrary: Send + Sync {
     /// not return a ranked picker.
     ///
     /// # Errors
-    /// Returns [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_missing(
         &self,
         id: i64,

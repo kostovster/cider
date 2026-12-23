@@ -39,16 +39,24 @@ pub async fn list_album_files(
         return Err(CiderError::NotFound);
     }
     let tracks = storage.tracks().by_album(album_id).await?;
-    let files = storage.track_files();
-    let item_grabs = storage.grab_tracks().item_grabs_of(album_id).await?;
-    let mut views = Vec::new();
+    let mut files = Vec::new();
     for track in &tracks {
-        let backing = files.by_track(track.id).await?;
-        for file in backing {
-            let grabbed_alone = file.grab_id.is_some_and(|grab| item_grabs.contains(&grab));
-            views.push(TrackFileView::new(file, track, grabbed_alone));
+        for file in storage.track_files().by_track(track.id).await? {
+            files.push((track, file));
         }
     }
+    let grabs: Vec<i64> = files
+        .iter()
+        .filter_map(|(_track, file)| file.grab_id)
+        .collect();
+    let item_grabs = storage.grab_tracks().item_grabs_among(&grabs).await?;
+    let views = files
+        .into_iter()
+        .map(|(track, file)| {
+            let grabbed_alone = file.grab_id.is_some_and(|grab| item_grabs.contains(&grab));
+            TrackFileView::new(file, track, grabbed_alone)
+        })
+        .collect();
     Ok(Json(views))
 }
 
@@ -986,9 +994,11 @@ mod blocklist_grain_test {
 
     use axum::extract::{Path, State};
     use cider_common::api::AppQuery;
-    use cider_core::{GrabStatus, GrabTargetKind};
+    use cider_core::{GrabStatus, GrabTargetKind, ReleaseType};
     use cider_storage::test_util::{TestStorage, storage};
-    use cider_storage::{GrabTarget, GrabbedBy, NewGrab, NewGrabTrack, NewTrack, Storage};
+    use cider_storage::{
+        GrabTarget, GrabbedBy, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage,
+    };
     use cider_test_support::file_grab_link::FileTable;
 
     use super::list_album_files;
@@ -1033,12 +1043,34 @@ mod blocklist_grain_test {
     async fn blocking_the_release_of_a_file_grabbed_for_one_track_bars_it_for_that_track_alone() {
         let TestStorage { storage, dir } = storage().await;
         let (album, track) = seeded_album(&storage).await;
-        let landed = album_grab(&storage, album, "rid-mix", GrabStatus::Imported, 1_000).await;
+        // Grabbed for another album, whose merge into this one brought the file here.
+        let artist_id = storage
+            .albums()
+            .by_id(album)
+            .await
+            .expect("by_id")
+            .expect("the album")
+            .artist_id;
+        let merged = storage
+            .albums()
+            .create(&NewAlbum {
+                artist_id,
+                mb_id: None,
+                title: "Animals (Remastered)".to_owned(),
+                release_type: ReleaseType::Album,
+                released_at: None,
+                monitored: true,
+            })
+            .await
+            .expect("the other album")
+            .id;
+        let its_track = seeded_second_track(&storage, merged).await;
+        let landed = album_grab(&storage, merged, "rid-mix", GrabStatus::Imported, 1_000).await;
         let _recorded = storage
             .grab_tracks()
             .insert(&NewGrabTrack {
                 grab_id: landed,
-                track_id: track,
+                track_id: its_track,
                 file: "05 - Pigs.flac",
             })
             .await

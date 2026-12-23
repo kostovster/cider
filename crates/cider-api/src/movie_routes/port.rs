@@ -120,8 +120,8 @@ pub trait MovieLibrary: Send + Sync {
     /// movie has `id`.
     ///
     /// # Errors
-    /// [`ImportError::Download`] when no download client is enabled, or
-    /// [`ImportError`] on a persistence / search failure.
+    /// [`ImportError`] on a persistence failure; a failed search or grab counts
+    /// as `errored` instead.
     async fn search_missing(
         &self,
         id: i64,

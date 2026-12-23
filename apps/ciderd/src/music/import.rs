@@ -1001,9 +1001,8 @@ struct ImportTick<'tick> {
     pipeline: &'tick cider_import::music::MusicImportPipeline<'tick>,
     hint: &'tick cider_import::music::AlbumMatchHint,
     outcomes: &'tick [cider_import::music::MusicImportOutcome],
-    // Its row is what the settle facts, the untargeted grace and the
-    // retirements act on; a finalizing pass's gap rows and removal gate still
-    // read the newest grab on the handle.
+    // Its row is what every step of the pass acts on, whatever other grab lies
+    // on the handle.
     claim: &'tick LoopClaim,
 }
 

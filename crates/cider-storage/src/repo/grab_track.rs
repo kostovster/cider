@@ -123,16 +123,16 @@ impl<'a> GrabTrackRepo<'a> {
         .map_err(StorageError::from)
     }
 
-    /// The ids of the item grabs made for album `album_id`.
+    /// Which of `grab_ids` are item grabs.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
-    pub async fn item_grabs_of(&self, album_id: i64) -> Result<HashSet<i64>, StorageError> {
+    pub async fn item_grabs_among(&self, grab_ids: &[i64]) -> Result<HashSet<i64>, StorageError> {
+        let grab_ids = serde_json::to_string(grab_ids)?;
         sqlx::query_scalar!(
-            "SELECT DISTINCT c.grab_id
-               FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id
-              WHERE g.album_id = ?1",
-            album_id,
+            "SELECT DISTINCT grab_id FROM grab_tracks
+              WHERE grab_id IN (SELECT value FROM json_each(?1))",
+            grab_ids,
         )
         .fetch_all(self.pool.read())
         .await

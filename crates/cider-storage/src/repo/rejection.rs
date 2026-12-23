@@ -7,6 +7,7 @@ use sqlx::SqliteConnection;
 use super::blocklist::{self, BlocklistKind, BlocklistRepo, NewBlocklistEntry};
 use super::grab_history::GrabRecord;
 use super::grab_refusal::{self, NewGrabRefusal};
+use super::grab_track::GrabTrackRepo;
 use crate::error::StorageError;
 
 /// The release a deleted file came from, barred for good at the operator's
@@ -52,12 +53,10 @@ impl BlocklistRepo<'_> {
         track_id: Option<i64>,
         at: Timestamp,
     ) -> Result<Rejection, StorageError> {
-        let is_item_grab = sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM grab_tracks WHERE grab_id = ?1) AS "covers!: bool""#,
-            grab.id,
-        )
-        .fetch_one(self.pool.read())
-        .await?;
+        let is_item_grab = GrabTrackRepo::new(self.pool)
+            .item_grabs_among(&[grab.id])
+            .await?
+            .contains(&grab.id);
         let reason = FailureReason::DeletedByOperator.to_string();
         Ok(match track_id.filter(|_track_id| is_item_grab) {
             Some(track_id) => Rejection::ForTrack {
