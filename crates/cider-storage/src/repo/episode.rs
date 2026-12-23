@@ -525,13 +525,9 @@ impl<'a> EpisodeRepo<'a> {
             .collect())
     }
 
-    /// Series-wide episode counts for `series_ids`: total episodes and how many
-    /// have at least one attached file ("downloaded"), keyed by `series_id`.
-    ///
-    /// Episodes of the specials season ([`SPECIALS_SEASON_NUMBER`]) are left
-    /// out. A multi-episode file counts for every episode it backs. A series
-    /// with no regular-season episodes (or one not in the database) has no
-    /// entry in the returned map.
+    /// The [`SeriesEpisodeCounts`] of each of `series_ids`, by `series_id`; one
+    /// with no regular-season episode, or of no row, has no entry. A
+    /// multi-episode file counts for every episode it backs.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded,
@@ -599,10 +595,9 @@ impl<'a> EpisodeRepo<'a> {
         .map_err(StorageError::from)
     }
 
-    /// Each of `series_ids`' monitored-episode [`SeriesMonitoredCounts`] as of
-    /// `now_unix`, none for a series with no monitored episode. An undated episode
-    /// has aired once an episode of its season has; one in `downloading` is
-    /// neither aired-missing nor future.
+    /// The [`SeriesMonitoredCounts`] as of `now_unix` of each of `series_ids`, by
+    /// `series_id`; one with no monitored episode has no entry. An episode in
+    /// `downloading` is neither aired-missing nor future.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded,

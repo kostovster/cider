@@ -220,9 +220,8 @@ impl AlbumRepo<'_> {
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded,
-    /// [`StorageError::MalformedData`] on an unrecognised stored quality tier or a
-    /// count / size / timestamp that does not fit its domain type, or
-    /// [`StorageError::Query`] on a query failure.
+    /// [`StorageError::MalformedData`] on a stored value that does not fit its
+    /// domain type, or [`StorageError::Query`] on a query failure.
     pub async fn list_file_aggregates_for_albums(
         &self,
         album_ids: &[i64],

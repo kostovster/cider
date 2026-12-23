@@ -500,11 +500,9 @@ impl AlbumRepo<'_> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
-    /// A representative album cover per artist — the newest album (by
-    /// `released_at`, nulls last) that carries a Cover Art Archive URL — for
-    /// artists whose Wikidata portrait enrichment resolved nothing. Only artists
-    /// with at least one covered album appear in the map. An empty slice returns
-    /// an empty map without touching the database.
+    /// The cover URL of each artist's newest album that has one (by
+    /// `released_at`, undated last), keyed by artist id. An artist with no
+    /// covered album has no entry; an empty slice reads nothing.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded, or
@@ -540,11 +538,8 @@ impl AlbumRepo<'_> {
             .collect())
     }
 
-    /// The owning `artist_id` of each album in `album_ids`, keyed by album id.
-    /// An album
-    /// id with no row (a grab whose album was deleted mid-download) has no entry;
-    /// the caller leaves that item's `artist_id` `None`. An empty slice returns
-    /// an empty map without touching the database.
+    /// The owning `artist_id` of each album in `album_ids`, keyed by album id. An
+    /// id with no row has no entry; an empty slice reads nothing.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the ids cannot be encoded, or

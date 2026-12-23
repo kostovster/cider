@@ -374,8 +374,7 @@ impl<'a> GrabHistoryRepo<'a> {
 
     /// Resolve each of `external_ids` to the typed [`GrabTarget`] of its newest
     /// open grab, else of its newest one, keyed by the handle id. A handle with
-    /// no grab row, or whose grabs name no title, is absent from the map. An
-    /// empty slice returns an empty map without touching the database.
+    /// no grab naming a title has no entry; an empty slice reads nothing.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the handles cannot be encoded,
@@ -865,9 +864,8 @@ impl<'a> GrabHistoryRepo<'a> {
 
     /// The handles among `external_ids` on download client `download_client`
     /// whose grab cider already retired: the newest grab row on the
-    /// `(download_client, external_id)` pair reads `failed`, and no other on it
-    /// was imported since that one was made. An empty slice returns an empty set
-    /// without touching the database.
+    /// `(download_client, external_id)` pair reads `failed`, and no other on it was
+    /// imported since that one was made. An empty slice reads nothing.
     ///
     /// # Errors
     /// [`StorageError::Json`] if the handles cannot be encoded, or
