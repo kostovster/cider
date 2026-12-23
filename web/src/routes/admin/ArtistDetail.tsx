@@ -4,7 +4,7 @@ import { api, type ArtistDetailView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
-import { isMissing } from "@/lib/status";
+import { isMissing } from "@/lib/status/library";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
