@@ -6,6 +6,7 @@
 
 pub mod files;
 pub mod handlers;
+pub(crate) mod lists;
 pub mod port;
 pub mod request;
 pub mod view;

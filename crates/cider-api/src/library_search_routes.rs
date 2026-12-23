@@ -244,7 +244,7 @@ impl Shelf<'_> {
                     .await
                     .map_err(error::map_import_error)?;
                 let views =
-                    series_routes::handlers::series_views(storage, series, in_flight, now).await?;
+                    series_routes::lists::series_views(storage, series, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Series))
             }
             Self::Artists(library) => {
