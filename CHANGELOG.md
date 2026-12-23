@@ -27,7 +27,7 @@ sqlite3 -bail ./data/cider.db "BEGIN; DROP INDEX idx_indexer_search_outcome_newe
 
 Then start the v0.72.0 image.
 
-- Settings, Sources and Home open faster, the more so the more cider searches. To say whether an indexer keeps failing, cider read the whole record of the last 30 days of searches, four times, and did so again for every indexer. It now looks up the newest searches only. With 95,000 recorded searches and four indexers, the list of indexers now answers in 0.013 seconds instead of 0.23, Home in 0.045 instead of 0.15, and the first-run guide's status at once instead of in 0.05. A search that fails no longer holds up what else cider is storing while it counts the failures.
+- Settings, Sources and Home open faster, the more so the more cider searches. To say whether an indexer keeps failing, cider read the whole record of the last 30 days of searches, four times, and did so again for every indexer. It now looks up the newest searches only. With 95,000 recorded searches and four indexers, the list of indexers now answers in 0.015 seconds instead of 0.23, Home in 0.05 instead of 0.15, and the first-run guide's status at once instead of in 0.05. A search that fails no longer holds up what else cider is storing while it counts the failures.
 
 ## v0.72.0
 
