@@ -203,10 +203,10 @@ pub struct SeriesApiDoc;
 /// The artist, album and metadata-profile paths and schemas.
 #[derive(OpenApi)]
 #[openapi(paths(
-    crate::music_routes::handlers::list_artists,
-    crate::music_routes::handlers::lookup_artists,
+    crate::music_routes::handlers::artists::list_artists,
+    crate::music_routes::handlers::artists::lookup_artists,
     crate::music_routes::handlers::albums::lookup_albums,
-    crate::music_routes::handlers::get_artist,
+    crate::music_routes::handlers::artists::get_artist,
     crate::music_routes::handlers::albums::get_album,
     crate::music_routes::handlers::albums::delete_album,
     crate::music_routes::handlers::albums::refresh_album,
@@ -217,10 +217,10 @@ pub struct SeriesApiDoc;
     crate::music_routes::handlers::albums::list_albums,
     crate::music_routes::files::list_album_files,
     crate::music_routes::files::delete_album_file,
-    crate::music_routes::handlers::add_artist,
-    crate::music_routes::handlers::add_to_artist,
-    crate::music_routes::handlers::get_studio_albums,
-    crate::music_routes::handlers::update_artist,
+    crate::music_routes::handlers::artists::add_artist,
+    crate::music_routes::handlers::artists::add_to_artist,
+    crate::music_routes::handlers::artists::get_studio_albums,
+    crate::music_routes::handlers::artists::update_artist,
     crate::music_routes::handlers::artists::delete_artist,
     crate::music_routes::handlers::albums::set_album_monitored,
     crate::music_routes::handlers::albums::set_track_monitored,

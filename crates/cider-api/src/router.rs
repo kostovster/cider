@@ -100,15 +100,12 @@ use crate::music_routes::handlers::albums::{
     search_album_missing, set_album_monitored, set_track_monitored,
 };
 use crate::music_routes::handlers::artists::{
-    artist_history, delete_artist, search_artist, search_artist_missing,
+    add_artist, add_to_artist, artist_history, delete_artist, get_artist, get_studio_albums,
+    list_artists, lookup_artists, search_artist, search_artist_missing, update_artist,
 };
 use crate::music_routes::handlers::metadata_profiles::{
     create_metadata_profile, delete_metadata_profile, list_metadata_profiles,
     update_metadata_profile,
-};
-use crate::music_routes::handlers::{
-    self as music_handlers, add_artist, add_to_artist, get_artist, list_artists, lookup_artists,
-    update_artist,
 };
 use crate::music_routes::manual_import::{
     list_manual_import_downloads, list_manual_import_files, manual_import,
@@ -760,10 +757,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_ARTIST_SEARCH, post(search_artist))
         .route(ROUTE_ARTIST_SEARCH_MISSING, post(search_artist_missing))
         .route(ROUTE_ARTIST_ALBUMS, post(add_to_artist))
-        .route(
-            ROUTE_ARTIST_STUDIO_ALBUMS,
-            post(music_handlers::get_studio_albums),
-        )
+        .route(ROUTE_ARTIST_STUDIO_ALBUMS, post(get_studio_albums))
         .route(ROUTE_ARTIST_ALBUM, patch(set_album_monitored))
         .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
         .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))
