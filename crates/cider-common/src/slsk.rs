@@ -66,11 +66,9 @@ impl SlskAddress {
     /// control characters.
     #[must_use]
     pub fn is_well_formed(&self) -> bool {
-        // Only the ASCII ones: a real name in an older 8-bit encoding can read
-        // as holding U+0080 to U+009F.
         [&self.peer, &self.path]
             .into_iter()
-            .all(|half| !half.is_empty() && !half.contains(|c: char| c.is_ascii_control()))
+            .all(|half| !half.is_empty() && !has_control_char(half))
     }
 
     /// The handle a download client keys this folder's batch on: every byte
@@ -105,6 +103,14 @@ impl SlskAddress {
         ))
         .ok()
     }
+}
+
+/// Whether `name` holds an ASCII control character.
+#[must_use]
+pub fn has_control_char(name: &str) -> bool {
+    // Only the ASCII ones: a real name in an older 8-bit encoding can read
+    // as holding U+0080 to U+009F.
+    name.contains(|c: char| c.is_ascii_control())
 }
 
 /// slskd's answer to `GET /api/v0/application`; a server state holding a

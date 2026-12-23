@@ -14260,6 +14260,82 @@ mod test {
         storage.close().await;
     }
 
+    #[tokio::test]
+    async fn a_folder_offered_beside_an_extra_file_with_a_control_character_can_be_grabbed() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let names = ["01 One.flac", "02 Two.flac", "03 Bonus\n.flac"];
+        let files = |folder: &str| {
+            names
+                .map(|name| serde_json::json!({"filename": format!("{folder}{name}"), "size": 100}))
+                .to_vec()
+        };
+        let server = slskd_finding(serde_json::json!([{
+            "username": "peer", "hasFreeUploadSlot": true, "uploadSpeed": 1000,
+            "queueLength": 0, "files": files(r"Some\Album\")
+        }]))
+        .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v0/users/peer/directory"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"name": r"Some\Album", "files": files("")}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(SLSKD_BATCHES))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "batch": {"id": "6f0d3c8e-5a43-4c1e-9d9b-2f1c0a7b8e11", "username": "peer", "transfers": []},
+                "failures": []
+            })))
+            .mount(&server)
+            .await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+        with_soulseek(&storage, &server).await;
+        let service = SearchService::new(&storage, dialling_cache());
+
+        let offered = service
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .expect("the search succeeds")
+            .kept
+            .into_iter()
+            .next()
+            .expect("the folder is offered on its two other files");
+        let grabbed = service
+            .grab(
+                &GrabRelease {
+                    release_id: offered.release_id,
+                    title: offered.title,
+                    download_url: offered.download_url,
+                    indexer: None,
+                },
+                None,
+                None,
+                100,
+            )
+            .await;
+
+        assert!(
+            grabbed.is_ok(),
+            "the offered folder can be grabbed: {grabbed:?}",
+        );
+        storage.close().await;
+    }
+
     const SLSKD_WINDOW_SEARCHES: usize = 30;
 
     // slskd search-rate budget (30 searches per 220 s window)
