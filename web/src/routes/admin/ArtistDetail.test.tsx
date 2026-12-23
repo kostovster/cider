@@ -24,6 +24,7 @@ import {
   makeSearchMissingView as tally,
 } from "@/test/fixtures";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
+import { layOutText } from "@/test/text-layout";
 import { Where } from "@/test/where";
 import { ArtistDetail } from "@/routes/admin/ArtistDetail";
 
@@ -116,17 +117,17 @@ function cards(group: string): string[][] {
 }
 
 describe("ArtistDetail header", () => {
-  it("counts the releases in the library and names the incomplete one", async () => {
-    stubDesktop();
+  it.each(["phone", "desktop"])("names the incomplete release on the %s", async (width) => {
+    if (width === "desktop") {
+      stubDesktop();
+    }
     serveArtist();
     renderArtist();
 
     await loaded();
     expect(screen.getByRole("link", { name: "Music" })).toHaveAttribute("href", "/admin/artists");
-    const sentence = screen.getByText(/^8 in your library/);
-    expect(sentence).toHaveTextContent(
-      "8 in your library · Take a Look Around (Remixes) is missing 1 track",
-    );
+    const sentence = screen.getByText(/is missing 1 track$/);
+    expect(sentence).toHaveTextContent(/^Take a Look Around \(Remixes\) is missing 1 track$/);
     expect(
       within(sentence).getByRole("link", { name: "Take a Look Around (Remixes)" }),
     ).toHaveAttribute("href", "/admin/albums/105");
@@ -144,41 +145,34 @@ describe("ArtistDetail header", () => {
     renderArtist();
 
     await loaded();
-    expect(screen.getByText(/^8 in your library/)).toHaveTextContent(
-      `8 in your library · ${clause}`,
-    );
+    expect(screen.getByText(/are missing tracks$/).textContent).toBe(clause);
   });
 
-  it("leaves unmonitored incomplete releases out of the sentence", async () => {
-    stubDesktop();
-    const albums = MOCKUP.albums.map((album) =>
-      album.state === "missing" ? { ...album, monitored: false } : album,
-    );
-    serveArtist({ ...MOCKUP, albums });
+  it.each([
+    [
+      "an incomplete release it does not watch",
+      MOCKUP.albums.map((album) =>
+        album.state === "missing" ? { ...album, monitored: false } : album,
+      ),
+    ],
+    ["complete releases alone", MOCKUP.albums.slice(0, 2)],
+  ])("has one line under its name with %s, the count left to the shelf", async (_, albums) => {
+    serveArtist({ ...MOCKUP, albums, bio: null });
     renderArtist();
 
-    await loaded();
-    expect(screen.getByText(/^8 in your library/)).toHaveTextContent(/^8 in your library$/);
-  });
-
-  it("names the incomplete release under the chip on the phone", async () => {
-    serveArtist();
-    renderArtist();
-
-    await loaded();
-    expect(screen.getByText("8 in your library")).toHaveClass(
-      "text-status-available",
-      "rounded-full",
+    const name = await loaded();
+    expect(screen.getByRole("banner")).toHaveTextContent(
+      new RegExp(`^MusicT?${NAME}cider adds their new albums$`),
     );
-    expect(screen.getByText(/is missing 1 track$/)).toHaveTextContent(
-      /^Take a Look Around \(Remixes\) is missing 1 track$/,
-    );
+    expect(name.nextElementSibling).toHaveTextContent("cider adds their new albums");
+    expect(name.nextElementSibling?.nextElementSibling).toBeNull();
+    expect(sections()[0]).toBe(`In your library${albums.length}`);
   });
 
   it.each([
     ["phone", MOCKUP.albums.slice(0, 1), "Downloading 45%"],
     ["phone", MOCKUP.albums, "Take a Look Around (Remixes) is missing 1 track · downloading 45%"],
-    ["desktop", MOCKUP.albums.slice(0, 1), "1 in your library · downloading 45%"],
+    ["desktop", MOCKUP.albums.slice(0, 1), "Downloading 45%"],
   ])("says on the %s how far the artist's download is", async (width, albums, words) => {
     if (width === "desktop") {
       stubDesktop();
@@ -203,22 +197,20 @@ describe("ArtistDetail header", () => {
     });
   });
 
-  it("draws nothing under the chip on the phone while nothing is missing or downloading", async () => {
-    serveArtist({ ...MOCKUP, albums: MOCKUP.albums.slice(0, 2) });
-    renderArtist();
+  it.each(["phone", "desktop"])(
+    "says that nothing is in the library yet on the %s, where no shelf says it",
+    async (width) => {
+      if (width === "desktop") {
+        stubDesktop();
+      }
+      serveArtist({ ...MOCKUP, albums: [LISTED[0] ?? makeAlbum()] });
+      renderArtist();
 
-    await loaded();
-    const chip = screen.getByText("2 in your library");
-    expect(chip.closest("div")?.nextElementSibling).toBeNull();
-  });
-
-  it("says with an empty ring that nothing is in the library yet", async () => {
-    serveArtist({ ...MOCKUP, albums: [LISTED[0] ?? makeAlbum()] });
-    renderArtist();
-
-    await loaded();
-    expect(screen.getByText("Nothing in your library yet")).toHaveClass("text-muted-foreground");
-  });
+      await loaded();
+      const header = within(screen.getByRole("banner"));
+      expect(header.getByText("Nothing in your library yet")).toBeInTheDocument();
+    },
+  );
 
   it("says cider adds their new albums whatever is monitored", async () => {
     serveArtist({ ...MOCKUP, artist: { ...MOCKUP.artist, monitored: false } });
@@ -261,7 +253,7 @@ describe("ArtistDetail releases", () => {
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["In your library6", "About", "History"]);
+    expect(sections()).toEqual(["In your library6", "History"]);
     expect(cards("In your library")).toEqual([
       ["The Night Is Young", "2014 · 12 tracks", "Complete"],
       ["Be Strong", "2012 · 24 tracks", "Complete"],
@@ -288,7 +280,7 @@ describe("ArtistDetail releases", () => {
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["In your library8", "Wanted2", "About", "History"]);
+    expect(sections()).toEqual(["In your library8", "Wanted2", "History"]);
     expect(cards("Wanted")).toEqual([
       ["Expected", "1997", "Missing"],
       ["Untold", "", "No track list yet"],
@@ -300,7 +292,7 @@ describe("ArtistDetail releases", () => {
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["In your library8", "More by The 2 Bears3", "About", "History"]);
+    expect(sections()).toEqual(["In your library8", "More by The 2 Bears3", "History"]);
     expect(folds()).toEqual([
       ["EPs 1", "false"],
       ["Singles 2", "false"],
@@ -349,7 +341,7 @@ describe("ArtistDetail releases", () => {
     renderArtist();
 
     await loaded();
-    expect(sections()).toEqual(["Releases3", "About", "History"]);
+    expect(sections()).toEqual(["Releases3", "History"]);
   });
 
   it("lays the grid out as 160 px covers from lg and two up below it", async () => {
@@ -384,24 +376,54 @@ describe("ArtistDetail releases", () => {
 });
 
 describe("ArtistDetail biography", () => {
-  it("clamps the biography to three lines and links its source", async () => {
+  const about = () =>
+    within(within(screen.getByRole("banner")).getByRole("region", { name: "About" }));
+
+  it("stands in the header, its source linked whether it is cut or open", async () => {
+    layOutText(300);
+    const user = userEvent.setup();
     serveArtist();
     renderArtist();
 
     await loaded();
-    expect(screen.getByText(/^The 2 Bears are a British musical duo/)).toHaveClass("line-clamp-3");
-    expect(screen.getByRole("link", { name: "Read more" })).toHaveAttribute(
-      "href",
-      "https://en.wikipedia.org/wiki/The_2_Bears",
-    );
-    expect(screen.getByText(/From Wikipedia/)).toBeInTheDocument();
+    expect(about().getByText(/^The 2 Bears are a British musical duo/)).toBeInTheDocument();
+    for (const button of ["More", "Less"]) {
+      expect(about().getByRole("link", { name: "Wikipedia" })).toHaveAttribute(
+        "href",
+        "https://en.wikipedia.org/wiki/The_2_Bears",
+      );
+      await user.click(about().getByRole("button", { name: button }));
+    }
   });
 
-  it("has no About section without a biography", async () => {
+  it("keeps the opened release types beside the opened text in the address", async () => {
+    layOutText(300);
+    const user = userEvent.setup();
+    serveArtist({ ...MOCKUP, albums: [...MOCKUP.albums, ...LISTED] });
+    renderArtist({ query: "?open=Single" });
+
+    await loaded();
+    await user.click(about().getByRole("button", { name: "More" }));
+
+    expect(address()).toMatchObject({ open: "Single,about", how: "REPLACE" });
+    expect(folds()).toContainEqual(["Singles 2", "true"]);
+  });
+
+  it("names no source of a text served without one", async () => {
+    serveArtist({ ...MOCKUP, bio_source_url: null });
+    renderArtist();
+
+    await loaded();
+    expect(about().getByText(/^The 2 Bears are a British musical duo/)).toBeInTheDocument();
+    expect(screen.queryByText(/Wikipedia/)).toBeNull();
+  });
+
+  it("is not there of an artist without one", async () => {
     serveArtist({ ...MOCKUP, bio: null, bio_source_url: null });
     renderArtist();
 
     await loaded();
+    expect(screen.queryByRole("region", { name: "About" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "About" })).not.toBeInTheDocument();
   });
 });
@@ -646,7 +668,8 @@ describe("ArtistDetail actions", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("No indexer is enabled.");
+    const header = within(screen.getByRole("banner"));
+    expect(await header.findByRole("alert")).toHaveTextContent("No indexer is enabled.");
   });
 
   it("does not show one artist's failed search under another artist's header", async () => {
@@ -689,8 +712,8 @@ describe("ArtistDetail actions", () => {
 
     await loaded();
     const menu = screen.getByRole("button", { name: "More actions" });
-    expect(menu.parentElement?.children).toHaveLength(1);
-    expect(menu).toHaveClass("size-11");
+    expect(within(screen.getByRole("banner")).getAllByRole("button")).toEqual([menu]);
+    expect(menu.previousElementSibling).toBe(screen.getByRole("link", { name: "Music" }));
   });
 
   it.each([
@@ -975,7 +998,7 @@ describe("ArtistDetail actions", () => {
     });
   });
 
-  it("draws the phone row: Search missing over the free width, then the menu", async () => {
+  it("draws the phone's Search missing alone in its row, under the menu", async () => {
     serveArtist();
     renderArtist();
 
@@ -984,7 +1007,7 @@ describe("ArtistDetail actions", () => {
     const menu = screen.getByRole("button", { name: "More actions" });
     expect(search).toHaveClass("min-h-11");
     expect(menu).toHaveClass("size-11");
-    expect([...(menu.parentElement?.children ?? [])]).toEqual([search, menu]);
+    expect(within(screen.getByRole("banner")).getAllByRole("button")).toEqual([menu, search]);
   });
 });
 

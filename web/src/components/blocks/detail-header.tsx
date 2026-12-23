@@ -33,10 +33,7 @@ export const HEADER_ACTION =
 // stand side by side from 360 px; with larger text each takes a row, then wraps its words.
 const PHONE_HEADER_ACTION =
   "h-auto min-h-11 flex-[1_1_10rem] px-2 text-body-m font-medium whitespace-normal has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-5";
-/** An icon-only header action from `lg`: 36 px square. */
-export const HEADER_ICON = "size-9 [&_svg:not([class*='size-'])]:size-4";
-/** An icon-only header action below `lg`: 44 px square. */
-export const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
+const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
 interface DetailHeaderProps {
   art: Thumb;
   title: string;
@@ -248,17 +245,9 @@ export function HeaderMenu({ label, children }: { label: string; children: React
   );
 }
 
-/** The header's Find releases; below `lg` nothing where it does not lead the row. */
-export function FindReleasesButton({
-  phone,
-  leads = true,
-  onFind,
-}: {
-  phone: boolean;
-  leads?: boolean;
-  onFind: () => void;
-}) {
-  return phone && !leads ? null : (
+/** The header's Find releases. */
+export function FindReleasesButton({ phone, onFind }: { phone: boolean; onFind: () => void }) {
+  return (
     <Button
       variant="outline"
       className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}

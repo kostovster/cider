@@ -5,7 +5,6 @@ import {
   Check,
   Disc3,
   Download,
-  Ellipsis,
   Eye,
   EyeOff,
   FolderInput,
@@ -34,9 +33,8 @@ import {
   DetailRoute,
   FindReleasesButton,
   HEADER_ACTION,
-  HEADER_ICON,
   HeaderButton,
-  PHONE_HEADER_ICON,
+  HeaderMenu,
   PrimaryAction,
   ReadFailed,
   SectionHeading,
@@ -47,12 +45,7 @@ import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/rel
 import { ContentContainer } from "@/components/primitives/content-container";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { AlbumHistory } from "@/routes/admin/album/album-history";
@@ -110,12 +103,13 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
           ),
           detail: <AcquisitionLine detail={detail} error={acquisition.error} />,
         }}
+        menu={<AlbumMenu {...row} />}
         actions={<AlbumActionRow {...row} phone={false} />}
         phoneActions={<AlbumActionRow {...row} phone />}
+        alerts={<AlbumAlerts actions={actions} />}
         back={{ label: detail.artist_name, to: titlePath("artist", detail.artist_id) }}
         phoneTitle="section"
       />
-      <AlbumAlerts actions={actions} />
       <SectionHeading title="Tracks" count={detail.tracks.length} />
       <TracksBand detail={detail} onFindReleases={handleFindReleases} />
       <SectionHeading title="History" />
@@ -239,59 +233,6 @@ function useDeleteAlbum(detail: AlbumDetailView) {
   return { handleDelete, dialog };
 }
 
-interface MenuProps {
-  className: string;
-  monitored: boolean;
-  // Below `lg` only, and only for what the row does not draw.
-  onFindReleases?: () => void;
-  onMonitor?: () => void;
-  onRefresh: () => void;
-  refreshing: boolean;
-  onDelete: () => void;
-}
-
-function AlbumMenu({
-  className,
-  monitored,
-  onFindReleases,
-  onMonitor,
-  onRefresh,
-  refreshing,
-  onDelete,
-}: MenuProps) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="icon" className={className} aria-label="More album actions">
-          <Ellipsis />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {onFindReleases === undefined ? null : (
-          <DropdownMenuItem onSelect={onFindReleases}>
-            <FindReleasesIcon />
-            {FIND_RELEASES}
-          </DropdownMenuItem>
-        )}
-        {onMonitor === undefined ? null : (
-          <DropdownMenuItem onSelect={onMonitor}>
-            {monitored ? <EyeOff /> : <Eye />}
-            {monitored ? "Stop monitoring" : "Monitor"}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem disabled={refreshing} onSelect={onRefresh}>
-          <RefreshCw />
-          Refresh & scan
-        </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-          <Trash2 />
-          Delete album
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 function useAlbumMutations(detail: AlbumDetailView) {
   const album = detail.album;
   const queryClient = useQueryClient();
@@ -347,6 +288,42 @@ interface ActionRowProps {
   onFindReleases: () => void;
 }
 
+// Get album monitors the album itself, so nothing else offers to beside it.
+function offersMonitor(main: AlbumMainAction | null): boolean {
+  return main?.kind !== "get";
+}
+
+function AlbumMenu({ actions, main, monitored, onFindReleases }: ActionRowProps) {
+  const { monitor, refresh, handleDelete } = actions;
+  const phone = useLayout() === "phone";
+  return (
+    <HeaderMenu label="More album actions">
+      {/* Beside a main button Manual import takes its room in the phone's row. */}
+      {phone && main !== null ? (
+        <DropdownMenuItem onSelect={onFindReleases}>
+          <FindReleasesIcon />
+          {FIND_RELEASES}
+        </DropdownMenuItem>
+      ) : null}
+      {phone && offersMonitor(main) ? (
+        <DropdownMenuItem onSelect={() => monitor.mutate()}>
+          {monitored ? <EyeOff /> : <Eye />}
+          {monitored ? "Stop monitoring" : "Monitor"}
+        </DropdownMenuItem>
+      ) : null}
+      <DropdownMenuItem disabled={refresh.isPending} onSelect={() => refresh.mutate()}>
+        <RefreshCw />
+        Refresh & scan
+      </DropdownMenuItem>
+      {/* handleDelete settles its own failures in the delete dialog. */}
+      <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
+        <Trash2 />
+        Delete album
+      </DropdownMenuItem>
+    </HeaderMenu>
+  );
+}
+
 const MAIN_BUTTON = {
   get: { icon: Download, label: "Get album" },
   get_missing: { icon: Download, label: "Get missing tracks" },
@@ -382,42 +359,29 @@ function AlbumActionRow({
   monitored,
   onFindReleases,
 }: ActionRowProps & { phone: boolean }) {
-  const { monitor, refresh, manualImport, handleDelete } = actions;
-  // Get album monitors the album itself, so nothing else offers to beside it.
-  const offersMonitor = main?.kind !== "get";
-  const handleMonitor = () => monitor.mutate();
+  const { monitor, manualImport } = actions;
   return (
     <>
       {main === null ? null : <MainButton phone={phone} main={main} actions={actions} />}
-      <FindReleasesButton phone={phone} leads={main === null} onFind={onFindReleases} />
+      {phone && main !== null ? null : <FindReleasesButton phone={phone} onFind={onFindReleases} />}
       <HeaderButton
         phone={phone}
         icon={FolderInput}
         label="Manual import"
         onClick={manualImport.handleOpen}
       />
-      {phone || !offersMonitor ? null : (
+      {phone || !offersMonitor(main) ? null : (
         <Button
           variant="outline"
           className={HEADER_ACTION}
           aria-pressed={monitored}
           disabled={monitor.isPending}
-          onClick={handleMonitor}
+          onClick={() => monitor.mutate()}
         >
           {monitored ? <Check /> : <Eye />}
           {monitored ? "Monitored" : "Monitor"}
         </Button>
       )}
-      <AlbumMenu
-        className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-        monitored={monitored}
-        {...(phone && main !== null ? { onFindReleases } : {})}
-        {...(phone && offersMonitor ? { onMonitor: handleMonitor } : {})}
-        onRefresh={() => refresh.mutate()}
-        refreshing={refresh.isPending}
-        // handleDelete settles its own failures in the delete dialog.
-        onDelete={() => void handleDelete()}
-      />
     </>
   );
 }

@@ -703,8 +703,7 @@ const UNWATCHED: AlbumDetailView = {
 };
 
 function rowNames(): (string | null)[] {
-  const row = screen.getByRole("button", { name: "More album actions" }).parentElement;
-  return within(row ?? document.body)
+  return within(screen.getByRole("banner"))
     .getAllByRole("button")
     .map((button) => button.getAttribute("aria-label") ?? button.textContent);
 }
@@ -824,7 +823,7 @@ describe("AlbumDetail actions", () => {
     renderAlbum();
 
     await loaded();
-    expect(rowNames()).toEqual([...buttons, "More album actions"]);
+    expect(rowNames()).toEqual(["More album actions", ...buttons]);
     expect(await menuLines(user)).toEqual(ALWAYS);
   });
 
@@ -845,7 +844,7 @@ describe("AlbumDetail actions", () => {
     renderAlbum();
 
     await loaded();
-    expect(rowNames()).toEqual([worded, "Manual import", "More album actions"]);
+    expect(rowNames()).toEqual(["More album actions", worded, "Manual import"]);
     expect(screen.getByRole("button", { name: worded })).toHaveClass("min-h-11");
     expect(screen.getByRole("button", { name: "Manual import" })).toHaveClass("size-11");
     expect(await menuLines(user)).toEqual(menu);
@@ -865,7 +864,8 @@ describe("AlbumDetail actions", () => {
     await loaded();
     await user.click(screen.getByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+    const header = within(screen.getByRole("banner"));
+    expect(await header.findByRole("alert")).toHaveTextContent("The search failed.");
     expect(screen.queryByText(`Nothing found for “${TITLE}”`)).not.toBeInTheDocument();
   });
 
