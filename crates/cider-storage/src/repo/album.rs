@@ -104,6 +104,22 @@ struct AlbumRow {
     cover_art_url: Option<String>,
 }
 
+// `AlbumRow`'s typed column list, spliced into its queries by `with_sql!`; it
+// names its table, since a query that joins `artists` reads it too.
+macro_rules! album_row {
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)* r#"albums.id AS "id!: i64",
+                   albums.artist_id AS "artist_id!: i64",
+                   albums.mb_id AS "mb_id?: String",
+                   albums.title,
+                   albums.release_type,
+                   albums.released_at AS "released_at?: i64",
+                   albums.monitored AS "monitored!: bool",
+                   albums.cover_art_url AS "cover_art_url?: String""#
+        ] $($rest)*)
+    };
+}
+
 #[derive(FromRow)]
 struct AlbumWithArtistRow {
     #[sqlx(flatten)]
@@ -173,21 +189,14 @@ impl AlbumRepo<'_> {
             .mb_id
             .as_ref()
             .map(cider_core::release_group_cover_art_url);
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"INSERT INTO albums
                    (artist_id, mb_id, title, release_type, released_at, monitored, cover_art_url,
                     left_out_of_discography)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                RETURNING
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String""#,
+                   "# + album_row!(),
             album.artist_id,
             mb_id,
             album.title,
@@ -196,7 +205,7 @@ impl AlbumRepo<'_> {
             album.monitored,
             cover_art_url,
             left_out_of_discography,
-        )
+        })
         .fetch_one(self.pool.write())
         .await
         .map_err(|err| write_error(err, &format!("album {}", album.title)))?;
@@ -209,20 +218,13 @@ impl AlbumRepo<'_> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_id(&self, id: i64) -> Result<Option<Album>, StorageError> {
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
+                   "# + album_row!() + r#"
                FROM albums WHERE id = ?1"#,
             id,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -235,20 +237,13 @@ impl AlbumRepo<'_> {
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_mb_id(&self, mb_id: &MbId) -> Result<Option<Album>, StorageError> {
         let mb = mb_id.as_str();
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
+                   "# + album_row!() + r#"
                FROM albums WHERE mb_id = ?1"#,
             mb,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -260,20 +255,13 @@ impl AlbumRepo<'_> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_artist(&self, artist_id: i64) -> Result<Vec<Album>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
+                   "# + album_row!() + r#"
                FROM albums WHERE artist_id = ?1 ORDER BY title, id"#,
             artist_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -291,30 +279,23 @@ impl AlbumRepo<'_> {
         &self,
         artist_id: i64,
     ) -> Result<Vec<Album>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   a.id AS "id!: i64",
-                   a.artist_id AS "artist_id!: i64",
-                   a.mb_id AS "mb_id?: String",
-                   a.title,
-                   a.release_type,
-                   a.released_at AS "released_at?: i64",
-                   a.monitored AS "monitored!: bool",
-                   a.cover_art_url AS "cover_art_url?: String"
-               FROM albums a
-               JOIN artists ar ON ar.id = a.artist_id
-               WHERE a.artist_id = ?1
-                 AND a.mb_id IS NOT NULL
-                 AND ((a.tracks_refreshed_at IS NULL
-                       AND (a.monitored = 1
-                            OR EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))
-                      OR (a.tracks_refreshed_at < ar.discography_checked_at
-                          AND a.monitored = 1
-                          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))
-               ORDER BY a.title, a.id"#,
+                   "# + album_row!() + r#"
+               FROM albums
+               JOIN artists ar ON ar.id = albums.artist_id
+               WHERE albums.artist_id = ?1
+                 AND albums.mb_id IS NOT NULL
+                 AND ((albums.tracks_refreshed_at IS NULL
+                       AND (albums.monitored = 1
+                            OR EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)))
+                      OR (albums.tracks_refreshed_at < ar.discography_checked_at
+                          AND albums.monitored = 1
+                          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)))
+               ORDER BY albums.title, albums.id"#,
             artist_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -334,27 +315,20 @@ impl AlbumRepo<'_> {
         &self,
         artist_id: i64,
     ) -> Result<Vec<Album>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   a.id AS "id!: i64",
-                   a.artist_id AS "artist_id!: i64",
-                   a.mb_id AS "mb_id?: String",
-                   a.title,
-                   a.release_type,
-                   a.released_at AS "released_at?: i64",
-                   a.monitored AS "monitored!: bool",
-                   a.cover_art_url AS "cover_art_url?: String"
-               FROM albums a
-               WHERE a.artist_id = ?1
-                 AND a.monitored = 1
-                 AND a.mb_id IS NOT NULL
-                 AND a.tracks_refreshed_at IS NOT NULL
-                 AND a.edition_judged_at IS NULL
-                 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)
-               ORDER BY a.title, a.id"#,
+                   "# + album_row!() + r#"
+               FROM albums
+               WHERE artist_id = ?1
+                 AND monitored = 1
+                 AND mb_id IS NOT NULL
+                 AND tracks_refreshed_at IS NOT NULL
+                 AND edition_judged_at IS NULL
+                 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)
+               ORDER BY title, id"#,
             artist_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -465,13 +439,8 @@ impl AlbumRepo<'_> {
         start: Timestamp,
         end: Timestamp,
     ) -> Result<Vec<AlbumRelease>, StorageError> {
-        let mut builder = QueryBuilder::new(
-            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name \
-             FROM albums a \
-             JOIN artists ar ON a.artist_id = ar.id \
-             WHERE a.released_at >= ",
-        );
+        let mut builder = QueryBuilder::new(ALBUM_WITH_ARTIST);
+        builder.push(" WHERE a.released_at >= ");
         builder.push_bind(datetime_to_unix(start));
         builder.push(" AND a.released_at < ");
         builder.push_bind(datetime_to_unix(end));
@@ -497,19 +466,12 @@ impl AlbumRepo<'_> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn monitored(&self) -> Result<Vec<Album>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
+                   "# + album_row!() + r#"
                FROM albums WHERE monitored = 1 ORDER BY title, id"#,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -523,23 +485,16 @@ impl AlbumRepo<'_> {
     /// [`StorageError::Query`] on a query failure.
     pub async fn monitored_of(&self, artist_ids: &[i64]) -> Result<Vec<Album>, StorageError> {
         let artist_ids = serde_json::to_string(artist_ids)?;
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String"
+                   "# + album_row!() + r#"
                FROM albums
               WHERE monitored = 1
                 AND artist_id IN (SELECT value FROM json_each(?1))
               ORDER BY title, id"#,
             artist_ids,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -655,7 +610,7 @@ impl AlbumRepo<'_> {
         update: &AlbumUpdate,
     ) -> Result<Option<Album>, StorageError> {
         let release_type = update.release_type.map(ReleaseType::as_str);
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             AlbumRow,
             r#"UPDATE albums
                    SET title = COALESCE(?2, title),
@@ -663,19 +618,12 @@ impl AlbumRepo<'_> {
                        monitored = COALESCE(?4, monitored)
                  WHERE id = ?1
                RETURNING
-                   id AS "id!: i64",
-                   artist_id AS "artist_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   title,
-                   release_type,
-                   released_at AS "released_at?: i64",
-                   monitored AS "monitored!: bool",
-                   cover_art_url AS "cover_art_url?: String""#,
+                   "# + album_row!(),
             id,
             update.title,
             release_type,
             update.monitored,
-        )
+        })
         .fetch_optional(self.pool.write())
         .await?;
         row.map(Self::decode_row).transpose()

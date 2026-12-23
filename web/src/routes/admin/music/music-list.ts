@@ -3,6 +3,7 @@ import { formatCount } from "@/lib/format";
 import { compareForIndex } from "@/lib/letters";
 import { artistInitial, trackCountLabel } from "@/lib/musicMeta";
 import type { SearchedName } from "@/lib/names";
+import type { MusicLens } from "@/lib/titlePath";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { LinePart } from "@/components/blocks/list-row";
 import type { Thumb } from "@/components/primitives/artwork";
@@ -15,8 +16,6 @@ export function artistThumb(artist: ArtistView): Thumb {
     fallback: { initials: artistInitial(artist.name) },
   };
 }
-
-export type MusicLens = "all" | "missing" | "monitored" | "unmonitored";
 
 export const ARTIST_LENSES: readonly [
   Lens<ArtistView, MusicLens>,

@@ -9,7 +9,7 @@ use cider_core::{
 };
 
 use super::{HeldFiles, UnitFile, UnitFiles};
-use crate::music::AlbumIdentity;
+use crate::music::matching::AlbumIdentity;
 use crate::music::parse::MusicTags;
 
 const MUSHROOM_JAZZ_RG: &str = "9fd99ada-766e-3b8d-8b39-68748ed5acd6";

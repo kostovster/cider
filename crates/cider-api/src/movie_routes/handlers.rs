@@ -4,7 +4,6 @@
 //! Every handler drives the [`MovieLibrary`] port; the API never names
 //! the metadata / download / plex adapter crates.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::Json;
@@ -12,19 +11,19 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, ImdbId, MediaType, TmdbId};
+use cider_core::{ImdbId, MediaType, TmdbId};
 use cider_import::{MoviePatch, SearchResult};
 use cider_search::ReleaseSearchView;
-use cider_storage::{ActivitySubject, ActivitySubjectKind, Storage, TrackedMovie};
-use jiff::Timestamp;
+use cider_storage::{ActivitySubject, Storage, TrackedMovie};
 
 use crate::acquisition_routes::movie as acquisition;
 use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
-use crate::library_state::{InFlight, LibraryStateView};
+use crate::library_state::InFlight;
 use crate::movie_routes::error::map_import_error;
+use crate::movie_routes::lists;
 use crate::movie_routes::port::MovieLibrary;
 use crate::search_missing;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
@@ -60,41 +59,6 @@ pub struct GrabAck {
     pub external_id: Option<String>,
 }
 
-/// The unified library state of one tracked movie, computed as-if
-/// monitored: file → available; else an in-flight grab →
-/// downloading; else the release gate decides missing (out) vs upcoming (not
-/// out yet, unknown dates included).
-pub(crate) fn movie_library_state(
-    tracked: &TrackedMovie,
-    in_flight: &InFlight,
-    now: Timestamp,
-) -> LibraryStateView {
-    let movie = &tracked.movie;
-    let has_file = tracked.last_imported_at.is_some();
-    let is_downloading = in_flight.has(GrabTargetKind::Movie, movie.id);
-    let gate_satisfied = movie.release_dates().is_open(now);
-    cider_core::movie_state(has_file, is_downloading, gate_satisfied).into()
-}
-
-async fn best_quality_reached<'movie, I>(
-    storage: &Storage,
-    movies: I,
-) -> Result<HashSet<i64>, CiderError>
-where
-    I: IntoIterator<Item = &'movie TrackedMovie>,
-{
-    let unmonitored: Vec<i64> = movies
-        .into_iter()
-        .filter(|tracked| !tracked.movie.monitored)
-        .map(|tracked| tracked.movie.id)
-        .collect();
-    storage
-        .cutoff()
-        .best_quality_reached(ActivitySubjectKind::Movie, &unmonitored)
-        .await
-        .map_err(CiderError::from)
-}
-
 /// `GET /api/movies` — list tracked movies, optionally filtered.
 #[utoipa::path(
     get,
@@ -115,41 +79,9 @@ pub async fn list_movies(
     let filter = cider_storage::MovieFilter::from(params);
     let movies = library.list(&filter).await.map_err(map_import_error)?;
     let in_flight = InFlight::read(&storage, &hub).await?;
-    movie_views(&storage, movies, &in_flight, time::now_whole_second())
+    lists::movie_views(&storage, movies, &in_flight, time::now_whole_second())
         .await
         .map(Json)
-}
-
-/// Each of `movies` as the movies list serves it, in their order.
-///
-/// # Errors
-/// [`CiderError`] on a storage failure.
-pub(crate) async fn movie_views(
-    storage: &Storage,
-    movies: Vec<TrackedMovie>,
-    in_flight: &InFlight,
-    now: Timestamp,
-) -> Result<Vec<MovieView>, CiderError> {
-    let ids: Vec<i64> = movies.iter().map(|tracked| tracked.movie.id).collect();
-    let finished = best_quality_reached(storage, &movies).await?;
-    let mut schedules = acquisition::schedules(storage, &movies, in_flight, now).await?;
-    let mut outcomes = storage
-        .activity_events()
-        .search_outcomes(ActivitySubjectKind::Movie, &ids)
-        .await?;
-    Ok(movies
-        .into_iter()
-        .map(|tracked| {
-            let state = movie_library_state(&tracked, in_flight, now);
-            let id = tracked.movie.id;
-            let searches = Searches {
-                best_quality_reached: finished.contains(&id),
-                schedule: schedules.remove(&id).unwrap_or_default(),
-                last_outcome: outcomes.remove(&id),
-            };
-            MovieView::from_tracked(tracked, state, searches, now)
-        })
-        .collect())
 }
 
 async fn tracked_view(
@@ -159,10 +91,10 @@ async fn tracked_view(
 ) -> Result<MovieView, CiderError> {
     let now = time::now_whole_second();
     let in_flight = InFlight::read(storage, hub).await?;
-    let state = movie_library_state(&tracked, &in_flight, now);
+    let state = lists::movie_library_state(&tracked, &in_flight, now);
     let id = tracked.movie.id;
     let searches = Searches {
-        best_quality_reached: best_quality_reached(storage, [&tracked])
+        best_quality_reached: lists::best_quality_reached(storage, [&tracked])
             .await?
             .contains(&id),
         schedule: acquisition::schedules(storage, [&tracked], &in_flight, now)

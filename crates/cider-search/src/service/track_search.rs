@@ -7,14 +7,17 @@ use std::time::{Duration, Instant};
 use cider_core::{IndexerCategory, QualityProfile, TrackerKind};
 use jiff::Timestamp;
 
-use super::{
-    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SearchServiceError,
-    SoulseekFind, UnmatchedRelease, VerifyFor,
-};
 use crate::album_match::{self, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack};
+use crate::error::SearchServiceError;
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
+
+use super::SearchService;
+use super::listing_check::{Fit, VerifyFor};
+use super::release_view::{Barred, ReleaseView};
+use super::search_result::{IndexerFailures, UnmatchedRelease};
+use super::soulseek::{self, LegViews, SoulseekFind};
 
 /// What one item search asks for.
 pub struct TrackRequest<'request> {
@@ -168,7 +171,7 @@ fn track_view(
         .chars()
         .filter(|ch| !ch.is_control())
         .collect();
-    let mut view = super::soulseek_view(
+    let mut view = soulseek::soulseek_view(
         SoulseekFind {
             title: &title,
             download_url: &candidate.download_url,
@@ -187,3 +190,6 @@ fn track_view(
     view.track_file = Some(candidate.filename.clone());
     view
 }
+
+#[cfg(test)]
+mod tests;

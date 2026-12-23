@@ -6,7 +6,7 @@ import { formatCountOf, upperFirst, wholePercent } from "@/lib/format";
 import { artistInitial, newReleasesLine, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
 import { isMissing } from "@/lib/status/library";
-import { titlePath } from "@/lib/titlePath";
+import { listPath, titlePath } from "@/lib/titlePath";
 import { DetailHeader } from "@/components/blocks/detail-header";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 
@@ -88,7 +88,7 @@ export function ArtistHeader({
           ? { name: "Wikipedia", url: detail.bio_source_url }
           : undefined,
       }}
-      back={{ label: "Music", to: "/admin/artists" }}
+      back={{ label: "Music", to: listPath("artist") }}
       {...slots}
     />
   );

@@ -1,0 +1,136 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   episodes.id AS \"id!: i64\",\n                   episodes.series_id AS \"series_id!: i64\",\n                   episodes.season_id AS \"season_id!: i64\",\n                   episodes.number AS \"number!: i64\",\n                   episodes.absolute_number AS \"absolute_number?: i64\",\n                   episodes.title AS \"title?: String\",\n                   episodes.aired_at AS \"aired_at?: i64\",\n                   episodes.monitored AS \"monitored!: bool\",\n                   EXISTS (\n                       SELECT 1 FROM episode_file_episodes\n                       WHERE episode_file_episodes.episode_id = episodes.id\n                   ) AS \"has_file!: bool\",\n                   (\n                       SELECT SUM(ef.size_bytes)\n                       FROM episode_file_episodes efe\n                       JOIN episode_files ef ON ef.id = efe.episode_file_id\n                       WHERE efe.episode_id = episodes.id\n                   ) AS \"size_bytes?: i64\",\n                   (\n                       SELECT ef.quality\n                       FROM episode_file_episodes efe\n                       JOIN episode_files ef ON ef.id = efe.episode_file_id\n                       WHERE efe.episode_id = episodes.id\n                       ORDER BY ef.id DESC\n                       LIMIT 1\n                   ) AS \"quality?: String\"\n               FROM episodes\n               WHERE series_id = ?1\n               ORDER BY season_id, number, id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "series_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "name": "season_id!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "season_id"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "absolute_number?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "absolute_number"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "aired_at?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "aired_at"
+          }
+        }
+      },
+      {
+        "name": "monitored!: bool",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "monitored"
+          }
+        }
+      },
+      {
+        "name": "has_file!: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "size_bytes?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_files",
+            "name": "quality"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "be5421d63e0ff6a9b8e024c246d803ce7e66d3ddfc5f731d56d08390efc0cf61"
+}

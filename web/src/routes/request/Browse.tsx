@@ -6,6 +6,7 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { useBrowseMovies, useBrowseSeries, useRequestIdentity } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { byMatch, inTurn, nameQuery } from "@/lib/names";
+import { REQUESTS_PATH } from "@/lib/pages";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status/portal";
 import { portalTitlePath } from "@/lib/titlePath";
@@ -222,7 +223,7 @@ export function Browse() {
     <>
       {user?.role === "admin" ? (
         <div className="flex lg:mb-4">
-          <BackLink label="Requests" to="/admin/requests" />
+          <BackLink label="Requests" to={REQUESTS_PATH} />
         </div>
       ) : null}
       <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">

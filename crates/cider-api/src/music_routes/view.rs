@@ -899,7 +899,7 @@ pub struct MetadataProfileView {
 impl From<MetadataProfile> for MetadataProfileView {
     fn from(profile: MetadataProfile) -> Self {
         Self {
-            seeded: super::handlers::is_seeded_profile(&profile),
+            seeded: super::handlers::metadata_profiles::is_seeded_profile(&profile),
             is_default: profile.is_default,
             id: profile.id,
             name: profile.name,

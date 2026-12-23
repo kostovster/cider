@@ -726,7 +726,7 @@ fn movies_missing(
     let mut in_cinemas = 0;
     let mut waiting_for_release = 0;
     for tracked in movies.iter().filter(|tracked| tracked.movie.monitored) {
-        match crate::movie_routes::handlers::movie_library_state(tracked, in_flight, now) {
+        match crate::movie_routes::lists::movie_library_state(tracked, in_flight, now) {
             LibraryStateView::Missing => {
                 count += 1;
                 in_cinemas += usize::from(

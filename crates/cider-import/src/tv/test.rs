@@ -10,9 +10,11 @@ use cider_storage::test_util::{TestStorage, at, storage};
 use jiff::Timestamp;
 
 use super::{
-    HeldFileKept, LandRequest, Supersession, TvImportOutcome, TvImportPipeline, series_named_by,
+    AtPath, Episodes, HeldFileKept, LandRequest, Supersession, TvImportOutcome, TvImportPipeline,
+    series_named_by,
 };
 use crate::AdoptionLock;
+use crate::landing::Paths;
 
 // The transaction-scoped writer bypasses `EpisodeHistoryRepo::record`, so it carries that repo's write gate itself — the `error` column exists only on a failure row, and a failure quotes the download client's own words.
 async fn seed_episode(storage: &cider_storage::Storage) -> Episode {
@@ -137,12 +139,19 @@ async fn an_upgrade_leaves_a_superseded_file_whose_row_was_removed_meanwhile() {
 
     TvImportPipeline::new(&storage, &events, &[], AdoptionLock::default())
         .land_file(&LandRequest {
-            series: &series,
-            season: 1,
-            episode_numbers: &[1],
-            episode_ids: &[episode.id],
-            source: &source,
-            destination: &destination,
+            at: AtPath {
+                episodes: Episodes {
+                    series: &series,
+                    season: 1,
+                    numbers: &[1],
+                    ids: &[episode.id],
+                },
+                paths: Paths {
+                    source: &source,
+                    destination: &destination,
+                },
+                now: at(3),
+            },
             quality: QualityTier::WebDl1080p,
             supersession: &Supersession {
                 superseded: vec![superseded.clone()],
@@ -151,7 +160,6 @@ async fn an_upgrade_leaves_a_superseded_file_whose_row_was_removed_meanwhile() {
             },
             grab_id: None,
             monitors_landed: false,
-            now: at(3),
         })
         .await
         .expect("the upgrade lands");

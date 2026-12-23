@@ -4,11 +4,10 @@ import type { SearchedName } from "@/lib/names";
 import { seasonName } from "@/lib/seasons";
 import { broadcastWord, episodeCode } from "@/lib/seriesMeta";
 import { isMissing } from "@/lib/status/library";
+import type { SeriesLens } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { Thumb } from "@/components/primitives/artwork";
-
-type SeriesLens = "all" | "on-disk" | "missing" | "downloading" | "monitored" | "unmonitored";
 
 export const SERIES_LENSES: readonly [
   Lens<SeriesView, SeriesLens>,
