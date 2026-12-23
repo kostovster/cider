@@ -335,7 +335,7 @@ async fn collaborators_with_blocked_client() -> (Arc<MovieCollaborators>, Storag
             .expect("event bus");
     // Keep the dispatcher alive for the bus handle's lifetime — the test
     // process is short-lived and this avoids threading the guard through
-    // every caller (the `requests.rs` tempdir precedent).
+    // every caller (the `requests/tests.rs` tempdir precedent).
     std::mem::forget(dispatcher);
     let provider = || {
         TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
