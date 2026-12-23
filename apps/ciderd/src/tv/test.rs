@@ -800,7 +800,7 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_tv_library() {
     config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
         "test-key".to_owned(),
     ));
-    let live_jellyfin = crate::movies::build_jellyfin(
+    let live_jellyfin = crate::adapters::build_jellyfin(
         &crate::config::JellyfinBlock {
             url: Some(server.uri()),
             api_key: Some(cider_common::config::SecretString::new(
@@ -813,7 +813,7 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_tv_library() {
     .map(Arc::new);
     let collaborators = Arc::new(TvCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),
@@ -855,7 +855,7 @@ fn plex_wired_tv_collaborators(
     config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
         "test-key".to_owned(),
     ));
-    let live_plex = crate::movies::build_plex(
+    let live_plex = crate::adapters::build_plex(
         &crate::config::PlexBlock {
             url: Some(server.uri()),
             token: Some(cider_common::config::SecretString::new(
@@ -871,7 +871,7 @@ fn plex_wired_tv_collaborators(
     .map(Arc::new);
     Arc::new(TvCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),

@@ -20,8 +20,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+use crate::adapters::build_plex;
 use crate::config::PlexBlock;
-use crate::movies::build_plex;
 use crate::search_budget::test::freeze_clock;
 
 use super::super::{CleanupEngine, PlanError, RunFailure};
