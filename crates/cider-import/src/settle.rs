@@ -4,16 +4,19 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::io::{BufReader, Read as _};
+use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom};
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_core::{AudioAttributes, MbId, MediaType, QualityProfile, QualityTier, Resolution};
 use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
+use lofty::probe::Probe;
 
 use crate::fs::{self, FileOpError};
 use crate::{landing, naming};
+
+use self::watched::WatchedFile;
 
 pub(crate) mod child;
 // Public as a namespace: its items read by their path, `fingerprint::of`,
@@ -21,6 +24,7 @@ pub(crate) mod child;
 pub mod fingerprint;
 mod matroska;
 pub(crate) mod video;
+mod watched;
 
 pub use video::{VideoRow, episode_better_copy, held_tiers};
 
@@ -324,7 +328,15 @@ pub fn effective_tier(recorded: Option<QualityTier>, path: &Path) -> QualityTier
 /// [`FileOpError::Task`] when the blocking task did not complete.
 pub async fn media_length(path: &Path) -> Result<Option<Duration>, FileOpError> {
     let target = path.to_path_buf();
-    fs::blocking(path, move || Ok(media_length_blocking(&target))).await
+    fs::blocking(path, move || {
+        Ok(stated_length_blocking(&target)
+            .inspect_err(|err| {
+                tracing::debug!(path = %target.display(), error = %err, "no media length: the file did not read");
+            })
+            .ok()
+            .flatten())
+    })
+    .await
 }
 
 pub(crate) fn named_tier(path: &Path) -> NamedTier {
@@ -409,24 +421,31 @@ fn name_reading(name: &str, scheme_tier: Option<QualityTier>) -> Option<NamedTie
         })
 }
 
-fn media_length_blocking(path: &Path) -> Option<Duration> {
-    let opened = std::fs::File::open(path)
-        .and_then(|file| file.metadata().map(|meta| (file, meta.len())))
-        .inspect_err(|err| {
-            tracing::debug!(path = %path.display(), error = %err, "no media length: the file did not open");
-        });
-    let (file, len) = opened.ok()?;
-    let mut reader = BufReader::new(file);
+fn stated_length_blocking(path: &Path) -> io::Result<Option<Duration>> {
+    let (file, watch) = WatchedFile::open_blocking(path)?;
+    let len = file.file().metadata()?.len();
+    let length = header_length_blocking(BufReader::new(file), len, path);
+    watch.failure().map_or(Ok(length), Err)
+}
+
+fn header_length_blocking(
+    mut reader: BufReader<WatchedFile>,
+    len: u64,
+    path: &Path,
+) -> Option<Duration> {
     let mut magic = [0; matroska::EBML_MAGIC.len()];
-    match reader.read_exact(&mut magic) {
-        Ok(()) if magic == matroska::EBML_MAGIC => {
+    match reader
+        .read_exact(&mut magic)
+        .and_then(|()| reader.seek(SeekFrom::Start(0)))
+    {
+        Ok(_start) if magic == matroska::EBML_MAGIC => {
             matroska::stated_length_blocking(&mut reader, len)
                 .inspect_err(|err| {
                     tracing::debug!(path = %path.display(), error = ?err, "no Matroska length");
                 })
                 .ok()
         }
-        Ok(()) => mp4_length_blocking(path),
+        Ok(_start) => mp4_length_blocking(reader, path),
         Err(err) => {
             tracing::debug!(path = %path.display(), error = %err, "no media length: the file's first bytes did not read");
             None
@@ -434,8 +453,9 @@ fn media_length_blocking(path: &Path) -> Option<Duration> {
     }
 }
 
-fn mp4_length_blocking(path: &Path) -> Option<Duration> {
-    lofty::read_from_path(path)
+fn mp4_length_blocking(reader: BufReader<WatchedFile>, path: &Path) -> Option<Duration> {
+    Probe::with_file_type(reader, FileType::from_path(path)?)
+        .read()
         .inspect_err(|err| {
             tracing::debug!(path = %path.display(), error = %err, "no media length: the file did not read");
         })

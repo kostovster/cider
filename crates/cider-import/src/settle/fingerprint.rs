@@ -34,14 +34,12 @@
 // SOFTWARE.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::error::Error;
 use std::f64::consts::{PI, TAU};
 use std::ffi::OsStr;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::ops::{ControlFlow, Range};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use cider_common::redact;
@@ -59,6 +57,7 @@ use symphonia::core::packet::Packet;
 use symphonia::core::units::Timestamp;
 
 use super::child::Failure as ChildFailure;
+use super::watched::WatchedFile;
 use super::{AUDIO_LENGTH_BAR, Heard, SlotCopy};
 use crate::fs::{self, FileOpError};
 
@@ -338,44 +337,13 @@ enum Unprinted {
     Cut,
 }
 
-// symphonia reads an I/O error as the end of the audio; the source keeps the
-// first one, so a file that does not read is told apart from one with no audio.
-struct AudioSource {
-    file: File,
-    failure: Arc<OnceLock<io::Error>>,
-}
-
-impl AudioSource {
-    fn kept<T>(&self, result: io::Result<T>) -> io::Result<T> {
-        result.map_err(|err| {
-            let kind = err.kind();
-            self.failure.get_or_init(|| err);
-            io::Error::from(kind)
-        })
-    }
-}
-
-impl MediaSource for AudioSource {
+impl MediaSource for WatchedFile {
     fn is_seekable(&self) -> bool {
-        self.file.is_seekable()
+        self.file().is_seekable()
     }
 
     fn byte_len(&self) -> Option<u64> {
-        self.file.byte_len()
-    }
-}
-
-impl Read for AudioSource {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let read = self.file.read(buf);
-        self.kept(read)
-    }
-}
-
-impl Seek for AudioSource {
-    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-        let at = self.file.seek(pos);
-        self.kept(at)
+        self.file().byte_len()
     }
 }
 
@@ -835,10 +803,9 @@ pub async fn of(program: &Program, path: &Path, span: Duration) -> Option<Finger
         .await
         .and_then(|output| Fingerprint::from_wire(&output))
         .inspect_err(|failure| {
-            let failure: &(dyn Error + 'static) = failure;
             tracing::warn!(
                 file = %redact::log_excerpt(&path.to_string_lossy()),
-                error = failure,
+                error = %failure,
                 "the audio fingerprint's child process gave no fingerprint; read as none",
             );
         })
@@ -877,29 +844,22 @@ fn wire_limit(span: Duration) -> usize {
 }
 
 fn print_blocking(path: &Path, span: Duration) -> Result<Option<Fingerprint>, AnswerError> {
-    let file = std::fs::File::open(path).map_err(AnswerError::Open)?;
-    let failure = Arc::new(OnceLock::new());
-    let source = AudioSource {
-        file,
-        failure: Arc::clone(&failure),
-    };
+    let (source, watch) = WatchedFile::open_blocking(path).map_err(AnswerError::Open)?;
     let printed = decode_file_blocking(source, path, span);
-    Arc::into_inner(failure)
-        .and_then(OnceLock::into_inner)
-        .map_or_else(
-            || {
-                Ok(printed
-                    .inspect_err(|err| {
-                        tracing::debug!(path = %path.display(), error = ?err, "no audio fingerprint");
-                    })
-                    .ok())
-            },
-            |err| Err(AnswerError::Read(err)),
-        )
+    watch.failure().map_or_else(
+        || {
+            Ok(printed
+                .inspect_err(|err| {
+                    tracing::debug!(path = %path.display(), error = ?err, "no audio fingerprint");
+                })
+                .ok())
+        },
+        |err| Err(AnswerError::Read(err)),
+    )
 }
 
 fn decode_file_blocking(
-    source: AudioSource,
+    source: WatchedFile,
     path: &Path,
     span: Duration,
 ) -> Result<Fingerprint, Unprinted> {
