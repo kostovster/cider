@@ -14,7 +14,7 @@ use crate::fixtures::{
     slskd_finding, some_album, someone, with_soulseek,
 };
 use crate::orchestrator::SearchTarget;
-use crate::service::{self, GrabRelease, SearchService, TrackRequest};
+use crate::service::{GrabRelease, SearchService, TrackRequest, release_view};
 
 use super::folder_display_name;
 
@@ -155,7 +155,7 @@ async fn a_two_disc_soulseek_folder_the_search_found_is_grabbed_disc_by_disc() {
     };
     let recorded = storage
         .soulseek_expectations()
-        .get(&service::release_id_of_url(&copy.download_url))
+        .get(&release_view::release_id_of_url(&copy.download_url))
         .await
         .expect("the expectation reads");
 
@@ -258,7 +258,7 @@ async fn an_album_search_records_every_folder_it_matched() {
         recorded.push(
             storage
                 .soulseek_expectations()
-                .get(&service::release_id_of_url(link))
+                .get(&release_view::release_id_of_url(link))
                 .await
                 .expect("the expectation reads"),
         );

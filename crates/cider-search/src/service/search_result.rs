@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 use crate::orchestrator::{DialOutcome, DialledIndexer};
 use crate::scoring::UnmatchedReason;
 
-use super::ReleaseView;
+use super::release_view::ReleaseView;
 
 /// One release the search saw on an indexer but dropped before it could become a
 /// grab candidate, for a reason that may indicate a parser gap.

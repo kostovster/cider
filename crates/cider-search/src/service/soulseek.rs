@@ -25,8 +25,9 @@ use crate::orchestrator::{
 };
 use crate::scoring::{MarkerScope, ReleaseSignals, TierSource, UnmatchedReason, unmatched_reason};
 
+use super::SearchService;
+use super::release_view::{Barred, ReleaseView};
 use super::search_result::{IndexerFailures, UnmatchedRelease};
-use super::{Barred, ReleaseView, SearchService};
 
 // The Soulseek leg's wall-time cap for one album when the caller passes no
 // deadline (the engine loop) is the longest of its searches' own deadlines
