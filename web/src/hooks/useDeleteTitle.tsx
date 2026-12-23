@@ -55,8 +55,7 @@ export function useDeleteTitle(): UseDeleteTitle {
           description: title.leaving,
           confirmLabel: `Delete ${title.kind}`,
           confirmIcon: Trash2,
-          checkboxLabel: "Also delete files",
-          checkboxDefault: false,
+          checkbox: { label: "Also delete files", checked: false },
           action: (choices) => title.remove(choices.checkbox),
         });
       } catch (error) {

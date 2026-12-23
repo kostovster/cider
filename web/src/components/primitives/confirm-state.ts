@@ -4,17 +4,27 @@ import type { LucideIcon } from "lucide-react";
 
 import { errorMessage } from "@/lib/api";
 
-export interface ConfirmOptions {
+interface ConfirmBase {
   title: React.ReactNode;
   description?: React.ReactNode;
-  /**
-   * Optional lead icon. When set, the dialog renders the DS danger template — a
-   * 40px circular status-failed-soft badge holding this icon beside the title,
-   * on a wider 430px surface. Omitted keeps the compact 340px text-only confirm
-   * every other consumer uses.
-   */
-  icon?: LucideIcon;
   confirmLabel?: string;
+  /**
+   * The element to focus once the dialog closes, for a confirm opened from a
+   * menu whose item has unmounted by then. `confirmed` is false after a cancel
+   * or a Close, so a confirm that removes its own row can pick a fallback.
+   */
+  returnFocus?: (confirmed: boolean) => HTMLElement | null | undefined;
+}
+
+// A plain confirm that names an option of a delete would leave it undrawn without a word.
+type NoDeleteOption = Partial<
+  Record<Exclude<keyof DeleteConfirm, keyof ConfirmBase | "action">, never>
+>;
+
+/** A question with nothing to choose but Confirm and Cancel. */
+export interface PlainConfirm extends ConfirmBase, NoDeleteOption {
+  /** Stands in a red badge beside the title, on a wider dialog. */
+  icon?: LucideIcon;
   /**
    * The confirm button's colour: red by default, for what deletes or stops
    * something; `primary` blue for what gets something.
@@ -24,73 +34,59 @@ export interface ConfirmOptions {
   /** The rebuilt screens' layout: 44 px buttons below `lg`, the title clear of the close button. */
   drawn?: boolean;
   /**
-   * Draws the delete dialog of a whole title (`title`) or of one file (`file`):
-   * the checkboxes as rows, and a bottom sheet on the phone.
+   * Runs on confirm, with the dialog open and the confirm button pending. It
+   * resolving closes the dialog; it resolving to another question asks that one
+   * in turn, Cancel taking focus; it rejecting keeps the dialog open with the
+   * error's message (an `ApiError`'s verbatim, otherwise a generic one), confirm
+   * disabled and Cancel as Close, which takes focus.
    */
-  deleteShape?: "title" | "file";
-  /** Leads the confirm button's label. */
-  confirmIcon?: LucideIcon;
-  /** Renders an inline checkbox; its state is returned to the resolver. */
-  checkboxLabel?: React.ReactNode;
-  /** Initial checkbox value. Defaults to false. */
-  checkboxDefault?: boolean;
-  /**
-   * Renders a second inline checkbox below the first; its state is returned as
-   * `extraCheckbox`. Used where one destructive action carries two independent
-   * choices — deleting a file from disk, and blocklisting the release it came
-   * from.
-   */
-  extraCheckboxLabel?: React.ReactNode;
-  /** A muted line under the second checkbox's label. */
-  extraCheckboxDetail?: React.ReactNode;
-  /**
-   * Renders a checkbox above the two others that decides for them: ticked, it
-   * ticks and locks both and names the confirm button; unticked, both hold what
-   * they held. Its state is returned as `takeover`.
-   */
-  takeover?: { label: React.ReactNode; detail: React.ReactNode; confirmLabel: string } | undefined;
-  /**
-   * Runs on confirm, given the checkbox choices, with the dialog open and the
-   * confirm button pending. It resolving closes the dialog and resolves
-   * `confirm()`; it resolving to other options keeps the dialog open to ask
-   * those in turn, Cancel taking focus; it rejecting keeps the dialog open with
-   * the error's message (an `ApiError`'s verbatim, otherwise a generic one),
-   * confirm disabled and Cancel as Close, which takes focus.
-   */
-  action?: (choices: ConfirmResult) => Promise<ConfirmOptions | void>;
-  /**
-   * The element to focus once the dialog closes, for a confirm opened from a
-   * menu whose item has unmounted by then. `confirmed` is false after a cancel
-   * or a Close, so a confirm that removes its own row can pick a fallback.
-   */
-  returnFocus?: (confirmed: boolean) => HTMLElement | null | undefined;
+  action?: () => Promise<PlainConfirm | void>;
 }
 
-/**
- * A confirm whose options need an async lookup. The dialog opens on `title`, in
- * the loader's own `tone` and `drawn` layout, with Confirm disabled while `load`
- * runs; Cancel works throughout. A failed load closes the dialog and rejects
- * `confirm()` with the load's error; `returnFocus` applies to both ends.
- */
-export interface ConfirmLoader extends Pick<
-  ConfirmOptions,
-  "title" | "tone" | "drawn" | "returnFocus"
-> {
-  load: () => Promise<ConfirmOptions>;
-}
-
-export type ConfirmRequest = ConfirmOptions | ConfirmLoader;
-
-export interface ConfirmResult {
+/** How the checkboxes of a delete stood as it was confirmed. */
+export interface DeleteChoices {
   checkbox: boolean;
   extraCheckbox: boolean;
   takeover: boolean;
 }
 
+/** The delete dialog of a whole title or of one file, a bottom sheet on the phone. */
+export interface DeleteConfirm extends ConfirmBase {
+  deleteShape: "title" | "file";
+  /** Leads the confirm button's label. */
+  confirmIcon?: LucideIcon;
+  /** `checked` is how it stands as the dialog opens. */
+  checkbox: { label: React.ReactNode; checked: boolean };
+  /** A second choice of its own, unticked at first. */
+  extraCheckbox?: { label: React.ReactNode; detail: React.ReactNode };
+  /**
+   * A checkbox above the two others that decides for them: ticked, it ticks and
+   * locks both and names the confirm button; unticked, both hold what they held.
+   */
+  takeover?: { label: React.ReactNode; detail: React.ReactNode; confirmLabel: string } | undefined;
+  /** Runs, closes and fails as a plain confirm's does, but never asks again. */
+  action: (choices: DeleteChoices) => Promise<void>;
+}
+
+export type ConfirmOptions = PlainConfirm | DeleteConfirm;
+
+/**
+ * A plain confirm whose options need an async lookup. The dialog opens on `title`,
+ * in the loader's own `tone` and `drawn` layout, with Confirm disabled while `load`
+ * runs; Cancel works throughout. A failed load closes the dialog and rejects
+ * `confirm()` with the load's error; `returnFocus` applies to both ends.
+ */
+export interface ConfirmLoader
+  extends Pick<PlainConfirm, "title" | "tone" | "drawn" | "returnFocus">, NoDeleteOption {
+  load: () => Promise<PlainConfirm>;
+}
+
+export type ConfirmRequest = ConfirmOptions | ConfirmLoader;
+
 // How one confirm ends, called once. It also tells which confirm is current: a loader or an
 // action that settles late checks it.
 interface PendingConfirm {
-  confirmed: (result: ConfirmResult) => void;
+  confirmed: () => void;
   cancelled: () => void;
   failed: (error: unknown) => void;
 }
@@ -101,7 +97,10 @@ type Phase =
   | { kind: "running"; options: ConfirmOptions }
   | { kind: "failed"; options: ConfirmOptions; message: string };
 
-/** What one confirm goes through, from its question to its answer; it draws nothing. */
+/**
+ * What one confirm goes through, from its question to its answer; it draws nothing. `accept`
+ * runs the action it is given, the one of the question on screen.
+ */
 export function useConfirmState() {
   const [phase, setPhase] = useState<Phase | null>(null);
   // A number for each question, so what is drawn for one keeps nothing of the one before.
@@ -160,17 +159,17 @@ export function useConfirmState() {
     current.cancelled();
   };
 
-  const accept = async (choices: ConfirmResult) => {
+  const accept = async (action: PlainConfirm["action"]) => {
     const current = pendingRef.current;
     if (!current || phase?.kind !== "ready") {
       return;
     }
     const { options } = phase;
-    if (options.action) {
+    if (action) {
       setPhase({ kind: "running", options });
-      let next: ConfirmOptions | undefined;
+      let next: PlainConfirm | undefined;
       try {
-        next = (await options.action(choices)) ?? undefined;
+        next = (await action()) ?? undefined;
       } catch (error) {
         if (pendingRef.current !== current) {
           current.failed(error);
@@ -202,7 +201,7 @@ export function useConfirmState() {
     if (pendingRef.current === current) {
       close(options.returnFocus?.(true));
     }
-    current.confirmed(choices);
+    current.confirmed();
   };
 
   const handleCloseAutoFocus = (event: Event) => {

@@ -2,7 +2,11 @@ import { useId, useState } from "react";
 import { Loader2, type LucideIcon } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { ConfirmOptions, ConfirmState } from "@/components/primitives/confirm-state";
+import type {
+  ConfirmState,
+  DeleteConfirm,
+  PlainConfirm,
+} from "@/components/primitives/confirm-state";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -22,7 +26,7 @@ export function PlainConfirmContent({
   loading,
   progress,
 }: {
-  options: Partial<ConfirmOptions>;
+  options: Partial<PlainConfirm>;
   loading: boolean;
   progress: Progress;
 }) {
@@ -71,9 +75,7 @@ export function PlainConfirmContent({
           disabled={loading}
           tone={options.tone}
           className={cn("px-3.5 py-2 text-small", drawn && "max-lg:h-11")}
-          onConfirm={() =>
-            progress.accept({ checkbox: false, extraCheckbox: false, takeover: false })
-          }
+          onConfirm={() => progress.accept(options.action)}
         >
           {options.confirmLabel}
         </ConfirmButton>
@@ -88,11 +90,11 @@ export function DeleteConfirmContent({
   sheet,
   progress,
 }: {
-  options: ConfirmOptions;
+  options: DeleteConfirm;
   sheet: boolean;
   progress: Progress;
 }) {
-  const [checkbox, setCheckbox] = useState(options.checkboxDefault ?? false);
+  const [checkbox, setCheckbox] = useState(options.checkbox.checked);
   const [extraCheckbox, setExtraCheckbox] = useState(false);
   const [takeover, setTakeover] = useState(false);
   const cancelButton = (
@@ -110,11 +112,13 @@ export function DeleteConfirmContent({
         sheet ? "h-11 w-full text-body-m" : cn(DESKTOP_ROW_ACTION, "border border-transparent")
       }
       onConfirm={() =>
-        progress.accept({
-          checkbox: takeover || checkbox,
-          extraCheckbox: takeover || extraCheckbox,
-          takeover,
-        })
+        progress.accept(() =>
+          options.action({
+            checkbox: takeover || checkbox,
+            extraCheckbox: takeover || extraCheckbox,
+            takeover,
+          }),
+        )
       }
     >
       {(takeover ? options.takeover?.confirmLabel : undefined) ?? options.confirmLabel}
@@ -155,15 +159,15 @@ export function DeleteConfirmContent({
           checked={takeover || checkbox}
           disabled={takeover}
           onChange={setCheckbox}
-          label={options.checkboxLabel}
+          label={options.checkbox.label}
         />
-        {options.extraCheckboxLabel ? (
+        {options.extraCheckbox ? (
           <CheckboxRow
             checked={takeover || extraCheckbox}
             disabled={takeover}
             onChange={setExtraCheckbox}
-            label={options.extraCheckboxLabel}
-            detail={options.extraCheckboxDetail}
+            label={options.extraCheckbox.label}
+            detail={options.extraCheckbox.detail}
           />
         ) : null}
         <Failure message={progress.failure} />
@@ -220,7 +224,7 @@ function ConfirmButton({
 }: {
   progress: Progress;
   disabled?: boolean;
-  tone?: ConfirmOptions["tone"] | undefined;
+  tone?: PlainConfirm["tone"] | undefined;
   icon?: LucideIcon | undefined;
   iconClassName?: string | undefined;
   className: string;
