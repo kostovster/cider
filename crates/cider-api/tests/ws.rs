@@ -7,15 +7,17 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use cider_api::test_util::now;
+use cider_api::ws::{LibraryAction, LibraryChange};
 use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::auth::api_key::GeneratedApiKey;
 use cider_common::auth::session::SessionStore as _;
-use cider_core::Role;
+use cider_core::{MediaType, Role};
 use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{TestStorage, storage};
 use cider_storage::{SqliteSessionStore, Storage};
 use cider_test_support::freeze_clock;
 use futures_util::{SinkExt as _, StreamExt as _};
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::io::AsyncWriteExt as _;
 use tokio_tungstenite::tungstenite::ClientRequestBuilder;
@@ -134,6 +136,22 @@ async fn connect_streaming(h: &Harness, request: ClientRequestBuilder) -> Socket
     socket
 }
 
+// The next event, the server's own pings passed over.
+async fn next_event(socket: &mut Socket) -> Value {
+    loop {
+        let msg = tokio::time::timeout(RECHECK_INTERVAL, socket.next())
+            .await
+            .expect("an event arrived within one recheck interval")
+            .expect("stream item")
+            .expect("ws message");
+        match msg {
+            Message::Text(text) => return serde_json::from_str(&text).expect("an event is JSON"),
+            Message::Ping(_) => {}
+            other => panic!("the socket must keep streaming, got {other:?}"),
+        }
+    }
+}
+
 // Tokio rounds a timer's deadline up to the next millisecond and the clock's reading down, so a step of exactly the interval can stop just short of the recheck.
 async fn step_one_recheck() {
     tokio::time::advance(RECHECK_INTERVAL + Duration::from_millis(1)).await;
@@ -185,6 +203,14 @@ fn sample_item() -> QueueItemView {
         artist_id: None,
         title: None,
         artist: None,
+    }
+}
+
+// The sample a read later, so its frame says something new.
+fn moved_item() -> QueueItemView {
+    QueueItemView {
+        downloaded_bytes: 600,
+        ..sample_item()
     }
 }
 
@@ -367,19 +393,64 @@ async fn a_valid_credential_keeps_the_socket_open_past_a_recheck() {
     // before its next frame, so the frame proves the recheck passed.
     step_one_recheck().await;
     h.hub
-        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
+        .publish_client_queue(1, ClientQueue::answering(vec![moved_item()]));
 
+    assert_eq!("queue.update", next_event(&mut socket).await["type"]);
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_socket_with_nothing_to_say_is_pinged_at_each_recheck() {
+    let h = serve().await;
+    let mut socket = connect_streaming(&h, ws_request(h.addr, &[WS_SUBPROTOCOL, &h.api_key])).await;
+    let _frozen = freeze_clock();
+
+    step_one_recheck().await;
     let msg = tokio::time::timeout(RECHECK_INTERVAL, socket.next())
         .await
-        .expect("recv did not time out")
+        .expect("the server spoke within one recheck interval")
         .expect("stream item")
         .expect("ws message");
-    let text = match msg {
-        Message::Text(text) => text,
-        other => panic!("a live credential must keep streaming, got {other:?}"),
-    };
-    let parsed: serde_json::Value = serde_json::from_str(&text).expect("json");
-    assert_eq!("queue.update", parsed["type"]);
+
+    assert!(
+        matches!(msg, Message::Ping(_)),
+        "a proxy takes a socket that stays silent for dead, got {msg:?}",
+    );
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_socket_that_lagged_ends_with_the_newest_queue_though_nothing_changes_any_more() {
+    // More than the hub keeps for a subscriber.
+    const LATER_EVENTS: i64 = 100;
+    let h = serve().await;
+    let mut socket = connect_streaming(&h, ws_request(h.addr, &[WS_SUBPROTOCOL, &h.api_key])).await;
+
+    // The socket's task runs only once this test awaits, so it finds the queue frame dropped.
+    h.hub
+        .publish_client_queue(1, ClientQueue::answering(vec![moved_item()]));
+    for id in 1..=LATER_EVENTS {
+        h.hub.publish_library(LibraryChange::new(
+            MediaType::Movies,
+            LibraryAction::Changed,
+            id,
+        ));
+    }
+
+    let mut queue = None;
+    loop {
+        let event = next_event(&mut socket).await;
+        if event["type"] == "queue.update" {
+            queue = Some(event["payload"].clone());
+        } else if event["payload"]["id"] == LATER_EVENTS {
+            break;
+        }
+    }
+    assert_eq!(
+        Some(serde_json::to_value([moved_item()]).expect("the queue serialises")),
+        queue,
+        "the queue the page is left with is the newest",
+    );
     h.storage.close().await;
 }
 
@@ -477,7 +548,7 @@ async fn a_client_that_pings_without_reading_is_cut_off_at_the_write_cap() {
     .await
     .expect("the server read the flood within a minute");
     h.hub
-        .publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
+        .publish_client_queue(1, ClientQueue::answering(vec![moved_item()]));
 
     let ended = tokio::time::timeout(
         FLOOD_END_TIMEOUT,
