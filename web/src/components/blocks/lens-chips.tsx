@@ -2,13 +2,7 @@ import { RadioGroup } from "radix-ui";
 
 import { formatCount } from "@/lib/format";
 import { cn } from "@/lib/utils";
-
-export interface LensChip<V extends string> {
-  readonly value: V;
-  readonly label: string;
-  /** `null` while the count is not known (the list has not loaded). */
-  readonly count: number | null;
-}
+import type { LensChip } from "@/hooks/useLibraryList";
 
 /**
  * A list's lenses as filter chips, each with its count when known; the selected chip is filled

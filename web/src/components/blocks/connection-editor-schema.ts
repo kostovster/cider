@@ -9,6 +9,7 @@
 import { z } from "zod";
 
 import type { AuthInput, AuthUpdate, DownloadClientView, IndexerView } from "@/lib/api";
+import { DOWNLOAD_CLIENT_KIND_VALUES, type DownloadClientKind } from "@/lib/connections";
 
 export type IndexerAuthKind = AuthInput["kind"];
 
@@ -93,15 +94,6 @@ export const INDEXER_AUTH_KINDS: { value: IndexerAuthKind; label: string }[] = [
 export function toIndexerAuthKind(value: string | undefined): IndexerAuthKind {
   return INDEXER_AUTH_KINDS.find((k) => k.value === value)?.value ?? "none";
 }
-
-export const DOWNLOAD_CLIENT_KIND_VALUES = [
-  "qbittorrent",
-  "sabnzbd",
-  "nzbget",
-  "soulseek",
-] as const;
-
-export type DownloadClientKind = (typeof DOWNLOAD_CLIENT_KIND_VALUES)[number];
 
 export type DownloadClientAuthKind = "subnet" | "password" | "api_key";
 

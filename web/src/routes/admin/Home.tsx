@@ -7,6 +7,7 @@ import { api, type SetupStatusView } from "@/lib/api";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
+import { SETTINGS_ROOT } from "@/lib/settingsSections";
 import { useHome } from "@/hooks/useHome";
 import { useLayout } from "@/hooks/useLayout";
 import { useLibraryList } from "@/hooks/useLibraryList";
@@ -14,7 +15,6 @@ import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
 import { CalendarFeedButton, CalendarFeedRow } from "@/components/blocks/calendar-feed-dialog";
 import { LensChips } from "@/components/blocks/lens-chips";
-import { SetupWizardGate } from "@/components/blocks/setup-wizard-gate";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -24,7 +24,7 @@ import { ArrivedCard } from "@/routes/admin/home/arrived-card";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
 import { UpcomingList } from "@/routes/admin/home/upcoming-list";
 import { LENSES, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
-import { SETTINGS_ROOT } from "@/routes/admin/settings/sections";
+import { SetupWizardGate } from "@/routes/admin/setup/setup-wizard-gate";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 
 function HomePhoneActions() {

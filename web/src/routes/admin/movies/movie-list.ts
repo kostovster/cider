@@ -1,8 +1,7 @@
 import type { MovieView } from "@/lib/api";
 import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
 import type { SearchedName } from "@/lib/names";
-import type { Lens } from "@/hooks/useLibraryList";
-import type { SortOption } from "@/components/blocks/library-list";
+import type { Lens, SortOption } from "@/hooks/useLibraryList";
 
 type MovieLens = "all" | "missing" | "downloading" | "monitored" | "unmonitored";
 

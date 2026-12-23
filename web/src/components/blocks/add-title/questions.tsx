@@ -19,6 +19,7 @@ import { errorMessage, type RootFolderView } from "@/lib/api";
 import { ignoreHeldEnter } from "@/lib/heldEnter";
 import { profileWantsLabel } from "@/lib/movieMeta";
 import { queries } from "@/lib/queries";
+import { settingsHref } from "@/lib/settingsSections";
 import { cn, unreachable } from "@/lib/utils";
 import {
   answersSchema,
@@ -57,7 +58,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { settingsHref } from "@/routes/admin/settings/sections";
 import type { AddPick } from "@/store/add-title";
 
 interface QuestionsStepProps {

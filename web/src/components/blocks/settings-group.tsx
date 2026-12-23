@@ -4,8 +4,8 @@ import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useOpenOnAnchor } from "@/hooks/useOpenOnAnchor";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import type { SettingsAnchor } from "@/lib/settingsRegistry";
 import { cn } from "@/lib/utils";
-import type { SettingsAnchor } from "@/routes/admin/settings/settings-registry";
 
 // A group is named by its visible `title` heading, or, when the child is a self-titled card (whose CardTitle is not a heading), by an invisible `label`.
 type SettingsGroupName = { title: string; label?: never } | { title?: never; label: string };

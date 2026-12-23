@@ -6,13 +6,13 @@ import type {
   DownloadClientView,
   UpdateDownloadClientRequest,
 } from "@/lib/api";
+import type { DownloadClientKind } from "@/lib/connections";
 import { applySecret } from "@/lib/secret";
 import { queryKeys } from "@/lib/queryKeys";
 import {
   DOWNLOAD_CLIENT_FORMS,
   downloadClientDefaults,
   downloadClientFormSchema,
-  type DownloadClientKind,
   type DownloadClientFormValues,
 } from "@/components/blocks/connection-editor-schema";
 import {

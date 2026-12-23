@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 
+import { SECTION_ANCHORS } from "@/lib/settingsSections";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { makeSettingsMockup, settingsHandlers } from "@/test/settings";
-import { SECTION_ANCHORS } from "@/routes/admin/settings/sections";
 import { Downloading } from "@/routes/admin/settings/sections/Downloading";
 
 describe("Downloading section", () => {

@@ -10,6 +10,7 @@ import { useScanStatus } from "@/hooks/useLibraryScan";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
+import { settingsHref } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
@@ -38,7 +39,6 @@ import {
   type Neighbours,
   type Selection,
 } from "@/routes/admin/library/review-selection";
-import { settingsHref } from "@/routes/admin/settings/sections";
 import { useTaskScreen } from "@/routes/admin/shell/task-screen";
 
 // The server's largest page: the queue lists the oldest rows, and the rest join as they resolve.

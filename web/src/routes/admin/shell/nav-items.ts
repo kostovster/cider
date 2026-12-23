@@ -3,7 +3,7 @@ import { Disc3, Film, House, Inbox, Settings, Tv, type LucideIcon } from "lucide
 
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import { SETTINGS_ROOT } from "@/routes/admin/settings/sections";
+import { SETTINGS_ROOT } from "@/lib/settingsSections";
 import type { NavSection } from "@/routes/admin/shell/nav-section";
 
 export interface NavItem {

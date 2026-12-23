@@ -5,11 +5,7 @@
  * missing here. `SettingsGroup` accepts only an anchor listed here.
  */
 import { foldName, nameQuery, type NameQuery } from "@/lib/names";
-import {
-  settingsSection,
-  type AnchorOf,
-  type SettingsSectionId,
-} from "@/routes/admin/settings/sections";
+import { settingsSection, type AnchorOf, type SettingsSectionId } from "@/lib/settingsSections";
 
 /** One searchable setting; its anchor is one of its page's. */
 export type SettingsEntry = {

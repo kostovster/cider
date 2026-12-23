@@ -9,6 +9,7 @@ import { api } from "@/lib/api";
 import type { BrowseSettingsView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
+import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { useSettingsForm } from "@/hooks/useSettingsForm";
@@ -22,7 +23,6 @@ import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/setting
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const BROWSE_ROOTS_PAGE = `${LIBRARY_PATH}/browse-roots`;

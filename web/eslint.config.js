@@ -4,6 +4,38 @@ import tsPlugin from "@typescript-eslint/eslint-plugin";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 
+const ROUTES = {
+  folder: "routes",
+  message:
+    "A page is built from this layer, never the other way: move what both need out of routes.",
+};
+const BLOCKS = {
+  folder: "blocks",
+  message: "Blocks are built from hooks and lib, never the other way: move what both need there.",
+};
+
+const mayNotImport = (files, layers) => ({
+  files,
+  // A test beside a hook or a block may draw the page that uses it.
+  ignores: ["**/*.test.{ts,tsx}"],
+  rules: {
+    "no-restricted-imports": [
+      "error",
+      {
+        patterns: layers.map(({ folder, message }) => ({ group: [`**/${folder}/**`], message })),
+      },
+    ],
+    // no-restricted-imports does not read `import()`, which loads the parts of the app.
+    "no-restricted-syntax": [
+      "error",
+      ...layers.map(({ folder, message }) => ({
+        selector: `ImportExpression[source.value=/\\u002F${folder}\\u002F/]`,
+        message,
+      })),
+    ],
+  },
+});
+
 export default [
   {
     ignores: ["dist", "node_modules"],
@@ -46,4 +78,6 @@ export default [
       "react-refresh/only-export-components": "off",
     },
   },
+  mayNotImport(["src/components/**", "src/store/**"], [ROUTES]),
+  mayNotImport(["src/lib/**", "src/hooks/**"], [ROUTES, BLOCKS]),
 ];

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import { useOpenOnAnchor } from "@/hooks/useOpenOnAnchor";
-import type { SettingsAnchor } from "@/routes/admin/settings/settings-registry";
+import type { SettingsAnchor } from "@/lib/settingsRegistry";
 
 export interface EditPane {
   open: boolean;

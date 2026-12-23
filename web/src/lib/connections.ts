@@ -18,7 +18,15 @@ import {
 } from "@/lib/format";
 import type { ReasonTone } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
-import type { DownloadClientKind } from "@/components/blocks/connection-editor-schema";
+
+export const DOWNLOAD_CLIENT_KIND_VALUES = [
+  "qbittorrent",
+  "sabnzbd",
+  "nzbget",
+  "soulseek",
+] as const;
+
+export type DownloadClientKind = (typeof DOWNLOAD_CLIENT_KIND_VALUES)[number];
 
 const SOULSEEK = "soulseek";
 const UNHEALTHY = "unhealthy";

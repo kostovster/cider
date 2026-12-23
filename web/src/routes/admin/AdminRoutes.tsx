@@ -2,6 +2,7 @@ import { Navigate, Route, Routes, useSearchParams } from "react-router";
 
 import { ContentContainer } from "@/components/primitives/content-container";
 import { useLazyPart } from "@/lib/lazyPart";
+import { settingsSection } from "@/lib/settingsSections";
 import { titlePath } from "@/lib/titlePath";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";
 import { ArtistDetail } from "@/routes/admin/ArtistDetail";
@@ -17,7 +18,6 @@ import { AdminShell } from "@/routes/admin/Shell";
 import { ScanReview } from "@/routes/admin/library/ScanReview";
 import { RedirectKeepingQuery } from "@/routes/admin/redirect-keeping-query";
 import { Requests } from "@/routes/admin/requests/Requests";
-import { settingsSection } from "@/routes/admin/settings/sections";
 import { PageSkeleton } from "@/routes/admin/shell/shell-skeleton";
 import { settingsPart } from "@/routes/parts";
 

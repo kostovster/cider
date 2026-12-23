@@ -14,7 +14,6 @@ import {
   makeSetupStatus,
 } from "@/test/fixtures";
 import { makeLibraryScanRunning } from "@/test/library";
-import { SetupWizardGate } from "@/components/blocks/setup-wizard-gate";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
 import { IndexerEditor } from "@/components/blocks/indexer-editor";
@@ -23,6 +22,7 @@ import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { AddRootFolderDialog } from "@/routes/admin/settings/groups/RootFoldersGroup";
+import { SetupWizardGate } from "@/routes/admin/setup/setup-wizard-gate";
 import type {
   DownloadClientView,
   RootFolderView,

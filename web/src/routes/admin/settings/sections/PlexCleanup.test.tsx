@@ -4,11 +4,11 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Toaster } from "sonner";
 
+import { SECTION_ANCHORS } from "@/lib/settingsSections";
 import { stubDesktop } from "@/test/music";
 import { mediaServerHandlers, PLEX_MOCKUP } from "@/test/quality-servers";
 import { holdRestart, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { SECTION_ANCHORS } from "@/routes/admin/settings/sections";
 import { PlexCleanup } from "@/routes/admin/settings/sections/PlexCleanup";
 import { apiError } from "@/test/fixtures";
 

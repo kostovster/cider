@@ -3,14 +3,24 @@ import { useSearchParams } from "react-router";
 import { useQuery, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { nameQuery, type SearchedName } from "@/lib/names";
-import type { LensChip } from "@/components/blocks/lens-chips";
-import { parseSort, type SortOption } from "@/components/blocks/library-list";
 
 /** A list lens: its URL value, its chip label and the items it keeps. */
 export interface Lens<T, V extends string> {
   readonly value: V;
   readonly label: string;
   readonly keeps: (item: T) => boolean;
+}
+
+export interface LensChip<V extends string> {
+  readonly value: V;
+  readonly label: string;
+  /** `null` while the count is not known (the list has not loaded). */
+  readonly count: number | null;
+}
+
+export interface SortOption<S extends string> {
+  readonly value: S;
+  readonly label: string;
 }
 
 const LENS_PARAM = "lens";
@@ -89,7 +99,7 @@ export function useListSort<S extends string>(
   options: readonly [SortOption<S>, ...SortOption<S>[]],
 ): readonly [S, (sort: S) => void] {
   const [params, setParams] = useSearchParams();
-  const sort = parseSort(options, params.get(SORT_PARAM));
+  const sort = (options.find((o) => o.value === params.get(SORT_PARAM)) ?? options[0]).value;
   const setSort = (value: S) =>
     setParams((prev) => withParam(prev, { key: SORT_PARAM, value }), { replace: true });
   return [sort, setSort];

@@ -3,11 +3,11 @@ import { screen, within } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 
 import type { IndexerView } from "@/lib/api";
+import { SECTION_ANCHORS } from "@/lib/settingsSections";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { NO_INDEXER_USE } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
-import { SECTION_ANCHORS } from "@/routes/admin/settings/sections";
 import { Sources } from "@/routes/admin/settings/sections/Sources";
 
 const INDEXER: IndexerView = {

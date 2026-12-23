@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+import { SECTION_ANCHORS } from "@/lib/settingsSections";
 import { libraryHandlers, makeLibraryMockup } from "@/test/library";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
-import { SECTION_ANCHORS } from "@/routes/admin/settings/sections";
 import { MediaStorage } from "@/routes/admin/settings/sections/MediaStorage";
 
 const NOW = new Date(2026, 10, 13, 18, 0);
