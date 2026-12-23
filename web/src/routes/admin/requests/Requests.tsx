@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { UsersRound } from "lucide-react";
 
 import { api, type AdminRequestView, type UserView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
@@ -10,10 +12,13 @@ import { cn } from "@/lib/utils";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useOpenParts } from "@/hooks/useOpenParts";
 import { REQUESTS_POLL_MS } from "@/hooks/useRequestPortal";
+import { HEADER_ACTION } from "@/components/blocks/detail-header";
 import { QueryBand } from "@/components/blocks/query-band";
+import { CardRow } from "@/components/primitives/card-row";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { PageHeader } from "@/components/primitives/page-header";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ApprovedRow,
@@ -22,6 +27,7 @@ import {
   WaitingRow,
   type RequestStatus,
 } from "@/routes/admin/requests/request-row";
+import { PORTAL_HOME } from "@/routes/request/redirect";
 
 const PARTS = { completed: "completed", declined: "declined" } as const;
 const COMPLETED_SHOWN: Record<Layout, number> = { desktop: 4, phone: 2 };
@@ -339,19 +345,17 @@ function Declined({
   );
 }
 
-function titleLine(
-  pending: UseQueryResult<AdminRequestView[]>,
-  approved: UseQueryResult<AdminRequestView[]>,
-): string | undefined {
-  if (!pending.data) {
-    return undefined;
-  }
-  if (pending.data.length > 0) {
-    return `${formatCount(pending.data.length)} waiting for you`;
-  }
-  return approved.data && approved.data.length > 0
-    ? `${formatCount(approved.data.length)} on the way`
-    : "Nothing waiting for you";
+const BROWSE_AND_REQUEST = "Browse and request";
+
+function BrowseButton() {
+  return (
+    <Button asChild variant="outline" className={HEADER_ACTION}>
+      <Link to={PORTAL_HOME}>
+        <UsersRound aria-hidden />
+        {BROWSE_AND_REQUEST}
+      </Link>
+    </Button>
+  );
 }
 
 export function Requests() {
@@ -364,10 +368,16 @@ export function Requests() {
   const declined = useRequestList("declined");
   const users = useQuery(queries.users());
   const nameOf = requesterNames(users.data);
+  // What waits or is on the way stands below under its own heading and count.
+  const quiet = pending.data?.length === 0 && approved.data?.length === 0;
 
   return (
     <ContentContainer>
-      <PageHeader title="Requests" description={titleLine(pending, approved)} />
+      <PageHeader
+        title="Requests"
+        description={quiet ? "Nothing waiting for you" : undefined}
+        actions={layout === "desktop" ? <BrowseButton /> : undefined}
+      />
       <Waiting pending={pending} nameOf={nameOf} layout={layout} />
       <Approved approved={approved} nameOf={nameOf} layout={layout} nowMs={nowMs} />
       <Completed completed={completed} nameOf={nameOf} layout={layout} nowMs={nowMs} />
@@ -377,6 +387,16 @@ export function Requests() {
         layout={layout}
         othersFailed={pending.isError || approved.isError || completed.isError}
       />
+      {layout === "phone" ? (
+        <div className="mt-6">
+          <CardRow
+            icon={UsersRound}
+            title={BROWSE_AND_REQUEST}
+            line="The pages your household uses"
+            to={PORTAL_HOME}
+          />
+        </div>
+      ) : null}
     </ContentContainer>
   );
 }

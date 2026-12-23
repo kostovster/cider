@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
 import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
-import { renderWithProviders } from "@/test/render";
+import { renderWithProviders, testQueryClient } from "@/test/render";
 import {
   apiError,
   makeMeResponse,
@@ -14,7 +14,8 @@ import {
   makePortalTrendingSeries,
   makeSeriesCard,
 } from "@/test/fixtures";
-import type { MovieCardView } from "@/lib/requestApi";
+import type { MeResponse, MovieCardView } from "@/lib/requestApi";
+import { requestKeys } from "@/lib/requestQueryKeys";
 import { Browse } from "@/routes/request/Browse";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 
@@ -23,7 +24,7 @@ function Where() {
   return <output aria-label="location">{`${location.pathname}${location.search}`}</output>;
 }
 
-function renderBrowse(at = "/request/browse") {
+function renderBrowse(at = "/request/browse", queryClient = testQueryClient()) {
   return renderWithProviders(
     <Routes>
       <Route
@@ -39,6 +40,7 @@ function renderBrowse(at = "/request/browse") {
       <Route path="/request/browse/series/:tvdbId" element={<div>Series detail</div>} />
     </Routes>,
     [at],
+    { queryClient },
   );
 }
 
@@ -60,8 +62,53 @@ function trending() {
 const cards = () => within(screen.getByRole("list")).getAllByRole("listitem");
 const titles = () => cards().map((card) => card.querySelector("span.truncate")?.textContent);
 
+function signedIn(role: MeResponse["role"]) {
+  server.use(http.get("/api/request/me", () => HttpResponse.json(makeMeResponse({ role }))));
+}
+
+beforeEach(() => {
+  signedIn("user");
+});
+
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("The way back from Browse", () => {
+  const off = () => apiError(503, "unavailable", "movie library disabled");
+
+  it("leads an administrator to Requests, above the title", async () => {
+    signedIn("admin");
+    trending();
+    renderBrowse();
+
+    const back = await screen.findByRole("link", { name: "Requests" });
+    expect(back).toHaveAttribute("href", "/admin/requests");
+    const title = screen.getByRole("heading", { level: 1, name: "Browse" });
+    expect(back.compareDocumentPosition(title)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("is there while requests are not set up", async () => {
+    signedIn("admin");
+    server.use(
+      http.get("/api/request/browse/movies", off),
+      http.get("/api/request/browse/series", off),
+    );
+    renderBrowse();
+
+    expect(await screen.findByText("Requests aren't set up yet")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Requests" })).toBeInTheDocument();
+  });
+
+  it("is not there for a member of the household", async () => {
+    trending();
+    const queryClient = testQueryClient();
+    queryClient.setQueryData(requestKeys.me(), makeMeResponse({ role: "user" }));
+    renderBrowse("/request/browse", queryClient);
+
+    await waitFor(() => expect(cards()).toHaveLength(12));
+    expect(screen.queryByRole("link", { name: "Requests" })).toBeNull();
+  });
 });
 
 describe("Browse", () => {
@@ -311,7 +358,6 @@ describe("Browse polling", () => {
         return HttpResponse.json(movies());
       }),
       http.get("/api/request/browse/series", () => HttpResponse.json([])),
-      http.get("/api/request/me", () => HttpResponse.json(makeMeResponse())),
     );
     return count;
   }

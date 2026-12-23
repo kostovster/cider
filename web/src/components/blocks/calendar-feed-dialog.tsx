@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Calendar, Check, ChevronRight, CircleCheck, Copy, Plus } from "lucide-react";
+import { Calendar, Check, CircleCheck, Copy, Plus } from "lucide-react";
 
 import { api, errorMessage, type CalendarTokenView, type CreatedCalendarToken } from "@/lib/api";
 import { copyToClipboard } from "@/lib/clipboard";
@@ -10,6 +10,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { TONE_TEXT } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { revealLockProps } from "@/components/blocks/reveal-once-dialog";
+import { CardRow } from "@/components/primitives/card-row";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -340,36 +341,18 @@ function SheetBody({ feed, children }: { feed: Feed; children: ReactNode }) {
 export function CalendarFeedRow() {
   const feed = useCalendarFeed();
   const [open, setOpen] = useState(false);
-  const titleId = useId();
-  const lineId = useId();
   const handleClose = () => {
     setOpen(false);
     feed.setMade(null);
   };
   return (
     <>
-      <button
-        type="button"
-        aria-labelledby={titleId}
-        aria-describedby={lineId}
-        onClick={() => setOpen(true)}
-        className="grid min-h-16 w-full grid-cols-[32px_minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border bg-card py-2.5 pr-2 pl-4 text-left shadow-card focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-      >
-        <span className="grid size-8 place-items-center rounded-lg bg-secondary" aria-hidden>
-          <Calendar className="size-4.5" />
-        </span>
-        <span className="min-w-0">
-          <span id={titleId} className="block text-body-m font-medium">
-            Calendar feed
-          </span>
-          <span id={lineId} className="block text-small text-muted-foreground">
-            {rowSummary(feed.links.data, new Date())}
-          </span>
-        </span>
-        <span className="flex w-11 justify-center text-muted-foreground" aria-hidden>
-          <ChevronRight className="size-5" />
-        </span>
-      </button>
+      <CardRow
+        icon={Calendar}
+        title="Calendar feed"
+        line={rowSummary(feed.links.data, new Date())}
+        onOpen={() => setOpen(true)}
+      />
       <Sheet open={open} onOpenChange={(next) => (next ? setOpen(true) : handleClose())}>
         <SheetContent
           side="bottom"
