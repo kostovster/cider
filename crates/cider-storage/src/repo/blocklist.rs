@@ -294,7 +294,7 @@ impl BlocklistSnapshot {
 
 /// Persistence for the `download_blocklist` table.
 pub struct BlocklistRepo<'a> {
-    pool: &'a Pool,
+    pub(super) pool: &'a Pool,
 }
 
 impl<'a> BlocklistRepo<'a> {

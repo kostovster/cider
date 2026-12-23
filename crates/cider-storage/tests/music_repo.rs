@@ -18,7 +18,7 @@ use cider_storage::{
     AlbumEntry, AlbumFileCounts, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, EntryGrab, GrabRecord, GrabTarget,
     MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment,
-    Replacement, SettledUnit, Storage, StorageError,
+    Rejection, Replacement, SettledUnit, Storage, StorageError,
 };
 use jiff::Timestamp;
 use jiff::tz::{self, Offset};
@@ -5046,7 +5046,7 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
             &file.path,
             file.grab_id,
             &track_deleted(track_id),
-            Some(OnDelete::Blocklist(&entry)),
+            Some(OnDelete::Reject(&Rejection::Release(entry.clone()))),
         )
         .await
         .expect("delete_recorded");
@@ -5097,22 +5097,22 @@ async fn only_a_track_delete_asking_for_another_copy_monitors_its_album() {
         .set_monitored(album_id, false)
         .await
         .expect("unmonitor");
-    let entry = NewBlocklistEntry {
+    let rejection = Rejection::Release(NewBlocklistEntry {
         release_id: "rid-album".to_owned(),
         title: None,
         target: None,
         reason: "deleted by operator".to_owned(),
         indexer: None,
         blocklisted_at: 4_000,
-    };
+    });
     let repo = storage.track_files();
 
     let mut outcomes = Vec::new();
     for (path, asked) in [
         ("/x.flac", None),
-        ("/x.flac", Some(OnDelete::Blocklist(&entry))),
+        ("/x.flac", Some(OnDelete::Reject(&rejection))),
         // The row this one was read as is gone.
-        ("/before.flac", Some(OnDelete::GetAnother(Some(&entry)))),
+        ("/before.flac", Some(OnDelete::GetAnother(Some(&rejection)))),
         ("/x.flac", Some(OnDelete::GetAnother(None))),
     ] {
         let file = match repo.by_path("/x.flac").await.expect("by_path") {
@@ -8101,11 +8101,11 @@ async fn an_item_copy_refused_twice_is_judged_for_its_track_and_never_blockliste
             item,
             album_refusal,
             refusals
-                .refused_twice_for_track(album.paranoid, 2_000)
+                .barred_for_track(album.paranoid, 2_000)
                 .await
                 .expect("the track's refusals read"),
             refusals
-                .refused_twice_for_track(album.bonus, 2_000)
+                .barred_for_track(album.bonus, 2_000)
                 .await
                 .expect("another track's refusals read"),
             storage
@@ -8117,6 +8117,89 @@ async fn an_item_copy_refused_twice_is_judged_for_its_track_and_never_blockliste
         ),
         "two refusals for the track judge the copy for it alone, and neither blocklists it \
          nor counts toward the album's",
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_copy_of_an_item_grab_is_barred_for_its_track_alone_and_for_good() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = listed_album(&storage).await;
+    let item = grab_covering(
+        &storage,
+        album.id,
+        "rid-item",
+        GrabStatus::Imported,
+        &[album.paranoid],
+    )
+    .await;
+    let whole = grab_covering(&storage, album.id, "rid-album", GrabStatus::Imported, &[]).await;
+    let files = storage.track_files();
+    for (grab, path) in [(&item, "/item.flac"), (&whole, "/album.flac")] {
+        let file = files
+            .insert(&NewTrackFile {
+                grab_id: Some(grab.id),
+                ..new_track_file(album.paranoid, path)
+            })
+            .await
+            .expect("the landed file");
+        let rejection = storage
+            .blocklist()
+            .rejection_of(grab, Some(album.paranoid), at(4_000))
+            .await
+            .expect("what the rejection bars");
+        files
+            .delete_recorded(
+                file.id,
+                &file.path,
+                file.grab_id,
+                &track_deleted(album.paranoid),
+                Some(OnDelete::Reject(&rejection)),
+            )
+            .await
+            .expect("the delete");
+    }
+    let a_month_later = 4_000 + 30 * 86_400;
+    let refusals = storage.grab_refusals();
+    refusals
+        .record_for_track(
+            &cider_storage::NewGrabRefusal {
+                release_id: "rid-other".to_owned(),
+                title: "Various Artists - Late Night Tales".to_owned(),
+                target: Some(album_target(album.id)),
+                indexer: None,
+                reason: "the peer no longer lists the file".to_owned(),
+                refused_at: a_month_later,
+            },
+            album.paranoid,
+        )
+        .await
+        .expect("a later refusal, which forgets the old ones");
+
+    assert_eq!(
+        (
+            vec!["rid-item".to_owned()],
+            Vec::<String>::new(),
+            vec!["rid-album".to_owned()],
+        ),
+        (
+            refusals
+                .barred_for_track(album.paranoid, a_month_later)
+                .await
+                .expect("the track's barred copies"),
+            refusals
+                .barred_for_track(album.bonus, a_month_later)
+                .await
+                .expect("another track's barred copies"),
+            storage
+                .blocklist()
+                .list()
+                .await
+                .expect("the blocklist")
+                .into_iter()
+                .map(|entry| entry.release_id)
+                .collect(),
+        ),
+        "the item grab's release stays barred for its one track; the album grab's is blocklisted",
     );
 }
 

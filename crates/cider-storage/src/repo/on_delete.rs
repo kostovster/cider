@@ -1,23 +1,23 @@
 //! What the recorded delete of a movie, episode or track file writes beside its
 //! history row.
 
-use super::blocklist::NewBlocklistEntry;
+use super::rejection::Rejection;
 
 /// What an operator asked for with the delete of one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OnDelete<'entry> {
-    /// The release the file came from is blocklisted.
-    Blocklist(&'entry NewBlocklistEntry),
+pub enum OnDelete<'rejection> {
+    /// The release the file came from is barred.
+    Reject(&'rejection Rejection),
     /// Another copy: everything the file backed is monitored, and its release
-    /// blocklisted when it is known.
-    GetAnother(Option<&'entry NewBlocklistEntry>),
+    /// barred when it is known.
+    GetAnother(Option<&'rejection Rejection>),
 }
 
-impl<'entry> OnDelete<'entry> {
-    pub(super) const fn blocklisted(self) -> Option<&'entry NewBlocklistEntry> {
+impl<'rejection> OnDelete<'rejection> {
+    pub(super) const fn rejected(self) -> Option<&'rejection Rejection> {
         match self {
-            Self::Blocklist(entry) => Some(entry),
-            Self::GetAnother(entry) => entry,
+            Self::Reject(rejection) => Some(rejection),
+            Self::GetAnother(rejection) => rejection,
         }
     }
 

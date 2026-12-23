@@ -5,8 +5,12 @@
 //! A refusal blocks nothing on its own. Refusals older than 14 days are
 //! forgotten, so a copy whose temporary entry has expired starts again with
 //! none.
+//!
+//! A copy an operator rejected for one track is kept here too; it is barred for
+//! that track at once and for good.
 
 use cider_core::{FailureReason, GrabTargetKind};
+use sqlx::SqliteConnection;
 
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -84,6 +88,53 @@ impl GrabRefusalRow {
     }
 }
 
+// An operator's rejection speaks at once and for good: it is counted against no
+// second one and never forgotten.
+async fn forget_old(conn: &mut SqliteConnection, now: i64) -> Result<(), StorageError> {
+    let forgotten_before = now.strict_sub(TEMPORARY_BLOCKLIST_SECS);
+    let rejected = FailureReason::DeletedByOperator.to_string();
+    sqlx::query!(
+        "DELETE FROM grab_refusal WHERE refused_at <= ?1 AND reason <> ?2",
+        forgotten_before,
+        rejected,
+    )
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn insert_for_track(
+    conn: &mut SqliteConnection,
+    refusal: &NewGrabRefusal,
+    track_id: i64,
+) -> Result<Refusal, StorageError> {
+    let title = TitleColumns::of(refusal.target);
+    let recorded = sqlx::query(
+        "INSERT INTO grab_refusal
+             (release_id, movie_id, series_id, album_id, reason, refused_at, track_id)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+          WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?7)
+            AND (?2 IS NULL OR EXISTS (SELECT 1 FROM movies WHERE id = ?2))
+            AND (?3 IS NULL OR EXISTS (SELECT 1 FROM series WHERE id = ?3))
+            AND (?4 IS NULL OR EXISTS (SELECT 1 FROM albums WHERE id = ?4))",
+    )
+    .bind(&refusal.release_id)
+    .bind(title.movie)
+    .bind(title.series)
+    .bind(title.album)
+    .bind(redact::sanitize_failure_reason(&refusal.reason))
+    .bind(refusal.refused_at)
+    .bind(track_id)
+    .execute(conn)
+    .await?
+    .rows_affected();
+    Ok(if recorded == 0 {
+        Refusal::TargetGone
+    } else {
+        Refusal::Recorded
+    })
+}
+
 /// Persistence for the `grab_refusal` table.
 pub struct GrabRefusalRepo<'a> {
     pool: &'a Pool,
@@ -105,14 +156,8 @@ impl<'a> GrabRefusalRepo<'a> {
     pub async fn record(&self, refusal: &NewGrabRefusal) -> Result<Refusal, StorageError> {
         let title = TitleColumns::of(refusal.target);
         let reason = redact::sanitize_failure_reason(&refusal.reason);
-        let forgotten_before = refusal.refused_at.strict_sub(TEMPORARY_BLOCKLIST_SECS);
         let mut tx = self.pool.begin_immediate().await?;
-        sqlx::query!(
-            "DELETE FROM grab_refusal WHERE refused_at <= ?1",
-            forgotten_before,
-        )
-        .execute(&mut *tx)
-        .await?;
+        forget_old(&mut tx, refusal.refused_at).await?;
         // The insert and the check that its title exists are one statement, and
         // the write lock this transaction holds keeps a delete out until the
         // blocklist upsert below has run.
@@ -177,60 +222,35 @@ impl<'a> GrabRefusalRepo<'a> {
         refusal: &NewGrabRefusal,
         track_id: i64,
     ) -> Result<Refusal, StorageError> {
-        let title = TitleColumns::of(refusal.target);
-        let reason = redact::sanitize_failure_reason(&refusal.reason);
-        let forgotten_before = refusal.refused_at.strict_sub(TEMPORARY_BLOCKLIST_SECS);
         let mut tx = self.pool.begin_immediate().await?;
-        sqlx::query("DELETE FROM grab_refusal WHERE refused_at <= ?1")
-            .bind(forgotten_before)
-            .execute(&mut *tx)
-            .await?;
-        let recorded = sqlx::query(
-            "INSERT INTO grab_refusal
-                 (release_id, movie_id, series_id, album_id, reason, refused_at, track_id)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
-              WHERE EXISTS (SELECT 1 FROM tracks WHERE id = ?7)
-                AND (?2 IS NULL OR EXISTS (SELECT 1 FROM movies WHERE id = ?2))
-                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM series WHERE id = ?3))
-                AND (?4 IS NULL OR EXISTS (SELECT 1 FROM albums WHERE id = ?4))",
-        )
-        .bind(&refusal.release_id)
-        .bind(title.movie)
-        .bind(title.series)
-        .bind(title.album)
-        .bind(&reason)
-        .bind(refusal.refused_at)
-        .bind(track_id)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        forget_old(&mut tx, refusal.refused_at).await?;
+        let recorded = insert_for_track(&mut tx, refusal, track_id).await?;
         tx.commit().await?;
-        Ok(if recorded == 0 {
-            Refusal::TargetGone
-        } else {
-            Refusal::Recorded
-        })
+        Ok(recorded)
     }
 
-    /// The copies refused twice or more for track `track_id` in the 14 days
-    /// before `now` (Unix seconds), by release id.
+    /// The copies barred for track `track_id` alone, by release id: those an
+    /// operator rejected for it, and those refused twice or more in the 14 days
+    /// before `now` (Unix seconds).
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
-    pub async fn refused_twice_for_track(
+    pub async fn barred_for_track(
         &self,
         track_id: i64,
         now: i64,
     ) -> Result<Vec<String>, StorageError> {
         sqlx::query_scalar(
             "SELECT release_id FROM grab_refusal
-              WHERE track_id = ?1 AND refused_at > ?2
-              GROUP BY release_id HAVING COUNT(*) >= ?3
+              WHERE track_id = ?1
+              GROUP BY release_id
+             HAVING COUNT(*) FILTER (WHERE refused_at > ?2) >= ?3 OR MAX(reason = ?4)
               ORDER BY release_id",
         )
         .bind(track_id)
         .bind(now.strict_sub(TEMPORARY_BLOCKLIST_SECS))
         .bind(REFUSALS_TO_BLOCKLIST)
+        .bind(FailureReason::DeletedByOperator.to_string())
         .fetch_all(self.pool.read())
         .await
         .map_err(StorageError::from)

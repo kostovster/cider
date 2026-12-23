@@ -8,7 +8,6 @@ use cider_core::{EpisodeFile, EpisodeHistoryKind, QualityTier};
 use sqlx::{Executor, Sqlite, SqliteConnection};
 
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
-use super::blocklist::{self, BlocklistKind};
 use super::convert::{
     datetime_to_unix, i64_to_u64, refuse_unrecorded_name, str_to_quality_opt, u64_to_i64,
     unix_to_datetime, write_error,
@@ -710,8 +709,8 @@ impl<'a> EpisodeFileRepo<'a> {
                     .await?;
                 }
             }
-            if let Some(entry) = asked.and_then(OnDelete::blocklisted) {
-                blocklist::insert_with(&mut *tx, entry, BlocklistKind::Permanent).await?;
+            if let Some(rejection) = asked.and_then(OnDelete::rejected) {
+                rejection.write(&mut tx).await?;
             }
             tx.commit().await?;
         } else {
@@ -1019,6 +1018,7 @@ mod test {
     use crate::repo::episode_history::NewEpisodeHistory;
     use crate::repo::grab_history::{GrabbedBy, NewGrab};
     use crate::repo::quality_profile::NewQualityProfile;
+    use crate::repo::rejection::Rejection;
     use crate::repo::root_folder::NewRootFolder;
     use crate::repo::season::NewSeason;
     use crate::repo::series::NewSeries;
@@ -1676,15 +1676,15 @@ mod test {
         let (e1, e2) = two_episodes(&storage).await;
         unmonitored_season(&storage, &[e1, e2]).await;
         let files = storage.episode_files();
-        let entry = NewBlocklistEntry {
+        let rejection = Rejection::Release(NewBlocklistEntry {
             release_id: "rid-x".to_owned(),
             title: None,
             target: None,
             reason: "deleted by operator".to_owned(),
             indexer: None,
             blocklisted_at: 2_000,
-        };
-        for (episode, asked) in [(e1, None), (e2, Some(OnDelete::Blocklist(&entry)))] {
+        });
+        for (episode, asked) in [(e1, None), (e2, Some(OnDelete::Reject(&rejection)))] {
             let file = files
                 .create(&sample(&format!("/{episode}.mkv")))
                 .await

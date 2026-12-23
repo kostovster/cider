@@ -92,7 +92,7 @@ pub async fn delete_movie_file(
         .await?
         .filter(|file| file.movie_id == id && params.echo(&file.path, file.size_bytes))
         .ok_or(CiderError::NotFound)?;
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, None).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Movies,
@@ -172,18 +172,9 @@ mod test {
 
     const RELEASE_ID: &str = "release-that-landed";
     const RELEASE_TITLE: &str = "The Odyssey The Making Of An Epic 2026 1080p WEBRip";
-    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: false,
-    };
-    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: true,
-        blocklist_unresolved: false,
-    };
-    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: true,
-    };
+    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome::NOT_ASKED;
+    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome::BLOCKLISTED;
+    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome::UNRESOLVED;
     const MISSING_GRAB_ID: i64 = 999;
 
     #[derive(Debug, PartialEq, Eq)]
@@ -625,11 +616,7 @@ mod test {
         .expect("delete");
 
         assert_eq!(
-            DeleteFileOutcome {
-                blocklisted: true,
-                blocklist_unresolved: false,
-            },
-            outcome.0,
+            BLOCKLISTED, outcome.0,
             "the opt-in blocklists the release over the reconciler's row",
         );
         let listed = storage.blocklist().list().await.expect("blocklist");

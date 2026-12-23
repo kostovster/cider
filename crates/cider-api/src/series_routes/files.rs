@@ -140,7 +140,7 @@ pub async fn delete_episode_file(
     if !backed.contains(&episode_id) {
         return Err(CiderError::NotFound);
     }
-    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id).await?;
+    let origin = file_delete::resolve_origin(&storage, purpose, file.grab_id, None).await?;
     let outcome = file_delete::commit(
         &storage,
         MediaType::Tv,
@@ -231,10 +231,7 @@ mod test {
     use crate::series_routes::view::SeriesOwnedFilesView;
     use crate::ws::ServerEvent;
 
-    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: false,
-    };
+    const NOT_OPTED_IN: DeleteFileOutcome = DeleteFileOutcome::NOT_ASKED;
 
     pub(super) async fn seeded_series(storage: &Storage) -> (i64, i64, i64) {
         let root = storage
@@ -454,10 +451,7 @@ mod test {
 
         assert_eq!(
             (
-                DeleteFileOutcome {
-                    blocklisted: false,
-                    blocklist_unresolved: true,
-                },
+                DeleteFileOutcome::UNRESOLVED,
                 false,
                 None,
                 [true, true],
@@ -1023,14 +1017,8 @@ mod blocklist_grain_test {
     use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
     use crate::ws::EventHub;
 
-    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: true,
-        blocklist_unresolved: false,
-    };
-    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome {
-        blocklisted: false,
-        blocklist_unresolved: true,
-    };
+    const BLOCKLISTED: DeleteFileOutcome = DeleteFileOutcome::BLOCKLISTED;
+    const UNRESOLVED: DeleteFileOutcome = DeleteFileOutcome::UNRESOLVED;
     // A grab id no seeded `grab_history` row carries.
     const MISSING_GRAB_ID: i64 = 999;
 

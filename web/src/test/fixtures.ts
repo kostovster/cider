@@ -2717,6 +2717,7 @@ export function makeAlbumPageMockup(now: Date): {
             size_bytes: bytes,
             quality: "Mp3_320",
             imported_at: imported,
+            grabbed_alone: false,
           },
         ],
   );

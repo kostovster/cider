@@ -9,6 +9,11 @@ import { useDeleteFile } from "@/hooks/useDeleteFile";
 type FileDelete = Parameters<ReturnType<typeof useDeleteFile>["deleteFile"]>[0];
 
 const BIRDLAND = "/library/tv/MobLand/Season 02/MobLand - S02E05 - Birdland WEBDL-1080p.mkv";
+const NOTHING_ASKED = {
+  blocklisted: false,
+  barred_for_track: false,
+  blocklist_unresolved: false,
+};
 
 function Harness({ file }: { file: FileDelete }) {
   const { deleteFile, dialog } = useDeleteFile();
@@ -26,9 +31,7 @@ function Harness({ file }: { file: FileDelete }) {
 async function open(file: Partial<FileDelete>) {
   const user = userEvent.setup();
   const refresh = vi.fn();
-  const remove =
-    file.remove ??
-    vi.fn(() => Promise.resolve({ blocklisted: false, blocklist_unresolved: false }));
+  const remove = file.remove ?? vi.fn(() => Promise.resolve(NOTHING_ASKED));
   render(
     <Harness
       file={{
@@ -66,7 +69,7 @@ describe("useDeleteFile", () => {
 
   it("sends both choices, toasts what the delete did, and refetches the list", async () => {
     const { user, dialog, remove, refresh } = await open({
-      remove: vi.fn(() => Promise.resolve({ blocklisted: true, blocklist_unresolved: false })),
+      remove: vi.fn(() => Promise.resolve({ ...NOTHING_ASKED, blocklisted: true })),
     });
 
     await user.click(within(dialog).getByRole("checkbox", { name: "Blocklist this release" }));
@@ -81,7 +84,7 @@ describe("useDeleteFile", () => {
 
   it("gets another copy: both boxes ticked and locked, the button named for it", async () => {
     const { user, dialog, remove, refresh } = await open({
-      remove: vi.fn(() => Promise.resolve({ blocklisted: true, blocklist_unresolved: false })),
+      remove: vi.fn(() => Promise.resolve({ ...NOTHING_ASKED, blocklisted: true })),
     });
 
     await user.click(within(dialog).getByRole("checkbox", { name: "Get another copy" }));
@@ -97,6 +100,26 @@ describe("useDeleteFile", () => {
     expect(await screen.findByText("File deleted, searching for another copy")).toBeInTheDocument();
     expect(remove).toHaveBeenCalledWith({ kind: "get_another" });
     expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("says of a file downloaded for one song that its release is blocked for that song alone", async () => {
+    const { user, dialog } = await open({
+      forOneSong: true,
+      remove: vi.fn(() => Promise.resolve({ ...NOTHING_ASKED, barred_for_track: true })),
+    });
+
+    const block = within(dialog).getByRole("checkbox", {
+      name: "Block this release for this song",
+    });
+    expect(block).toHaveAccessibleDescription("It won’t be grabbed for this song again");
+    await user.click(block);
+    await user.click(within(dialog).getByRole("button", { name: "Delete file" }));
+
+    expect(
+      await screen.findByText(
+        "File deleted; the release it came from won't be downloaded for this song again",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("counts the tracks the album already misses in what it searches for", async () => {

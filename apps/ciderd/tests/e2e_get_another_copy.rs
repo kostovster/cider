@@ -114,7 +114,7 @@ async fn a_rejected_movie_file_is_replaced_by_the_next_release_and_never_by_its_
 
     let outcome = get_another_copy(&client, harness.addr(), &api_key, movie_id).await;
     assert_eq!(
-        json!({ "blocklisted": true, "blocklist_unresolved": false }),
+        json!({ "blocklisted": true, "barred_for_track": false, "blocklist_unresolved": false }),
         outcome,
     );
     let history_path = format!("/api/movies/{movie_id}/history");

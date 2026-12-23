@@ -3123,6 +3123,10 @@
       "DeleteFileOutcome": {
         "description": "What a file delete did, so an explicit operator opt-in cannot silently do\nnothing.\n\nThe opt-in can fail to find anything to act on: a file no followed download\nbrought records no grab, so its release is unknown.",
         "properties": {
+          "barred_for_track": {
+            "description": "Whether the originating release was barred for the deleted file's track\nalone, with no blocklist entry: it was downloaded for that one track.",
+            "type": "boolean"
+          },
           "blocklist_unresolved": {
             "description": "Whether the caller asked to blocklist but no originating release could be\nresolved — the request succeeded, the opt-in did not apply.",
             "type": "boolean"
@@ -3134,6 +3138,7 @@
         },
         "required": [
           "blocklisted",
+          "barred_for_track",
           "blocklist_unresolved"
         ],
         "type": "object"
@@ -10477,6 +10482,10 @@
       "TrackFileView": {
         "description": "Read view of one imported track file on an album's per-file surface.\n\nThe row the file-delete UI addresses, carrying its owning track's number and\ntitle so a file lists under the right track without a second lookup.",
         "properties": {
+          "grabbed_alone": {
+            "description": "Whether cider downloaded the file for this one track, out of another\ntitle's release: a delete that blocklists its release then bars it for\nthis track alone.",
+            "type": "boolean"
+          },
           "id": {
             "description": "Surrogate primary key.",
             "format": "int64",
@@ -10526,7 +10535,8 @@
           "track_title",
           "path",
           "size_bytes",
-          "imported_at"
+          "imported_at",
+          "grabbed_alone"
         ],
         "type": "object"
       },
@@ -12074,7 +12084,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -12083,7 +12093,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,
@@ -16430,7 +16440,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -16439,7 +16449,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,
@@ -18718,7 +18728,7 @@
             }
           },
           {
-            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again for this target.\nDefaults to `false`: deleting a *good* file (upgrade housekeeping) must\nnot poison the release.",
+            "description": "When `true`, also blocklist the release the deleted file was imported\nfrom, so the acquisition loops do not grab it again; a release cider\ndownloaded for one track alone is barred for that track and gets no\nblocklist entry. Defaults to `false`: deleting a *good* file (upgrade\nhousekeeping) must not poison the release.",
             "in": "query",
             "name": "blocklist_release",
             "required": false,
@@ -18727,7 +18737,7 @@
             }
           },
           {
-            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted, whatever the two flags above say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
+            "description": "When `true`, get another copy: the file leaves the disk and its release\nis blocklisted as above, whatever the two flags say, the movie, every\nepisode the file backed or the track's album is monitored, and its\nsearch for missing starts on a task of its own. Defaults to `false`.",
             "in": "query",
             "name": "get_another_copy",
             "required": false,

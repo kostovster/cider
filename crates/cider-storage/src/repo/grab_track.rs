@@ -2,6 +2,8 @@
 //! file the grab selected. A grab with a coverage row is an item grab, and
 //! stays one when its track is deleted.
 
+use std::collections::HashSet;
+
 use cider_core::{FailureReason, GrabStatus};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite, SqliteConnection};
@@ -118,6 +120,23 @@ impl<'a> GrabTrackRepo<'a> {
         )
         .fetch_all(self.pool.read())
         .await
+        .map_err(StorageError::from)
+    }
+
+    /// The ids of the item grabs made for album `album_id`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn item_grabs_of(&self, album_id: i64) -> Result<HashSet<i64>, StorageError> {
+        sqlx::query_scalar!(
+            "SELECT DISTINCT c.grab_id
+               FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id
+              WHERE g.album_id = ?1",
+            album_id,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map(|grabs| grabs.into_iter().collect())
         .map_err(StorageError::from)
     }
 }

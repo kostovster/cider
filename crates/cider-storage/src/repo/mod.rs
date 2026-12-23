@@ -84,6 +84,7 @@ mod optional_secret;
 pub mod plex_settings;
 pub mod quality_profile;
 pub mod reconcile_settings;
+mod rejection;
 pub mod request;
 pub mod root_folder;
 pub mod scan;
@@ -198,6 +199,7 @@ pub use quality_profile::{
     QualityProfileUpdate,
 };
 pub use reconcile_settings::{ReconcileSettings, ReconcileSettingsRepo, ReconcileSettingsUpdate};
+pub use rejection::Rejection;
 pub use request::{
     ActiveRequest, ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, RequestRepo,
     TakeBack, TakenBack, TitleChange,

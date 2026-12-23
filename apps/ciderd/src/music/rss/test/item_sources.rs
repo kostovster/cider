@@ -10,7 +10,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use cider_core::{GrabTargetKind, TrackHistoryKind, TrackerKind};
 use cider_download::DownloadClientKind;
 use cider_storage::test_util::{self, at};
-use cider_storage::{NewDownloadClient, NewIndexer, Storage};
+use cider_storage::{
+    NewDownloadClient, NewIndexer, NewTrackFile, NewTrackHistory, OnDelete, Storage,
+};
 use cider_test_support::{FakeDownloadClient, media_files};
 
 use super::super::music_search_once;
@@ -87,7 +89,7 @@ async fn an_item_grab_s_failure_never_reaches_the_album_s_blocklist_or_backoff()
                 .expect("the album failures read"),
             lib.storage
                 .grab_refusals()
-                .refused_twice_for_track(tracks[1], 30_000)
+                .barred_for_track(tracks[1], 30_000)
                 .await
                 .expect("the track's refusals read")
                 .len(),
@@ -192,6 +194,89 @@ async fn two_missing_tracks_of_one_album_are_grabbed_by_two_item_grabs() {
         "an open item grab of one track leaves the album's other missing track searchable",
     );
     lib.storage.close().await;
+}
+
+// The copy landed and was deleted for another one a month ago. No matcher's
+// verdict bars it, as after an update that moves the matching rules.
+async fn grabs_after_a_delete(rejected: bool) -> usize {
+    let lib = library().await;
+    let (album_id, tracks) =
+        partly_filled(&lib.storage, lib.root.path(), &["Dogs", "Pigs"], 1).await;
+    empty_twice(&lib.storage, album_id).await;
+    let slskd = slskd_answering(&[row(COMPILATION, "05 - Pink Floyd - Pigs.flac")]).await;
+    seed_soulseek_indexer(&lib.storage, &slskd).await;
+    let client = FakeDownloadClient::new();
+    let clients = soulseek_fake(&client);
+    let collaborators = quiet_collaborators(&lib.storage);
+    music_search_once(&collaborators, &clients, no_throttle(), || at(10_000)).await;
+    let grab = lib
+        .storage
+        .grab_history()
+        .list()
+        .await
+        .expect("the grabs read")
+        .remove(0);
+    lib.storage
+        .grab_history()
+        .mark_imported_by_hand(grab.id, 10_100)
+        .await
+        .expect("the grab ends");
+    let files = lib.storage.track_files();
+    let file = files
+        .insert(&NewTrackFile {
+            track_id: tracks[1],
+            path: "/music/Pink Floyd/Animals (1977)/02 - Pigs.flac".to_owned(),
+            size_bytes: 5,
+            quality: None,
+            parsed: None,
+            imported_at: at(10_100),
+            grab_id: Some(grab.id),
+        })
+        .await
+        .expect("the landed file");
+    let rejection = lib
+        .storage
+        .blocklist()
+        .rejection_of(&grab, Some(tracks[1]), at(10_200))
+        .await
+        .expect("what the rejection bars");
+    files
+        .delete_recorded(
+            file.id,
+            &file.path,
+            file.grab_id,
+            &NewTrackHistory {
+                track_id: tracks[1],
+                kind: TrackHistoryKind::Deleted,
+                release_title: None,
+                created_at: at(10_200),
+            },
+            Some(OnDelete::GetAnother(rejected.then_some(&rejection))),
+        )
+        .await
+        .expect("the delete");
+
+    for tick in 0..3 {
+        music_search_once(&collaborators, &clients, no_throttle(), || {
+            at(2_600_000 + tick * 60)
+        })
+        .await;
+    }
+    let grabs = client.enqueued_count();
+    lib.storage.close().await;
+    grabs
+}
+
+#[tokio::test]
+async fn a_copy_rejected_for_a_track_is_passed_over_by_its_later_searches() {
+    assert_eq!(
+        (2, 1),
+        (
+            grabs_after_a_delete(false).await,
+            grabs_after_a_delete(true).await,
+        ),
+        "the one copy of the song is grabbed again unless the operator rejected it",
+    );
 }
 
 #[tokio::test]

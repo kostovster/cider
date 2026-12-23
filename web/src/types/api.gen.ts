@@ -4659,6 +4659,11 @@ export interface components {
          */
         DeleteFileOutcome: {
             /**
+             * @description Whether the originating release was barred for the deleted file's track
+             *     alone, with no blocklist entry: it was downloaded for that one track.
+             */
+            barred_for_track: boolean;
+            /**
              * @description Whether the caller asked to blocklist but no originating release could be
              *     resolved — the request succeeded, the opt-in did not apply.
              */
@@ -8170,6 +8175,12 @@ export interface components {
          */
         TrackFileView: {
             /**
+             * @description Whether cider downloaded the file for this one track, out of another
+             *     title's release: a delete that blocklists its release then bars it for
+             *     this track alone.
+             */
+            grabbed_alone: boolean;
+            /**
              * Format: int64
              * @description Surrogate primary key.
              */
@@ -9168,14 +9179,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */
@@ -12830,14 +12842,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */
@@ -14808,14 +14821,15 @@ export interface operations {
                 delete_from_disk?: boolean;
                 /**
                  * @description When `true`, also blocklist the release the deleted file was imported
-                 *     from, so the acquisition loops do not grab it again for this target.
-                 *     Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-                 *     not poison the release.
+                 *     from, so the acquisition loops do not grab it again; a release cider
+                 *     downloaded for one track alone is barred for that track and gets no
+                 *     blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+                 *     housekeeping) must not poison the release.
                  */
                 blocklist_release?: boolean;
                 /**
                  * @description When `true`, get another copy: the file leaves the disk and its release
-                 *     is blocklisted, whatever the two flags above say, the movie, every
+                 *     is blocklisted as above, whatever the two flags say, the movie, every
                  *     episode the file backed or the track's album is monitored, and its
                  *     search for missing starts on a task of its own. Defaults to `false`.
                  */

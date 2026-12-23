@@ -176,6 +176,7 @@ function useDeleteTrackFile({ album, tracks }: AlbumDetailView) {
       anotherCopy: optional
         ? null
         : { missingTracks: tracks.filter((track) => track.state === "missing").length },
+      forOneSong: file.grabbed_alone,
       remove: (purpose) => api.deleteAlbumFile(album.id, file, purpose),
       refresh: () => void invalidateLibrary(queryClient, "music"),
     });

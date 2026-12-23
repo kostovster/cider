@@ -504,6 +504,30 @@ describe("AlbumDetail tracks", () => {
     expect(offered).toEqual([true, false]);
   });
 
+  it("offers to block a release for the song alone when the file was downloaded for it alone", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.get(`/api/albums/${ALBUM.id}/files`, () =>
+        HttpResponse.json(MOCKUP.files.map((file) => ({ ...file, grabbed_alone: true }))),
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Track actions: Take a Look Around (Caze Nove mix)",
+      }),
+    );
+    await user.click(await screen.findByRole("menuitem", { name: "Delete file" }));
+
+    expect(
+      await screen.findByRole("checkbox", { name: "Block this release for this song" }),
+    ).not.toBeChecked();
+  });
+
   it("marks Home and the calendar stale once a track's file delete went through", async () => {
     stubDesktop();
     const user = userEvent.setup();

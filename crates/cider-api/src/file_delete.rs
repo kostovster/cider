@@ -12,9 +12,9 @@ use axum::extract::Query;
 #[cfg(test)]
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{FailureReason, MediaType};
+use cider_core::MediaType;
 use cider_import::{ImportError, TitleLevel};
-use cider_storage::{GrabRecord, NewBlocklistEntry, OnDelete, Storage, StorageError};
+use cider_storage::{OnDelete, Rejection, Storage, StorageError};
 use jiff::Timestamp;
 use serde::Deserialize;
 
@@ -56,13 +56,14 @@ pub struct DeleteFileParams {
     #[serde(default)]
     pub delete_from_disk: bool,
     /// When `true`, also blocklist the release the deleted file was imported
-    /// from, so the acquisition loops do not grab it again for this target.
-    /// Defaults to `false`: deleting a *good* file (upgrade housekeeping) must
-    /// not poison the release.
+    /// from, so the acquisition loops do not grab it again; a release cider
+    /// downloaded for one track alone is barred for that track and gets no
+    /// blocklist entry. Defaults to `false`: deleting a *good* file (upgrade
+    /// housekeeping) must not poison the release.
     #[serde(default)]
     pub blocklist_release: bool,
     /// When `true`, get another copy: the file leaves the disk and its release
-    /// is blocklisted, whatever the two flags above say, the movie, every
+    /// is blocklisted as above, whatever the two flags say, the movie, every
     /// episode the file backed or the track's album is monitored, and its
     /// search for missing starts on a task of its own. Defaults to `false`.
     #[serde(default)]
@@ -121,10 +122,10 @@ impl DeletePurpose {
         matches!(self, Self::GetAnother)
     }
 
-    fn asked(self, entry: Option<&NewBlocklistEntry>) -> Option<OnDelete<'_>> {
+    fn asked(self, rejection: Option<&Rejection>) -> Option<OnDelete<'_>> {
         match self {
-            Self::Delete { .. } => entry.map(OnDelete::Blocklist),
-            Self::GetAnother => Some(OnDelete::GetAnother(entry)),
+            Self::Delete { .. } => rejection.map(OnDelete::Reject),
+            Self::GetAnother => Some(OnDelete::GetAnother(rejection)),
         }
     }
 }
@@ -176,17 +177,21 @@ impl DeleteFileParams {
 /// asked to blocklist it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReleaseOrigin {
-    /// The grab the file row records as its landing grab, no longer open.
-    Linked(Box<GrabRecord>),
+    /// The grab the file row records as its landing grab, no longer open, and
+    /// what rejecting its copy bars.
+    Linked {
+        /// The grab id the file row records.
+        grab_id: i64,
+        rejection: Rejection,
+    },
     /// No release to blocklist.
     Unresolved(Unresolved),
 }
 
 impl ReleaseOrigin {
-    #[must_use]
-    fn grab(&self) -> Option<&GrabRecord> {
+    const fn rejection(&self) -> Option<&Rejection> {
         match self {
-            Self::Linked(grab) => Some(grab),
+            Self::Linked { rejection, .. } => Some(rejection),
             Self::Unresolved(_) => None,
         }
     }
@@ -215,12 +220,16 @@ pub enum Unresolved {
 /// `purpose` blocklists it: [`ReleaseOrigin::Linked`] once that grab has left
 /// the open state, else [`ReleaseOrigin::Unresolved`].
 ///
+/// `track_id` names the track the file backs, `None` for a movie's or an
+/// episode's file.
+///
 /// # Errors
 /// The [`StorageError`] of the grab read.
 pub async fn resolve_origin(
     storage: &Storage,
     purpose: DeletePurpose,
     grab_id: Option<i64>,
+    track_id: Option<i64>,
 ) -> Result<Option<ReleaseOrigin>, StorageError> {
     if !purpose.blocklists() {
         return Ok(None);
@@ -229,7 +238,13 @@ pub async fn resolve_origin(
         return Ok(Some(ReleaseOrigin::Unresolved(Unresolved::NoGrabRecorded)));
     };
     let origin = match storage.grab_history().by_id(grab_id).await? {
-        Some(grab) if grab.is_terminal() => ReleaseOrigin::Linked(Box::new(grab)),
+        Some(grab) if grab.is_terminal() => ReleaseOrigin::Linked {
+            grab_id,
+            rejection: storage
+                .blocklist()
+                .rejection_of(&grab, track_id, Timestamp::now())
+                .await?,
+        },
         Some(_open) => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabOpen { grab_id }),
         None => ReleaseOrigin::Unresolved(Unresolved::LinkedGrabMissing { grab_id }),
     };
@@ -255,21 +270,17 @@ pub(crate) async fn commit<Record>(
 where
     Record: AsyncFnOnce(Timestamp, Option<OnDelete<'_>>) -> Result<bool, StorageError>,
 {
-    let now = Timestamp::now();
-    let blocklist_entry = blocklist_origin(purpose, origin.and_then(ReleaseOrigin::grab), now);
     if purpose.leaves_disk() {
         remove_from_disk(storage, media, path).await?;
     }
+    let asked = purpose.asked(origin.and_then(ReleaseOrigin::rejection));
     require_committed(
-        record(now, purpose.asked(blocklist_entry.as_ref())).await,
+        record(Timestamp::now(), asked).await,
         file_id,
         path,
         purpose,
     )?;
-    Ok(DeleteFileOutcome::blocklisting(
-        purpose,
-        blocklist_entry.as_ref(),
-    ))
+    Ok(DeleteFileOutcome::of(origin))
 }
 
 async fn remove_from_disk(
@@ -306,14 +317,30 @@ pub fn trace(
         "operator deleted an imported file"
     );
     match origin {
-        Some(ReleaseOrigin::Linked(grab)) => tracing::info!(
+        Some(ReleaseOrigin::Linked {
+            grab_id,
+            rejection: Rejection::Release(entry),
+        }) => tracing::info!(
             media,
             file_id,
             path,
             resolution = "linked",
-            grab_id = grab.id,
-            release_id = %grab.release_id,
+            grab_id,
+            release_id = %entry.release_id,
             "blocklisted the deleted file's release at the operator's request"
+        ),
+        Some(ReleaseOrigin::Linked {
+            grab_id,
+            rejection: Rejection::ForTrack { refusal, track_id },
+        }) => tracing::info!(
+            media,
+            file_id,
+            path,
+            resolution = "linked",
+            grab_id,
+            track_id,
+            release_id = %refusal.release_id,
+            "barred the deleted file's release for its track alone at the operator's request"
         ),
         Some(ReleaseOrigin::Unresolved(reason)) => tracing::info!(
             media,
@@ -325,22 +352,6 @@ pub fn trace(
         ),
         None => {}
     }
-}
-
-fn blocklist_origin(
-    purpose: DeletePurpose,
-    grab: Option<&GrabRecord>,
-    now: Timestamp,
-) -> Option<NewBlocklistEntry> {
-    grab.filter(|_grab| purpose.blocklists())
-        .map(|grab| NewBlocklistEntry {
-            release_id: grab.release_id.clone(),
-            title: Some(grab.title.clone()),
-            target: grab.media_target,
-            reason: FailureReason::DeletedByOperator.to_string(),
-            indexer: grab.indexer.clone(),
-            blocklisted_at: now.as_second(),
-        })
 }
 
 /// Turn the storage delete's result into the route's.
@@ -398,20 +409,41 @@ pub struct DeleteFileOutcome {
     /// Whether the originating release was blocklisted. Always `false` when the
     /// caller did not ask for it.
     pub blocklisted: bool,
+    /// Whether the originating release was barred for the deleted file's track
+    /// alone, with no blocklist entry: it was downloaded for that one track.
+    pub barred_for_track: bool,
     /// Whether the caller asked to blocklist but no originating release could be
     /// resolved — the request succeeded, the opt-in did not apply.
     pub blocklist_unresolved: bool,
 }
 
 impl DeleteFileOutcome {
-    #[must_use]
-    const fn blocklisting(
-        purpose: DeletePurpose,
-        blocklist_entry: Option<&NewBlocklistEntry>,
-    ) -> Self {
-        Self {
-            blocklisted: blocklist_entry.is_some(),
-            blocklist_unresolved: purpose.blocklists() && blocklist_entry.is_none(),
+    pub(crate) const NOT_ASKED: Self = Self {
+        blocklisted: false,
+        barred_for_track: false,
+        blocklist_unresolved: false,
+    };
+    pub(crate) const BLOCKLISTED: Self = Self {
+        blocklisted: true,
+        ..Self::NOT_ASKED
+    };
+    pub(crate) const BARRED_FOR_TRACK: Self = Self {
+        barred_for_track: true,
+        ..Self::NOT_ASKED
+    };
+    pub(crate) const UNRESOLVED: Self = Self {
+        blocklist_unresolved: true,
+        ..Self::NOT_ASKED
+    };
+
+    const fn of(origin: Option<&ReleaseOrigin>) -> Self {
+        match origin {
+            None => Self::NOT_ASKED,
+            Some(ReleaseOrigin::Unresolved(_)) => Self::UNRESOLVED,
+            Some(ReleaseOrigin::Linked { rejection, .. }) => match rejection {
+                Rejection::Release(_) => Self::BLOCKLISTED,
+                Rejection::ForTrack { .. } => Self::BARRED_FOR_TRACK,
+            },
         }
     }
 }
@@ -423,11 +455,8 @@ mod test {
     use axum::extract::Query;
     use axum::http::Uri;
     use cider_common::error::CiderError;
-    use cider_core::{GrabStatus, GrabTargetKind};
-    use cider_storage::{GrabRecord, GrabTarget, GrabbedBy};
-    use jiff::Timestamp;
 
-    use super::{DeleteFileParams, DeletePurpose, blocklist_origin, require_committed};
+    use super::{DeleteFileParams, DeletePurpose, require_committed};
 
     #[test]
     fn a_delete_that_does_not_echo_the_listed_file_is_refused() {
@@ -466,41 +495,6 @@ mod test {
         assert!(
             DeletePurpose::GetAnother.leaves_disk() && DeletePurpose::GetAnother.blocklists(),
             "a kept file would hold the next copy's name, an unblocked release come back"
-        );
-    }
-
-    #[test]
-    fn a_resolved_grab_blocklists_nothing_without_the_opt_in() {
-        let grab = GrabRecord {
-            id: 3,
-            release_id: "rid-landed".to_owned(),
-            title: "The Odyssey 2026 1080p WEBRip".to_owned(),
-            indexer: Some("rutracker".to_owned()),
-            download_client: 1,
-            external_id: Some("hash".to_owned()),
-            target: None,
-            media_target: Some(GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id: 1,
-            }),
-            by: GrabbedBy::Cider,
-            status: GrabStatus::Imported,
-            grabbed_at: 2,
-            last_progress_at: None,
-            last_waiting_at: None,
-            failure_reason: None,
-        };
-        let entry = blocklist_origin(
-            DeletePurpose::Delete {
-                from_disk: true,
-                blocklist: false,
-            },
-            Some(&grab),
-            Timestamp::now(),
-        );
-        assert_eq!(
-            None, entry,
-            "a delete the operator did not opt in for writes no blocklist entry"
         );
     }
 

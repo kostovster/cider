@@ -22,6 +22,9 @@ export function deleteFileMessage(
     // the blast radius is this file alone.
     return "File deleted; the release it came from won't be downloaded again";
   }
+  if (outcome.barred_for_track) {
+    return "File deleted; the release it came from won't be downloaded for this song again";
+  }
   if (outcome.blocklist_unresolved) {
     return "File deleted, but no completed download could be tied to it, so nothing was blocked";
   }
