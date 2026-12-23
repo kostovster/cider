@@ -13,6 +13,24 @@ use lofty::tag::{Tag, TagType};
 /// An MP4 file of AAC silence, 50 ms at 8 kHz mono, as an encoder wrote it.
 pub const SILENT_M4A: &[u8] = include_bytes!("../fixtures/audio/silence.m4a");
 
+/// A Matroska file of black video, 100 minutes long, as an encoder wrote it.
+pub const FILM_MKV: &[u8] = include_bytes!("../fixtures/video/film.mkv");
+
+/// A Matroska file of black video, 6 minutes long, as an encoder wrote it.
+pub const SHORT_MKV: &[u8] = include_bytes!("../fixtures/video/short.mkv");
+
+/// An MP4 file of black video and FLAC silence, 100 minutes long, as an encoder
+/// wrote it.
+pub const FILM_MP4: &[u8] = include_bytes!("../fixtures/video/film.mp4");
+
+/// A stand-in for the `ciderd` binary asked for a video file's length: it
+/// answers the [`stated_length`] the file ends with, and 100 minutes for any
+/// other file.
+pub const LENGTH_CHILD: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/fixtures/media-length-child.sh"
+);
+
 const TIMESCALE_PER_SECOND: u32 = 1_000;
 const NOTES_PER_SECOND: u32 = 5;
 const SOUND_HANDLER: [u8; 4] = *b"soun";
@@ -82,6 +100,14 @@ pub struct AudioTags<'tags> {
     pub release_group: Option<&'tags str>,
     /// The MusicBrainz recording id.
     pub recording: Option<&'tags str>,
+}
+
+/// The end of a file [`LENGTH_CHILD`] answers `length` for, no length for
+/// `None`.
+#[must_use]
+pub fn stated_length(length: Option<Duration>) -> String {
+    let millis = length.map_or_else(String::new, |length| length.as_millis().to_string());
+    format!("length={millis}")
 }
 
 /// An MP4 file whose one track is an audio track `length` long.
