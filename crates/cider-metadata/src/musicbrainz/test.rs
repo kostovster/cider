@@ -10,17 +10,14 @@ use cider_http::test_util;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use super::{
-    INC_RELEASE_GROUP_LOOKUP, MAX_RELEASE_PAGES, MusicBrainzConfig, MusicBrainzProvider,
-    ReleaseGroupTerms, release_group_query,
-};
+use super::{INC_RELEASE_GROUP_LOOKUP, MAX_RELEASE_PAGES, MusicBrainzConfig, MusicBrainzProvider};
 use crate::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
 const ARTIST_MBID: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
-const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
-const RG_MBID_B: &str = "1b022e01-4da6-387b-8658-8678046e4cef";
+pub const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
+pub const RG_MBID_B: &str = "1b022e01-4da6-387b-8658-8678046e4cef";
 const RG_MBID_C: &str = "3c1e5d2a-7b49-4f0e-9a6d-8e2f4b7c1d05";
-const RELEASE_MBID: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
+pub const RELEASE_MBID: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 const RELEASE_MBID_B: &str = "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6";
 const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
 const UA: &str = "cider/0.1.0 (+https://github.com/kostovster/cider; test@example.com)";
@@ -33,7 +30,7 @@ const AMAZING_RG_MBID: &str = "53ba962d-e7f2-458a-a7fe-af3d9ae510ed";
 const VOLTAGE_MBID: &str = "cabad801-2306-46e0-a01d-dc1fd030f1d9";
 const SHY_FX_MBID: &str = "ee459bd7-9768-4cc2-9452-a09700c4aeaa";
 
-fn mbid(raw: &str) -> MbId {
+pub fn mbid(raw: &str) -> MbId {
     MbId::try_from(raw).expect("fixture mbid")
 }
 
@@ -990,82 +987,6 @@ async fn search_release_group_maps_every_artist_credit() {
             .collect::<Vec<_>>(),
         "each row credits every artist with a canonical id, in credit order",
     );
-}
-
-#[test]
-fn release_group_query_escapes_every_lucene_special_character() {
-    assert_eq!(
-        r#"(releasegroup:(\+\-\&\|\!\(\)\{\}\[\]\^\"\~\*\?\:\\\/ Mix) AND artistname:(AC\/DC))^4 OR releasegroup:(\+\-\&\|\!\(\)\{\}\[\]\^\"\~\*\?\:\\\/ Mix)"#,
-        release_group_query(&named(
-            &["AC/DC"],
-            &[r#"+-&|!(){}[]^"~*?:\/  Mix"#],
-            &[],
-            &[]
-        ))
-        .as_deref()
-        .unwrap_or_default(),
-        "every Lucene special character is escaped and the words are kept",
-    );
-}
-
-#[test]
-fn release_group_query_adds_the_tagged_release_group() {
-    assert_eq!(
-        Some(format!(
-            "rgid:{RG_MBID} OR (releasegroup:(OK Computer) AND artistname:(Radiohead))^4 OR releasegroup:(OK Computer)"
-        )),
-        release_group_query(&named(
-            &["Radiohead"],
-            &["OK Computer"],
-            &[mbid(RG_MBID)],
-            &[]
-        )),
-        "the tagged release group is asked for beside the title search",
-    );
-}
-
-#[test]
-fn release_group_query_folds_every_name_and_id_into_one_query() {
-    assert_eq!(
-        Some(format!(
-            "rgid:({RG_MBID} OR {RG_MBID_B}) OR reid:{RELEASE_MBID} OR \
-                 (releasegroup:(The Barbary Coast EP) AND artistname:(J. Phlip J.Phlip JPhlip))^4 \
-                 OR releasegroup:(The Barbary Coast EP)"
-        )),
-        release_group_query(&named(
-            &["J. Phlip", "j. phlip"],
-            &["The Barbary Coast EP", "the barbary coast ep"],
-            &[mbid(RG_MBID), mbid(RG_MBID_B)],
-            &[mbid(RELEASE_MBID)],
-        )),
-        "the ids, the dotted initials joined and squeezed, and each word once",
-    );
-}
-
-#[test]
-fn release_group_query_without_an_album_asks_for_the_ids_alone() {
-    assert_eq!(
-        (Some(format!("rgid:{RG_MBID}")), None),
-        (
-            release_group_query(&named(&["Radiohead"], &[], &[mbid(RG_MBID)], &[])),
-            release_group_query(&named(&["Radiohead"], &[], &[], &[])),
-        ),
-        "with no album to search a unit asks for its ids, and with none nothing",
-    );
-}
-
-fn named<'terms>(
-    artists: &'terms [&'terms str],
-    albums: &'terms [&'terms str],
-    release_groups: &'terms [MbId],
-    releases: &'terms [MbId],
-) -> ReleaseGroupTerms<'terms> {
-    ReleaseGroupTerms {
-        albums,
-        artists,
-        release_groups,
-        releases,
-    }
 }
 
 #[tokio::test]

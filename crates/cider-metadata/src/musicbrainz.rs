@@ -19,6 +19,8 @@
 //! A record read by id answers from a bounded cache for 24 h,
 //! sending no request; searches are never cached.
 
+pub(crate) mod query;
+
 use std::collections::{HashMap, HashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -95,20 +97,6 @@ const PARAM_OFFSET: &str = "offset";
 const PARAM_RELEASE_GROUP_STATUS: &str = "release-group-status";
 // The release groups MusicBrainz's own artist page shows: none holding only bootleg, promotional or pseudo-releases.
 const STATUS_ARTIST_PAGE: &str = "website-default";
-
-const FIELD_RGID: &str = "rgid";
-const FIELD_REID: &str = "reid";
-const ID_SEPARATOR: &str = " OR ";
-const SPACED_INITIAL: &str = ". ";
-const INITIAL: &str = ".";
-const FIELD_RELEASE_GROUP: &str = "releasegroup";
-const FIELD_ARTIST_NAME: &str = "artistname";
-// Lifts the folder artist's release groups above same-titled ones by others,
-// so they make the result page; the unscoped clause keeps those others.
-const ARTIST_SCOPE_BOOST: u8 = 4;
-const LUCENE_SPECIAL: &str = r#"+-&|!(){}[]^"~*?:\/"#;
-const LUCENE_ESCAPE: char = '\\';
-const WORD_SEPARATOR: &str = " ";
 
 const INC_RELEASE_CANDIDATES: &str = "media+release-groups";
 const INC_RELEASE_DETAIL: &str = "recordings+artist-credits+media";
@@ -684,114 +672,6 @@ impl MusicBrainzProvider {
         }
         Ok(tracks)
     }
-}
-
-/// What a release-group search asks for: titles, artist names and ids.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ReleaseGroupTerms<'terms> {
-    pub albums: &'terms [&'terms str],
-    pub artists: &'terms [&'terms str],
-    pub release_groups: &'terms [MbId],
-    pub releases: &'terms [MbId],
-}
-
-/// The release-group search query for `terms`; `None` when they ask for nothing.
-///
-/// It finds the release groups titled like an album, those crediting an artist
-/// (or a spelling of one with its dotted initials joined) ranked first, and the
-/// tagged release groups and releases' groups whatever their title. Lucene
-/// special characters in the words are escaped.
-#[must_use]
-pub(crate) fn release_group_query(terms: &ReleaseGroupTerms<'_>) -> Option<String> {
-    let title = lucene_words(terms.albums.iter().copied());
-    let named = (!title.is_empty()).then(|| {
-        let artist_words = lucene_words(terms.artists.iter().flat_map(|artist| spellings(artist)));
-        if artist_words.is_empty() {
-            format!("{FIELD_RELEASE_GROUP}:({title})")
-        } else {
-            format!(
-                "({FIELD_RELEASE_GROUP}:({title}) AND {FIELD_ARTIST_NAME}:({artist_words}))^{ARTIST_SCOPE_BOOST} \
-                 OR {FIELD_RELEASE_GROUP}:({title})"
-            )
-        }
-    });
-    let ids = release_group_id_query(terms.release_groups, terms.releases);
-    match (ids, named) {
-        (Some(ids), Some(named)) => Some(format!("{ids} OR {named}")),
-        (ids, named) => ids.or(named),
-    }
-}
-
-/// The query for the release groups `release_groups` and those holding
-/// `releases`; `None` when both are empty.
-#[must_use]
-pub(crate) fn release_group_id_query(release_groups: &[MbId], releases: &[MbId]) -> Option<String> {
-    let clauses: Vec<String> = [(FIELD_RGID, release_groups), (FIELD_REID, releases)]
-        .into_iter()
-        .filter_map(|(field, ids)| id_clause(field, ids))
-        .collect();
-    (!clauses.is_empty()).then(|| clauses.join(ID_SEPARATOR))
-}
-
-/// Whether the artist `name` is also searched under another spelling.
-#[must_use]
-pub(crate) fn is_spelled_otherwise(name: &str) -> bool {
-    name.contains(SPACED_INITIAL)
-}
-
-fn id_clause(field: &str, ids: &[MbId]) -> Option<String> {
-    match ids {
-        [] => None,
-        [only] => Some(format!("{field}:{}", only.as_str())),
-        many => Some(format!(
-            "{field}:({})",
-            many.iter()
-                .map(MbId::as_str)
-                .collect::<Vec<_>>()
-                .join(ID_SEPARATOR)
-        )),
-    }
-}
-
-// `J. Phlip` is indexed as `J.Phlip`, which the spaced words do not find.
-fn spellings(name: &str) -> Vec<String> {
-    let written = name.to_owned();
-    if !is_spelled_otherwise(name) {
-        return vec![written];
-    }
-    let joined = name.replace(SPACED_INITIAL, INITIAL);
-    let squeezed: String = name.chars().filter(|ch| ch.is_alphanumeric()).collect();
-    vec![written, joined, squeezed]
-}
-
-fn lucene_words<I, S>(texts: I) -> String
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<str>,
-{
-    let mut seen = HashSet::new();
-    texts
-        .into_iter()
-        .flat_map(|text| {
-            text.as_ref()
-                .split_whitespace()
-                .map(lucene_escaped)
-                .collect::<Vec<_>>()
-        })
-        .filter(|word| seen.insert(word.to_lowercase()))
-        .collect::<Vec<_>>()
-        .join(WORD_SEPARATOR)
-}
-
-fn lucene_escaped(word: &str) -> String {
-    word.chars()
-        .fold(String::with_capacity(word.len()), |mut escaped, c| {
-            if LUCENE_SPECIAL.contains(c) {
-                escaped.push(LUCENE_ESCAPE);
-            }
-            escaped.push(c);
-            escaped
-        })
 }
 
 fn check_release_group_page(
