@@ -69,6 +69,7 @@ pub mod episode_history;
 pub mod failure_backoff;
 pub mod grab_history;
 pub mod grab_refusal;
+mod grab_target;
 pub mod grab_track;
 #[cfg(feature = "crypto")]
 pub mod indexer;
@@ -169,10 +170,11 @@ pub use episode_history::{
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabRecord, GrabTarget, GrabbedBy, JudgedRelease, NewGrab, OpenDownload,
-    OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabRecord, GrabbedBy, JudgedRelease, NewGrab, OpenDownload, OpenGrabTarget,
+    RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
+pub use grab_target::GrabTarget;
 pub use grab_track::{Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack};
 #[cfg(feature = "crypto")]
 pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};

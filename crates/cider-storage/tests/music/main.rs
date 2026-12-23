@@ -1,0 +1,15 @@
+#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+
+mod album_holdings;
+mod albums;
+mod artists;
+mod common;
+mod deletes;
+mod item_grabs;
+mod merges;
+mod metadata_profiles;
+mod rejudged;
+mod track_files;
+mod track_history;
+mod tracklists;
+mod tracks;

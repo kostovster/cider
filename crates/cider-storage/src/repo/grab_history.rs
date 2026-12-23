@@ -10,84 +10,22 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cider_core::{
-    EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, RETRY_WINDOW, RetryAtOnce,
-};
-use jiff::Timestamp;
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind};
 #[cfg(feature = "crypto")]
 use sqlx::SqliteConnection;
 use sqlx::{Executor, QueryBuilder, Row as _, Sqlite};
 
-use super::blocklist::{MatcherVersion, TEMPORARY_BLOCKLIST_SECS};
-use super::convert::{unix_to_datetime, unix_to_datetime_opt};
-use super::failure_backoff::{ConsecutiveFailures, StoredStreak, TRACK_STREAK_END};
+use super::grab_target::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::redact;
 
-// The item grabs `g` of track `?1` that speak against their copy: `?2` is the
-// failed status, `?3` the reason of a download imported for another title,
-// whose copy of the track nobody tried.
-macro_rules! failed_item_grabs {
-    () => {
-        "grab_tracks c JOIN grab_history g ON g.id = c.grab_id
-          WHERE c.track_id = ?1 AND g.status = ?2 AND g.finished_at IS NOT NULL
-            AND g.failure_reason IS NOT ?3"
-    };
-}
+pub use self::retry::RetryScope;
+pub use self::verdict::JudgedRelease;
 
-const ITEM_FAILURES: &str = concat!(
-    "WITH floor AS MATERIALIZED (
-         SELECT MAX(created_at) AS at FROM track_history WHERE track_id = ?1 AND kind = ?4
-     )
-     SELECT COUNT(DISTINCT g.finished_at) AS streak, MAX(g.finished_at) AS streak_last
-       FROM floor f JOIN ",
-    failed_item_grabs!(),
-    " AND (f.at IS NULL OR f.at < g.finished_at)"
-);
-
-const FAILED_ITEM_RELEASES: &str = concat!(
-    "SELECT DISTINCT g.release_id FROM ",
-    failed_item_grabs!(),
-    " AND g.finished_at > ?4 ORDER BY g.release_id"
-);
-
-const TITLE_RETRIES: &str = "SELECT CASE
-         WHEN EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = ?1) THEN NULL
-         ELSE COUNT(*) END
-       FROM grab_history
-      WHERE (movie_id = ?2 OR album_id = ?3)
-        AND retry_at_once = 1 AND status = ?4 AND finished_at > ?5";
-
-const EPISODE_RETRIES: &str = "SELECT MAX(taken) FROM (
-         SELECT COUNT(DISTINCT g.id) AS taken
-           FROM episode_history covered
-           LEFT JOIN episode_history h
-             ON h.episode_id = covered.episode_id AND h.kind = ?2
-           LEFT JOIN grab_history g
-             ON g.id = h.grab_id
-            AND g.retry_at_once = 1 AND g.status = ?3 AND g.finished_at > ?4
-          WHERE covered.grab_id = ?1 AND covered.kind = ?2
-          GROUP BY covered.episode_id)";
-
-/// A movie, series or artist by row id: the titles the automatic search visits,
-/// each holding the items it searches for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetryScope {
-    Movie(i64),
-    Series(i64),
-    Artist(i64),
-}
-
-/// The library entity a grab was recorded for: the typed link between a
-/// download's `external_id` and the movie / series / album it lands into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GrabTarget {
-    /// Which library entity kind the grab targets.
-    pub kind: GrabTargetKind,
-    /// The library row id of that entity.
-    pub id: i64,
-}
+mod item;
+mod retry;
+mod verdict;
 
 /// Who chose the release a grab took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,22 +74,6 @@ pub struct OpenDownload {
     pub grab_id: i64,
     pub download_client: i64,
     pub external_id: String,
-}
-
-/// A release a music matcher already judged for an album (returned by
-/// [`GrabHistoryRepo::judged_releases`]): the identities a later candidate is
-/// compared against.
-///
-/// Pure DTO — public fields per the *Encapsulate struct data* DTO exception.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JudgedRelease {
-    /// The grab's content-derived release id — the blocklist's key.
-    pub release_id: String,
-    /// The grab's client-side handle, or `None` when the client reported none.
-    /// A Soulseek handle names the peer and folder the batch came from.
-    pub external_id: Option<String>,
-    /// Whether the grab's files landed in the library.
-    pub imported: bool,
 }
 
 /// A persisted grab record.
@@ -743,95 +665,6 @@ impl<'a> GrabHistoryRepo<'a> {
         Ok(())
     }
 
-    /// How many searches at once were asked for within [`RETRY_WINDOW`] of `now`
-    /// for the title `grab` covers, the episode with the most for a series
-    /// grab. `None` when it covers none: a grab made for no title, a series
-    /// grab that recorded no episode, or an item grab.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure or on a count past
-    /// `u32`.
-    pub async fn retries_taken(
-        &self,
-        grab: &GrabRecord,
-        now: Timestamp,
-    ) -> Result<Option<u32>, StorageError> {
-        let Some(target) = grab.media_target else {
-            return Ok(None);
-        };
-        let failed = GrabStatus::Failed.as_str();
-        let since = now.as_second().strict_sub(RETRY_WINDOW.as_secs());
-        let taken: Option<i64> = match target.kind {
-            GrabTargetKind::Series => sqlx::query_scalar(EPISODE_RETRIES)
-                .bind(grab.id)
-                .bind(EpisodeHistoryKind::Grabbed.as_str())
-                .bind(failed)
-                .bind(since),
-            GrabTargetKind::Movie | GrabTargetKind::Album => {
-                let title = TitleColumns::of(Some(target));
-                sqlx::query_scalar(TITLE_RETRIES)
-                    .bind(grab.id)
-                    .bind(title.movie)
-                    .bind(title.album)
-                    .bind(failed)
-                    .bind(since)
-            }
-        }
-        .fetch_one(self.pool.read())
-        .await?;
-        taken
-            .map(|taken| u32::try_from(taken).map_err(StorageError::decode))
-            .transpose()
-    }
-
-    /// The items of `scope` owed a search at once as of `now`, by id: the
-    /// movie itself, episodes of the series, or albums of the artist.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on a stored time out of range, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn retries_owed(
-        &self,
-        scope: RetryScope,
-        now: Timestamp,
-    ) -> Result<HashSet<i64>, StorageError> {
-        let mut query = QueryBuilder::new(
-            "SELECT item.id, item.last_search_at, MAX(g.finished_at) FROM grab_history g ",
-        );
-        match scope {
-            RetryScope::Movie(id) => query
-                .push("JOIN movies item ON item.id = g.movie_id WHERE g.movie_id = ")
-                .push_bind(id),
-            // `CROSS JOIN` keeps the few grabs outermost: no index leads from a
-            // grab to its history rows.
-            RetryScope::Series(id) => query
-                .push("CROSS JOIN episode_history h ON h.grab_id = g.id AND h.kind = ")
-                .push_bind(EpisodeHistoryKind::Grabbed.as_str())
-                .push(" JOIN episodes item ON item.id = h.episode_id WHERE g.series_id = ")
-                .push_bind(id),
-            RetryScope::Artist(id) => query
-                .push("JOIN albums item ON item.id = g.album_id WHERE item.artist_id = ")
-                .push_bind(id),
-        };
-        query
-            .push(" AND g.retry_at_once = 1 AND g.status = ")
-            .push_bind(GrabStatus::Failed.as_str())
-            .push(" GROUP BY item.id");
-        let asked: Vec<(i64, Option<i64>, i64)> =
-            query.build_query_as().fetch_all(self.pool.read()).await?;
-        let mut owed = HashSet::new();
-        for (item, last_search_at, asked_at) in asked {
-            let retry = RetryAtOnce {
-                asked_at: unix_to_datetime(asked_at, "grab_history.finished_at")?,
-                last_search_at: unix_to_datetime_opt(last_search_at, "last_search_at")?,
-            };
-            if retry.is_owed(now) {
-                owed.insert(item);
-            }
-        }
-        Ok(owed)
-    }
-
     /// Retire an open grab to `failed` by row id, recording why.
     ///
     /// The sibling of [`Self::fail_by_client_handle`] for a grab whose
@@ -1169,93 +1002,6 @@ impl<'a> GrabHistoryRepo<'a> {
         rows.into_iter().map(GrabRow::into_record).collect()
     }
 
-    /// Record that music matcher `matcher_version` judged the download on
-    /// `download_client`'s handle `external_id` for album `album_id`: every
-    /// terminal grab of that album on that `(client, handle)` pair carries the
-    /// version afterwards. A still-open grab is left unstamped. A grab of another
-    /// album on the same download (a Soulseek folder or a torrent grabbed for
-    /// two albums) is not: no matcher judged the download for that album.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn stamp_matcher_version(
-        &self,
-        download_client: i64,
-        external_id: &str,
-        album_id: i64,
-        matcher_version: MatcherVersion,
-    ) -> Result<(), StorageError> {
-        let matcher_version = matcher_version.version();
-        sqlx::query!(
-            r#"UPDATE grab_history
-               SET matcher_version = ?3
-               WHERE download_client = ?1 AND external_id = ?2 AND status <> ?4
-                 AND album_id = ?5"#,
-            download_client,
-            external_id,
-            matcher_version,
-            GrabStatus::Grabbed.as_str(),
-            album_id,
-        )
-        .execute(self.pool.write())
-        .await?;
-        Ok(())
-    }
-
-    /// Record matcher `matcher_version`'s verdict on grab `id` alone, once it
-    /// is terminal; an open or absent grab is left as it is.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn stamp_matcher_version_of(
-        &self,
-        id: i64,
-        matcher_version: MatcherVersion,
-    ) -> Result<(), StorageError> {
-        let matcher_version = matcher_version.version();
-        sqlx::query!(
-            r#"UPDATE grab_history SET matcher_version = ?2 WHERE id = ?1 AND status <> ?3"#,
-            id,
-            matcher_version,
-            GrabStatus::Grabbed.as_str(),
-        )
-        .execute(self.pool.write())
-        .await?;
-        Ok(())
-    }
-
-    /// Every release album `album_id` holds a music matcher verdict on from
-    /// matcher `matcher_version` or later so the search can leave it
-    /// ungrabbed: the same matcher would reach the same verdict on the same
-    /// files. A verdict of an older matcher, a grab no matcher judged, or an
-    /// item grab is not returned.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn judged_releases(
-        &self,
-        album_id: i64,
-        matcher_version: MatcherVersion,
-    ) -> Result<Vec<JudgedRelease>, StorageError> {
-        let matcher_version = matcher_version.version();
-        let imported = GrabStatus::Imported.as_str();
-        sqlx::query_as!(
-            JudgedRelease,
-            r#"SELECT release_id, external_id AS "external_id?: String",
-                      status = ?3 AS "imported!: bool"
-               FROM grab_history
-               WHERE album_id = ?1 AND matcher_version >= ?2
-                 AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = grab_history.id)
-               ORDER BY id"#,
-            album_id,
-            matcher_version,
-            imported,
-        )
-        .fetch_all(self.pool.read())
-        .await
-        .map_err(StorageError::from)
-    }
-
     /// Whether album `album_id` has an open grab covering no single track: an
     /// album grab, not an item grab.
     ///
@@ -1273,86 +1019,6 @@ impl<'a> GrabHistoryRepo<'a> {
         .fetch_one(self.pool.read())
         .await?;
         Ok(present != 0)
-    }
-
-    /// Whether an open item grab covers track `track_id`.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn has_open_item_grab(&self, track_id: i64) -> Result<bool, StorageError> {
-        let present: i64 = sqlx::query_scalar(
-            "SELECT EXISTS(
-                 SELECT 1 FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id
-                  WHERE c.track_id = ?1 AND g.status = ?2)",
-        )
-        .bind(track_id)
-        .bind(GrabStatus::Grabbed.as_str())
-        .fetch_one(self.pool.read())
-        .await?;
-        Ok(present != 0)
-    }
-
-    /// Track `track_id`'s consecutive item-grab failures since it last
-    /// imported a file: the distinct times an item grab covering it ended
-    /// failed, and the newest of them. A grab ended with no end time counts
-    /// none, nor does one whose download was imported for another title.
-    ///
-    /// # Errors
-    /// [`StorageError::MalformedData`] on a stored time out of range, or
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn item_failures(&self, track_id: i64) -> Result<ConsecutiveFailures, StorageError> {
-        let streak = sqlx::query_as::<_, StoredStreak>(ITEM_FAILURES)
-            .bind(track_id)
-            .bind(GrabStatus::Failed.as_str())
-            .bind(FailureReason::ImportedForAnother.to_string())
-            .bind(TRACK_STREAK_END.as_str())
-            .fetch_one(self.pool.read())
-            .await?;
-        ConsecutiveFailures::from_stored(streak.count, streak.last_failed_at)
-    }
-
-    /// The release ids of the item grabs covering track `track_id` that a music
-    /// matcher from `matcher_version` or later judged.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn judged_item_releases(
-        &self,
-        track_id: i64,
-        matcher_version: MatcherVersion,
-    ) -> Result<Vec<String>, StorageError> {
-        sqlx::query_scalar(
-            "SELECT DISTINCT g.release_id
-               FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id
-              WHERE c.track_id = ?1 AND g.matcher_version >= ?2
-              ORDER BY g.release_id",
-        )
-        .bind(track_id)
-        .bind(matcher_version.version())
-        .fetch_all(self.pool.read())
-        .await
-        .map_err(StorageError::from)
-    }
-
-    /// The release ids of the item grabs covering track `track_id` that ended
-    /// failed in the 14 days before `now` (Unix seconds), but one whose download
-    /// was imported for another title.
-    ///
-    /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn failed_item_releases(
-        &self,
-        track_id: i64,
-        now: i64,
-    ) -> Result<Vec<String>, StorageError> {
-        sqlx::query_scalar(FAILED_ITEM_RELEASES)
-            .bind(track_id)
-            .bind(GrabStatus::Failed.as_str())
-            .bind(FailureReason::ImportedForAnother.to_string())
-            .bind(now.strict_sub(TEMPORARY_BLOCKLIST_SECS))
-            .fetch_all(self.pool.read())
-            .await
-            .map_err(StorageError::from)
     }
 
     /// The id of the newest grab, `0` before the first.
@@ -1425,64 +1091,6 @@ impl<'a> GrabHistoryRepo<'a> {
                 .transpose()
             })
             .collect()
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) struct TitleColumns {
-    pub movie: Option<i64>,
-    pub series: Option<i64>,
-    pub album: Option<i64>,
-}
-
-impl TitleColumns {
-    pub(super) const fn of(target: Option<GrabTarget>) -> Self {
-        let none = Self {
-            movie: None,
-            series: None,
-            album: None,
-        };
-        match target {
-            Some(GrabTarget {
-                kind: GrabTargetKind::Movie,
-                id,
-            }) => Self {
-                movie: Some(id),
-                ..none
-            },
-            Some(GrabTarget {
-                kind: GrabTargetKind::Series,
-                id,
-            }) => Self {
-                series: Some(id),
-                ..none
-            },
-            Some(GrabTarget {
-                kind: GrabTargetKind::Album,
-                id,
-            }) => Self {
-                album: Some(id),
-                ..none
-            },
-            None => none,
-        }
-    }
-
-    pub(super) const fn of_title(kind: GrabTargetKind, id: i64) -> Self {
-        Self::of(Some(GrabTarget { kind, id }))
-    }
-
-    pub(super) fn target(self, table: &str, row: i64) -> Result<Option<GrabTarget>, StorageError> {
-        let named = |kind, id| Ok(Some(GrabTarget { kind, id }));
-        match (self.movie, self.series, self.album) {
-            (None, None, None) => Ok(None),
-            (Some(id), None, None) => named(GrabTargetKind::Movie, id),
-            (None, Some(id), None) => named(GrabTargetKind::Series, id),
-            (None, None, Some(id)) => named(GrabTargetKind::Album, id),
-            _ => Err(StorageError::MalformedData(format!(
-                "{table} row {row} names more than one title"
-            ))),
-        }
     }
 }
 
