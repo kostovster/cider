@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Controller, useForm, type Control } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -28,8 +31,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { absolutePath } from "@/routes/admin/settings/absolute-path";
 
-const DEFAULT_MEDIA_TYPE: LibraryMediaView = "movies";
+const ROOT_FOLDER_FORM = z.object({
+  media: z.enum(LIBRARY_MEDIA),
+  // A blank path only holds Add back: the dialog says nothing of it.
+  path: absolutePath({ blank: "", relative: "Path must be absolute (start with /)." }),
+});
+
+type RootFolderValues = z.infer<typeof ROOT_FOLDER_FORM>;
 
 const EXAMPLE_PATHS = {
   movies: "/media/movies",
@@ -54,24 +64,25 @@ export function AddRootFolderDialog({
   media?: LibraryMediaView | undefined;
 }) {
   const rootFoldersChanged = useRootFoldersChanged();
-  const [picked, setPicked] = useState(DEFAULT_MEDIA_TYPE);
+  const form = useForm<RootFolderValues>({
+    resolver: zodResolver(ROOT_FOLDER_FORM),
+    defaultValues: { media: "movies", path: "" },
+    mode: "onChange",
+  });
+  const picked = form.watch("media");
   const mediaType = media ?? picked;
-  const [path, setPath] = useState("");
   const [browseOpen, setBrowseOpen] = useState(false);
   const [browseAt, setBrowseAt] = useState<string>();
   // The path field works without the picker, so a list that is empty or fails says nothing.
   const folders = useQuery({ ...queries.browse(""), enabled: open }).data ?? [];
-  const trimmedPath = path.trim();
-  const pathIsRelative = trimmedPath.length > 0 && !trimmedPath.startsWith("/");
 
   const close = () => {
-    setPicked(DEFAULT_MEDIA_TYPE);
-    setPath("");
+    form.reset();
     create.reset();
     onOpenChange(false);
   };
   const guard = useGuardedClose({
-    isDirty: path !== "" || picked !== DEFAULT_MEDIA_TYPE,
+    isDirty: form.formState.isDirty,
     onClose: close,
     guardId,
     guardLabel: "Add root folder",
@@ -86,12 +97,9 @@ export function AddRootFolderDialog({
       close();
     },
   });
-  const offered =
-    create.error instanceof ApiError && create.error.status === BAD_REQUEST
-      ? folders.slice(0, OFFERED_FOLDERS)
-      : [];
-  const handlePath = (next: string) => {
-    setPath(next);
+  const handleAdd = form.handleSubmit(({ path }) => create.mutate({ media_type: mediaType, path }));
+  const handlePick = (path: string) => {
+    form.setValue("path", path, { shouldDirty: true, shouldValidate: true });
     create.reset();
   };
   const handleBrowse = (at?: string) => {
@@ -122,76 +130,15 @@ export function AddRootFolderDialog({
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-4">
-            {media === undefined ? (
-              <div className="flex flex-col gap-2">
-                <Label htmlFor="root-media-type">Media type</Label>
-                <Select
-                  value={picked}
-                  onValueChange={(value) => {
-                    const next = libraryMediaOf(value);
-                    if (next !== null) {
-                      setPicked(next);
-                    }
-                  }}
-                >
-                  <SelectTrigger id="root-media-type">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {LIBRARY_MEDIA.map((library) => (
-                      <SelectItem key={library} value={library}>
-                        {MEDIA[library].label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="root-path">Path</Label>
-              <div className="flex flex-wrap items-center gap-2">
-                <Input
-                  id="root-path"
-                  value={path}
-                  onChange={(e) => handlePath(e.target.value)}
-                  placeholder={EXAMPLE_PATHS[mediaType]}
-                  className="flex-1 basis-32 font-mono"
-                />
-                {folders.length > 0 ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="max-lg:h-11"
-                    onClick={() => handleBrowse()}
-                  >
-                    Browse
-                  </Button>
-                ) : null}
-              </div>
-              {pathIsRelative ? (
-                <p className="text-sm text-destructive">Path must be absolute (start with /).</p>
-              ) : null}
-              {create.isError ? (
-                <RowError error={create.error} fallback="The root folder could not be added." />
-              ) : null}
-              {offered.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="w-full text-small text-muted-foreground">cider sees</p>
-                  {offered.map((folder) => (
-                    <Button
-                      key={folder.path}
-                      type="button"
-                      variant="outline"
-                      className="h-11 max-w-full font-mono lg:h-8"
-                      onClick={() => handleBrowse(folder.path)}
-                    >
-                      <span className="truncate">{folder.path}</span>
-                    </Button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
+            {media === undefined ? <MediaField control={form.control} /> : null}
+            <PathField
+              control={form.control}
+              example={EXAMPLE_PATHS[mediaType]}
+              folders={folders}
+              refusal={create.error}
+              onType={create.reset}
+              onBrowse={handleBrowse}
+            />
           </div>
           <DialogFooter>
             <Button
@@ -204,8 +151,9 @@ export function AddRootFolderDialog({
             </Button>
             <Button
               className="max-lg:h-11"
-              onClick={() => create.mutate({ media_type: mediaType, path: trimmedPath })}
-              disabled={create.isPending || trimmedPath.length === 0 || pathIsRelative}
+              // Fire-and-forget is safe: a refused add shows its reason under the path.
+              onClick={() => void handleAdd()}
+              disabled={create.isPending || !form.formState.isValid}
             >
               {create.isPending ? "Adding…" : "Add"}
             </Button>
@@ -215,11 +163,121 @@ export function AddRootFolderDialog({
         <BrowsePicker
           open={browseOpen}
           onOpenChange={setBrowseOpen}
-          onSelect={handlePath}
+          onSelect={handlePick}
           {...(browseAt === undefined ? {} : { openAt: browseAt })}
         />
       </Dialog>
       {guard.discardDialog}
     </>
+  );
+}
+
+function MediaField({ control }: { control: Control<RootFolderValues> }) {
+  return (
+    <div className="flex flex-col gap-2">
+      <Label htmlFor="root-media-type">Media type</Label>
+      <Controller
+        control={control}
+        name="media"
+        render={({ field }) => (
+          <Select
+            value={field.value}
+            onValueChange={(value) => {
+              const next = libraryMediaOf(value);
+              if (next !== null) {
+                field.onChange(next);
+              }
+            }}
+          >
+            <SelectTrigger id="root-media-type">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {LIBRARY_MEDIA.map((library) => (
+                <SelectItem key={library} value={library}>
+                  {MEDIA[library].label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      />
+    </div>
+  );
+}
+
+function PathField({
+  control,
+  example,
+  folders,
+  refusal,
+  onType,
+  onBrowse,
+}: {
+  control: Control<RootFolderValues>;
+  example: string;
+  folders: readonly { path: string }[];
+  refusal: Error | null;
+  onType: () => void;
+  onBrowse: (at?: string) => void;
+}) {
+  const offered =
+    refusal instanceof ApiError && refusal.status === BAD_REQUEST
+      ? folders.slice(0, OFFERED_FOLDERS)
+      : [];
+  return (
+    <Controller
+      control={control}
+      name="path"
+      render={({ field, fieldState }) => (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="root-path">Path</Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id="root-path"
+              {...field}
+              onChange={(event) => {
+                field.onChange(event);
+                onType();
+              }}
+              placeholder={example}
+              className="flex-1 basis-32 font-mono"
+            />
+            {folders.length > 0 ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="max-lg:h-11"
+                onClick={() => onBrowse()}
+              >
+                Browse
+              </Button>
+            ) : null}
+          </div>
+          {fieldState.error?.message ? (
+            <p className="text-sm text-destructive">{fieldState.error.message}</p>
+          ) : null}
+          {refusal === null ? null : (
+            <RowError error={refusal} fallback="The root folder could not be added." />
+          )}
+          {offered.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="w-full text-small text-muted-foreground">cider sees</p>
+              {offered.map((folder) => (
+                <Button
+                  key={folder.path}
+                  type="button"
+                  variant="outline"
+                  className="h-11 max-w-full font-mono lg:h-8"
+                  onClick={() => onBrowse(folder.path)}
+                >
+                  <span className="truncate">{folder.path}</span>
+                </Button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      )}
+    />
   );
 }

@@ -23,27 +23,18 @@ import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/setting
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { absolutePath } from "@/routes/admin/settings/absolute-path";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const BROWSE_ROOTS_PAGE = `${LIBRARY_PATH}/browse-roots`;
 
 const schema = z.object({
-  roots: z.array(z.string()).superRefine((roots, ctx) => {
-    roots.forEach((root, index) => {
-      const trimmed = root.trim();
-      if (trimmed === "") {
-        ctx.addIssue({ code: "custom", message: "Path is required", path: [index] });
-      } else if (!trimmed.startsWith("/")) {
-        ctx.addIssue({
-          code: "custom",
-          message: "Path must be absolute (start with /)",
-          path: [index],
-        });
-      } else if (trimmed.split("/").includes("..")) {
-        ctx.addIssue({ code: "custom", message: "Path must not contain ..", path: [index] });
-      }
-    });
-  }),
+  roots: z.array(
+    absolutePath({
+      blank: "Path is required",
+      relative: "Path must be absolute (start with /)",
+    }).refine((root) => !root.split("/").includes(".."), "Path must not contain .."),
+  ),
 });
 
 function toValues(settings: BrowseSettingsView): z.input<typeof schema> {
@@ -69,7 +60,7 @@ function useBrowseRootsForm(
     toValues,
     fetchFresh: () => api.getBrowseSettings(),
     // The server replaces the whole list and the row holds nothing else, so the fresh row adds nothing.
-    save: (values) => api.updateBrowseSettings({ roots: values.roots.map((root) => root.trim()) }),
+    save: ({ roots }) => api.updateBrowseSettings({ roots }),
     invalidate: [queryKeys.browseSettings(), queryKeys.browse("")],
     onSaved: afterSave,
   });
