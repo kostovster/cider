@@ -24,9 +24,10 @@ use self::position::{ClosedFolder, RootPosition, ScanPosition};
 
 mod position;
 
-/// Match units one scan tick hands to the pipeline before yielding. Bounds the
-/// per-tick provider load so a long scan drains fairly, shares the MusicBrainz
-/// 1 req/s bucket with interactive search, and survives a restart mid-run.
+/// Match units one scan tick gets a verdict for before yielding; a deferred
+/// unit is not counted. Bounds the per-tick provider load so a long scan drains
+/// fairly, shares the MusicBrainz 1 req/s bucket with interactive search, and
+/// survives a restart mid-run.
 pub const SCAN_MAX_UNITS_PER_TICK: usize = 10;
 
 // Units one tick passes over as already decided. They ask no provider; the bound is for the tick's length and for what a restart looks at again.
@@ -285,7 +286,7 @@ fn is_root(roots: &[RootFolder], media: MediaType, dir: &Path) -> bool {
         .any(|root| root.media_type == media && Path::new(&root.path) == dir)
 }
 
-// Only for a key this tick's walk listed: unlike `read_unit`, it never says that the key is gone or cannot be read, only lists no file.
+// Only for a key this tick's walk listed: unlike `read_unit`, it never says that the key is gone or cannot be read. A folder that is gone then lists no file; a movie unit always lists its key, there or not.
 fn build_unit(key: String, media: MediaType, roots: &[RootFolder]) -> ScanUnit {
     match media {
         MediaType::Movies => ScanUnit::named(key, media),
@@ -706,7 +707,7 @@ impl LibraryScanEngine {
                     .await
                     .map_err(ScanError::Walk)?
                 {
-                    // Emptied since the walk, or on a disk that went away: the next tick's walk tells which, and resumes here.
+                    // A folder emptied since the walk, or on a disk that went away: the next tick's walk tells which, and resumes here.
                     if unit.files.is_empty() {
                         break 'roots;
                     }
@@ -756,8 +757,8 @@ impl LibraryScanEngine {
                             self.note_verdict(key);
                         }
                         // Every deferral leaves `position` at the unit so it is
-                        // retried, and counts it nowhere — the unit was looked
-                        // at, not seen through.
+                        // retried, and counts it toward neither limit — the unit
+                        // was looked at, not seen through.
                         UnitVerdict::Deferred(Deferral::Unanswered(reason)) => {
                             // Held, not propagated: the units decided earlier this
                             // tick already wrote their rows, so their counters and
