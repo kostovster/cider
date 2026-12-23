@@ -15,6 +15,8 @@ use url::{Url, form_urlencoded};
 
 use crate::egress::{self, EgressRefused};
 
+mod excerpt;
+
 /// Upper bound on retained upstream-error body bytes.
 ///
 /// Anything larger is truncated to keep error logs and memory bounded —
@@ -45,10 +47,6 @@ const MIN_SERVER_ERROR: u16 = 500;
 
 // Stands in for an upstream error body whose request `map_response` cannot account for: the response did not come through `send`, or the request body was a stream (a multipart upload) whose credentials cannot be read back.
 const WITHHELD_BODY: &str = "<body withheld>";
-const HTML_MARKERS: &[&str] = &["<!doctype html", "<html"];
-const RAW_TEXT_ELEMENTS: &[&str] = &["script", "style"];
-// Stands in for the text of an HTML page that shows none: a script-only page, or one whose head runs past the body cap.
-const TEXTLESS_PAGE: &str = "<web page with no visible text>";
 const CREDENTIAL_NAME_MARKERS: &[&str] = &[
     "auth", "cookie", "key", "pass", "secret", "session", "token",
 ];
@@ -79,7 +77,7 @@ pub enum HttpError {
     /// — one escaped line, cut to a bounded length — because that rendering
     /// is what every wrapping error, log line and stored status message
     /// carries, and the body is remote text. The full body stays in `body`.
-    #[error("upstream {status}: {}", body_excerpt(.body))]
+    #[error("upstream {status}: {}", excerpt::body_excerpt(.body))]
     Upstream {
         /// HTTP status code returned by the upstream.
         status: StatusCode,
@@ -188,79 +186,6 @@ impl fmt::Debug for HttpError {
         f.debug_tuple("HttpError")
             .field(&format_args!("{self}"))
             .finish()
-    }
-}
-
-// Any other body as received (XML and JSON errors carry their diagnosis in the markup).
-fn body_excerpt(body: &str) -> String {
-    let is_html = HTML_MARKERS.iter().any(|marker| {
-        body.as_bytes()
-            .windows(marker.len())
-            .any(|window| window.eq_ignore_ascii_case(marker.as_bytes()))
-    });
-    if is_html {
-        let text = html_text(body);
-        cider_common::redact::log_excerpt(if text.is_empty() {
-            TEXTLESS_PAGE
-        } else {
-            &text
-        })
-    } else {
-        cider_common::redact::log_excerpt(body)
-    }
-}
-
-// Each dropped tag leaves a space, so stripping never joins two fragments of an echoed credential that `map_response`'s strike saw apart.
-fn html_text(html: &str) -> String {
-    let lower = html.to_ascii_lowercase();
-    let mut text = String::new();
-    let mut at = 0;
-    while let Some(open) = lower[at..].find('<').map(|offset| at + offset) {
-        text.push_str(&html[at..open]);
-        let tag = &lower[open..];
-        let resume = if tag.starts_with(SECRET_DISPLAY) {
-            text.push_str(SECRET_DISPLAY);
-            Some(SECRET_DISPLAY.len())
-        } else {
-            text.push(' ');
-            if tag.starts_with("<!--") {
-                tag.find("-->").map(|end| end + "-->".len())
-            } else if let Some(element) = RAW_TEXT_ELEMENTS
-                .iter()
-                .find(|element| opens_element(tag, element))
-            {
-                tag.find(&format!("</{element}"))
-                    .and_then(|close| tag_len(&tag[close..]).map(|len| close + len))
-            } else {
-                tag_len(tag)
-            }
-        };
-        let Some(len) = resume else {
-            at = html.len();
-            break;
-        };
-        at = open + len;
-    }
-    text.push_str(&html[at..]);
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-// Whether `tag` opens `element` itself, not a custom element whose name merely starts with it (`<style-guide>`).
-fn opens_element(tag: &str, element: &str) -> bool {
-    tag[1..].strip_prefix(element).is_some_and(|rest| {
-        rest.starts_with(|c: char| c == '>' || c == '/' || c.is_ascii_whitespace())
-    })
-}
-
-// A `SECRET_DISPLAY` mark the strike left in an attribute does not close the tag.
-fn tag_len(tag: &str) -> Option<usize> {
-    let mut from = 1;
-    loop {
-        let end = from + tag[from..].find('>')? + 1;
-        if !tag[..end].ends_with(SECRET_DISPLAY) {
-            return Some(end);
-        }
-        from = end;
     }
 }
 
