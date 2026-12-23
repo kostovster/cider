@@ -16,8 +16,8 @@ use cider_api::{ClientQueue, EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
     Album, AlbumCredit, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
-    CreditedArtist, EditionExtra, MbId, MediaType, QualityTier, ReleaseProtocol, ReleaseType,
-    Track, TrackHistory,
+    CreditedArtist, EditionExtra, GrabTargetKind, MbId, MediaType, QualityTier, ReleaseProtocol,
+    ReleaseType, Track, TrackHistory,
 };
 use cider_import::music::{DownloadFile, FileMapping, FoundBy, MappedOutcome, Placement};
 use cider_import::{AlbumRescanSummary, ImportError, RefusalReason};
@@ -28,7 +28,8 @@ use cider_search::{
 use cider_storage::repo::track_history::{FileNote, HistoryLine};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
-    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, NewAlbum, NewTrack, Storage,
+    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, GrabTarget, NewAlbum, NewGrab, NewTrack,
+    Storage,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -3319,23 +3320,14 @@ async fn search_all_missing_walks_most_missing_first_and_reports_each_artist() {
     h.close().await;
 }
 
-#[tokio::test]
-async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
-    use cider_core::GrabTargetKind;
-    use cider_storage::{GrabTarget, NewGrab};
-
-    let library = Arc::new(library_of(2));
-    let h = harness(Arc::clone(&library)).await;
-    let ids = store_artists(&h.storage, &["Blu", "Sun Ra"]).await;
-    let downloading = store_album(&h.storage, ids[0], &MISSING_ALBUM).await;
-    store_album(&h.storage, ids[1], &MISSING_ALBUM).await;
+async fn start_download(h: &Harness, album_id: i64) {
     h.storage
         .grab_history()
         .insert(&NewGrab {
             external_id: Some("abc".to_owned()),
             media_target: Some(GrabTarget {
                 kind: GrabTargetKind::Album,
-                id: downloading,
+                id: album_id,
             }),
             ..cider_storage::test_util::new_grab("rid", "Blu - Missing", 1_000)
         })
@@ -3365,6 +3357,40 @@ async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
             artist: None,
         }]),
     );
+}
+
+#[tokio::test]
+async fn an_artist_reads_downloading_while_an_unmonitored_album_of_theirs_downloads() {
+    let h = harness(Arc::new(library_of(2))).await;
+    let ids = store_artists(&h.storage, &["Blu", "Sun Ra"]).await;
+    let unmonitored = ShelfAlbum {
+        monitored: false,
+        ..MISSING_ALBUM
+    };
+    let downloading = store_album(&h.storage, ids[0], &unmonitored).await;
+    store_album(&h.storage, ids[1], &unmonitored).await;
+    start_download(&h, downloading).await;
+
+    let (_, artists) = h.send("GET", "/api/artists", None).await;
+
+    assert_eq!(
+        vec![json!("downloading"), json!("available")],
+        by_id(&artists)
+            .into_values()
+            .map(|artist| artist["state"].clone())
+            .collect::<Vec<_>>(),
+    );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn search_all_walks_no_artist_whose_missing_album_is_downloading() {
+    let library = Arc::new(library_of(2));
+    let h = harness(Arc::clone(&library)).await;
+    let ids = store_artists(&h.storage, &["Blu", "Sun Ra"]).await;
+    let downloading = store_album(&h.storage, ids[0], &MISSING_ALBUM).await;
+    store_album(&h.storage, ids[1], &MISSING_ALBUM).await;
+    start_download(&h, downloading).await;
     let mut frames = h.hub.subscribe();
 
     let (status, body) = h.send("POST", "/api/albums/search-missing", None).await;

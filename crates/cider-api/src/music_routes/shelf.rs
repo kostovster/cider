@@ -1,10 +1,9 @@
-use std::collections::HashSet;
-
 use cider_common::error::CiderError;
-use cider_core::{Album, LibraryState};
+use cider_core::{Album, GrabTargetKind, LibraryState};
 use cider_storage::{AlbumTrackFacets, Storage};
 use jiff::Timestamp;
 
+use crate::library_state::InFlight;
 use crate::music_routes::view;
 
 pub struct ShelvedAlbum {
@@ -13,39 +12,38 @@ pub struct ShelvedAlbum {
     pub state: LibraryState,
 }
 
-/// Every monitored album, by title, with its facets and its state at `now`;
-/// `downloading` holds the ids of the albums a grab is bringing.
+/// Every monitored album, by title, with its facets and its state at `now`.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
 pub async fn monitored(
     storage: &Storage,
-    downloading: &HashSet<i64>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<ShelvedAlbum>, CiderError> {
     let albums = storage.albums().monitored().await?;
-    shelve(storage, albums, downloading, now).await
+    shelve(storage, albums, in_flight, now).await
 }
 
 /// The monitored albums of `artist_ids`, by title, with their facets and their
-/// state at `now`; `downloading` holds the ids of the albums a grab is bringing.
+/// state at `now`.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
 pub async fn monitored_of(
     storage: &Storage,
     artist_ids: &[i64],
-    downloading: &HashSet<i64>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<ShelvedAlbum>, CiderError> {
     let albums = storage.albums().monitored_of(artist_ids).await?;
-    shelve(storage, albums, downloading, now).await
+    shelve(storage, albums, in_flight, now).await
 }
 
 async fn shelve(
     storage: &Storage,
     albums: Vec<Album>,
-    downloading: &HashSet<i64>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<ShelvedAlbum>, CiderError> {
     let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
@@ -54,7 +52,7 @@ async fn shelve(
         .into_iter()
         .map(|album| {
             let facets = facets.get(&album.id).copied().unwrap_or_default();
-            let is_downloading = downloading.contains(&album.id);
+            let is_downloading = in_flight.has(GrabTargetKind::Album, album.id);
             ShelvedAlbum {
                 state: view::album_library_state(&album, facets, is_downloading, now),
                 facets,

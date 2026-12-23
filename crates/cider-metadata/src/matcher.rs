@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use cider_core::{AlbumCredit, AlbumMetadataSearchResult, MbId, MusicRef, ReleaseType, TmdbId};
 use url::Url;
 
-use crate::musicbrainz;
+use crate::musicbrainz::query::{self, ReleaseGroupTerms};
 use crate::{MetadataError, MovieMetadataProviderCore, MusicMetadataProviderCore};
 
 /// Minimum top-candidate `title_score` to auto-adopt. Inclusive.
@@ -239,8 +239,8 @@ impl<'names> NameSet<'names> {
         }
     }
 
-    fn terms(&self) -> musicbrainz::ReleaseGroupTerms<'_> {
-        musicbrainz::ReleaseGroupTerms {
+    fn terms(&self) -> ReleaseGroupTerms<'_> {
+        ReleaseGroupTerms {
             albums: &self.albums,
             artists: &self.artists,
             release_groups: self.release_groups,
@@ -280,7 +280,7 @@ impl<'names> NameSet<'names> {
             .cloned()
             .collect();
         let asked = (by_name && !(missing.is_empty() && self.releases.is_empty()))
-            .then(|| musicbrainz::release_group_id_query(&missing, self.releases))
+            .then(|| query::release_group_id_query(&missing, self.releases))
             .flatten();
         if let Some(query) = asked {
             let by_id = provider.search_release_group(&query).await?;
@@ -402,7 +402,7 @@ impl<'names> NameSet<'names> {
     // artist when the search also asked for another spelling of it.
     fn names_by_folder(&self, credit: &AlbumCredit, title: &str, score: f64) -> bool {
         self.folder.is_some_and(|folder| {
-            let spelled = !musicbrainz::is_spelled_otherwise(&folder.artist)
+            let spelled = !query::is_spelled_otherwise(&folder.artist)
                 || credit.artists().any(|credited| {
                     credited
                         .name
@@ -551,7 +551,7 @@ pub async fn match_music(
     names: &MusicNames,
 ) -> Result<MatchVerdict<MusicRef>, MetadataError> {
     let names = NameSet::of(names);
-    let Some(query) = musicbrainz::release_group_query(&names.terms()) else {
+    let Some(query) = query::release_group_query(&names.terms()) else {
         return Ok(MatchVerdict::NoMatch);
     };
     let searched = provider.search_release_group(&query).await?;

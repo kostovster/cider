@@ -1,0 +1,571 @@
+//! The movie strategy of the shared acquisition engine, the search loop that
+//! runs it and the rule that tells the movie's releases from another film's.
+
+use std::collections::HashSet;
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use jiff::{SignedDuration, Timestamp};
+
+use cider_core::{
+    BetterCopy, FailureReason, GrabTargetKind, ImdbId, LeafWant, Movie, MovieHistoryKind,
+    SearchTurn, SearchedItem, Sought, TitledWork,
+};
+use cider_download::ReleaseUrlKind;
+use cider_import::{ImportError, SearchResult, reference, settle};
+use cider_search::{
+    Diagnosed, MovieSearch, MovieSearchOutcome, ReleaseView, SearchService, SearchServiceError,
+};
+use cider_storage::{
+    ActivitySubject, ConsecutiveFailures, GrabTarget, GrabbedBy, MovieFilter, NewMovieHistory,
+    RetryScope, SearchEnd, Storage, WebhooksSettings,
+};
+use tokio::sync::Notify;
+
+use crate::acquire::query::{self, SearchCategories};
+use crate::acquire::strategy::{
+    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+};
+use crate::acquire::{self, ClientRouter, engine};
+
+use super::{LOOP_KIND, MovieCollaborators};
+
+/// Run the movie search/grab loop forever, a cycle at once whenever `wake` is
+/// notified.
+///
+/// Each cycle re-reads its cadence and per-series re-search floor from the
+/// `webhooks_settings` row (`rss_sync_secs` / `rss_min_recheck_secs`), so a
+/// change applies without a restart.
+pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>, wake: Arc<Notify>) {
+    let collaborators = &collaborators;
+    crate::reload::every_or_woken(
+        || crate::reload::webhooks(collaborators.storage()),
+        |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
+        &wake,
+        (),
+        move |settings: WebhooksSettings, ()| async move {
+            let min_recheck = crate::reload::window(settings.rss_min_recheck_secs);
+            movie_search_once(collaborators, min_recheck, Timestamp::now).await;
+        },
+    )
+    .await;
+}
+
+// A binary crate has no `lib` target, so out-of-crate tests cannot reach it.
+async fn movie_search_once<C>(
+    collaborators: &Arc<MovieCollaborators>,
+    min_recheck: SignedDuration,
+    clock: C,
+) -> TickMetrics
+where
+    C: Fn() -> Timestamp + Send + Sync,
+{
+    let strategy = MovieAcquisition::new(collaborators);
+    engine::run_loop(&strategy, min_recheck, clock).await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReleaseGate {
+    Binding,
+    ByHand,
+}
+
+pub(super) struct MovieAcquisition<'a> {
+    collaborators: &'a MovieCollaborators,
+    clients: Arc<dyn ClientRouter>,
+    gate: ReleaseGate,
+}
+
+pub(super) struct MovieSub {
+    movie: Movie,
+    owes_retry: bool,
+    want: MovieWant,
+}
+
+enum MovieWant {
+    File,
+    // `grabbed` holds the release ids of every grab of the movie.
+    BetterCopy {
+        better: BetterCopy,
+        grabbed: HashSet<String>,
+    },
+}
+
+impl MovieWant {
+    // A better-copy search keeps only the releases ranked above the held file.
+    fn narrowed(&self, releases: Vec<ReleaseView>) -> PlanOutcome {
+        match self {
+            Self::File => PlanOutcome::Releases(releases),
+            Self::BetterCopy { better, .. } => PlanOutcome::admitted_by(better, releases),
+        }
+    }
+}
+
+impl<'a> MovieAcquisition<'a> {
+    pub(super) fn new(collaborators: &'a MovieCollaborators) -> Self {
+        Self::gated(collaborators, ReleaseGate::Binding)
+    }
+
+    pub(super) fn by_hand(collaborators: &'a MovieCollaborators) -> Self {
+        Self::gated(collaborators, ReleaseGate::ByHand)
+    }
+
+    fn gated(collaborators: &'a MovieCollaborators, gate: ReleaseGate) -> Self {
+        Self {
+            collaborators,
+            clients: Arc::new(collaborators.clients()),
+            gate,
+        }
+    }
+
+    async fn release_ids_grabbed(&self, movie_id: i64) -> Result<HashSet<String>, ImportError> {
+        Ok(self
+            .collaborators
+            .storage
+            .grab_history()
+            .for_target(GrabTargetKind::Movie, movie_id)
+            .await?
+            .into_iter()
+            .map(|grab| grab.release_id)
+            .collect())
+    }
+}
+
+#[async_trait]
+impl MediaAcquisition for MovieAcquisition<'_> {
+    type Scope = Movie;
+    type SubScope = MovieSub;
+
+    fn loop_kind(&self) -> &'static str {
+        LOOP_KIND
+    }
+
+    fn tick_cap(&self) -> Option<NonZeroUsize> {
+        None
+    }
+
+    async fn asks_a_source(&self) -> Result<bool, ImportError> {
+        Ok(
+            !query::search_sources(&self.collaborators.storage, &SearchCategories::MOVIES)
+                .await?
+                .is_empty(),
+        )
+    }
+
+    fn storage(&self) -> &Storage {
+        self.collaborators.storage()
+    }
+
+    // Missing movies come first, so a source's allowance goes to them before
+    // any better copy.
+    async fn scopes(&self, _now: Timestamp) -> Result<Vec<Movie>, ImportError> {
+        let storage = &self.collaborators.storage;
+        let mut movies = storage.movies().list_monitored().await?;
+        let held: HashSet<i64> = storage
+            .movies()
+            .list(&MovieFilter {
+                monitored: Some(true),
+                ..MovieFilter::default()
+            })
+            .await?
+            .into_iter()
+            .filter(|tracked| tracked.last_imported_at.is_some())
+            .map(|tracked| tracked.movie.id)
+            .collect();
+        movies.sort_by_key(|movie| held.contains(&movie.id));
+        Ok(movies)
+    }
+
+    fn last_search_at(&self, scope: &Movie) -> Option<Timestamp> {
+        scope.last_search_at
+    }
+
+    // A movie holding a file is sought only for a better copy, which waits
+    // for its daily turn after a dead post.
+    async fn owes_retry(&self, scope: &Movie, now: Timestamp) -> Result<bool, ImportError> {
+        let storage = &self.collaborators.storage;
+        let owed = !storage
+            .grab_history()
+            .retries_owed(RetryScope::Movie(scope.id), now)
+            .await?
+            .is_empty();
+        Ok(owed && storage.movie_files().by_movie(scope.id).await?.is_empty())
+    }
+
+    // A movie is the one item of its scope, so a search out of turn is its own too.
+    async fn mark_searched(
+        &self,
+        scope: &Movie,
+        _turn: SearchTurn,
+        now: Timestamp,
+    ) -> Result<(), ImportError> {
+        self.collaborators
+            .storage
+            .movies()
+            .mark_searched(scope.id, now)
+            .await?;
+        Ok(())
+    }
+
+    fn searched_items(&self, sub: &MovieSub, now: Timestamp) -> Vec<SearchedItem> {
+        let sought = match sub.want {
+            MovieWant::File => Sought::Missing {
+                since: sub.movie.missing_since(now),
+            },
+            MovieWant::BetterCopy { .. } => Sought::BetterCopy,
+        };
+        vec![SearchedItem {
+            last_search_at: sub.movie.last_search_at,
+            sought,
+            owes_retry: sub.owes_retry,
+        }]
+    }
+
+    async fn mark_sub_searched(&self, _sub: &MovieSub, _now: Timestamp) -> Result<(), ImportError> {
+        // A movie is its own scope, so `mark_searched` stamps it.
+        Ok(())
+    }
+
+    // A movie is a leaf: exactly one sub-scope, itself, planned for a file
+    // unless it is sought for a better copy; the wanted gate refuses it when
+    // nothing is. The operator's list shows every release, so it plans a file.
+    async fn plan(&self, scope: &Movie, now: Timestamp) -> Result<Vec<MovieSub>, ImportError> {
+        let sought = match self.gate {
+            ReleaseGate::Binding => movie_want(&self.collaborators.storage, scope.id).await?,
+            ReleaseGate::ByHand => None,
+        };
+        let want = match sought {
+            Some(LeafWant::BetterCopy(better)) => MovieWant::BetterCopy {
+                better,
+                grabbed: self.release_ids_grabbed(scope.id).await?,
+            },
+            Some(LeafWant::File) | None => MovieWant::File,
+        };
+        Ok(vec![MovieSub {
+            movie: scope.clone(),
+            owes_retry: self.owes_retry(scope, now).await?,
+            want,
+        }])
+    }
+
+    fn covered(&self, sub: &MovieSub) -> Vec<i64> {
+        vec![sub.movie.id]
+    }
+
+    fn target_label(&self, sub: &MovieSub) -> String {
+        movie_target(&sub.movie)
+    }
+
+    fn match_policy(&self, _sub: &MovieSub) -> MatchPolicy {
+        // The targeted `title (year)` query scopes the fan-out, but an indexer
+        // answers it with everything whose name contains the title — including
+        // companion content about the film. Post-filter.
+        MatchPolicy::RetainByMatches
+    }
+
+    fn matches(&self, sub: &MovieSub, candidate: Candidate<'_>) -> bool {
+        release_is_the_movie(
+            TitledWork {
+                title: &sub.movie.title,
+                year: sub.movie.year,
+            },
+            sub.movie.imdb_id.as_ref(),
+            candidate,
+        )
+    }
+
+    fn already_judged(&self, sub: &MovieSub, release: &ReleaseView) -> bool {
+        match &sub.want {
+            MovieWant::File => false,
+            MovieWant::BetterCopy { grabbed, .. } => grabbed.contains(&release.release_id),
+        }
+    }
+
+    async fn accepts_any(&self, kind: ReleaseUrlKind) -> Result<bool, ImportError> {
+        self.clients
+            .accepts_any(kind)
+            .await
+            .map_err(acquire::map_search_error)
+    }
+
+    // Wanted only for what the sub-scope was planned for: a file that landed,
+    // or a better copy of a file that changed, leaves it.
+    async fn is_wanted(&self, sub: &MovieSub, _now: Timestamp) -> Result<bool, ImportError> {
+        let sought = movie_want(&self.collaborators.storage, sub.movie.id).await?;
+        Ok(match (&sub.want, sought) {
+            (MovieWant::File, Some(LeafWant::File)) => true,
+            (MovieWant::BetterCopy { better, .. }, Some(LeafWant::BetterCopy(now))) => {
+                *better == now
+            }
+            (MovieWant::File | MovieWant::BetterCopy { .. }, _) => false,
+        })
+    }
+
+    async fn failure_history(&self, sub: &MovieSub) -> Result<ConsecutiveFailures, ImportError> {
+        // A movie is a leaf: its own consecutive-failure streak.
+        self.collaborators
+            .storage
+            .movie_history()
+            .consecutive_failures(sub.movie.id)
+            .await
+            .map_err(ImportError::from)
+    }
+
+    async fn search(
+        &self,
+        sub: &MovieSub,
+        _deadline: Option<std::time::Duration>,
+        now: Timestamp,
+    ) -> Result<Diagnosed<PlanOutcome>, ImportError> {
+        let found = self
+            .collaborators
+            .search_movie_diagnosed(&sub.movie, self.gate, now)
+            .await
+            .map_err(acquire::map_search_error)?;
+        Ok(found.map(|value| match value {
+            MovieSearchOutcome::Searched { releases } => sub.want.narrowed(releases),
+            MovieSearchOutcome::Blocked => PlanOutcome::Blocked,
+        }))
+    }
+
+    async fn record_grab(
+        &self,
+        sub: &MovieSub,
+        release: &ReleaseView,
+        now: Timestamp,
+    ) -> Result<(), ImportError> {
+        let collaborators = self.collaborators.clone();
+        let clients = Arc::clone(&self.clients);
+        let movie_id = sub.movie.id;
+        let chosen = to_search_result(release);
+        acquire::run_detached(async move {
+            collaborators
+                .grab_routed(clients.as_ref(), movie_id, &chosen, GrabbedBy::Cider, now)
+                .await
+                .map(|_external_id| ())
+        })
+        .await
+    }
+
+    async fn record_grab_failure(
+        &self,
+        sub: &MovieSub,
+        _release: &ReleaseView,
+        now: Timestamp,
+    ) -> Result<(), ImportError> {
+        // Mirror the reconciler's movie arm (`record_child_failures`): one `Failed`
+        // movie_history row so `consecutive_failures` reads it and the backoff
+        // damps the movie. A movie is a leaf, so this is the single-child
+        // case.
+        self.collaborators
+            .storage
+            .movie_history()
+            .insert(&NewMovieHistory {
+                movie_id: sub.movie.id,
+                event: MovieHistoryKind::Failed,
+                detail: Some(FailureReason::GrabUnrecorded.to_string()),
+                created_at: now,
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn record_copy_refusal(
+        &self,
+        sub: &MovieSub,
+        release: &ReleaseView,
+        reason: &str,
+        now: Timestamp,
+    ) -> Result<(), ImportError> {
+        acquire::shared::refuse_copy(
+            &self.collaborators.storage,
+            GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: sub.movie.id,
+            },
+            release,
+            reason,
+            now,
+        )
+        .await
+    }
+
+    async fn record_search_outcome(
+        &self,
+        sub: &MovieSub,
+        end: &SearchEnd,
+        at: Timestamp,
+    ) -> Result<(), ImportError> {
+        self.collaborators
+            .storage
+            .activity_events()
+            .record_search_outcome(ActivitySubject::Movie(sub.movie.id), end, at)
+            .await
+            .map(|_written| ())
+            .map_err(ImportError::from)
+    }
+}
+
+impl MovieCollaborators {
+    async fn search_movie_diagnosed(
+        &self,
+        movie: &Movie,
+        gate: ReleaseGate,
+        now: Timestamp,
+    ) -> Result<Diagnosed<MovieSearchOutcome>, SearchServiceError> {
+        let profile = self
+            .storage
+            .quality_profiles()
+            .by_id(movie.quality_profile_id)
+            .await?
+            .ok_or_else(|| {
+                SearchServiceError::Invalid(format!(
+                    "movie {} references a missing quality profile {}",
+                    movie.id, movie.quality_profile_id
+                ))
+            })?
+            .profile;
+        let service = SearchService::new(&self.storage, self.adapter_cache.clone());
+        let movie_search = MovieSearch::new(&service);
+        let categories = SearchCategories::MOVIES.set();
+        match gate {
+            ReleaseGate::Binding => {
+                movie_search
+                    .search_diagnosed(movie, profile, &categories, &[], now)
+                    .await
+            }
+            ReleaseGate::ByHand => movie_search
+                .search_by_hand_diagnosed(movie, profile, &categories, &[], now)
+                .await
+                .map(|found| found.map(|releases| MovieSearchOutcome::Searched { releases })),
+        }
+    }
+}
+
+fn to_search_result(view: &ReleaseView) -> SearchResult {
+    SearchResult {
+        release_id: view.release_id.clone(),
+        title: view.title.clone(),
+        download_url: view.download_url.clone(),
+        size_bytes: view.size_bytes,
+        seeders: view.seeders,
+        score_total: view.score.total,
+        quality: view.quality.as_str().to_owned(),
+        published_at: view.published_at,
+        tracker: Some(view.served_by.clone()),
+    }
+}
+
+fn movie_target(movie: &Movie) -> String {
+    movie.year.map_or_else(
+        || format!("{} (movie #{})", movie.title, movie.id),
+        |year| format!("{} ({year}) (movie #{})", movie.title, movie.id),
+    )
+}
+
+// Over-rejection stops legitimate acquisition, which is worse than the failure it guards against.
+fn release_is_the_movie(
+    library: TitledWork<'_>,
+    library_imdb: Option<&ImdbId>,
+    candidate: Candidate<'_>,
+) -> bool {
+    // The tag only ever rejects: a matching id does not excuse a failing name, since an uploader sets it.
+    let tagged_as_another_film = library_imdb
+        .zip(candidate.imdb_id)
+        .is_some_and(|(library_imdb, release_imdb)| library_imdb != release_imdb);
+    !tagged_as_another_film
+        && !cider_core::is_promo_content_for_target(
+            candidate.title,
+            &cider_core::TargetTitles::new([library.title]),
+        )
+        && !disclaims_the_film(library.title, candidate)
+        && !cider_core::title_carries_extra_tokens(
+            library,
+            TitledWork {
+                title: &cider_parser::title_of(candidate.title, candidate.parsed),
+                year: candidate.parsed.year,
+            },
+        )
+}
+
+// The word `not` standing alone, in any case, after the year is the disclaimer; the positional title rule never looks past the year, so nothing else sees it.
+fn disclaims_the_film(library_title: &str, candidate: Candidate<'_>) -> bool {
+    const GROUP_JOINER: char = '-';
+    const DISCLAIMER_WORD: &str = "not";
+    const RATED_CUT_WORD: &str = "rated";
+    fn words_of(text: &str) -> Vec<&str> {
+        text.split(|ch: char| !(ch.is_alphanumeric() || ch == GROUP_JOINER))
+            .filter(|word| !word.is_empty())
+            .collect()
+    }
+    let words = words_of(candidate.title);
+    let title_words = words_of(library_title);
+    candidate
+        .parsed
+        .year
+        .map(|year| year.to_string())
+        .and_then(|year| words.iter().position(|word| *word == year))
+        .is_some_and(|at| {
+            let past_year = &words[at + 1..];
+            let mut owned = vec![false; past_year.len()];
+            if !title_words.is_empty() {
+                for (start, run) in past_year.windows(title_words.len()).enumerate() {
+                    if run
+                        .iter()
+                        .zip(&title_words)
+                        .all(|(word, title_word)| word.eq_ignore_ascii_case(title_word))
+                    {
+                        owned[start..start + title_words.len()].fill(true);
+                    }
+                }
+            }
+            past_year
+                .iter()
+                .zip(&owned)
+                .enumerate()
+                .any(|(index, (word, owned))| {
+                    !owned
+                        && word.eq_ignore_ascii_case(DISCLAIMER_WORD)
+                        && !past_year
+                            .get(index + 1)
+                            .is_some_and(|next| next.eq_ignore_ascii_case(RATED_CUT_WORD))
+                })
+        })
+}
+
+// Read afresh at each ask, so a movie unmonitored, deleted, filed or grabbed
+// during its search is not grabbed.
+async fn movie_want(storage: &Storage, movie_id: i64) -> Result<Option<LeafWant>, ImportError> {
+    let Some(tracked) = storage.movies().by_id(movie_id).await? else {
+        return Ok(None);
+    };
+    if !tracked.movie.monitored {
+        return Ok(None);
+    }
+    let files = storage.movie_files().by_movie(movie_id).await?;
+    let is_downloading = storage
+        .grab_history()
+        .has_open_grab(GrabTargetKind::Movie, movie_id)
+        .await?;
+    // An open grab, a better copy's included, is never joined by another.
+    let better = if files.is_empty() || is_downloading {
+        None
+    } else {
+        let profile = reference::quality_profile(storage, tracked.movie.quality_profile_id).await?;
+        settle::movie_better_copy(&profile, &files, &tracked.movie)
+    };
+    // The availability gate runs downstream in `search_movie`, so the wanted
+    // check treats it as open (`gate_satisfied = true`): a file-less,
+    // not-in-flight movie is wanted here and the gate decides at search time.
+    Ok(cider_core::leaf_want(
+        cider_core::movie_state(!files.is_empty(), is_downloading, true),
+        better,
+    ))
+}
+
+#[cfg(test)]
+mod acceptance_test;
+
+#[cfg(test)]
+mod test;

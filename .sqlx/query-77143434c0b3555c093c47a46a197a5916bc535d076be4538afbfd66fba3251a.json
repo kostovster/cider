@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   track_files.id AS \"id!: i64\",\n                   track_files.track_id AS \"track_id!: i64\",\n                   track_files.path,\n                   track_files.size_bytes AS \"size_bytes!: i64\",\n                   track_files.quality AS \"quality?: String\",\n                   track_files.parsed AS \"parsed?: String\",\n                   track_files.imported_at AS \"imported_at!: i64\",\n                   track_files.grab_id AS \"grab_id?: i64\"\n               FROM track_files\n               JOIN tracks t ON t.id = track_files.track_id\n               JOIN grab_history g ON g.id = track_files.grab_id\n               JOIN _sqlx_migrations m ON m.version = ?1\n               WHERE g.album_id = t.album_id\n                 AND track_files.imported_at < unixepoch(m.installed_on)\n                 AND t.duration_ms IS NOT NULL\n                 AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = g.id)\n               ORDER BY t.album_id, track_files.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "track_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "name": "path",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "parsed?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "parsed"
+          }
+        }
+      },
+      {
+        "name": "imported_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "imported_at"
+          }
+        }
+      },
+      {
+        "name": "grab_id?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "grab_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "77143434c0b3555c093c47a46a197a5916bc535d076be4538afbfd66fba3251a"
+}

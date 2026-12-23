@@ -30,7 +30,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use super::ops::PORTAL_DISABLED;
 use super::progress::{EpisodesReadyView, WaitingForReleaseLine};
-use crate::library_state;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 /// Failure modes the [`BrowseProvider`] surfaces, mapped to HTTP by
@@ -405,7 +405,7 @@ pub async fn browse_movies(
         None => provider.trending_movies().await,
     }?;
 
-    let downloading = library_state::downloading_now(&storage, &hub).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let mut cards = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let flags = LibraryFlags::of(
@@ -414,7 +414,7 @@ pub async fn browse_movies(
                 RequestTarget::Movie {
                     tmdb_id: candidate.tmdb_id,
                 },
-                &downloading,
+                in_flight.titles(),
             )
             .await?,
             session.user_id,
@@ -459,11 +459,11 @@ pub async fn browse_series(
         None => provider.trending_series().await,
     }?;
 
-    let downloading = library_state::downloading_now(&storage, &hub).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let mut cards = Vec::with_capacity(candidates.len());
     for ResolvedSeries { candidate, tvdb_id } in candidates {
         let flags = LibraryFlags::of(
-            &read_eligibility(&storage, series_target(tvdb_id), &downloading).await?,
+            &read_eligibility(&storage, series_target(tvdb_id), in_flight.titles()).await?,
             session.user_id,
         );
         cards.push(SeriesCardView {
@@ -503,9 +503,14 @@ pub async fn browse_movie_detail(
     let provider = require_browse(provider.as_ref())?;
     let tmdb_id = TmdbId::try_from(tmdb_id).map_err(|e| CiderError::BadRequest(e.to_string()))?;
     let detail = provider.get_movie(tmdb_id).await?;
-    let downloading = library_state::downloading_now(&storage, &hub).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let flags = LibraryFlags::of(
-        &read_eligibility(&storage, RequestTarget::Movie { tmdb_id }, &downloading).await?,
+        &read_eligibility(
+            &storage,
+            RequestTarget::Movie { tmdb_id },
+            in_flight.titles(),
+        )
+        .await?,
         session.user_id,
     );
     Ok(Json(movie_detail_view(
@@ -541,8 +546,9 @@ pub async fn browse_series_detail(
     let provider = require_browse(provider.as_ref())?;
     let tvdb_id = TvdbId::try_from(tvdb_id).map_err(|e| CiderError::BadRequest(e.to_string()))?;
     let full = provider.get_series(tvdb_id).await?;
-    let downloading = library_state::downloading_now(&storage, &hub).await?;
-    let eligibility = read_eligibility(&storage, series_target(tvdb_id), &downloading).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    let eligibility =
+        read_eligibility(&storage, series_target(tvdb_id), in_flight.titles()).await?;
     Ok(Json(series_detail_view(
         tvdb_id,
         full,

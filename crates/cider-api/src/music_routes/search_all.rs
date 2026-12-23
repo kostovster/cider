@@ -13,7 +13,8 @@ use cider_storage::Storage;
 use tracing::Instrument as _;
 
 use crate::config_routes::time;
-use crate::music_routes::handlers::{self, require};
+use crate::library_state::InFlight;
+use crate::music_routes::handlers::require;
 use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::shelf;
 use crate::search_missing::{MissingSearchProgress, SearchMissingSummary};
@@ -53,9 +54,9 @@ pub async fn search_all_missing(
 }
 
 async fn walk(storage: &Storage, hub: &EventHub) -> Result<Vec<i64>, CiderError> {
-    let downloading = handlers::downloading_music(storage, hub).await?;
+    let in_flight = InFlight::read(storage, hub).await?;
     let mut counts: HashMap<i64, usize> = HashMap::new();
-    for shelved in shelf::monitored(storage, &downloading.albums, time::now_whole_second()).await? {
+    for shelved in shelf::monitored(storage, &in_flight, time::now_whole_second()).await? {
         if shelved.state == LibraryState::Missing {
             *counts.entry(shelved.album.artist_id).or_default() += 1;
         }

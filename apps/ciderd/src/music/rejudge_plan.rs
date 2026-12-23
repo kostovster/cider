@@ -67,7 +67,7 @@ async fn lines(mut cfg: CiderdConfig, storage: &Storage) -> Result<Vec<String>> 
         .await
         .context("read the metadata settings row")?;
     crate::boot_overlay::overlay_metadata(&mut cfg.metadata, &row);
-    let provider = crate::movies::build_musicbrainz(&cfg.metadata.music)
+    let provider = crate::adapters::build_musicbrainz(&cfg.metadata.music)
         .map_err(|err| anyhow!(err).context("build the MusicBrainz provider"))?
         .context("no MusicBrainz contact is set, so the music library is not wired")?;
     let fingerprints = std::env::current_exe()

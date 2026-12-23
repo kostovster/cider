@@ -632,7 +632,7 @@ async fn import_soulseek(collaborators: &Arc<MusicCollaborators>, storage: &Stor
         .import_client(
             1,
             slsk.client.as_ref(),
-            &mut crate::music::import::ZeroProgressTracker::default(),
+            &mut crate::music::import::progress::ZeroProgressTracker::default(),
         )
         .await
         .expect("the import tick");

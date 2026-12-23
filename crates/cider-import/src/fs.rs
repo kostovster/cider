@@ -25,6 +25,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use cider_core::AudioFormat;
 
+use crate::music::payload;
 use crate::music::tags::{self, RetagError, TitleTags};
 
 pub use cider_common::path::sanitise_component;
@@ -1218,7 +1219,7 @@ where
         "postcondition: the copy is the only name of its inode",
     );
     edit(dst_tmp)
-        .and_then(|_rewritten| tags::verify_audio_blocking(src, dst_tmp))
+        .and_then(|_rewritten| payload::verify_audio_blocking(src, dst_tmp))
         .map_err(|source| {
             remove_staged_blocking(dst_tmp);
             FileOpError::Retag {

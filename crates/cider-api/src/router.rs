@@ -56,10 +56,12 @@ use crate::config_routes::indexers::{
     update_indexer,
 };
 use crate::config_routes::jellyfin_settings;
-use crate::config_routes::library_scan::{
-    ReviewDecisionLock, ScanReviewExecutor, apply_scan_review, get_scan_review_item,
-    list_scan_review, list_scan_review_files, scan_status, search_scan_review, start_scan,
+use crate::config_routes::library_scan::decision::ReviewDecisionLock;
+use crate::config_routes::library_scan::handlers::{
+    apply_scan_review, get_scan_review_item, list_scan_review, list_scan_review_files, scan_status,
+    search_scan_review, start_scan,
 };
+use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::config_routes::metadata_settings::{
     get_metadata_settings, test_metadata_settings, update_metadata_settings,
 };
@@ -95,12 +97,17 @@ use crate::movie_routes::handlers::{
 };
 use crate::music_routes::ArtistLibrary;
 use crate::music_routes::files::{delete_album_file, list_album_files};
-use crate::music_routes::handlers::{
-    self as music_handlers, add_artist, add_to_artist, artist_history, create_metadata_profile,
-    delete_album, delete_artist, delete_metadata_profile, get_album, get_artist, grab_album,
-    list_albums, list_artists, list_metadata_profiles, lookup_albums, lookup_artists,
-    refresh_album, search_album, search_album_missing, search_artist, search_artist_missing,
-    set_album_monitored, set_track_monitored, update_artist, update_metadata_profile,
+use crate::music_routes::handlers::albums::{
+    delete_album, get_album, grab_album, list_albums, lookup_albums, refresh_album, search_album,
+    search_album_missing, set_album_monitored, set_track_monitored,
+};
+use crate::music_routes::handlers::artists::{
+    add_artist, add_to_artist, artist_history, delete_artist, get_artist, get_studio_albums,
+    list_artists, lookup_artists, search_artist, search_artist_missing, update_artist,
+};
+use crate::music_routes::handlers::metadata_profiles::{
+    create_metadata_profile, delete_metadata_profile, list_metadata_profiles,
+    update_metadata_profile,
 };
 use crate::music_routes::manual_import::{
     list_manual_import_downloads, list_manual_import_files, manual_import,
@@ -134,7 +141,7 @@ use crate::version::version_handler;
 use crate::ws::{EventHub, ws_handler};
 #[cfg(feature = "test-util")]
 use crate::{
-    config_routes::cleanup::NullCleanup, config_routes::library_scan::NullScanReviewExecutor,
+    config_routes::cleanup::NullCleanup, config_routes::library_scan::port::NullScanReviewExecutor,
     credential_probe::NoopProbe, movie_routes::test_fake::FakeMovieLibrary,
 };
 
@@ -752,10 +759,7 @@ fn operator_routes() -> OperatorRoutes {
         .route(ROUTE_ARTIST_SEARCH, post(search_artist))
         .route(ROUTE_ARTIST_SEARCH_MISSING, post(search_artist_missing))
         .route(ROUTE_ARTIST_ALBUMS, post(add_to_artist))
-        .route(
-            ROUTE_ARTIST_STUDIO_ALBUMS,
-            post(music_handlers::get_studio_albums),
-        )
+        .route(ROUTE_ARTIST_STUDIO_ALBUMS, post(get_studio_albums))
         .route(ROUTE_ARTIST_ALBUM, patch(set_album_monitored))
         .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
         .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))

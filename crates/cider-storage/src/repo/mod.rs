@@ -4,10 +4,11 @@
 //! and no clock: timestamps are `i64` Unix seconds supplied by the caller.
 
 // A `query!` source is string literals joined by `+`, never a const, so each
-// derived monitored rule is written once here and spliced in as a literal. A
-// `name!()` in the source splices the literal its row module's macro `name`
-// holds, a row type's column list, so the list lives beside its row and
-// compiles under the row's own features.
+// rule several queries share is written once here and spliced in as a literal:
+// the derived monitored rules, and the track `t` that counts toward its album
+// being wanted. A `name!()` in the source splices the literal its row module's
+// macro `name` holds, a row type's column list, so the list lives beside its
+// row and compiles under the row's own features.
 macro_rules! with_sql {
     ($($callee:ident)::+ { $($body:tt)* }) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [] $($body)*)
@@ -25,6 +26,11 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] ARTIST_MONITORED $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "EXISTS(SELECT 1 FROM albums WHERE albums.artist_id = artists.id AND albums.monitored = 1)"
+        ] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] WANTED_TRACK $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "t.edition_extra IS NOT 'optional'"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] $next:tt $($rest:tt)*) => {
@@ -63,6 +69,7 @@ pub mod episode_history;
 pub mod failure_backoff;
 pub mod grab_history;
 pub mod grab_refusal;
+mod grab_target;
 pub mod grab_track;
 #[cfg(feature = "crypto")]
 pub mod indexer;
@@ -163,10 +170,11 @@ pub use episode_history::{
 };
 pub use failure_backoff::ConsecutiveFailures;
 pub use grab_history::{
-    GrabHistoryRepo, GrabRecord, GrabTarget, GrabbedBy, JudgedRelease, NewGrab, OpenDownload,
-    OpenGrabTarget, RetryScope, StuckGrab,
+    GrabHistoryRepo, GrabRecord, GrabbedBy, JudgedRelease, NewGrab, OpenDownload, OpenGrabTarget,
+    RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
+pub use grab_target::GrabTarget;
 pub use grab_track::{Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack};
 #[cfg(feature = "crypto")]
 pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};
@@ -261,4 +269,21 @@ fn import_conflict_note(path: &str) -> String {
         destination: path.to_owned(),
     }
     .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use cider_core::EditionExtra;
+
+    #[test]
+    fn only_a_track_stored_as_optional_does_not_count_toward_its_album_being_wanted() {
+        assert_eq!(
+            format!(
+                "t.edition_extra IS NOT '{}'",
+                EditionExtra::Optional.as_str()
+            ),
+            super::with_sql!(concat { WANTED_TRACK }),
+            "the shared rule leaves out the mark an optional track is stored with",
+        );
+    }
 }

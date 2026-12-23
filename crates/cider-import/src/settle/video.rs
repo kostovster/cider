@@ -3,40 +3,28 @@
 //! copy replaces the held file, any other version is recorded beside it, and a
 //! kept copy takes the scheme's name in the title's folder when it is free.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::future::Future;
+use std::collections::BTreeSet;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use cider_core::{
-    BetterCopy, EpisodeFile, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Series,
-};
-use cider_storage::{
-    CopySettled, EpisodeCopyChange, EpisodeRelocation, HeldEpisodeFile, MovieCopyChange,
-    MovieRelocation, NewEpisodeFile, NewEpisodeImport, NewMovieFile, SettledEpisodeCopy,
-    SettledMovieCopy, Storage,
-};
+use cider_core::{EpisodeFile, MediaType, Movie, MovieFile, QualityProfile, QualityTier, Series};
+use cider_storage::{CopySettled, HeldEpisodeFile, Storage};
 use jiff::Timestamp;
 
-use super::{self as settle, Claim, Judgement, SlotCopy};
+use super::{self as settle, Judgement, SlotCopy};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
+use crate::fs;
+use crate::held::{self, VideoRow as _};
+use crate::landing;
 use crate::pipeline::ImportOutcome;
-use crate::place::{self, Destination, TitleFolder, TitleLevel};
+use crate::place::{self, TitleFolder};
 use crate::tv::TvImportOutcome;
-use crate::{landing, length, naming};
 
-const EXTRAS_FOLDERS: [&str; 9] = [
-    "extras",
-    "featurettes",
-    "behind the scenes",
-    "deleted scenes",
-    "interviews",
-    "scenes",
-    "shorts",
-    "trailers",
-    "other",
-];
+use self::disk::{Disk, Staged, Target};
+use self::title::{Change, EpisodeKey, EpisodeTitle, Landing, MovieTitle, Relocation, Title};
+
+mod disk;
+mod title;
 
 /// A movie's recorded files, as the settle of a further file of it reads them.
 pub struct MovieCopies<'a> {
@@ -122,7 +110,7 @@ impl<'a> EpisodeCopies<'a> {
         let roots = storage.root_folders().paths_for(MediaType::Tv).await?;
         let disk = Disk {
             media: MediaType::Tv,
-            home: series_home(storage, series, &roots).await?,
+            home: place::series_home(storage, series, &roots).await?,
             roots,
         };
         Ok(Self {
@@ -162,8 +150,8 @@ impl<'a> EpisodeCopies<'a> {
         &mut self,
         claim: &EpisodeClaim<'_>,
     ) -> Result<Option<TvImportOutcome>, ImportError> {
-        let held = held_outside_extras(self.settle.storage, claim.episode_ids).await?;
-        if held.is_empty() || is_extra(claim.file) {
+        let held = held::held_outside_extras(self.settle.storage, claim.episode_ids).await?;
+        if held.is_empty() || held::is_extra(claim.file) {
             return Ok(None);
         }
         let wanted: BTreeSet<i64> = claim.episode_ids.iter().copied().collect();
@@ -206,178 +194,6 @@ impl<'a> EpisodeCopies<'a> {
     }
 }
 
-/// The files `episode_ids` hold outside any extras folder, each with every
-/// episode it backs, newest first.
-///
-/// # Errors
-/// [`ImportError`] when storage fails.
-pub async fn held_outside_extras(
-    storage: &Storage,
-    episode_ids: &[i64],
-) -> Result<Vec<HeldEpisodeFile>, ImportError> {
-    let mut held = storage
-        .episode_files()
-        .held_by_episodes(episode_ids)
-        .await?;
-    held.retain(|held| !is_extra(Path::new(&held.file.path)));
-    Ok(held)
-}
-
-/// A recorded video file's row.
-pub trait VideoRow: Clone + Send + Sync {
-    fn path(&self) -> &str;
-    fn recorded_tier(&self) -> QualityTier;
-    fn size_bytes(&self) -> u64;
-    fn grab_id(&self) -> Option<i64>;
-    fn recorded_at(&self) -> Timestamp;
-    /// How many leaves the file was made for, as its name says.
-    fn leaves_named(&self) -> usize;
-}
-
-impl VideoRow for MovieFile {
-    fn path(&self) -> &str {
-        &self.path
-    }
-
-    fn recorded_tier(&self) -> QualityTier {
-        self.quality
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.size_bytes
-    }
-
-    fn grab_id(&self) -> Option<i64> {
-        self.grab_id
-    }
-
-    fn recorded_at(&self) -> Timestamp {
-        self.added_at
-    }
-
-    fn leaves_named(&self) -> usize {
-        1
-    }
-}
-
-impl VideoRow for EpisodeFile {
-    fn path(&self) -> &str {
-        &self.path
-    }
-
-    fn recorded_tier(&self) -> QualityTier {
-        self.quality.unwrap_or(QualityTier::Unknown)
-    }
-
-    fn size_bytes(&self) -> u64 {
-        self.size_bytes
-    }
-
-    fn grab_id(&self) -> Option<i64> {
-        self.grab_id
-    }
-
-    fn recorded_at(&self) -> Timestamp {
-        self.imported_at
-    }
-
-    fn leaves_named(&self) -> usize {
-        cider_parser::episode_name_of(&landing::file_stem_lossy(Path::new(&self.path)))
-            .map_or(1, |name| name.episode_count())
-    }
-}
-
-/// The tiers an import's upgrade gate reads `held` at, the rows in an extras
-/// folder left out.
-pub fn held_tiers<Row>(held: &[Row]) -> impl Iterator<Item = QualityTier> + use<'_, Row>
-where
-    Row: VideoRow,
-{
-    held.iter()
-        .filter(|row| !is_extra(Path::new(row.path())))
-        .map(row_tier)
-}
-
-/// The better copy `episode` may take under `profile` over the files of `held`
-/// that back it, weighed as an import of that episode alone weighs them.
-///
-/// `None` when it keeps them, one of a container that states no length among
-/// them included.
-pub fn episode_better_copy(
-    profile: &QualityProfile,
-    held: &[HeldEpisodeFile],
-    episode: i64,
-) -> Option<BetterCopy> {
-    let backing: Vec<EpisodeFile> = held
-        .iter()
-        .filter(|held| held.episodes.contains(&episode))
-        .map(|held| held.file.clone())
-        .collect();
-    better_copy(profile, &backing).filter(|_better| could_state_theirs(profile, &backing))
-}
-
-/// The better copy `movie` may take under `profile` over its files `held`.
-///
-/// `None` when it keeps them, one of a container that states no length among
-/// them included, but for a movie with a stored runtime.
-pub fn movie_better_copy(
-    profile: &QualityProfile,
-    held: &[MovieFile],
-    movie: &Movie,
-) -> Option<BetterCopy> {
-    better_copy(profile, held).filter(|_better| {
-        length::stored_runtime(movie).is_some() || could_state_theirs(profile, held)
-    })
-}
-
-fn better_copy<Row>(profile: &QualityProfile, held: &[Row]) -> Option<BetterCopy>
-where
-    Row: VideoRow,
-{
-    profile
-        .best_held(held_tiers(held))
-        .and_then(|best| profile.better_copy(best).ok())
-}
-
-// Whether each file a better copy would replace is of a container that states a
-// length, which the import would hold the copy to. No file is opened.
-fn could_state_theirs<Row>(profile: &QualityProfile, held: &[Row]) -> bool
-where
-    Row: VideoRow,
-{
-    held.iter()
-        .filter(|row| !is_extra(Path::new(row.path())) && profile.ranks(row_tier(*row)))
-        .all(|row| settle::states_a_length(Path::new(row.path())))
-}
-
-/// The `copy_settled` events of a file landed at `landed`: one `replaced` per
-/// file it replaced, then one `kept_beside` per held file it lands beside.
-pub fn landing_events<Row>(landed: &Path, replaced: &[Row], beside: &[Row]) -> Vec<CopySettled>
-where
-    Row: VideoRow,
-{
-    let landed = display(landed);
-    replaced
-        .iter()
-        .map(|replaced| CopySettled::Replaced {
-            replaced: replaced.path().to_owned(),
-            kept: landed.clone(),
-        })
-        .chain(beside.iter().map(|held| CopySettled::KeptBeside {
-            landed: landed.clone(),
-            beside: held.path().to_owned(),
-        }))
-        .collect()
-}
-
-/// The effective tier `row`'s file is weighed at.
-pub fn row_tier<Row>(row: &Row) -> QualityTier
-where
-    Row: VideoRow,
-{
-    settle::effective_tier(Some(row.recorded_tier()), Path::new(row.path()))
-}
-
 /// Delete `replaced`, the file a landing at `kept` replaced, inside `roots`
 /// of `media`; its subtitles then take `kept`'s name and the folders it
 /// emptied go.
@@ -389,400 +205,9 @@ pub async fn retire_replaced(media: MediaType, roots: Vec<PathBuf>, replaced: &P
     }
 }
 
-/// The title folder of `series` among `roots`, the one holding most of its
-/// recorded files.
-///
-/// # Errors
-/// [`ImportError`] when storage fails.
-pub async fn series_home(
-    storage: &Storage,
-    series: &Series,
-    roots: &[PathBuf],
-) -> Result<Option<TitleFolder>, ImportError> {
-    let episode_ids: Vec<i64> = storage
-        .episodes()
-        .by_series(series.id)
-        .await?
-        .iter()
-        .map(|episode| episode.id)
-        .collect();
-    let mut files: Vec<EpisodeFile> = storage
-        .episode_files()
-        .held_by_episodes(&episode_ids)
-        .await?
-        .into_iter()
-        .map(|held| held.file)
-        .collect();
-    files.sort_by_key(|file| (file.imported_at, file.id));
-    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
-    Ok(place::home_of(MediaType::Tv, &paths, roots))
-}
-
-/// The recorded files of season `season` of the series `series_id`.
-///
-/// # Errors
-/// [`ImportError`] when storage fails.
-pub async fn season_files(
-    storage: &Storage,
-    series_id: i64,
-    season: u16,
-) -> Result<Vec<PathBuf>, ImportError> {
-    let Some(season) = storage
-        .seasons()
-        .by_series_and_number(series_id, season)
-        .await?
-    else {
-        return Ok(Vec::new());
-    };
-    let episode_ids: Vec<i64> = storage
-        .episodes()
-        .by_series(series_id)
-        .await?
-        .iter()
-        .filter(|episode| episode.season_id == season.id)
-        .map(|episode| episode.id)
-        .collect();
-    let held = storage
-        .episode_files()
-        .held_by_episodes(&episode_ids)
-        .await?;
-    // Once per episode a file backs, in episode order, newest first within one:
-    // the season folder the most entries name wins, a tie going to the first.
-    Ok(episode_ids
-        .iter()
-        .flat_map(|episode| {
-            held.iter()
-                .filter(|held| held.episodes.contains(episode))
-                .map(|held| PathBuf::from(&held.file.path))
-        })
-        .collect())
-}
-
-trait Title: Sync {
-    type Row: VideoRow;
-    type Claim: Sync;
-    type Outcome: Send;
-
-    // The scheme's path for `source` in the title's folder; `None` when the
-    // title has no folder or the path is too long.
-    fn destination(
-        &self,
-        disk: &Disk,
-        claim: &Self::Claim,
-        source: &Path,
-        tier: QualityTier,
-    ) -> impl Future<Output = Result<Option<PathBuf>, ImportError>> + Send;
-    fn record(
-        &self,
-        claim: &Self::Claim,
-        change: Change<'_, Self::Row>,
-        settled: &[CopySettled],
-        at: Timestamp,
-    ) -> impl Future<Output = Result<bool, ImportError>> + Send;
-    fn stored(&self, path: &str) -> impl Future<Output = Result<Self::Row, ImportError>> + Send;
-    fn removed(source: String, kept: String) -> Self::Outcome;
-    fn unsettled(source: String) -> Self::Outcome;
-    fn landed(claim: &Self::Claim, row: Self::Row, replaced: Option<&Self::Row>) -> Self::Outcome;
-}
-
-struct MovieTitle<'a> {
-    storage: &'a Storage,
-    movie: &'a Movie,
-}
-
-impl Title for MovieTitle<'_> {
-    type Row = MovieFile;
-    type Claim = ();
-    type Outcome = ImportOutcome;
-
-    async fn destination(
-        &self,
-        disk: &Disk,
-        _claim: &Self::Claim,
-        source: &Path,
-        tier: QualityTier,
-    ) -> Result<Option<PathBuf>, ImportError> {
-        let Some(home) = &disk.home else {
-            return Ok(None);
-        };
-        let scheme = naming::destination_path(
-            home.path(),
-            &self.movie.title,
-            self.movie.year,
-            tier,
-            &landing::extension_lossy(source),
-        );
-        Ok(disk.destination(&scheme, &[]))
-    }
-
-    async fn record(
-        &self,
-        _claim: &Self::Claim,
-        change: Change<'_, MovieFile>,
-        settled: &[CopySettled],
-        at: Timestamp,
-    ) -> Result<bool, ImportError> {
-        let row = |landing: &Landing| NewMovieFile {
-            movie_id: self.movie.id,
-            path: landing.path.clone(),
-            size_bytes: landing.size_bytes,
-            quality: landing.tier,
-            added_at: at,
-            grab_id: None,
-        };
-        let relocations: Vec<MovieRelocation>;
-        let landed: NewMovieFile;
-        let change = match change {
-            Change::Relocated(moved) => {
-                relocations = moved
-                    .iter()
-                    .map(|relocation| MovieRelocation {
-                        file: relocation.row.clone(),
-                        path: relocation.path.clone(),
-                        size_bytes: relocation.size_bytes,
-                        quality: relocation.tier,
-                    })
-                    .collect();
-                MovieCopyChange::Relocated(&relocations)
-            }
-            Change::Replaced { landing, replaced } => {
-                landed = row(landing);
-                MovieCopyChange::Replaced {
-                    landed: &landed,
-                    replaced,
-                }
-            }
-            Change::Kept(landing) => {
-                landed = row(landing);
-                MovieCopyChange::Kept(&landed)
-            }
-        };
-        let unit = SettledMovieCopy {
-            movie_id: self.movie.id,
-            change,
-            settled,
-            at,
-        };
-        self.storage
-            .movie_files()
-            .record_settled(&unit)
-            .await
-            .map_err(ImportError::from)
-    }
-
-    async fn stored(&self, path: &str) -> Result<MovieFile, ImportError> {
-        self.storage
-            .movie_files()
-            .by_path(path)
-            .await?
-            .ok_or_else(|| ImportError::InvalidReference {
-                kind: "movie_file",
-                detail: format!("the settled movie file {path} reads back no row"),
-            })
-    }
-
-    fn removed(source: String, kept: String) -> ImportOutcome {
-        ImportOutcome::RemovedAsCopy { source, kept }
-    }
-
-    fn unsettled(source: String) -> ImportOutcome {
-        ImportOutcome::Unsettled { source }
-    }
-
-    fn landed(_claim: &(), file: MovieFile, replaced: Option<&MovieFile>) -> ImportOutcome {
-        match replaced {
-            Some(replaced) => ImportOutcome::Upgraded {
-                file,
-                previous_quality: replaced.quality,
-            },
-            None => ImportOutcome::Imported { file },
-        }
-    }
-}
-
-struct EpisodeKey {
-    season: u16,
-    numbers: Vec<u16>,
-    episode_ids: Vec<i64>,
-    episode_title: Option<String>,
-}
-
-impl EpisodeKey {
-    fn of(claim: &EpisodeClaim<'_>) -> Self {
-        Self {
-            season: claim.season,
-            numbers: claim.numbers.to_vec(),
-            episode_ids: claim.episode_ids.to_vec(),
-            episode_title: claim.episode_title.map(str::to_owned),
-        }
-    }
-}
-
-struct EpisodeTitle<'a> {
-    storage: &'a Storage,
-    series: &'a Series,
-}
-
-impl Title for EpisodeTitle<'_> {
-    type Row = EpisodeFile;
-    type Claim = EpisodeKey;
-    type Outcome = TvImportOutcome;
-
-    async fn destination(
-        &self,
-        disk: &Disk,
-        claim: &Self::Claim,
-        source: &Path,
-        tier: QualityTier,
-    ) -> Result<Option<PathBuf>, ImportError> {
-        let Some(home) = &disk.home else {
-            return Ok(None);
-        };
-        let scheme = naming::episode_destination_path(
-            home.path(),
-            &self.series.title,
-            claim.season,
-            &claim.numbers,
-            claim.episode_title.as_deref(),
-            tier,
-            &landing::extension_lossy(source),
-        );
-        let siblings = season_files(self.storage, self.series.id, claim.season).await?;
-        Ok(disk.destination(&scheme, &siblings))
-    }
-
-    async fn record(
-        &self,
-        claim: &Self::Claim,
-        change: Change<'_, EpisodeFile>,
-        settled: &[CopySettled],
-        at: Timestamp,
-    ) -> Result<bool, ImportError> {
-        let replaced_ids: BTreeSet<i64> = claim.episode_ids.iter().copied().collect();
-        let none = BTreeSet::new();
-        let import = |landing: &Landing, upgraded_episode_ids| NewEpisodeImport {
-            file: NewEpisodeFile {
-                path: landing.path.clone(),
-                size_bytes: landing.size_bytes,
-                quality: landing.tier.is_classified().then_some(landing.tier),
-                parsed: None,
-                imported_at: at,
-                grab_id: None,
-            },
-            episode_ids: &claim.episode_ids,
-            upgraded_episode_ids,
-            superseded: &[],
-            unlinked: &[],
-            monitors_landed: true,
-            settled: &[],
-        };
-        let relocations: Vec<EpisodeRelocation>;
-        let landed: NewEpisodeImport<'_>;
-        let change = match change {
-            Change::Relocated(moved) => {
-                relocations = moved
-                    .iter()
-                    .map(|relocation| EpisodeRelocation {
-                        file: relocation.row.clone(),
-                        path: relocation.path.clone(),
-                        size_bytes: relocation.size_bytes,
-                        quality: relocation.tier.is_classified().then_some(relocation.tier),
-                    })
-                    .collect();
-                EpisodeCopyChange::Relocated(&relocations)
-            }
-            Change::Replaced { landing, replaced } => {
-                landed = import(landing, &replaced_ids);
-                EpisodeCopyChange::Replaced {
-                    landed: &landed,
-                    replaced,
-                }
-            }
-            Change::Kept(landing) => {
-                landed = import(landing, &none);
-                EpisodeCopyChange::Kept(&landed)
-            }
-        };
-        let unit = SettledEpisodeCopy {
-            change,
-            episode_ids: &claim.episode_ids,
-            settled,
-            at,
-        };
-        self.storage
-            .episode_files()
-            .record_settled(&unit)
-            .await
-            .map_err(ImportError::from)
-    }
-
-    async fn stored(&self, path: &str) -> Result<EpisodeFile, ImportError> {
-        self.storage
-            .episode_files()
-            .by_path(path)
-            .await?
-            .ok_or_else(|| ImportError::InvalidReference {
-                kind: "episode_file",
-                detail: format!("the settled episode file {path} reads back no row"),
-            })
-    }
-
-    fn removed(source: String, kept: String) -> TvImportOutcome {
-        TvImportOutcome::RemovedAsCopy { source, kept }
-    }
-
-    fn unsettled(source: String) -> TvImportOutcome {
-        TvImportOutcome::Unsettled { source }
-    }
-
-    fn landed(
-        claim: &EpisodeKey,
-        file: EpisodeFile,
-        replaced: Option<&EpisodeFile>,
-    ) -> TvImportOutcome {
-        let episode_ids = claim.episode_ids.clone();
-        match replaced {
-            Some(replaced) => TvImportOutcome::Upgraded {
-                file,
-                episode_ids,
-                previous_quality: replaced.quality,
-            },
-            None => TvImportOutcome::Imported { file, episode_ids },
-        }
-    }
-}
-
-enum Change<'c, Row> {
-    Relocated(&'c [Relocation<Row>]),
-    Replaced {
-        landing: &'c Landing,
-        replaced: &'c Row,
-    },
-    Kept(&'c Landing),
-}
-
-struct Landing {
-    path: String,
-    size_bytes: u64,
-    tier: QualityTier,
-}
-
-#[derive(Clone)]
-struct Relocation<Row> {
-    row: Row,
-    path: String,
-    size_bytes: u64,
-    tier: QualityTier,
-}
-
 struct Moved<Row> {
     target: Target,
     relocation: Relocation<Row>,
-}
-
-struct Staged {
-    target: Target,
-    pending: Vec<PendingReplacement>,
 }
 
 struct Finished {
@@ -813,152 +238,6 @@ impl Verdict {
             || first(Judgement::Replaces).map_or(Self::Distinct, Self::Replaces),
             Self::Redundant,
         )
-    }
-}
-
-struct Target {
-    path: PathBuf,
-    // The replaced file that holds the name, renamed over once its row is gone.
-    over: Option<FileIdentity>,
-}
-
-impl Target {
-    async fn at(path: PathBuf, replaced: Option<&Path>) -> Result<Option<Self>, ImportError> {
-        Ok(match fs::identity(&path).await? {
-            None => Some(Self { path, over: None }),
-            Some(held) if replaced == Some(path.as_path()) => Some(Self {
-                path,
-                over: Some(held),
-            }),
-            Some(_) => None,
-        })
-    }
-}
-
-struct Disk {
-    media: MediaType,
-    roots: Vec<PathBuf>,
-    home: Option<TitleFolder>,
-}
-
-impl Disk {
-    fn in_home(&self, path: &Path) -> bool {
-        self.home.is_some() && TitleFolder::of(self.media, path, &self.roots) == self.home
-    }
-
-    async fn copy(
-        &self,
-        path: &Path,
-        recorded: Option<QualityTier>,
-    ) -> Result<Option<SlotCopy>, ImportError> {
-        if !fs::exists(path).await? {
-            return Ok(None);
-        }
-        let size = landing::file_size(path).await?;
-        let length = settle::media_length(path).await.unwrap_or_else(|err| {
-            tracing::warn!(path = %path.display(), error = %err, "a video's length could not be read; it is kept as its own content");
-            None
-        });
-        Ok(Some(SlotCopy {
-            path: path.to_path_buf(),
-            tier: settle::effective_tier(recorded, path),
-            length,
-            audio: None,
-            claim: Claim::Video,
-            recording: None,
-            in_title_folder: self.in_home(path),
-            size,
-            at_slot_length: false,
-            image_of_slot: false,
-            heard: BTreeMap::new(),
-        }))
-    }
-
-    fn destination(&self, scheme_path: &Path, siblings: &[PathBuf]) -> Option<PathBuf> {
-        let home = self.home.clone()?;
-        match self.media {
-            MediaType::Tv => Destination::for_episode(home, siblings, scheme_path),
-            MediaType::Movies | MediaType::Music => Destination::in_home(home, scheme_path),
-        }
-        .inspect_err(|path| {
-            tracing::debug!(path = %path.display(), "no destination: the name is too long or names no file");
-        })
-        .ok()
-        .map(|destination| destination.path().to_path_buf())
-    }
-
-    async fn stage(&self, from: &Path, target: &Target) -> Option<Vec<PendingReplacement>> {
-        let staged = Move::new(from.to_path_buf(), target.path.clone());
-        let staged = match target.over {
-            Some(replaced) => staged.replacing(replaced),
-            None => staged,
-        };
-        fs::stage_moves(self.roots.clone(), vec![staged])
-            .await
-            .inspect_err(|err| {
-                tracing::warn!(path = %from.display(), error = %err, "a kept copy stays where it is: it could not be placed");
-            })
-            .ok()
-    }
-
-    async fn delete_copy(&self, copy: &Path, kept: &Path) -> bool {
-        let duplicate = Duplicate {
-            copy: copy.to_path_buf(),
-            kept: kept.to_path_buf(),
-        };
-        fs::delete_copy_within_roots(self.roots.clone(), duplicate)
-            .await
-            .unwrap_or_else(|err| {
-                tracing::warn!(copy = %copy.display(), error = %err, "a copy stays: it could not be deleted");
-                false
-            })
-    }
-
-    // Disk follows the transaction; a failed clean-up leaves an extra name for
-    // the next pass, never a lost file, so it is only logged.
-    async fn unlink(&self, old: &Path, kept: &Path) -> bool {
-        let unlinked = self.delete_copy(old, kept).await;
-        if !unlinked {
-            tracing::warn!(path = %old.display(), "a settled file's old name stays");
-        }
-        unlinked
-    }
-
-    async fn subtitles_follow(&self, from: &Path, to: &Path) -> bool {
-        fs::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
-            .await
-            .unwrap_or_else(|err| {
-                tracing::warn!(path = %from.display(), error = %err, "a subtitle of a settled video stays");
-                false
-            })
-    }
-
-    async fn finish_move(&self, from: &Path, to: &Path) -> bool {
-        self.unlink(from, to).await && self.subtitles_follow(from, to).await
-    }
-
-    async fn undo(&self, from: &Path, staged: Option<Staged>) {
-        let Some(Staged { target, pending }) = staged else {
-            return;
-        };
-        if let Err(err) = fs::discard_replacements(pending).await {
-            tracing::warn!(path = %target.path.display(), error = %err, "a staged copy stays for the orphan sweep");
-        }
-        if target.over.is_none() {
-            self.unlink(&target.path, from).await;
-        }
-    }
-
-    async fn prune(&self, gone: &[&Path]) {
-        let Some(home) = &self.home else {
-            return;
-        };
-        let emptied = place::emptied_folders(TitleLevel::of_file(self.media), &self.roots, gone);
-        if let Err(err) =
-            fs::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied).await
-        {
-            tracing::warn!(error = %err, "a folder the settle emptied stays");
-        }
     }
 }
 
@@ -1003,7 +282,7 @@ where
         file: &Path,
         kept: &T::Row,
     ) -> Result<T::Outcome, ImportError> {
-        let source = display(file);
+        let source = landing::display(file);
         if landing::recorded_anywhere(self.storage, &source).await? {
             tracing::info!(copy = %source, "a copy stays: the library records it");
             Ok(T::unsettled(source))
@@ -1020,7 +299,7 @@ where
         file: &Path,
         kept: &T::Row,
     ) -> Result<T::Outcome, ImportError> {
-        let source = display(file);
+        let source = landing::display(file);
         let kept_path = Path::new(kept.path());
         let moved = self.relocation(claim, kept).await?;
         let kept_at = moved.as_ref().map_or_else(
@@ -1029,11 +308,11 @@ where
         );
         let mut settled = vec![CopySettled::RemovedCopy {
             copy: source.clone(),
-            kept: display(&kept_at),
+            kept: landing::display(&kept_at),
         }];
         settled.extend(moved.as_ref().map(|moved| CopySettled::Moved {
-            from: display(kept_path),
-            to: display(&moved.target.path),
+            from: landing::display(kept_path),
+            to: landing::display(&moved.target.path),
         }));
         let relocations: Vec<Relocation<T::Row>> =
             moved.iter().map(|moved| moved.relocation.clone()).collect();
@@ -1052,7 +331,7 @@ where
             }
             let removed = [CopySettled::RemovedCopy {
                 copy: source.clone(),
-                kept: display(kept_path),
+                kept: landing::display(kept_path),
             }];
             let recorded = self.record(claim, Change::Relocated(&[]), &removed).await?;
             debug_assert!(recorded, "a settle that relocates nothing is never refused");
@@ -1061,7 +340,7 @@ where
         if self.disk.subtitles_follow(file, &kept_at).await {
             self.disk.prune(&[file]).await;
         }
-        Ok(T::removed(source, display(&kept_at)))
+        Ok(T::removed(source, landing::display(&kept_at)))
     }
 
     async fn relocation(
@@ -1076,7 +355,7 @@ where
         };
         let relocation = Relocation {
             row: row.clone(),
-            path: display(&target.path),
+            path: landing::display(&target.path),
             size_bytes: landing::file_size(&target.path).await?,
             tier,
         };
@@ -1119,19 +398,19 @@ where
         tier: QualityTier,
         replaced: &T::Row,
     ) -> Result<T::Outcome, ImportError> {
-        let source = display(file);
+        let source = landing::display(file);
         let replaced_path = Path::new(replaced.path());
         let staged = self.place(claim, file, tier, Some(replaced_path)).await?;
         let at = staged
             .as_ref()
             .map_or_else(|| file.to_path_buf(), |staged| staged.target.path.clone());
         let landing = Landing {
-            path: display(&at),
+            path: landing::display(&at),
             size_bytes: landed_size(&at, staged.as_ref()).await?,
             tier,
         };
         let mut settled = vec![CopySettled::Replaced {
-            replaced: display(replaced_path),
+            replaced: landing::display(replaced_path),
             kept: landing.path.clone(),
         }];
         if staged.is_some() {
@@ -1221,13 +500,13 @@ where
         moved_from: Option<&Path>,
     ) -> Result<T::Outcome, ImportError> {
         let landing = Landing {
-            path: display(at),
+            path: landing::display(at),
             size_bytes: landing::file_size(at).await?,
             tier,
         };
         let settled: Vec<CopySettled> = moved_from
             .map(|from| CopySettled::Moved {
-                from: display(from),
+                from: landing::display(from),
                 to: landing.path.clone(),
             })
             .into_iter()
@@ -1255,7 +534,7 @@ where
         };
         let from = Path::new(row.path());
         let settled = [CopySettled::Moved {
-            from: display(from),
+            from: landing::display(from),
             to: relocation.path.clone(),
         }];
         if self
@@ -1265,7 +544,7 @@ where
             if self.disk.finish_move(from, &target.path).await {
                 self.disk.prune(&[from]).await;
             }
-            self.title.stored(&display(&target.path)).await
+            self.title.stored(&landing::display(&target.path)).await
         } else {
             self.disk.unlink(&target.path, from).await;
             Ok(row)
@@ -1282,31 +561,6 @@ where
     }
 }
 
-/// Whether the video at `path` lies in one of Plex's local-extras folders
-/// (`Extras`, `Featurettes`, `Trailers`, …), which the settle never touches.
-#[must_use]
-pub fn is_extra(path: &Path) -> bool {
-    path.parent()
-        .and_then(Path::file_name)
-        .and_then(|folder| folder.to_str())
-        .is_some_and(|folder| {
-            EXTRAS_FOLDERS
-                .iter()
-                .any(|extras| extras.eq_ignore_ascii_case(folder))
-        })
-}
-
-/// The tier a video file adopted where it lies is recorded at: its effective
-/// tier, or [`QualityTier::Unknown`] when it lies in a Plex extras folder.
-#[must_use]
-pub fn adopted_tier(path: &Path) -> QualityTier {
-    if is_extra(path) {
-        QualityTier::Unknown
-    } else {
-        settle::effective_tier(None, path)
-    }
-}
-
 async fn landed_size(at: &Path, staged: Option<&Staged>) -> Result<u64, ImportError> {
     match staged.and_then(|Staged { target, pending }| {
         target
@@ -1315,234 +569,5 @@ async fn landed_size(at: &Path, staged: Option<&Staged>) -> Result<u64, ImportEr
     }) {
         Some(pending) => Ok(pending.size_bytes()),
         None => landing::file_size(at).await,
-    }
-}
-
-fn display(path: &Path) -> String {
-    path.display().to_string()
-}
-
-#[cfg(test)]
-mod test {
-    use std::collections::BTreeSet;
-    use std::path::{Path, PathBuf};
-
-    use cider_core::{
-        EpisodeFile, MediaType, ProfileLanguage, QualityProfile, QualityTier, SeriesStatus, TvdbId,
-    };
-    use cider_storage::test_util::{TestStorage, at, storage};
-    use cider_storage::{
-        HeldEpisodeFile, NewEpisode, NewEpisodeFile, NewQualityProfile, NewRootFolder, NewSeason,
-        NewSeries, Storage,
-    };
-
-    use crate::place::{Destination, TitleFolder};
-
-    use super::{episode_better_copy, is_extra, season_files};
-
-    // B's files are newer than A's, and both folders hold two of the season's
-    // episodes: the tie goes to the folder of the season's first episode.
-    #[tokio::test]
-    async fn a_season_file_counts_once_per_episode_in_episode_order() {
-        let TestStorage { storage, dir: _db } = storage().await;
-        let (series_id, [e1, e2, e3, e4]) = season_of_four(&storage).await;
-        let double = "/data/tv/Show/Season 1/Show - S01E01-E02.mkv";
-        let third = "/data/tv/Show/Season 01/Show - S01E03.mkv";
-        let fourth = "/data/tv/Show/Season 01/Show - S01E04.mkv";
-        record(&storage, double, 100, &[e1, e2]).await;
-        record(&storage, third, 200, &[e3]).await;
-        record(&storage, fourth, 300, &[e4]).await;
-
-        let siblings = season_files(&storage, series_id, 1)
-            .await
-            .expect("season files");
-        let home = TitleFolder::of(MediaType::Tv, Path::new(double), &["/data/tv"]).expect("home");
-        let destination = Destination::for_episode(
-            home,
-            &siblings,
-            Path::new("/data/tv/Show/Season 01/Show - S01E05.mkv"),
-        )
-        .expect("destination");
-        assert_eq!(
-            (
-                [double, double, third, fourth].map(PathBuf::from).to_vec(),
-                Path::new("/data/tv/Show/Season 1/Show - S01E05.mkv"),
-            ),
-            (siblings, destination.path()),
-            "each file once per episode it backs, in episode order; the tie keeps season 1's folder",
-        );
-        storage.close().await;
-    }
-
-    #[test]
-    fn a_video_in_a_plex_extras_folder_is_an_extra() {
-        for (path, extra) in [
-            ("/movies/Heat (1995)/Extras/Making of.mkv", true),
-            ("/movies/Heat (1995)/behind the scenes/Robbery.mkv", true),
-            ("/movies/Heat (1995)/Trailers/Heat.mkv", true),
-            ("/movies/Heat (1995)/Heat.mkv", false),
-            ("/movies/Extras (2009)/Extras.mkv", false),
-            ("/tv/Show/Season 01/Show - S01E01.mkv", false),
-        ] {
-            assert_eq!(extra, is_extra(Path::new(path)), "{path}");
-        }
-    }
-
-    #[test]
-    fn an_episode_is_weighed_by_the_files_that_back_it_alone() {
-        let order = [
-            QualityTier::WebDl2160p,
-            QualityTier::BluRay1080p,
-            QualityTier::WebDl1080p,
-        ];
-        let profile = QualityProfile {
-            name: "4K".to_owned(),
-            media_type: MediaType::Tv,
-            allowed: order.iter().copied().collect(),
-            preferred_order: order.to_vec(),
-            upgrade_allowed: true,
-            cutoff: QualityTier::WebDl2160p,
-            language: ProfileLanguage::Any,
-        };
-        let held = |id, name: &str, quality, episodes: &[i64]| HeldEpisodeFile {
-            file: EpisodeFile {
-                id,
-                path: format!("/data/tv/Show/Season 01/{name}"),
-                size_bytes: 1,
-                quality,
-                parsed: None,
-                imported_at: at(1),
-                grab_id: None,
-            },
-            episodes: episodes.iter().copied().collect(),
-        };
-        let files = [
-            held(
-                1,
-                "Show - S01E01-E02 - WEBDL-1080p.mkv",
-                Some(QualityTier::WebDl1080p),
-                &[1, 2],
-            ),
-            held(
-                2,
-                "Show - S01E02 - WEBDL-2160p.mkv",
-                Some(QualityTier::WebDl2160p),
-                &[2],
-            ),
-            held(3, "Show - S01E03.mkv", None, &[3]),
-        ];
-
-        assert_eq!(
-            [
-                Some(
-                    profile
-                        .better_copy(QualityTier::WebDl1080p)
-                        .expect("a 4K copy is better than WEB-DL 1080p")
-                ),
-                None,
-                None,
-                None,
-            ],
-            [1, 2, 3, 4].map(|episode| episode_better_copy(&profile, &files, episode)),
-            "E1 may take a copy better than the shared 1080p file; E2 holds its own 4K file at \
-             the cutoff; E3's file is of no tier the profile ranks; E4 holds nothing",
-        );
-    }
-
-    async fn season_of_four(storage: &Storage) -> (i64, [i64; 4]) {
-        let root = storage
-            .root_folders()
-            .create(&NewRootFolder {
-                path: "/data/tv".to_owned(),
-                media_type: MediaType::Tv,
-                created_at: at(1),
-            })
-            .await
-            .expect("root");
-        let profile = storage
-            .quality_profiles()
-            .create(&NewQualityProfile {
-                profile: QualityProfile {
-                    name: "HD".to_owned(),
-                    media_type: MediaType::Tv,
-                    allowed: BTreeSet::from([QualityTier::WebDl1080p]),
-                    preferred_order: vec![QualityTier::WebDl1080p],
-                    upgrade_allowed: true,
-                    cutoff: QualityTier::WebDl1080p,
-                    language: ProfileLanguage::Any,
-                },
-                created_at: at(1),
-            })
-            .await
-            .expect("profile");
-        let series = storage
-            .series()
-            .create(&NewSeries {
-                tvdb_id: TvdbId::try_from(81_189_i64).expect("tvdb"),
-                tmdb_id: None,
-                imdb_id: None,
-                title: "Show".to_owned(),
-                original_title: None,
-                original_language: None,
-                year: Some(2008),
-                status: SeriesStatus::Continuing,
-                overview: None,
-                network: None,
-                poster_url: None,
-                backdrop_url: None,
-                quality_profile_id: profile.id,
-                root_folder_id: root.id,
-                path: None,
-                added_at: at(1),
-            })
-            .await
-            .expect("series");
-        let season = storage
-            .seasons()
-            .create(&NewSeason {
-                series_id: series.id,
-                number: 1,
-                monitored: true,
-            })
-            .await
-            .expect("season");
-        let mut episodes = [0; 4];
-        for (number, id) in (1..).zip(&mut episodes) {
-            *id = storage
-                .episodes()
-                .create(&NewEpisode {
-                    series_id: series.id,
-                    season_id: season.id,
-                    number,
-                    absolute_number: None,
-                    title: None,
-                    aired_at: None,
-                    monitored: true,
-                })
-                .await
-                .expect("episode")
-                .id;
-        }
-        (series.id, episodes)
-    }
-
-    async fn record(storage: &Storage, path: &str, imported_at: i64, episodes: &[i64]) {
-        let file = storage
-            .episode_files()
-            .create(&NewEpisodeFile {
-                path: path.to_owned(),
-                size_bytes: 1,
-                quality: None,
-                parsed: None,
-                imported_at: at(imported_at),
-                grab_id: None,
-            })
-            .await
-            .expect("file row");
-        storage
-            .episode_files()
-            .attach(file.id, episodes)
-            .await
-            .expect("attach");
     }
 }

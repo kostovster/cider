@@ -5,7 +5,6 @@
 //! download adapter crates. Orchestrator failures map to the wire via
 //! [`map_import_error`].
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -13,13 +12,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{
-    GrabTargetKind, LibraryState, MediaType, MonitoredChild, NewSeasons, SeasonAirDates,
-    SeasonStart, SeriesStatus, TmdbId, episode_state, rollup,
-};
+use cider_core::{MediaType, SeasonAirDates, TmdbId, episode_state};
 use cider_search::ReleaseSearchView;
-use cider_storage::{ActivitySubjectKind, AliasWrite, SeriesMonitoredCounts, Storage};
-use jiff::Timestamp;
+use cider_storage::{ActivitySubjectKind, AliasWrite, Storage};
 
 use crate::acquisition_routes::episode;
 use crate::calendar_routes::items;
@@ -28,14 +23,11 @@ use crate::config_routes::time::{self, parse_rfc3339};
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
-use crate::library_state::{
-    self, LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
-};
+use crate::library_state::InFlight;
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
-use crate::series_routes::port::{
-    SearchScope, SeasonWithCounts, SeriesDetail, SeriesLibrary, SeriesWithCounts,
-};
+use crate::series_routes::port::{SearchScope, SeriesLibrary};
+use crate::series_routes::{detail, lists};
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 use crate::series_routes::request::{
@@ -43,26 +35,9 @@ use crate::series_routes::request::{
     SetMonitoredRequest, SetSeriesAliasesRequest, UpdateSeriesRequest,
 };
 use crate::series_routes::view::{
-    EpisodeCopyView, EpisodeHistoryView, EpisodeRemovalView, EpisodeView, SeasonReads, SeasonView,
-    SeriesCandidateView, SeriesCounts, SeriesDetailView, SeriesRefreshView, SeriesView, ToCome,
+    EpisodeCopyView, EpisodeHistoryView, EpisodeRemovalView, EpisodeView, SeasonView,
+    SeriesCandidateView, SeriesDetailView, SeriesRefreshView, SeriesView,
 };
-
-// Equivalent to `rollup`ing the series' monitored episodes, computed from the one aggregate pass instead of per-episode.
-fn series_list_state(
-    counts: Option<&SeriesMonitoredCounts>,
-    is_downloading: bool,
-) -> LibraryStateView {
-    let state = if is_downloading {
-        LibraryState::Downloading
-    } else if counts.is_some_and(|c| c.aired_missing_count > 0) {
-        LibraryState::Missing
-    } else if counts.is_some_and(|c| c.future_monitored_count > 0) {
-        LibraryState::Upcoming
-    } else {
-        LibraryState::Available
-    };
-    state.into()
-}
 
 /// The reason every series surface refuses while no series-metadata provider
 /// is configured, naming the setting that enables it.
@@ -136,62 +111,10 @@ pub async fn list_series(
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_targets(&storage, &handles).await?;
-    series_views(
-        &storage,
-        series,
-        &handles,
-        &downloading,
-        time::now_whole_second(),
-    )
-    .await
-    .map(Json)
-}
-
-/// Each of `series` as the series list serves it, in their order; `handles`
-/// holds the downloads in flight and `downloading` the targets they are for.
-///
-/// # Errors
-/// [`CiderError`] on a storage failure.
-pub(crate) async fn series_views(
-    storage: &Storage,
-    series: Vec<SeriesWithCounts>,
-    handles: &HashMap<String, f32>,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
-    now: Timestamp,
-) -> Result<Vec<SeriesView>, CiderError> {
-    let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
-    let downloading_episodes =
-        library_state::downloading_episodes(storage, handles, downloading, &ids).await?;
-    let counts = storage
-        .episodes()
-        .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
-        .await?;
-    Ok(series
-        .into_iter()
-        .map(|row| {
-            let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
-            let state = series_list_state(counts.get(&row.series.id), is_downloading);
-            let missing_episodes = counts
-                .get(&row.series.id)
-                .map_or(0, |c| c.aired_missing_count);
-            SeriesView::with_counts(
-                row.series,
-                SeriesCounts {
-                    downloaded_episodes: row.downloaded_episodes,
-                    total_episodes: row.total_episodes,
-                    season_count: row.season_count,
-                    missing_episodes,
-                },
-                ToCome {
-                    next_airing: row.next_airing,
-                    announced_season: row.announced_season,
-                },
-                state,
-            )
-        })
-        .collect())
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    lists::series_views(&storage, series, &in_flight, time::now_whole_second())
+        .await
+        .map(Json)
 }
 
 /// `GET /api/series/lookup` — search TMDB for series candidates to add.
@@ -257,106 +180,10 @@ pub async fn get_series(
     let Some(detail) = library.detail(id).await.map_err(map_import_error)? else {
         return Err(CiderError::NotFound);
     };
-    // Per-episode own-row states → per-season and series-wide rollups (over
-    // monitored episodes), with the in-flight-grab overlay per episode.
-    let episodes = storage.episodes().by_series_with_file_presence(id).await?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_episode_ids(&storage, &handles, id).await?;
-    let now = time::now_whole_second();
-    let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
-    let mut season_children: HashMap<i64, Vec<MonitoredChild>> = HashMap::new();
-    let mut series_children: Vec<MonitoredChild> = Vec::with_capacity(episodes.len());
-    for row in &episodes {
-        let episode = &row.episode;
-        let airing = air_dates.airing(episode.season_id, episode.aired_at);
-        let state = episode_state(row.has_file, downloading.contains(&episode.id), airing, now);
-        let child = MonitoredChild {
-            state,
-            monitored: episode.monitored,
-        };
-        season_children
-            .entry(episode.season_id)
-            .or_default()
-            .push(child);
-        series_children.push(child);
-    }
-    let missing_episodes = storage
-        .episodes()
-        .monitored_counts_for_series(&[id], &downloading, now.as_second())
-        .await?
-        .get(&id)
-        .map_or(0, |counts| counts.aired_missing_count);
-    let to_come = storage
-        .episodes()
-        .list_facets_for_series(&[id], now.as_second())
-        .await?
-        .get(&id)
-        .map_or_else(ToCome::default, |facets| ToCome {
-            next_airing: facets.next_airing,
-            announced_season: facets.announced_season,
-        });
-    let empty_cycles = storage.seasons().empty_search_cycles(id).await?;
-    let pack_fallbacks: HashSet<i64> = season_children
-        .iter()
-        .filter(|(season_id, children)| {
-            cider_core::takes_pack_fallback(
-                empty_cycles.get(*season_id).copied().unwrap_or_default(),
-                children
-                    .iter()
-                    .filter(|child| child.monitored)
-                    .map(|child| child.state),
-            )
-        })
-        .map(|(season_id, _)| *season_id)
-        .collect();
-    let states: HashMap<i64, LibraryStateView> = season_children
-        .into_iter()
-        .map(|(season_id, children)| (season_id, rollup(children).into()))
-        .collect();
-    let series_state: LibraryStateView = rollup(series_children).into();
-    let unmonitored_seasons: Vec<i64> = detail
-        .seasons
-        .iter()
-        .filter(|season| !season.season.monitored)
-        .map(|season| season.season.id)
-        .collect();
-    let best_quality_reached = storage
-        .cutoff()
-        .best_quality_reached(ActivitySubjectKind::Season, &unmonitored_seasons)
-        .await?;
-    let new_seasons = new_seasons_of(&detail, &air_dates, now);
-    Ok(Json(SeriesDetailView::assemble(
-        detail,
-        series_state,
-        missing_episodes,
-        to_come,
-        new_seasons,
-        &SeasonReads {
-            states,
-            best_quality_reached,
-            pack_fallbacks,
-        },
-    )))
-}
-
-fn new_seasons_of(
-    detail: &SeriesDetail,
-    air_dates: &SeasonAirDates,
-    now: Timestamp,
-) -> Option<NewSeasons> {
-    (!matches!(detail.series.status, SeriesStatus::Ended)).then(|| {
-        NewSeasons::of(
-            detail.monitors_new_seasons,
-            detail
-                .seasons
-                .iter()
-                .map(|SeasonWithCounts { season, .. }| SeasonStart {
-                    number: season.number,
-                    monitored: season.monitored,
-                    started: air_dates.airing(season.id, None).has_aired(now),
-                }),
-        )
-    })
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    detail::series_detail(&storage, detail, &in_flight, time::now_whole_second())
+        .await
+        .map(Json)
 }
 
 /// `POST /api/series` — add a series by its TMDB id, then search it for missing
@@ -641,8 +468,8 @@ pub async fn list_episodes(
         .episodes(id)
         .await
         .map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_episode_ids(&storage, &handles, id).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    let downloading = in_flight.episodes_of(&storage, id).await?;
     let unmonitored: Vec<i64> = episodes
         .iter()
         .filter(|row| !row.episode.monitored)
