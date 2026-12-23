@@ -109,6 +109,22 @@ const REASONS: readonly (readonly [
     "none was big enough to be the whole movie",
     "the last one was too small to be the whole movie",
   ],
+  [
+    "completed download's video is only 6 of 107 minutes long",
+    "Only 6 of 107 minutes long",
+    "it was only 6 of 107 minutes long",
+    "neither was the whole length",
+    "none was the whole length",
+    "the last one was only 6 of 107 minutes long",
+  ],
+  [
+    "completed download's video length could not be checked against the file it would replace",
+    "Its length couldn't be checked",
+    "its length couldn't be checked",
+    "their lengths couldn't be checked",
+    "their lengths couldn't be checked",
+    "the last one's length couldn't be checked",
+  ],
   ...[
     DEAD_POST,
     "download client reported an error: Repair failed, not enough repair blocks (12 short)",

@@ -56,7 +56,7 @@ pub use cleanup::WatchQuorumRule;
 pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};
-pub use failure_reason::FailureReason;
+pub use failure_reason::{FailureReason, LengthRefusal};
 pub use grab::{GrabStatus, GrabTargetKind};
 pub use health::Health;
 pub use identifiers::{IdError, ImdbId, MbId, TmdbId, TvdbId};

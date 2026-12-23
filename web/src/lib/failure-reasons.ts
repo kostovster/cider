@@ -15,6 +15,8 @@ interface TriedWords {
   readonly last: string;
 }
 
+// `$1` and `$2` in a cause's label and in its words for one copy and the last one are what
+// `test` captured.
 interface Cause {
   readonly test: RegExp;
   readonly label: string;
@@ -106,6 +108,24 @@ const CAUSES: readonly Cause[] = [
       one: "it was too small to be the whole movie",
       every: (none) => `${none} was big enough to be the whole movie`,
       last: "the last one was too small to be the whole movie",
+    },
+  },
+  {
+    test: /video is only (\d+) of (\d+) minutes long/i,
+    label: "Only $1 of $2 minutes long",
+    tried: {
+      one: "it was only $1 of $2 minutes long",
+      every: (none) => `${none} was the whole length`,
+      last: "the last one was only $1 of $2 minutes long",
+    },
+  },
+  {
+    test: /video length could not be checked/i,
+    label: "Its length couldn't be checked",
+    tried: {
+      one: "its length couldn't be checked",
+      every: () => "their lengths couldn't be checked",
+      last: "the last one's length couldn't be checked",
     },
   },
   {
@@ -249,11 +269,16 @@ function causeOf(reason: string): Cause | undefined {
   return CAUSES.find(({ test }) => test.test(said));
 }
 
+function filled(words: string, { test }: Cause, reason: string): string {
+  const captured = test.exec(reason);
+  return words.replace(/\$(\d)/g, (place, at: string) => captured?.[Number(at)] ?? place);
+}
+
 /** Why one release failed, in plain words; as stored when cider does not know the reason. */
 export function failureLabel(reason: string): string {
   const cause = causeOf(reason);
   if (cause !== undefined) {
-    return cause.label;
+    return filled(cause.label, cause, reason);
   }
   return REFUSED_TWICE.test(reason) ? REFUSED_TWICE_LABEL : upperFirst(reason);
 }
@@ -270,17 +295,19 @@ export function triedSentence(copies: number, reasons: readonly TriedReason[]): 
   const [newest, ...older] = causes.includes(MISSING_SONG)
     ? causes.map((cause) => (cause === MISSING_SONGS ? MISSING_SONG : cause))
     : causes;
-  const words = newest?.tried;
-  if (!words) {
-    const stored = reasons[0]?.reason ?? "";
+  const stored = reasons[0]?.reason ?? "";
+  if (!newest?.tried) {
     // A grab retired before reasons were stored has none.
     if (stored === "") {
       return tried;
     }
     return copies === 1 ? `${tried}: ${stored}` : `${tried}, the last one: ${stored}`;
   }
+  const words = newest.tried;
   if (older.some((cause) => cause !== newest)) {
-    return `${tried}, ${words.last}`;
+    return `${tried}, ${filled(words.last, newest, stored)}`;
   }
-  return `${tried}, ${copies === 1 ? words.one : words.every(copies === 2 ? "neither" : "none")}`;
+  return copies === 1
+    ? `${tried}, ${filled(words.one, newest, stored)}`
+    : `${tried}, ${words.every(copies === 2 ? "neither" : "none")}`;
 }

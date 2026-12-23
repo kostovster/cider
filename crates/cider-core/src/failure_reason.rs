@@ -19,6 +19,8 @@ pub enum FailureReason {
     NoAudioFile,
     /// Its movie file is too small for the movie's runtime.
     TooSmallForRuntime,
+    /// Its video's length refused it.
+    VideoLength(LengthRefusal),
     /// None of its files is an episode the library lacks.
     NoWantedEpisode,
     /// Its series left the library, or nothing of it was monitored or grabbed.
@@ -73,6 +75,7 @@ impl fmt::Display for FailureReason {
             Self::TooSmallForRuntime => {
                 f.write_str("completed download's movie file is too small for the movie's runtime")
             }
+            Self::VideoLength(refusal) => refusal.fmt(f),
             Self::NoWantedEpisode => {
                 f.write_str("completed download matched no wanted episode in the library")
             }
@@ -116,6 +119,34 @@ impl fmt::Display for FailureReason {
     }
 }
 
+/// Why a video file was refused for how long it is. Its `Display` is the
+/// sentence cider stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthRefusal {
+    /// It is `minutes` long where the title is `of_minutes`.
+    TooShort { minutes: u64, of_minutes: u64 },
+    /// Its length, or that of a file it would replace, could not be read.
+    Unread,
+}
+
+impl fmt::Display for LengthRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooShort {
+                minutes,
+                of_minutes,
+            } => write!(
+                f,
+                "completed download's video is only {minutes} of {of_minutes} minutes long"
+            ),
+            Self::Unread => f.write_str(
+                "completed download's video length could not be checked against the file it \
+                 would replace",
+            ),
+        }
+    }
+}
+
 #[cfg(any(test, feature = "test-util"))]
 impl From<&str> for FailureReason {
     fn from(reason: &str) -> Self {
@@ -126,7 +157,7 @@ impl From<&str> for FailureReason {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use super::FailureReason;
+    use super::{FailureReason, LengthRefusal};
 
     // Read by `failure-reasons.test.ts` too, which has to find words for each.
     const SHARED_CASES: &str = include_str!("../tests/failure_reasons.json");
@@ -156,7 +187,18 @@ mod test {
             FailureReason::SourceGone => Some(FailureReason::NoVideoFile),
             FailureReason::NoVideoFile => Some(FailureReason::NoAudioFile),
             FailureReason::NoAudioFile => Some(FailureReason::TooSmallForRuntime),
-            FailureReason::TooSmallForRuntime => Some(FailureReason::NoWantedEpisode),
+            FailureReason::TooSmallForRuntime => {
+                Some(FailureReason::VideoLength(LengthRefusal::TooShort {
+                    minutes: 6,
+                    of_minutes: 107,
+                }))
+            }
+            FailureReason::VideoLength(LengthRefusal::TooShort { .. }) => {
+                Some(FailureReason::VideoLength(LengthRefusal::Unread))
+            }
+            FailureReason::VideoLength(LengthRefusal::Unread) => {
+                Some(FailureReason::NoWantedEpisode)
+            }
             FailureReason::NoWantedEpisode => Some(FailureReason::EpisodesUnwanted),
             FailureReason::EpisodesUnwanted => Some(FailureReason::EpisodeMissing),
             FailureReason::EpisodeMissing => Some(FailureReason::NoTrackMatch),
