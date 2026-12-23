@@ -1,7 +1,6 @@
 //! How long a video file really is, and the landing a far shorter one is
 //! refused.
 
-use std::error::Error;
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -33,38 +32,52 @@ pub enum AnswerError {
     Write(#[source] io::Error),
 }
 
+/// Why cider could not ask a video file for its length. It says nothing of the
+/// file.
+#[derive(Debug, thiserror::Error)]
+pub enum Unmeasured {
+    #[error("ciderd's own path did not read when it started")]
+    NoProgram,
+    #[error(transparent)]
+    Child(child::Failure),
+}
+
 /// The length the video file at `path` states, read by `program` in a child
-/// process.
+/// process; `None` when it states none cider reads or breaks its reader.
 ///
-/// `None` when the file states none cider reads, and when the child fails,
-/// runs past 30 s or writes anything but a length.
-pub async fn of(program: &Program, path: &Path) -> Option<Duration> {
-    program
+/// # Errors
+/// [`Unmeasured::Child`] when the child does not start, does not end within
+/// 30 s or cannot read the file's bytes.
+pub async fn of(program: &Program, path: &Path) -> Result<Option<Duration>, Unmeasured> {
+    let answered = program
         .ask(SUBCOMMAND, &[], path, MAX_ANSWER_BYTES)
         .await
-        .and_then(|output| from_wire(&output))
-        .inspect_err(|failure| {
-            let failure: &(dyn Error + 'static) = failure;
+        .and_then(|output| from_wire(&output));
+    match answered {
+        Ok(length) => Ok(length),
+        Err(failure) if failure.is_of_the_file() => {
             tracing::warn!(
                 file = %redact::log_excerpt(&path.to_string_lossy()),
-                error = failure,
-                "the video length's child process gave no length; read as none",
+                error = %failure,
+                "a video file broke the reader of its length; it states none",
             );
-        })
-        .ok()
-        .flatten()
+            Ok(None)
+        }
+        Err(failure) => Err(Unmeasured::Child(failure)),
+    }
 }
 
 /// Writes the length the video file at `path` states to `out`, in
 /// milliseconds, or nothing when it states none cider reads.
 ///
 /// # Errors
-/// When the read does not complete or `out` does not take the bytes.
+/// When the file's bytes do not read, the read does not complete or `out` does
+/// not take the bytes.
 pub async fn answer<W>(path: &Path, mut out: W) -> Result<(), AnswerError>
 where
     W: Write,
 {
-    let length = settle::media_length(path).await?;
+    let length = settle::stated_length(path).await?;
     let written = length.map_or_else(String::new, |length| length.as_millis().to_string());
     out.write_all(written.as_bytes())
         .and_then(|()| out.flush())
@@ -84,7 +97,7 @@ fn from_wire(output: &[u8]) -> Result<Option<Duration>, child::Failure> {
 }
 
 // What a landing's file is held to: a film's stored runtime, or without one the
-// files the landing replaces. With no program no length reads.
+// files the landing replaces. With no program nothing that needs a length lands.
 #[derive(Debug, Clone, Copy)]
 pub struct Ruler<'a> {
     pub program: Option<&'a Program>,
@@ -106,10 +119,10 @@ impl Ruler<'_> {
             return Ok(());
         }
         let measured = Measured {
-            file: self.length_of(source).await,
+            file: self.length_of(source).await?,
             held_to: match self.runtime {
                 Some(runtime) => HeldTo::Runtime(runtime),
-                None => HeldTo::Replaced(self.lengths_of(&replaced).await),
+                None => HeldTo::Replaced(self.lengths_of(&replaced).await?),
             },
             replaces: !replaced.is_empty(),
             is_picked,
@@ -122,23 +135,27 @@ impl Ruler<'_> {
         })
     }
 
-    async fn length_of(&self, path: &Path) -> Option<Duration> {
-        match self.program {
+    async fn length_of(&self, path: &Path) -> Result<Option<Duration>, ImportError> {
+        let length = match self.program {
             Some(program) => of(program, path).await,
-            None => None,
-        }
+            None => Err(Unmeasured::NoProgram),
+        };
+        length.map_err(|source| ImportError::MeasureLength {
+            path: path.display().to_string(),
+            source,
+        })
     }
 
-    async fn lengths_of(&self, replaced: &[Replaced<'_>]) -> Vec<Option<Duration>> {
+    async fn lengths_of(
+        &self,
+        replaced: &[Replaced<'_>],
+    ) -> Result<Vec<Option<Duration>>, ImportError> {
         let mut lengths = Vec::with_capacity(replaced.len());
         for held in replaced {
-            lengths.push(
-                self.length_of(held.path)
-                    .await
-                    .map(|length| held.share(length)),
-            );
+            let length = self.length_of(held.path).await?;
+            lengths.push(length.map(|length| held.share(length)));
         }
-        lengths
+        Ok(lengths)
     }
 }
 
@@ -187,7 +204,7 @@ impl<'a> Replaced<'a> {
 #[derive(Debug, Clone)]
 enum HeldTo {
     Runtime(Duration),
-    // `None` for a file whose length does not read.
+    // `None` for a file that states no length.
     Replaced(Vec<Option<Duration>>),
 }
 
@@ -216,8 +233,8 @@ struct Measured {
 }
 
 impl Measured {
-    // Less than half as long is refused whoever chose the copy; an unread length
-    // only keeps a copy cider chose from replacing a file.
+    // Less than half as long is refused whoever chose the copy; a length no file
+    // states only keeps a copy cider chose from replacing one.
     fn refusal(&self) -> Option<LengthRefusal> {
         let too_short = self
             .file
@@ -227,10 +244,14 @@ impl Measured {
                 minutes: file.as_secs() / SECONDS_PER_MINUTE,
                 of_minutes: expected.as_secs().div_ceil(SECONDS_PER_MINUTE),
             });
-        let is_unread = self.file.is_none() || !self.held_to.is_known();
-        too_short.or_else(|| {
-            (is_unread && self.replaces && !self.is_picked).then_some(LengthRefusal::Unread)
-        })
+        let unstated = if self.file.is_none() {
+            Some(LengthRefusal::Unstated)
+        } else if self.held_to.is_known() {
+            None
+        } else {
+            Some(LengthRefusal::HeldUnstated)
+        };
+        too_short.or_else(|| unstated.filter(|_refusal| self.replaces && !self.is_picked))
     }
 }
 
@@ -291,8 +312,12 @@ mod test {
             )
         }
 
-        fn lacks_a_length(&self) -> bool {
-            self.file.is_none() || (self.runtime.is_none() && self.held.contains(&None))
+        fn unstated(&self) -> Option<LengthRefusal> {
+            match (self.file, self.runtime) {
+                (None, _) => Some(LengthRefusal::Unstated),
+                (Some(_), None) if self.held.contains(&None) => Some(LengthRefusal::HeldUnstated),
+                (Some(_), _) => None,
+            }
         }
     }
 
@@ -322,15 +347,16 @@ mod test {
         }
 
         #[test]
-        fn an_unread_length_refuses_only_a_copy_cider_chose_that_would_replace_a_file(
+        fn an_unstated_length_refuses_only_a_copy_cider_chose_and_blames_the_file_that_lacks_it(
             case in cases(),
         ) {
+            let refusal = case
+                .refusal()
+                .filter(|refusal| !matches!(refusal, LengthRefusal::TooShort { .. }));
+            let applies = !case.is_too_short() && !case.is_picked && !case.held.is_empty();
             prop_assert_eq!(
-                case.lacks_a_length()
-                    && !case.is_too_short()
-                    && !case.is_picked
-                    && !case.held.is_empty(),
-                matches!(case.refusal(), Some(LengthRefusal::Unread)),
+                case.unstated().filter(|_unstated| applies),
+                refusal,
                 "a pick, and a title holding nothing, take such a file",
             );
         }

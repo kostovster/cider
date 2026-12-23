@@ -339,6 +339,15 @@ pub async fn media_length(path: &Path) -> Result<Option<Duration>, FileOpError> 
     .await
 }
 
+// As `media_length`, but a file whose bytes do not read is an error.
+pub(crate) async fn stated_length(path: &Path) -> Result<Option<Duration>, FileOpError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        stated_length_blocking(&target).map_err(|err| FileOpError::from_io(&target, err))
+    })
+    .await
+}
+
 pub(crate) fn named_tier(path: &Path) -> NamedTier {
     let stem = landing::file_stem_lossy(path);
     name_reading(&stem, naming::scheme_tier(&stem))

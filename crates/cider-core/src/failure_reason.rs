@@ -125,8 +125,22 @@ impl fmt::Display for FailureReason {
 pub enum LengthRefusal {
     /// It is `minutes` long where the title is `of_minutes`.
     TooShort { minutes: u64, of_minutes: u64 },
-    /// Its length, or that of a file it would replace, could not be read.
-    Unread,
+    /// It states no length cider reads, so it replaced no file.
+    Unstated,
+    /// A file it would replace states no length cider reads, so that file
+    /// stayed.
+    HeldUnstated,
+}
+
+impl LengthRefusal {
+    /// Whether the refused file itself is at fault, not the held one.
+    #[must_use]
+    pub const fn blames_the_release(self) -> bool {
+        match self {
+            Self::TooShort { .. } | Self::Unstated => true,
+            Self::HeldUnstated => false,
+        }
+    }
 }
 
 impl fmt::Display for LengthRefusal {
@@ -139,9 +153,12 @@ impl fmt::Display for LengthRefusal {
                 f,
                 "completed download's video is only {minutes} of {of_minutes} minutes long"
             ),
-            Self::Unread => f.write_str(
-                "completed download's video length could not be checked against the file it \
-                 would replace",
+            Self::Unstated => f.write_str(
+                "completed download's video states no length cider can read, so it replaced \
+                 no file",
+            ),
+            Self::HeldUnstated => f.write_str(
+                "the file in the library states no length cider can read, so it was not replaced",
             ),
         }
     }
@@ -194,9 +211,12 @@ mod test {
                 }))
             }
             FailureReason::VideoLength(LengthRefusal::TooShort { .. }) => {
-                Some(FailureReason::VideoLength(LengthRefusal::Unread))
+                Some(FailureReason::VideoLength(LengthRefusal::Unstated))
             }
-            FailureReason::VideoLength(LengthRefusal::Unread) => {
+            FailureReason::VideoLength(LengthRefusal::Unstated) => {
+                Some(FailureReason::VideoLength(LengthRefusal::HeldUnstated))
+            }
+            FailureReason::VideoLength(LengthRefusal::HeldUnstated) => {
                 Some(FailureReason::NoWantedEpisode)
             }
             FailureReason::NoWantedEpisode => Some(FailureReason::EpisodesUnwanted),

@@ -7,6 +7,7 @@ use cider_metadata::MetadataError;
 use cider_storage::StorageError;
 
 use crate::fs::FileOpError;
+use crate::length::Unmeasured;
 
 /// Failure modes of the import pipeline and the movie service.
 #[derive(Debug, thiserror::Error)]
@@ -153,6 +154,16 @@ pub enum ImportError {
         /// The source path that was refused.
         path: String,
         refusal: LengthRefusal,
+    },
+
+    /// cider could not ask a file for the length an import is judged by, through
+    /// no fault of the file: nothing was decided or placed.
+    #[error("could not ask {path} for its length: {source}")]
+    MeasureLength {
+        /// The download's file, or a held file it would replace.
+        path: String,
+        #[source]
+        source: Unmeasured,
     },
 
     /// A movie operation referenced a movie that does not exist. Names only a

@@ -78,7 +78,9 @@ pub fn map_import_error(err: ImportError) -> CiderError {
             "nothing was deleted: {path} is outside every reachable root folder; mount its disk \
              or move the file into a root folder, then delete again"
         )),
-        ImportError::File(_) => CiderError::Internal(err.to_string()),
+        ImportError::File(_) | ImportError::MeasureLength { .. } => {
+            CiderError::Internal(err.to_string())
+        }
     }
 }
 

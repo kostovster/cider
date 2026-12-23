@@ -19,7 +19,8 @@ use cider_storage::{
     GrabTarget, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile, NewSeason, NewSeries,
     QualityProfileUpdate, Storage,
 };
-use cider_test_support::{FakeDownloadClient, media_files};
+use cider_test_support::FakeDownloadClient;
+use cider_test_support::media_files::LengthAnswer;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
@@ -1687,7 +1688,7 @@ async fn a_better_copy_of_another_cut_replaces_the_held_file() {
 }
 
 #[tokio::test]
-async fn a_better_copy_cider_chose_leaves_a_held_file_whose_length_cannot_be_read() {
+async fn a_better_copy_cider_chose_leaves_a_held_file_that_states_no_length() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = TempDir::new().expect("library");
     let movie = seed_upgradable_movie(&storage, library.path()).await;
@@ -1695,7 +1696,7 @@ async fn a_better_copy_cider_chose_leaves_a_held_file_whose_length_cannot_be_rea
         &library
             .path()
             .join("Heat (1995)/Heat (1995) WEBDL-720p.avi"),
-        &[AVI_HEADER, media_files::stated_length(None).as_bytes()].concat(),
+        &[AVI_HEADER, LengthAnswer::Unstated.file_end().as_bytes()].concat(),
     );
     record_movie(&storage, &movie, &held, QualityTier::WebDl720p).await;
     let (_downloads, client, _source) = download("Heat.1995.1080p.BluRay.x264-GRP", RUNTIME);
@@ -1706,7 +1707,7 @@ async fn a_better_copy_cider_chose_leaves_a_held_file_whose_length_cannot_be_rea
         matches!(
             outcome,
             Err(ImportError::LengthRefused {
-                refusal: LengthRefusal::Unread,
+                refusal: LengthRefusal::HeldUnstated,
                 ..
             })
         ),

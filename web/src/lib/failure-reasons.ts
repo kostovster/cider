@@ -120,13 +120,18 @@ const CAUSES: readonly Cause[] = [
     },
   },
   {
-    test: /video length could not be checked/i,
-    label: "Its length couldn't be checked",
+    test: /video states no length/i,
+    label: "Its length couldn't be read",
     tried: {
-      one: "its length couldn't be checked",
-      every: () => "their lengths couldn't be checked",
-      last: "the last one's length couldn't be checked",
+      one: "its length couldn't be read",
+      every: () => "their lengths couldn't be read",
+      last: "the last one's length couldn't be read",
     },
+  },
+  {
+    test: /^the file in the library states no length/i,
+    label: "Your file's length couldn't be read",
+    tried: alike("your file's length couldn't be read"),
   },
   {
     test: /rejected by the peer/i,
