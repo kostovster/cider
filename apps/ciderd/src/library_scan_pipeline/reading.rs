@@ -19,7 +19,7 @@ use cider_parser::LibraryName;
 
 use crate::library_scan::{ScanError, ScanUnit};
 
-use super::SeriesKeying;
+use super::video::{self, SeriesKeying};
 
 const NO_FOLDER_TITLE_SCORE: f64 = 0.0;
 
@@ -170,7 +170,7 @@ pub async fn series_verdict(
         .await?
         .map(|found| sidecar_candidate(series_title, found));
     let named = match series_title {
-        Some(title) => match super::keyed_series_candidates(service, title).await {
+        Some(title) => match video::keyed_series_candidates(service, title).await {
             SeriesKeying::Keyed(candidates) => candidates,
             SeriesKeying::ProviderFailed(err) => return Err(err),
         },
