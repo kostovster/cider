@@ -10003,4 +10003,58 @@ mod test {
         );
         pool.close().await;
     }
+
+    #[tokio::test]
+    async fn the_newest_outcome_index_comes_and_goes_and_every_outcome_stays() {
+        let dir = TempDir::new().expect("a temp dir is created");
+        let pool = outcome_causes_pool(&dir).await;
+        let version = MIGRATOR
+            .iter()
+            .find(|migration| migration.description == "newest outcome index")
+            .expect("the migration ships")
+            .version;
+        apply_through_version(&pool, version - 1).await;
+        let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+        let outcomes = search_outcome_rows(&pool).await;
+
+        run(&pool).await.expect("the migration applies");
+        let migrated = (
+            schema_objects(&pool).await,
+            search_outcome_rows(&pool).await,
+        );
+        let oldest = u32::try_from(version).expect("a version is small");
+        run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+        let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
+        let kept = search_outcome_rows(&pool).await;
+        run(&pool).await.expect("the migration applies again");
+
+        let index = (
+            "index".to_owned(),
+            "idx_indexer_search_outcome_newest".to_owned(),
+        );
+        assert_eq!(
+            (
+                vec![index],
+                outcomes.clone(),
+                earlier.clone(),
+                outcomes,
+                true
+            ),
+            (
+                migrated
+                    .0
+                    .iter()
+                    .filter(|object| !earlier.1.contains(object))
+                    .map(|(kind, name, _sql)| (kind.clone(), name.clone()))
+                    .collect(),
+                migrated.1,
+                rolled_back,
+                kept,
+                schema_objects(&pool).await == migrated.0,
+            ),
+            "the migration adds one index and changes no outcome, the rollback takes that index \
+             back alone, and a redeploy builds it again",
+        );
+        pool.close().await;
+    }
 }
