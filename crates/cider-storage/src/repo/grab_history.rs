@@ -25,15 +25,32 @@ use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::redact;
 
-const ITEM_FAILURES: &str = "WITH floor AS MATERIALIZED (
-         SELECT MAX(created_at) AS at FROM track_history WHERE track_id = ?1 AND kind = ?3
+// The item grabs `g` of track `?1` that speak against their copy: `?2` is the
+// failed status, `?3` the reason of a download imported for another title,
+// whose copy of the track nobody tried.
+macro_rules! failed_item_grabs {
+    () => {
+        "grab_tracks c JOIN grab_history g ON g.id = c.grab_id
+          WHERE c.track_id = ?1 AND g.status = ?2 AND g.finished_at IS NOT NULL
+            AND g.failure_reason IS NOT ?3"
+    };
+}
+
+const ITEM_FAILURES: &str = concat!(
+    "WITH floor AS MATERIALIZED (
+         SELECT MAX(created_at) AS at FROM track_history WHERE track_id = ?1 AND kind = ?4
      )
      SELECT COUNT(DISTINCT g.finished_at) AS streak, MAX(g.finished_at) AS streak_last
-       FROM floor f
-       JOIN grab_tracks c ON c.track_id = ?1
-       JOIN grab_history g ON g.id = c.grab_id
-      WHERE g.status = ?2 AND g.finished_at IS NOT NULL
-        AND (f.at IS NULL OR f.at < g.finished_at)";
+       FROM floor f JOIN ",
+    failed_item_grabs!(),
+    " AND (f.at IS NULL OR f.at < g.finished_at)"
+);
+
+const FAILED_ITEM_RELEASES: &str = concat!(
+    "SELECT DISTINCT g.release_id FROM ",
+    failed_item_grabs!(),
+    " AND g.finished_at > ?4 ORDER BY g.release_id"
+);
 
 const TITLE_RETRIES: &str = "SELECT CASE
          WHEN EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = ?1) THEN NULL
@@ -1278,7 +1295,7 @@ impl<'a> GrabHistoryRepo<'a> {
     /// Track `track_id`'s consecutive item-grab failures since it last
     /// imported a file: the distinct times an item grab covering it ended
     /// failed, and the newest of them. A grab ended with no end time counts
-    /// none.
+    /// none, nor does one whose download was imported for another title.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a stored time out of range, or
@@ -1287,6 +1304,7 @@ impl<'a> GrabHistoryRepo<'a> {
         let streak = sqlx::query_as::<_, StoredStreak>(ITEM_FAILURES)
             .bind(track_id)
             .bind(GrabStatus::Failed.as_str())
+            .bind(FailureReason::ImportedForAnother.to_string())
             .bind(TRACK_STREAK_END.as_str())
             .fetch_one(self.pool.read())
             .await?;
@@ -1317,7 +1335,8 @@ impl<'a> GrabHistoryRepo<'a> {
     }
 
     /// The release ids of the item grabs covering track `track_id` that ended
-    /// failed in the 14 days before `now` (Unix seconds).
+    /// failed in the 14 days before `now` (Unix seconds), but one whose download
+    /// was imported for another title.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
@@ -1326,18 +1345,14 @@ impl<'a> GrabHistoryRepo<'a> {
         track_id: i64,
         now: i64,
     ) -> Result<Vec<String>, StorageError> {
-        sqlx::query_scalar(
-            "SELECT DISTINCT g.release_id
-               FROM grab_tracks c JOIN grab_history g ON g.id = c.grab_id
-              WHERE c.track_id = ?1 AND g.status = ?2 AND g.finished_at > ?3
-              ORDER BY g.release_id",
-        )
-        .bind(track_id)
-        .bind(GrabStatus::Failed.as_str())
-        .bind(now.strict_sub(TEMPORARY_BLOCKLIST_SECS))
-        .fetch_all(self.pool.read())
-        .await
-        .map_err(StorageError::from)
+        sqlx::query_scalar(FAILED_ITEM_RELEASES)
+            .bind(track_id)
+            .bind(GrabStatus::Failed.as_str())
+            .bind(FailureReason::ImportedForAnother.to_string())
+            .bind(now.strict_sub(TEMPORARY_BLOCKLIST_SECS))
+            .fetch_all(self.pool.read())
+            .await
+            .map_err(StorageError::from)
     }
 
     /// The id of the newest grab, `0` before the first.

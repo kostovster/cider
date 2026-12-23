@@ -7957,6 +7957,64 @@ async fn item_failures_count_the_track_s_ended_item_grabs_since_its_last_import(
 }
 
 #[tokio::test]
+async fn a_song_s_download_imported_for_another_title_is_no_failure_of_its_release() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = listed_album(&storage).await;
+    failed_item_grab(
+        &storage,
+        album.id,
+        "rid-tried",
+        album.paranoid,
+        "the download holds no copy of the wanted track",
+        3_000,
+    )
+    .await;
+    let untried = grab_covering(
+        &storage,
+        album.id,
+        "rid-untried",
+        GrabStatus::Grabbed,
+        &[album.paranoid],
+    )
+    .await;
+    let history = storage.grab_history();
+    history
+        .mark_imported_by_client_handle(
+            untried.download_client,
+            "hash-rid-untried",
+            Some(album_target(album.id + 1)),
+            4_000,
+        )
+        .await
+        .expect("the download is imported for another album");
+
+    assert_eq!(
+        (
+            GrabStatus::Failed,
+            ConsecutiveFailures::since(1, at(3_000)),
+            vec!["rid-tried".to_owned()],
+        ),
+        (
+            history
+                .by_id(untried.id)
+                .await
+                .expect("the grab reads")
+                .expect("the grab")
+                .status,
+            history
+                .item_failures(album.paranoid)
+                .await
+                .expect("the item failures read"),
+            history
+                .failed_item_releases(album.paranoid, 5_000)
+                .await
+                .expect("the failed item releases read"),
+        ),
+        "nobody tried the song's copy, so its next search may take it at once",
+    );
+}
+
+#[tokio::test]
 async fn an_open_album_grab_and_an_open_item_grab_are_told_apart() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album = listed_album(&storage).await;
