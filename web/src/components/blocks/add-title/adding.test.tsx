@@ -576,9 +576,9 @@ describe("what stands in an add's way", () => {
     openSearch("movie", "dune");
     await user.click(await row(/Dune: Part Two/));
 
-    const note = (await screen.findByText((_, node) =>
-      Boolean(node?.matches("p") && node.textContent?.startsWith(text)),
-    )) as HTMLElement;
+    const note = await screen.findByText((_, node) =>
+      Boolean(node?.matches("p") && node.textContent.startsWith(text)),
+    );
     expectText("add notice", classesOf(note), surfaceOf(note));
     expect(screen.getByRole("button", { name: "Add movie" })).toBeDisabled();
     await user.click(screen.getByRole("link", { name: action }));

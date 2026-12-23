@@ -80,7 +80,7 @@ function unloadIsBlocked(): boolean {
 }
 
 function location(): string {
-  return screen.getByTestId("location").textContent ?? "";
+  return screen.getByTestId("location").textContent;
 }
 
 function FromProbe() {

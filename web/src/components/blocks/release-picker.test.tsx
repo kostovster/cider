@@ -204,7 +204,7 @@ describe("ReleasePickerDialog", () => {
     expect(within(cleanRow).queryByText("Blocklisted")).toBeNull();
     expect(within(cleanRow).getByRole("button", { name: "Grab Clean Release" })).toBeEnabled();
     // The server's rank stands: the blocklisted release keeps its first place.
-    const rows = screen.getAllByRole("listitem").map((row) => row.textContent ?? "");
+    const rows = screen.getAllByRole("listitem").map((row) => row.textContent);
     expect(rows.findIndex((t) => t.includes("Blocked Release"))).toBeLessThan(
       rows.findIndex((t) => t.includes("Clean Release")),
     );
@@ -269,9 +269,7 @@ describe("ReleasePickerDialog", () => {
     expect(within(usenetRow).getByText("No seeder count")).toBeInTheDocument();
 
     // The first word of each row's release title, top to bottom.
-    const order = screen
-      .getAllByRole("listitem")
-      .map((row) => (row.textContent ?? "").split(" ")[0]);
+    const order = screen.getAllByRole("listitem").map((row) => row.textContent.split(" ")[0]);
     expect(order).toEqual(["Few", "Usenet", "Many"]);
     expect(screen.getByText("Best match first")).toBeInTheDocument();
   });
@@ -302,7 +300,7 @@ describe("ReleasePickerDialog", () => {
       expect(within(dialog).queryByRole("button", { name: "Best match" })).toBeNull();
       const order = within(within(dialog).getByRole("list", { name: "Releases" }))
         .getAllByRole("listitem")
-        .map((row) => (row.textContent ?? "").split(" ")[0]);
+        .map((row) => row.textContent.split(" ")[0]);
       expect(order).toEqual(["Few", "None", "Many"]);
     },
   );
