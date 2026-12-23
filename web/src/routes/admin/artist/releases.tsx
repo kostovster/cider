@@ -5,7 +5,7 @@ import type { AlbumView } from "@/lib/api";
 import { dotJoin, formatCount } from "@/lib/format";
 import { releaseTypeLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
-import { albumChip, notMonitored } from "@/lib/status";
+import { albumChip, notMonitored } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import { useMinuteTick } from "@/hooks/useMinuteTick";
