@@ -11,7 +11,9 @@ import { NAV_ITEMS, useNavBadges } from "@/routes/admin/shell/nav-items";
 import { navSectionFor } from "@/routes/admin/shell/nav-section";
 import { PHONE_GUTTER } from "@/routes/admin/shell/gutter";
 import { TaskScreenContext } from "@/routes/admin/shell/task-screen";
+import { portalPart, settingsPart } from "@/routes/parts";
 import { useUiStore } from "@/store";
+import { onceIdle } from "@/lib/lazyPart";
 import { cn } from "@/lib/utils";
 
 function useRouteFade(): boolean {
@@ -81,6 +83,14 @@ export function AdminShell() {
   const openSearch = useCallback(() => setCommandPaletteOpen(true), [setCommandPaletteOpen]);
 
   useCommandHotkey(toggleCommandPalette);
+  useEffect(
+    () =>
+      onceIdle(() => {
+        void settingsPart.loadAhead();
+        void portalPart.loadAhead();
+      }),
+    [],
+  );
 
   // Focus <main> directly rather than following #main: settings pages read the hash as an anchor.
   const handleSkip = (event: MouseEvent<HTMLAnchorElement>) => {

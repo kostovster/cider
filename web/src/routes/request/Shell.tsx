@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router";
 import { Inbox, LogOut, Search, User, UserRound, type LucideIcon } from "lucide-react";
 
@@ -14,7 +14,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { PHONE_GUTTER } from "@/routes/admin/shell/gutter";
 import { initialOf } from "@/lib/format";
+import { onceIdle } from "@/lib/lazyPart";
 import { cn } from "@/lib/utils";
+import { adminPart } from "@/routes/parts";
 import { usePortalLogout } from "@/routes/request/logout";
 import { SignedOutShell, SkipLink } from "@/routes/request/signed-out-shell";
 
@@ -175,6 +177,10 @@ function SignedInShell({ username }: { username: string }) {
  */
 export function RequestShell() {
   const { user } = useRequestIdentity();
+  // Browse leads an administrator back to the admin app; a household user never opens it.
+  const isAdmin = user?.role === "admin";
+  useEffect(() => (isAdmin ? onceIdle(() => void adminPart.loadAhead()) : undefined), [isAdmin]);
+
   return user === undefined ? (
     <SignedOutShell>
       <Outlet />
