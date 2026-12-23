@@ -208,7 +208,9 @@ impl<'a> AlbumRepo<'a> {
     pub const fn new(pool: &'a Pool) -> Self {
         Self { pool }
     }
+}
 
+impl AlbumRepo<'_> {
     /// Insert an album and return the stored row.
     ///
     /// The Cover Art Archive `cover_art_url` is derived here from the album's
