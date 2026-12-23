@@ -2156,7 +2156,7 @@ async fn the_list_and_the_detail_count_the_aired_monitored_episodes_without_a_fi
         FakeSeriesLibrary::default()
             .seed_series(series(1, "Breaking Bad"))
             .seed_list_counts(1, 1, 4)
-            .seed_detail(detail(1, "Breaking Bad")),
+            .seed_detail(stored_detail()),
     );
     let h = harness(library).await;
     let ([first_season, _], [filed, _]) = store_series(&h.storage).await;
@@ -2212,17 +2212,48 @@ async fn the_list_and_the_detail_count_the_aired_monitored_episodes_without_a_fi
         ),
         "only season 2's aired, monitored, file-less episode is missing",
     );
+    assert_eq!(
+        json!(["upcoming", "missing", "missing"]),
+        states_of(&detail),
+        "season 1 waits for its unaired episode, and the unmonitored one counts for nothing",
+    );
     h.close().await;
 }
 
-async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Value) {
+// The detail of the series `store_series` stores, its seasons by the ids they have there.
+fn stored_detail() -> SeriesDetail {
+    SeriesDetail {
+        series: series(1, "Breaking Bad"),
+        monitors_new_seasons: false,
+        seasons: [1, 2]
+            .into_iter()
+            .map(|id| SeasonWithCounts {
+                season: season(id, 1, u16::try_from(id).expect("season number"), true),
+                total_episodes: 1,
+                downloaded_episodes: 0,
+            })
+            .collect(),
+        recent_history: Vec::new(),
+    }
+}
+
+// The state of season 1, of season 2 and of the series.
+fn states_of(detail: &Value) -> Value {
+    json!([
+        detail["seasons"][0]["state"],
+        detail["seasons"][1]["state"],
+        detail["series"]["state"],
+    ])
+}
+
+async fn list_and_detail_while_downloading(downloading: &[usize]) -> (Value, Value) {
     use cider_core::GrabTargetKind;
     use cider_storage::{GrabTarget, GrabbedBy, NewEpisodeHistory, NewGrab};
 
     let library = Arc::new(
         FakeSeriesLibrary::default()
             .seed_series(series(1, "Breaking Bad"))
-            .seed_detail(detail(1, "Breaking Bad")),
+            .seed_detail(stored_detail()),
     );
     let h = harness(library).await;
     let (_, episodes) = store_series(&h.storage).await;
@@ -2290,12 +2321,33 @@ async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Valu
 
     let (_, list) = h.send("GET", "/api/series", None).await;
     let (_, detail) = h.send("GET", "/api/series/1", None).await;
-    let counts = (
+    h.close().await;
+    (list, detail)
+}
+
+async fn missing_counts_while_downloading(downloading: &[usize]) -> (Value, Value) {
+    let (list, detail) = list_and_detail_while_downloading(downloading).await;
+    (
         list[0]["missing_episodes"].clone(),
         detail["series"]["missing_episodes"].clone(),
-    );
-    h.close().await;
-    counts
+    )
+}
+
+#[tokio::test]
+async fn the_detail_rolls_each_season_and_the_series_up_from_their_episodes() {
+    for (downloading, states) in [
+        (&[][..], json!(["missing", "missing", "missing"])),
+        (&[0][..], json!(["downloading", "missing", "downloading"])),
+        (&[1][..], json!(["missing", "downloading", "downloading"])),
+    ] {
+        let (_, detail) = list_and_detail_while_downloading(downloading).await;
+
+        assert_eq!(
+            states,
+            states_of(&detail),
+            "while the episodes {downloading:?} download",
+        );
+    }
 }
 
 #[tokio::test]

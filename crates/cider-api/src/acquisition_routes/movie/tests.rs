@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::time::Duration;
 
 use cider_common::error::CiderError;
@@ -24,6 +23,7 @@ use crate::acquisition_routes::view::{
     SearchResultView, SearchTierView, SkippedIndexerView,
 };
 use crate::client_queues::ClientQueue;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 async fn movie(storage: &Storage, in_cinemas_at: Option<Timestamp>) -> i64 {
@@ -334,7 +334,7 @@ async fn a_movie_whose_usenet_post_died_is_tried_now_on_its_page_and_in_the_list
         .await
         .expect("movie lookup")
         .expect("the movie");
-    let listed = listed(&storage, &tracked, &HashSet::new(), 12 * HOUR).await;
+    let listed = listed(&storage, &tracked, &InFlight::default(), 12 * HOUR).await;
     let view = status_of_movie(&storage, id, 12 * HOUR).await;
     assert_eq!(
         (
@@ -472,10 +472,10 @@ async fn held_movie_as(
 async fn listed(
     storage: &Storage,
     tracked: &TrackedMovie,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: i64,
 ) -> Option<MovieSchedule> {
-    super::schedules(storage, [tracked], downloading, at(now))
+    super::schedules(storage, [tracked], in_flight, at(now))
         .await
         .expect("the list's schedules")
         .remove(&tracked.movie.id)
@@ -515,7 +515,7 @@ async fn a_held_movie_below_its_cutoff_reads_upgrading_with_a_daily_next_search(
         ),
         (
             status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await,
-            listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            listed(&storage, &tracked, &InFlight::default(), 13 * HOUR).await,
         ),
         "a Blu-ray 1080p file under a 4K cutoff is searched for a better copy a day after \
              its last search, on its page and in the list alike",
@@ -541,7 +541,7 @@ async fn a_held_movie_whose_container_states_no_length_seeks_a_better_copy_only_
         let tracked = held_movie_as(&storage, below_cutoff, Some(at(1)), extension, runtime).await;
 
         let view = status_of_movie(&storage, tracked.movie.id, 13 * HOUR).await;
-        let schedule = listed(&storage, &tracked, &HashSet::new(), 13 * HOUR)
+        let schedule = listed(&storage, &tracked, &InFlight::default(), 13 * HOUR)
             .await
             .expect("a monitored movie is listed");
 
@@ -578,7 +578,7 @@ async fn a_held_movie_at_its_cutoff_is_complete_and_seeks_nothing() {
         (
             view.verdict,
             view.next_search_at,
-            listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            listed(&storage, &tracked, &InFlight::default(), 13 * HOUR).await,
         ),
     );
 }
@@ -602,7 +602,7 @@ async fn waits_for_its_release(in_cinemas_at: Option<Timestamp>, gate: ReleaseGa
             view.gates,
             view.last_search_at,
             view.next_search_at,
-            listed(&storage, &tracked, &HashSet::new(), 13 * HOUR).await,
+            listed(&storage, &tracked, &InFlight::default(), 13 * HOUR).await,
         ),
         "a held movie its release gate holds waits on that gate, seeks no better copy and \
              has no next search",
@@ -676,8 +676,10 @@ async fn a_held_movie_whose_better_copy_downloads_waits_on_its_download() {
             listed(
                 &storage,
                 &tracked,
-                &HashSet::from([(GrabTargetKind::Movie, id)]),
-                13 * HOUR
+                &InFlight::read(&storage, &hub)
+                    .await
+                    .expect("the open grabs"),
+                13 * HOUR,
             )
             .await,
         ),

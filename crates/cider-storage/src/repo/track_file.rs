@@ -174,6 +174,22 @@ struct TrackFileRow {
     grab_id: Option<i64>,
 }
 
+// `TrackFileRow`'s typed column list, spliced into its queries by `with_sql!`;
+// it names its table, since a query that joins others reads it too.
+macro_rules! track_file_row {
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)* r#"track_files.id AS "id!: i64",
+                   track_files.track_id AS "track_id!: i64",
+                   track_files.path,
+                   track_files.size_bytes AS "size_bytes!: i64",
+                   track_files.quality AS "quality?: String",
+                   track_files.parsed AS "parsed?: String",
+                   track_files.imported_at AS "imported_at!: i64",
+                   track_files.grab_id AS "grab_id?: i64""#
+        ] $($rest)*)
+    };
+}
+
 /// Persistence for the `track_files` table.
 pub struct TrackFileRepo<'a> {
     pool: &'a Pool,
@@ -304,28 +320,21 @@ impl<'a> TrackFileRepo<'a> {
         &self,
         migration: i64,
     ) -> Result<Vec<TrackFile>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackFileRow,
             r#"SELECT
-                   f.id AS "id!: i64",
-                   f.track_id AS "track_id!: i64",
-                   f.path,
-                   f.size_bytes AS "size_bytes!: i64",
-                   f.quality AS "quality?: String",
-                   f.parsed AS "parsed?: String",
-                   f.imported_at AS "imported_at!: i64",
-                   f.grab_id AS "grab_id?: i64"
-               FROM track_files f
-               JOIN tracks t ON t.id = f.track_id
-               JOIN grab_history g ON g.id = f.grab_id
+                   "# + track_file_row!() + r#"
+               FROM track_files
+               JOIN tracks t ON t.id = track_files.track_id
+               JOIN grab_history g ON g.id = track_files.grab_id
                JOIN _sqlx_migrations m ON m.version = ?1
                WHERE g.album_id = t.album_id
-                 AND f.imported_at < unixepoch(m.installed_on)
+                 AND track_files.imported_at < unixepoch(m.installed_on)
                  AND t.duration_ms IS NOT NULL
                  AND NOT EXISTS (SELECT 1 FROM grab_tracks c WHERE c.grab_id = g.id)
-               ORDER BY t.album_id, f.id"#,
+               ORDER BY t.album_id, track_files.id"#,
             migration,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -356,20 +365,13 @@ impl<'a> TrackFileRepo<'a> {
     /// unrecognised stored quality tier), or [`StorageError::Query`] on a query
     /// failure.
     pub async fn by_id(&self, id: i64) -> Result<Option<TrackFile>, StorageError> {
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             TrackFileRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   track_id AS "track_id!: i64",
-                   path,
-                   size_bytes AS "size_bytes!: i64",
-                   quality AS "quality?: String",
-                   parsed AS "parsed?: String",
-                   imported_at AS "imported_at!: i64",
-                   grab_id AS "grab_id?: i64"
+                   "# + track_file_row!() + r#"
                FROM track_files WHERE id = ?1"#,
             id,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -382,20 +384,13 @@ impl<'a> TrackFileRepo<'a> {
     /// unrecognised stored quality tier), or [`StorageError::Query`] on a query
     /// failure.
     pub async fn by_path(&self, path: &str) -> Result<Option<TrackFile>, StorageError> {
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             TrackFileRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   track_id AS "track_id!: i64",
-                   path,
-                   size_bytes AS "size_bytes!: i64",
-                   quality AS "quality?: String",
-                   parsed AS "parsed?: String",
-                   imported_at AS "imported_at!: i64",
-                   grab_id AS "grab_id?: i64"
+                   "# + track_file_row!() + r#"
                FROM track_files WHERE path = ?1"#,
             path,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -408,20 +403,13 @@ impl<'a> TrackFileRepo<'a> {
     /// unrecognised stored quality tier), or [`StorageError::Query`] on a query
     /// failure.
     pub async fn by_track(&self, track_id: i64) -> Result<Vec<TrackFile>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackFileRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   track_id AS "track_id!: i64",
-                   path,
-                   size_bytes AS "size_bytes!: i64",
-                   quality AS "quality?: String",
-                   parsed AS "parsed?: String",
-                   imported_at AS "imported_at!: i64",
-                   grab_id AS "grab_id?: i64"
+                   "# + track_file_row!() + r#"
                FROM track_files WHERE track_id = ?1 ORDER BY imported_at, id"#,
             track_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -1038,20 +1026,13 @@ where
     let size_bytes = u64_to_i64(file.size_bytes)?;
     let quality = file.quality.map(|tier| tier.as_str().to_owned());
     let imported_at = datetime_to_unix(file.imported_at);
-    let row = sqlx::query_as!(
+    let row = super::with_sql!(sqlx::query_as {
         TrackFileRow,
         r#"INSERT INTO track_files
-               (track_id, path, size_bytes, quality, parsed, imported_at, grab_id)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-           RETURNING
-               id AS "id!: i64",
-               track_id AS "track_id!: i64",
-               path,
-               size_bytes AS "size_bytes!: i64",
-               quality AS "quality?: String",
-               parsed AS "parsed?: String",
-               imported_at AS "imported_at!: i64",
-               grab_id AS "grab_id?: i64""#,
+                   (track_id, path, size_bytes, quality, parsed, imported_at, grab_id)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+               RETURNING
+                   "# + track_file_row!(),
         file.track_id,
         file.path,
         size_bytes,
@@ -1059,7 +1040,7 @@ where
         file.parsed,
         imported_at,
         file.grab_id,
-    )
+    })
     .fetch_one(executor)
     .await
     .map_err(|err| write_error(err, &format!("track file {}", file.path)))?;

@@ -126,7 +126,7 @@ mod test {
         fault::drop_table(&storage, "activity_event").await;
         let server = plex().await;
 
-        super::super::merge_split_plex_albums(&storage, Some(&client(&server))).await;
+        super::super::rejudge::merge_split_plex_albums(&storage, Some(&client(&server))).await;
 
         assert!(
             capture.has_line_with(&[

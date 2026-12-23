@@ -292,6 +292,20 @@ struct TrackRow {
     duration_ms: Option<i64>,
 }
 
+// `TrackRow`'s typed column list, spliced into its queries by `with_sql!`.
+macro_rules! track_row {
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)* r#"id AS "id!: i64",
+                   album_id AS "album_id!: i64",
+                   mb_id AS "mb_id?: String",
+                   disc_number AS "disc_number!: i64",
+                   track_number AS "track_number!: i64",
+                   title,
+                   duration_ms AS "duration_ms?: i64""#
+        ] $($rest)*)
+    };
+}
+
 /// Persistence for the `tracks` table.
 pub struct TrackRepo<'a> {
     pool: &'a Pool,
@@ -315,26 +329,20 @@ impl<'a> TrackRepo<'a> {
         let mb_id = track.mb_id.as_ref().map(|id| id.as_str().to_owned());
         let disc_number = u16_to_i64(track.disc_number);
         let track_number = u16_to_i64(track.track_number);
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"INSERT INTO tracks
                    (album_id, mb_id, disc_number, track_number, title, duration_ms)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                RETURNING
-                   id AS "id!: i64",
-                   album_id AS "album_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   disc_number AS "disc_number!: i64",
-                   track_number AS "track_number!: i64",
-                   title,
-                   duration_ms AS "duration_ms?: i64""#,
+                   "# + track_row!(),
             track.album_id,
             mb_id,
             disc_number,
             track_number,
             track.title,
             track.duration_ms,
-        )
+        })
         .fetch_one(self.pool.write())
         .await
         .map_err(|err| write_error(err, &format!("track {}", track.title)))?;
@@ -347,19 +355,13 @@ impl<'a> TrackRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_id(&self, id: i64) -> Result<Option<Track>, StorageError> {
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   album_id AS "album_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   disc_number AS "disc_number!: i64",
-                   track_number AS "track_number!: i64",
-                   title,
-                   duration_ms AS "duration_ms?: i64"
+                   "# + track_row!() + r#"
                FROM tracks WHERE id = ?1"#,
             id,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -371,20 +373,14 @@ impl<'a> TrackRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_album(&self, album_id: i64) -> Result<Vec<Track>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   album_id AS "album_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   disc_number AS "disc_number!: i64",
-                   track_number AS "track_number!: i64",
-                   title,
-                   duration_ms AS "duration_ms?: i64"
+                   "# + track_row!() + r#"
                FROM tracks WHERE album_id = ?1
                ORDER BY disc_number, track_number, id"#,
             album_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -397,20 +393,14 @@ impl<'a> TrackRepo<'a> {
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_recording(&self, recording: &MbId) -> Result<Vec<Track>, StorageError> {
         let recording = recording.as_str();
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   album_id AS "album_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   disc_number AS "disc_number!: i64",
-                   track_number AS "track_number!: i64",
-                   title,
-                   duration_ms AS "duration_ms?: i64"
+                   "# + track_row!() + r#"
                FROM tracks WHERE mb_id = ?1
                ORDER BY id"#,
             recording,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -475,25 +465,17 @@ impl<'a> TrackRepo<'a> {
 
     // One statement for both reads, so they share the wanted predicate.
     async fn wanted(&self, album_id: i64, without_file: bool) -> Result<Vec<Track>, StorageError> {
-        let optional = EditionExtra::Optional.as_str();
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"SELECT
-                   t.id AS "id!: i64",
-                   t.album_id AS "album_id!: i64",
-                   t.mb_id AS "mb_id?: String",
-                   t.disc_number AS "disc_number!: i64",
-                   t.track_number AS "track_number!: i64",
-                   t.title,
-                   t.duration_ms AS "duration_ms?: i64"
+                   "# + track_row!() + r#"
                FROM tracks t
-               WHERE t.album_id = ?1 AND t.edition_extra IS NOT ?2
-                 AND (NOT ?3 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))
+               WHERE t.album_id = ?1 AND "# + WANTED_TRACK + r#"
+                 AND (NOT ?2 OR NOT EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id))
                ORDER BY t.disc_number, t.track_number, t.id"#,
             album_id,
-            optional,
             without_file,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -619,25 +601,19 @@ impl<'a> TrackRepo<'a> {
     ) -> Result<Option<Track>, StorageError> {
         let sets_duration = update.duration_ms.is_some();
         let duration_ms = update.duration_ms.flatten();
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             TrackRow,
             r#"UPDATE tracks
                    SET title = COALESCE(?2, title),
                        duration_ms = CASE WHEN ?3 THEN ?4 ELSE duration_ms END
                  WHERE id = ?1
                RETURNING
-                   id AS "id!: i64",
-                   album_id AS "album_id!: i64",
-                   mb_id AS "mb_id?: String",
-                   disc_number AS "disc_number!: i64",
-                   track_number AS "track_number!: i64",
-                   title,
-                   duration_ms AS "duration_ms?: i64""#,
+                   "# + track_row!(),
             id,
             update.title,
             sets_duration,
             duration_ms,
-        )
+        })
         .fetch_optional(self.pool.write())
         .await?;
         row.map(Self::decode_row).transpose()

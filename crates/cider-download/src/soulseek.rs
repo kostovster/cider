@@ -189,7 +189,7 @@ impl SoulseekClient {
                 .iter()
                 .try_fold(0_u64, |total, file| total.checked_add(bytes(file)))
         };
-        let (state, size_bytes, downloaded_bytes) = sum(|file| file.size)
+        let (state, size_bytes, downloaded_bytes) = sum(SlskdFile::size_or_zero)
             .zip(sum(|file| file.bytes_transferred))
             .map_or_else(
                 || {
@@ -579,7 +579,7 @@ impl DownloadClient for SoulseekClient {
                     })
                     .map(|file| EnqueueFile {
                         filename: file.filename.clone(),
-                        size: file.size,
+                        size: file.size_or_zero(),
                     })
                     .collect(),
             })
@@ -822,7 +822,7 @@ impl FolderBatch {
                     (!slsk::has_control_char(&file.filename)).then(|| {
                         Ok(EnqueueFile {
                             filename: address::join_remote_path(&listing.name, &file.filename),
-                            size: file.size,
+                            size: file.size_or_zero(),
                         })
                     })
                 } else {

@@ -1,8 +1,10 @@
 //! A Soulseek peer address, `slsk://<peer>/<path>`: its one parse and the
-//! forms it is written in; and slskd's API-key header and application state.
+//! forms it is written in; and slskd's API-key header, application state and
+//! the reader of the numbers in its answers.
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use url::Url;
 
 use crate::path;
@@ -113,6 +115,20 @@ pub fn has_control_char(name: &str) -> bool {
     name.contains(|c: char| c.is_ascii_control())
 }
 
+/// Deserializes a number of slskd's answer, `None` for any value `N` cannot
+/// hold and for one that is no whole number.
+///
+/// # Errors
+/// The deserializer's own error, when the value is no JSON at all.
+pub fn stated_number<'de, D, N>(deserializer: D) -> Result<Option<N>, D::Error>
+where
+    D: Deserializer<'de>,
+    N: TryFrom<u64>,
+{
+    Value::deserialize(deserializer)
+        .map(|value| value.as_u64().and_then(|number| N::try_from(number).ok()))
+}
+
 /// slskd's answer to `GET /api/v0/application`; a server state holding a
 /// word that is not one of slskd's own flags does not decode.
 #[derive(Debug, Deserialize)]
@@ -178,7 +194,7 @@ where
 mod test {
     use proptest::prelude::*;
 
-    use super::{SlskAddress, SlskdApplication};
+    use super::{SlskAddress, SlskdApplication, stated_number};
 
     // ASCII, non-ASCII, both separators and the URL metacharacters.
     const PEER: &str = "[a-zA-Z0-9 ./\\\\%?#Üïé日本-]{1,12}";
@@ -260,6 +276,30 @@ mod test {
                 .is_well_formed()
             })
             .collect::<Vec<_>>(),
+        );
+    }
+
+    #[test]
+    fn a_number_reads_as_stated_only_within_its_range() {
+        fn read<N: TryFrom<u64>>(json: &str) -> Option<N> {
+            stated_number(&mut serde_json::Deserializer::from_str(json)).expect("a JSON value")
+        }
+        assert_eq!(
+            vec![Some(0), Some(u32::MAX), None, None, None, None, None],
+            [
+                "0",
+                "4294967295",
+                "4294967296",
+                "-1",
+                "1.5",
+                "null",
+                r#""1""#
+            ]
+            .map(read::<u32>),
+        );
+        assert_eq!(
+            vec![Some(u64::MAX), None, None],
+            ["18446744073709551615", "18446744073709551616", "-1"].map(read::<u64>),
         );
     }
 
