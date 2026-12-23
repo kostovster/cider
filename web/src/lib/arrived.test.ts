@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { arrivedLine, arrivedTotal, narrowed } from "@/lib/arrived";
+import { arrivedLine, arrivedTotal } from "@/lib/arrived";
 import { makeArrived, makeArrivedMockup } from "@/test/fixtures";
 
 const NOW = new Date(2026, 10, 11, 10, 0);
@@ -22,17 +22,5 @@ describe("arrivedLine", () => {
 describe("arrivedTotal", () => {
   it("adds up every kind", () => {
     expect([arrivedTotal(WEEK), arrivedTotal(makeArrived())]).toEqual([43, 0]);
-  });
-});
-
-describe("narrowed", () => {
-  it("keeps what the chip names", () => {
-    const line = (lens: Parameters<typeof narrowed>[1]) => arrivedLine(narrowed(WEEK, lens));
-    expect([line("all"), line("movies"), line("episodes"), line("albums")]).toEqual([
-      "2 movies · 11 episodes · 30 albums",
-      "2 movies",
-      "11 episodes",
-      "30 albums",
-    ]);
   });
 });

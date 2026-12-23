@@ -317,7 +317,7 @@ describe("Needs you on the phone", () => {
     serveHome({ home: makeHomeView() });
     renderHome();
 
-    expect(await screen.findByText("30 in the next 4 weeks")).toBeInTheDocument();
+    expect(await within(await libraryPanel()).findByText("Free space")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /needs? you$/ })).toBeNull();
   });
 });

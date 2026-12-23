@@ -1,16 +1,14 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link } from "react-router";
-import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Film, MicVocal, PackageOpen, Tv, type LucideIcon } from "lucide-react";
 
 import { api, type SetupStatusView } from "@/lib/api";
-import { arrivedTotal, narrowed } from "@/lib/arrived";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
-import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { useHome } from "@/hooks/useHome";
-import { useLayout, type Layout } from "@/hooks/useLayout";
+import { useLayout } from "@/hooks/useLayout";
 import { useLibraryList } from "@/hooks/useLibraryList";
 import { useUiStore } from "@/store";
 import type { AddTitleKind } from "@/store/add-title";
@@ -46,42 +44,9 @@ export function Home() {
   );
 }
 
-// A count is `undefined` until its read answers and `null` once that read failed.
-function headerLine({
-  layout,
-  arrived,
-  releases,
-}: {
-  layout: Layout;
-  arrived: number | null | undefined;
-  releases: number | null | undefined;
-}): string | undefined {
-  if (arrived === undefined || releases === undefined) {
-    return undefined;
-  }
-  const coming = (count: number) =>
-    layout === "desktop"
-      ? formatCountOf(count, { one: "release", many: "releases" })
-      : formatCount(count);
-  const line = dotJoin([
-    arrived ? `${formatCount(arrived)} arrived this week` : null,
-    releases === null ? null : `${coming(releases)} in the next 4 weeks`,
-  ]);
-  return line === "" ? undefined : line;
-}
-
-function answered<T>(
-  { data, isError }: UseQueryResult<T>,
-  count: (data: T) => number,
-): number | null | undefined {
-  if (data !== undefined) {
-    return count(data);
-  }
-  return isError ? null : undefined;
-}
-
 function HomeContent() {
   const layout = useLayout();
+  const comingId = useId();
   // The windows are fixed at mount: a Home left open past midnight keeps its days until it remounts.
   const [windows] = useState(() => windowsAt(new Date()));
   const home = useHome();
@@ -97,55 +62,48 @@ function HomeContent() {
   const header = (
     <PageHeader
       title="Home"
-      description={
-        empty
-          ? undefined
-          : headerLine({
-              layout,
-              arrived: answered(home, (view) => arrivedTotal(view.arrived)),
-              releases: answered(next.query, (items) => items.length),
-            })
-      }
       actions={layout === "desktop" ? <CalendarFeedButton /> : undefined}
       phoneActions={<HomePhoneActions />}
     />
   );
-  const list = empty ? (
+  const coming = empty ? (
     <HomeWelcome />
   ) : (
-    <UpcomingList
-      next={next.query}
-      visible={next.visible}
-      past={past}
-      after={after}
-      lens={next.lens}
-      windows={windows}
-      layout={layout}
-    />
+    <section aria-labelledby={comingId} className="not-first:mt-2 lg:not-first:mt-4">
+      <div className="flex flex-col gap-3 lg:mb-3 lg:flex-row lg:flex-wrap lg:items-center lg:gap-x-4 lg:gap-y-2">
+        <h2 id={comingId} className="text-subsection font-semibold lg:mr-auto">
+          Next 4 weeks
+        </h2>
+        <LensChips
+          label="Show"
+          lenses={next.chips}
+          value={next.lens}
+          onChange={next.setLens}
+          className="lg:flex-wrap"
+        />
+      </div>
+      <UpcomingList
+        next={next.query}
+        visible={next.visible}
+        past={past}
+        after={after}
+        lens={next.lens}
+        windows={windows}
+        layout={layout}
+      />
+    </section>
   );
-  const chips = empty ? null : (
-    <LensChips
-      label="Show"
-      lenses={next.chips}
-      value={next.lens}
-      onChange={next.setLens}
-      {...(layout === "desktop" ? { className: "mt-6" } : {})}
-    />
-  );
-  const arrived = home.data ? (
-    <ArrivedCard arrived={narrowed(home.data.arrived, next.lens)} layout={layout} />
-  ) : null;
+  const arrived = home.data ? <ArrivedCard arrived={home.data.arrived} layout={layout} /> : null;
   const library = <LibraryPanel home={home.data ?? null} layout={layout} />;
 
   if (layout === "desktop") {
     return (
       <ContentContainer>
         {header}
-        {chips}
         <div className="mt-6 grid grid-cols-12 items-start gap-6">
           <div className="col-span-8 flex flex-col gap-4">
             {arrived}
-            {list}
+            {coming}
           </div>
           <div className="col-span-4 flex flex-col gap-6">
             <NeedsYou home={home} layout={layout} />
@@ -160,9 +118,8 @@ function HomeContent() {
       {header}
       <div className="mt-4 flex flex-col gap-4">
         <NeedsYou home={home} layout={layout} />
-        {chips}
         {arrived}
-        {list}
+        {coming}
         {library}
         <CalendarFeedRow />
       </div>
