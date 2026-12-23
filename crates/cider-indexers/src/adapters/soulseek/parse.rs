@@ -70,14 +70,12 @@ pub(super) fn is_complete(body: &str) -> bool {
 /// Map a slskd search response body into per-file [`Release`] rows.
 ///
 /// A file whose peer or filename is empty or holds an ASCII control character,
-/// or whose assembled `slsk://` URI does not parse, is skipped (a single bad
-/// row must not fail the whole response). A number out of range reads as not stated.
-/// `seeders` / `leechers` stay empty (non-torrent convention);
-/// `published_at` is stamped with ingest time because slskd reports none.
+/// or whose `slsk://` URI does not parse, is skipped; a number out of range
+/// reads as not stated. `published_at` is the time of the call.
 ///
 /// # Errors
-/// Returns the serde detail string with [`ParseErrorKind::InvalidValue`]
-/// when the body is not the expected JSON shape.
+/// [`ParseErrorKind::InvalidValue`] with serde's message when the body is not
+/// the expected JSON shape.
 pub(super) fn releases(body: &str) -> Result<Vec<Release>, ParseFailure> {
     let parsed: SearchDto = serde_json::from_str(body).map_err(|err| ParseFailure {
         detail: err.to_string(),
