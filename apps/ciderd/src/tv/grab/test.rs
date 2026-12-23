@@ -261,27 +261,23 @@ async fn an_episode_grab_admits_no_import_tick_until_its_coverage_is_recorded() 
     let client = FakeDownloadClient::new();
     let probe = RegistrationProbe::spawn(&storage, &client);
 
-    series_grabs(
-        &storage,
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
-    )
-    .grab(
-        &series,
-        &GrabRelease::from(&pack_candidate(
-            "episode",
-            "Series.S01E01.1080p.WEB-DL",
-            false,
-        )),
-        GrabbedBy::Cider,
-        at(10_000),
-        Some(SeasonCoverage::one(
-            1,
-            episodes.into_iter().take(1).collect(),
-        )),
-    )
-    .await
-    .expect("grab");
+    series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone()))
+        .grab(
+            &series,
+            &GrabRelease::from(&pack_candidate(
+                "episode",
+                "Series.S01E01.1080p.WEB-DL",
+                false,
+            )),
+            GrabbedBy::Cider,
+            at(10_000),
+            Some(SeasonCoverage::one(
+                1,
+                episodes.into_iter().take(1).collect(),
+            )),
+        )
+        .await
+        .expect("grab");
 
     assert!(
         !probe.admitted_before_return().await,
@@ -302,20 +298,16 @@ async fn a_season_pack_grab_admits_no_import_tick_until_its_coverage_is_recorded
     let client = FakeDownloadClient::new();
     let probe = RegistrationProbe::spawn(&storage, &client);
 
-    series_grabs(
-        &storage,
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
-    )
-    .grab(
-        &series,
-        &GrabRelease::from(&pack_candidate("pack", "Series.S01.1080p.WEB-DL", false)),
-        GrabbedBy::Cider,
-        at(10_000),
-        Some(SeasonCoverage::one(1, episodes)),
-    )
-    .await
-    .expect("grab");
+    series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone()))
+        .grab(
+            &series,
+            &GrabRelease::from(&pack_candidate("pack", "Series.S01.1080p.WEB-DL", false)),
+            GrabbedBy::Cider,
+            at(10_000),
+            Some(SeasonCoverage::one(1, episodes)),
+        )
+        .await
+        .expect("grab");
 
     assert!(
         !probe.admitted_before_return().await,

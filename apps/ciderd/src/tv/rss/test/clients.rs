@@ -156,11 +156,7 @@ async fn the_season_pack_pass_skips_usenet_packs_without_a_usenet_client() {
     let qbit = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, qbit.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, qbit.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -222,11 +218,9 @@ async fn pack_tick_with(
     seed_indexer(&storage, "primary", &indexer).await;
     let season_id = storage.episodes().by_series(1).await.expect("episodes")[0].season_id;
 
-    let metrics = rss_sync_once(
-        series_grabs(&storage, &bus, Arc::new(router)),
-        no_throttle(),
-        || at(10_000),
-    )
+    let metrics = rss_sync_once(series_grabs(&storage, &bus, router), no_throttle(), || {
+        at(10_000)
+    })
     .await;
     let outcome = storage
         .activity_events()

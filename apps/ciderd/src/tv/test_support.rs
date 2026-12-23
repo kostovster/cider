@@ -18,11 +18,16 @@ pub const RELEASE_MAGNET: &str = "magnet:?xt=urn:btih:bb03e07deadbeefcafef00dba5
 pub const SEASON_PACK_TITLE: &str = "Breaking.Bad.S03.1080p.WEB-DL.x264-FLUX";
 
 // The adapters of a search over `storage` dial the tests' own servers.
-pub fn series_grabs<C>(storage: &Storage, events: &EventBus, clients: Arc<C>) -> SeriesGrabs
+pub fn series_grabs<C>(storage: &Storage, events: &EventBus, clients: C) -> SeriesGrabs
 where
     C: ClientRouter + 'static,
 {
-    SeriesGrabs::new(storage.clone(), dialling_cache(), events.clone(), clients)
+    SeriesGrabs::new(
+        storage.clone(),
+        dialling_cache(),
+        events.clone(),
+        Arc::new(clients),
+    )
 }
 
 pub fn hd_profile() -> QualityProfile {

@@ -31,11 +31,7 @@ async fn search_series_missing_now_grabs_every_missing_episode() {
         .expect("the seeded series is derived-monitored");
 
     let summary = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )
@@ -70,7 +66,7 @@ async fn search_series_missing_now_counts_one_error_when_its_indexers_cannot_be_
         series_grabs(
             &storage,
             &bus,
-            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+            ClientList::qbittorrent(1, FakeDownloadClient::new()),
         ),
         &series,
         at(10_000),
@@ -139,7 +135,7 @@ async fn search_missing_over_a_series_ends_at_its_aggregate_budget() {
     let strategy = TvAcquisition::new(series_grabs(
         &storage,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ClientList::qbittorrent(1, client.clone()),
     ))
     .await
     .expect("the indexer list loads");
@@ -225,7 +221,7 @@ async fn search_missing_keeps_the_answering_indexers_release_when_another_hangs(
     let strategy = TvAcquisition::new(series_grabs(
         &storage,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ClientList::qbittorrent(1, client.clone()),
     ))
     .await
     .expect("the indexer list loads");
@@ -298,7 +294,7 @@ async fn the_season_pack_pass_stops_at_a_spent_budget() {
     let strategy = TvAcquisition::new(series_grabs(
         &storage,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ClientList::qbittorrent(1, FakeDownloadClient::new()),
     ))
     .await
     .expect("the indexer list loads");
@@ -360,11 +356,7 @@ async fn search_series_missing_now_reports_an_indexer_list_failure_as_errored() 
     storage.close().await;
 
     let summary = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )
@@ -403,11 +395,7 @@ async fn search_series_missing_now_reports_a_blocklist_read_failure_as_errored()
     cider_test_support::drop_table(&storage, "download_blocklist").await;
 
     let summary = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )
@@ -464,11 +452,7 @@ async fn search_series_missing_now_is_a_noop_when_nothing_is_missing() {
         .expect("series");
 
     let summary = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )

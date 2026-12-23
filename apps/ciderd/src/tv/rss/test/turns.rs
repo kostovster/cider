@@ -27,11 +27,7 @@ async fn unaired_episode_is_not_auto_searched() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -56,11 +52,7 @@ async fn an_episode_missing_for_over_thirty_days_is_searched_once_a_day() {
     let indexer = ranked_tv_indexer(&[]).await;
     seed_indexer(&storage, "primary", &indexer).await;
     let client = FakeDownloadClient::new();
-    let grabs = series_grabs(
-        &storage,
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
-    );
+    let grabs = series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone()));
     let day = 86_400;
     let tick = |secs: i64| {
         rss_sync_once(grabs.clone(), SignedDuration::from_hours(4), move || {
@@ -94,7 +86,7 @@ async fn a_season_pack_search_stamps_every_episode_it_covers() {
         grabs: series_grabs(
             &storage,
             &bus,
-            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+            ClientList::qbittorrent(1, FakeDownloadClient::new()),
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
@@ -173,11 +165,7 @@ async fn an_undated_episode_of_a_season_with_no_aired_episode_is_not_auto_search
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -204,11 +192,7 @@ async fn episode_reopens_after_its_grab_flips_to_failed() {
     let client = FakeDownloadClient::new();
 
     let first = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -249,11 +233,7 @@ async fn episode_reopens_after_its_grab_flips_to_failed() {
     );
 
     let second = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(20_000),
     )
@@ -282,11 +262,7 @@ async fn xmen_stale_open_grab_freezes_episodes_until_flipped_failed() {
     let client = FakeDownloadClient::new();
 
     let first = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -296,11 +272,7 @@ async fn xmen_stale_open_grab_freezes_episodes_until_flipped_failed() {
     // Second tick: the grab is stale (open, but nothing is progressing it) —
     // the episode must stay frozen, not be re-grabbed.
     let second = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(20_000),
     )
@@ -332,11 +304,7 @@ async fn xmen_stale_open_grab_freezes_episodes_until_flipped_failed() {
 
     // Third tick: the episodes are re-searchable now the stale grab is gone.
     let third = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(30_000),
     )
@@ -369,11 +337,7 @@ async fn tick_within_recheck_window_skips_the_series() {
     let recheck = SignedDuration::from_hours(1);
 
     let first = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         recheck,
         || at(10_000),
     )
@@ -384,11 +348,7 @@ async fn tick_within_recheck_window_skips_the_series() {
     );
 
     let second = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         recheck,
         || at(10_001),
     )
@@ -414,11 +374,7 @@ async fn tick_after_recheck_window_re_examines_the_series() {
     let recheck = SignedDuration::from_hours(1);
 
     let first = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         recheck,
         || at(10_000),
     )
@@ -430,11 +386,7 @@ async fn tick_after_recheck_window_re_examines_the_series() {
 
     // One hour and a second later — past the window.
     let later = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         recheck,
         || at(13_601),
     )
@@ -472,11 +424,7 @@ async fn an_episode_whose_usenet_post_died_mid_run_is_searched_again_at_the_next
     seed_indexer(&storage, "primary", &indexer).await;
     let posts = DeadPosts::serve(&storage).await;
     let client = FakeDownloadClient::new();
-    let grabs = series_grabs(
-        &storage,
-        &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
-    );
+    let grabs = series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone()));
     let started = Timestamp::now();
     let minutes = |count| started + SignedDuration::from_mins(count);
     storage
@@ -571,11 +519,7 @@ async fn the_search_after_a_dead_post_stamps_neither_the_sibling_episode_nor_the
         .await;
     let after_the_post = next_search_of_episode(&storage, episodes[1]).await;
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         SignedDuration::from_hours(4),
         Timestamp::now,
     )
@@ -654,11 +598,7 @@ async fn a_dead_season_pack_is_searched_again_out_of_turn_and_stamps_only_what_i
         )
         .await;
     let tick = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         SignedDuration::from_hours(4),
         move || visited,
     )

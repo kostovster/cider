@@ -157,11 +157,7 @@ async fn the_search_asks_no_held_episode_file() {
         if by_hand {
             let series = storage.series().by_id(1).await.expect("a read");
             rss::search_series_missing_now(
-                series_grabs(
-                    &storage,
-                    &bus,
-                    Arc::new(ClientList::qbittorrent(1, client.clone())),
-                ),
+                series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
                 &series.expect("the series"),
                 at(10_000),
             )
@@ -471,11 +467,7 @@ async fn search_missing_never_searches_a_held_episode_for_a_better_copy() {
         .expect("the series");
 
     let summary = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )

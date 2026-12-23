@@ -58,11 +58,7 @@ async fn loop_take(
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -154,11 +150,7 @@ async fn the_loop_grabs_the_series_episode_when_another_show_outranks_it() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -202,11 +194,7 @@ async fn the_season_pack_pass_grabs_the_series_pack_when_another_shows_pack_outr
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -253,11 +241,7 @@ async fn the_loop_grabs_an_episode_named_by_the_series_alias() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -285,11 +269,7 @@ async fn the_season_pack_pass_grabs_a_pack_named_by_the_series_alias() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -328,11 +308,7 @@ async fn the_loop_grabs_no_release_extending_an_alias_or_off_its_year() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -364,11 +340,7 @@ async fn search_missing_does_not_grab_another_show_whose_title_contains_the_seri
         .expect("the seeded series is derived-monitored");
 
     rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     )
@@ -462,11 +434,7 @@ async fn an_episode_search_does_not_grab_a_release_of_another_season() {
     let client = FakeDownloadClient::new();
 
     rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )

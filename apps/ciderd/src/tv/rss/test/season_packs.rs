@@ -47,11 +47,7 @@ async fn a_partly_missing_season_falls_back_to_a_pack_after_two_empty_cycles() {
     let mut grabbed = Vec::new();
     for cycle in 1..=3 {
         let metrics = rss_sync_once(
-            series_grabs(
-                &storage,
-                &bus,
-                Arc::new(ClientList::qbittorrent(1, client.clone())),
-            ),
+            series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
             no_throttle(),
             move || at(10_000 * cycle),
         )
@@ -128,11 +124,7 @@ async fn a_pack_grab_downloads_only_the_missing_episodes_files() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -169,11 +161,7 @@ async fn span_query_indexer(releases: &[(&str, &str)]) -> MockServer {
 async fn span_tick(storage: &Storage, client: &FakeDownloadClient) -> TickMetrics {
     let (bus, _disp) = quiet_bus();
     rss_sync_once(
-        series_grabs(
-            storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -190,7 +178,7 @@ async fn a_season_whose_pack_search_stayed_empty_searches_the_series_spans() {
     let strategy = TvAcquisition::new(series_grabs(
         &storage,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ClientList::qbittorrent(1, FakeDownloadClient::new()),
     ))
     .await
     .expect("the indexer list loads");
@@ -399,7 +387,7 @@ async fn a_span_grab_covers_only_the_seasons_its_release_spans() {
     let strategy = TvAcquisition::new(series_grabs(
         &failing,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+        ClientList::qbittorrent(1, FakeDownloadClient::new()),
     ))
     .await
     .expect("the indexer list loads");
@@ -522,11 +510,7 @@ async fn full_missing_season_prefers_a_pack_and_maps_grabbed_to_every_episode() 
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -644,11 +628,7 @@ async fn season_pack_grab_links_grab_id_on_every_covered_episode() {
     let client = FakeDownloadClient::new();
 
     let metrics = rss_sync_once(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         no_throttle(),
         || at(10_000),
     )
@@ -700,11 +680,7 @@ async fn pack_failure_backoff_aggregates_worst_across_covered_episodes() {
     }
     let client = FakeDownloadClient::new();
     let strategy = TvAcquisition {
-        grabs: series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        grabs: series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
     };
@@ -743,7 +719,7 @@ async fn a_pack_outcome_is_recorded_on_the_season_and_an_episode_outcome_on_the_
         grabs: series_grabs(
             &storage,
             &bus,
-            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+            ClientList::qbittorrent(1, FakeDownloadClient::new()),
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
@@ -825,7 +801,7 @@ async fn a_season_whose_searches_missed_a_source_counts_its_cycle_after_two_such
         grabs: series_grabs(
             &storage,
             &bus,
-            Arc::new(ClientList::qbittorrent(1, FakeDownloadClient::new())),
+            ClientList::qbittorrent(1, FakeDownloadClient::new()),
         ),
         indexers: Vec::new(),
         season_searches: Mutex::new(HashMap::new()),
@@ -966,7 +942,7 @@ async fn the_season_pack_search_hands_another_shows_pack_to_the_engine() {
     let strategy = TvAcquisition::new(series_grabs(
         &storage,
         &bus,
-        Arc::new(ClientList::qbittorrent(1, client.clone())),
+        ClientList::qbittorrent(1, client.clone()),
     ))
     .await
     .expect("the indexer list loads");
@@ -1062,11 +1038,7 @@ async fn a_pack_grab_the_request_timeout_cuts_off_still_records_its_coverage() {
         .expect("the seeded series is derived-monitored");
 
     let request = rss::search_series_missing_now(
-        series_grabs(
-            &storage,
-            &bus,
-            Arc::new(ClientList::qbittorrent(1, client.clone())),
-        ),
+        series_grabs(&storage, &bus, ClientList::qbittorrent(1, client.clone())),
         &series,
         at(10_000),
     );
@@ -1170,11 +1142,7 @@ where
     };
     tokio::join!(
         rss_sync_once(
-            series_grabs(
-                storage,
-                &bus,
-                Arc::new(ClientList::qbittorrent(1, client.clone()))
-            ),
+            series_grabs(storage, &bus, ClientList::qbittorrent(1, client.clone())),
             no_throttle(),
             || at(10_000)
         ),
