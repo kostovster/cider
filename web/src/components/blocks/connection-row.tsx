@@ -18,7 +18,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useLayout } from "@/hooks/useLayout";
-import { TONE_TEXT, type ChipStatus, type ReasonTone } from "@/lib/status";
+import { TONE_TEXT, type ChipStatus, type ReasonTone } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 
 /** What went wrong with a connection's last test or action, shown under its row. */

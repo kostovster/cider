@@ -21,7 +21,7 @@ import { formatBytes, formatList, formatReleaseAge, lowerFirst } from "@/lib/for
 import { profileWantsLabel, releaseTierLabel } from "@/lib/movieMeta";
 import { seasonName } from "@/lib/seasons";
 import { settingsHref } from "@/lib/settingsSections";
-import { BLOCKLISTED } from "@/lib/status";
+import { BLOCKLISTED } from "@/lib/status/chip";
 import { cn, unreachable } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDownloadsNotice } from "@/hooks/useDownloadsNotice";

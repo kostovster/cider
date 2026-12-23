@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api, errorMessage } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
-import { factChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { KeyRound } from "lucide-react";
 
