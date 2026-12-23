@@ -22,10 +22,7 @@ use cider_core::{
 use cider_events::{EventBus, LibraryPublisher};
 use cider_import::{AddMovie, ImportError};
 use cider_metadata::tmdb::TmdbProvider;
-use cider_metadata::{
-    Freshness, MovieMetadataProviderCore as _, SeriesMetadataProviderCore,
-    SeriesMetadataProviderExt as _,
-};
+use cider_metadata::{Freshness, MovieMetadataProviderCore as _, SeriesMetadataProviderCore};
 use cider_requests::{
     ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
     RequestService, SeriesListing, TitleHold,

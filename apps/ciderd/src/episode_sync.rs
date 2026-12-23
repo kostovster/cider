@@ -142,8 +142,8 @@ mod test {
         EpisodeDetail, MediaType, QualityTier, Series, SeriesDetail, SeriesStatus, TvdbId,
     };
     use cider_events::{BusConfig, EventBus};
+    use cider_metadata::Freshness;
     use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
-    use cider_metadata::{Freshness, SeriesMetadataProviderExt as _};
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
     use cider_storage::{NewSeries, Storage};
     use cider_test_support::FakeFailure;
@@ -265,9 +265,7 @@ mod test {
                     }],
                 ),
             StubOutcome::NotFound => fake,
-            StubOutcome::Transport => fake
-                .failing(SeriesCall::Series, FakeFailure::RateLimited)
-                .failing(SeriesCall::Episodes, FakeFailure::RateLimited),
+            StubOutcome::Transport => fake.failing(SeriesCall::Series, FakeFailure::RateLimited),
         }
     }
 

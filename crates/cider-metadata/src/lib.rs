@@ -21,8 +21,8 @@ pub mod wikimedia;
 use async_trait::async_trait;
 use cider_core::{
     AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata, ArtistMetadataSearchResult, Editions,
-    EpisodeDetail, ImdbId, MbId, MovieCandidate, MovieDetail, SeriesCandidate, SeriesDetail,
-    SeriesExternalId, SeriesFull, TmdbId, TrackMetadata, TvdbId,
+    ImdbId, MbId, MovieCandidate, MovieDetail, SeriesCandidate, SeriesExternalId, SeriesFull,
+    TmdbId, TrackMetadata, TvdbId,
 };
 use thiserror::Error;
 
@@ -171,31 +171,18 @@ pub trait SeriesMetadataProviderCore: Send + Sync {
         year: Option<u16>,
     ) -> Result<Vec<SeriesCandidate>, MetadataError>;
 
-    /// Fetch the structural record for a series by its TVDB id, from the cache
-    /// as `freshness` allows.
+    /// Fetch a series' structural record and its episodes by its TVDB id, from
+    /// the cache as `freshness` allows. An episodeless series lists none, never
+    /// an error.
     ///
     /// # Errors
     /// Returns [`MetadataError::NotFound`] when the id is unknown, or another
     /// [`MetadataError`] on auth/transport/shape failure.
-    async fn get_series(
+    async fn get_series_full(
         &self,
         id: TvdbId,
         freshness: Freshness,
-    ) -> Result<SeriesDetail, MetadataError>;
-
-    /// Fetch every episode of a series by its TVDB id, in the provider's order,
-    /// from the cache as `freshness` allows.
-    ///
-    /// An episodeless series is `Ok(Vec::new())`, never an error.
-    ///
-    /// # Errors
-    /// Returns [`MetadataError::NotFound`] when the id is unknown, or another
-    /// [`MetadataError`] on auth/transport/shape failure.
-    async fn get_series_episodes(
-        &self,
-        id: TvdbId,
-        freshness: Freshness,
-    ) -> Result<Vec<EpisodeDetail>, MetadataError>;
+    ) -> Result<SeriesFull, MetadataError>;
 
     /// Resolve a TMDB series id to its TVDB counterpart, returning `None` when
     /// the TMDB series is unknown or carries no TVDB cross-reference.
@@ -216,37 +203,6 @@ pub trait SeriesMetadataProviderCore: Send + Sync {
         &self,
         id: &SeriesExternalId,
     ) -> Result<Option<SeriesCandidate>, MetadataError>;
-}
-
-/// What any [`SeriesMetadataProviderCore`] also answers, built on its own methods.
-#[async_trait]
-pub trait SeriesMetadataProviderExt: SeriesMetadataProviderCore {
-    /// A series' structural detail together with its episodes, from the cache
-    /// as `freshness` allows.
-    ///
-    /// # Errors
-    /// The [`MetadataError`] of the detail or the episode fetch.
-    async fn get_series_full(
-        &self,
-        id: TvdbId,
-        freshness: Freshness,
-    ) -> Result<SeriesFull, MetadataError>;
-}
-
-#[async_trait]
-impl<T> SeriesMetadataProviderExt for T
-where
-    T: SeriesMetadataProviderCore + ?Sized,
-{
-    async fn get_series_full(
-        &self,
-        id: TvdbId,
-        freshness: Freshness,
-    ) -> Result<SeriesFull, MetadataError> {
-        let detail = self.get_series(id, freshness).await?;
-        let episodes = self.get_series_episodes(id, freshness).await?;
-        Ok(SeriesFull { detail, episodes })
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

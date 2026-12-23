@@ -58,8 +58,8 @@ pub struct SeriesCandidate {
     pub poster_url: Option<Url>,
 }
 
-/// The full structural metadata record for a single series, fetched after a
-/// candidate is chosen. Episodes are fetched separately (see [`EpisodeDetail`]).
+/// The full structural metadata record for a single series, without its
+/// episodes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SeriesDetail {
