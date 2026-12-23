@@ -2699,6 +2699,96 @@ mod test {
         );
     }
 
+    fn season_answer(number: u16, episodes: u16) -> ResponseTemplate {
+        let episodes: Vec<serde_json::Value> = (1..=episodes)
+            .map(
+                |episode| serde_json::json!({ "season_number": number, "episode_number": episode }),
+            )
+            .collect();
+        ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "season_number": number,
+            "episodes": episodes
+        }))
+    }
+
+    async fn serve_season(server: &MockServer, number: u16, answer: ResponseTemplate) {
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}/season/{number}")))
+            .respond_with(answer)
+            .mount(server)
+            .await;
+    }
+
+    async fn serve_series_of(server: &MockServer, seasons: &[u16]) {
+        Mock::given(method("GET"))
+            .and(path(format!("/3/find/{TV_TVDB_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(find_tv_body()))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/3/tv/{TV_TMDB_ID}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tv_body_of(seasons)))
+            .mount(server)
+            .await;
+    }
+
+    fn tv_body_of(seasons: &[u16]) -> serde_json::Value {
+        let mut body = tv_detail_body();
+        body["seasons"] = seasons
+            .iter()
+            .map(|number| serde_json::json!({ "season_number": number }))
+            .collect();
+        body
+    }
+
+    #[tokio::test]
+    async fn get_series_full_lists_episodes_in_season_order_whichever_season_answers_first() {
+        let server = MockServer::start().await;
+        serve_series_of(&server, &[1, 2]).await;
+        let late = season_answer(1, 2).set_delay(Duration::from_millis(100));
+        serve_season(&server, 1, late).await;
+        serve_season(&server, 2, season_answer(2, 1)).await;
+
+        let full = provider_for(&server)
+            .get_series_full(
+                TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
+                Freshness::Cached,
+            )
+            .await
+            .expect("full series");
+
+        assert_eq!(
+            vec![(1, 1), (1, 2), (2, 1)],
+            full.episodes
+                .iter()
+                .map(|episode| (episode.season_number, episode.episode_number))
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    #[tokio::test]
+    async fn get_series_full_fails_with_the_error_of_its_first_failed_season() {
+        let server = MockServer::start().await;
+        serve_series_of(&server, &[1, 2, 3]).await;
+        serve_season(&server, 1, season_answer(1, 1)).await;
+        let late = ResponseTemplate::new(401).set_delay(Duration::from_millis(100));
+        serve_season(&server, 2, late).await;
+        serve_season(&server, 3, ResponseTemplate::new(404)).await;
+
+        let err = provider_for(&server)
+            .get_series_full(
+                TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"),
+                Freshness::Cached,
+            )
+            .await
+            .expect_err("a season that cannot be read fails the series");
+
+        assert!(
+            matches!(err, MetadataError::AuthFailed { .. }),
+            "season 2's refusal is the answer, not season 3's: {err:?}"
+        );
+    }
+
     #[tokio::test]
     async fn get_series_unknown_tvdb_id_maps_to_not_found() {
         let server = MockServer::start().await;
