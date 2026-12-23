@@ -1,44 +1,19 @@
-import type {
-  AdminRequestView,
-  DownloadClientView,
-  HardlinkStateView,
-  RootFolderStateView,
-  RootFolderView,
-  ScanRootView,
-  ScanStatusView,
-  SearchResultView,
-  SourceCauseView,
-} from "@/lib/api";
+import type { AdminRequestView, ScanRootView, ScanStatusView, SearchResultView } from "@/lib/api";
 import {
   formatAgo,
   formatCount,
   formatCountOf,
-  formatDayHeading,
   formatDayMonth,
   formatList,
-  formatUnixDayMonth,
   MS_PER_SECOND,
   unixToIso,
-  upperFirst,
   wholePercent,
 } from "@/lib/format";
 import { searchResultWord } from "@/lib/musicMeta";
-import { type ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
-import type {
-  EpisodesReadyView,
-  MovieBrowseDetailView,
-  MovieCardView,
-  RequestView,
-  SeriesBrowseDetailView,
-} from "@/lib/requestApi";
+import type { RequestView } from "@/lib/requestApi";
 import { chip, type ChipStatus, type Entry } from "@/lib/status/chip";
-import {
-  AWAITED_RELEASE,
-  EPISODES,
-  IN_CINEMAS,
-  inCinemasSince,
-  percentSuffix,
-} from "@/lib/status/library";
+import { AWAITED_RELEASE, IN_CINEMAS, inCinemasSince } from "@/lib/status/library";
+import { nextEpisodeText, readyText } from "@/lib/status/portal";
 import { unreachable } from "@/lib/utils";
 
 export {
@@ -69,277 +44,28 @@ export {
   KEEPS_ITS_FILE,
   BEST_QUALITY,
 } from "@/lib/status/library";
-
-/** The chip of a movie's portal page while it is out in cinemas alone: "In cinemas since 18 Dec". */
-export function inCinemasChip(since: string, nowMs: number = Date.now()): ChipStatus {
-  return chip(IN_CINEMAS.tone, inCinemasSince(since, nowMs));
-}
-
-/**
- * A movie's next release: "Digital release on 19 Jan", or "No release date yet" while none is
- * known; `null` once every known one is out.
- */
-export function nextReleaseText(
-  next: MovieBrowseDetailView["next_release"],
-  nowMs: number = Date.now(),
-): string | null {
-  if (next === null) {
-    return null;
-  }
-  return next.release === null || next.on === null
-    ? "No release date yet"
-    : `${upperFirst(AWAITED_RELEASE[next.release])} on ${formatDayMonth(next.on, nowMs)}`;
-}
-
-export function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
-  const count = ready === aired ? "" : `${formatCount(ready)} of `;
-  return `${count}${formatCountOf(aired, EPISODES)} ready`;
-}
-
-/**
- * When the next episode airs: "Next one Fri 25 Dec", or "Starts Fri 25 Dec" before the first;
- * `null` while none is dated.
- */
-export function nextEpisodeText(
-  { aired, next_airs_at: next }: Pick<EpisodesReadyView, "aired" | "next_airs_at">,
-  nowMs: number = Date.now(),
-): string | null {
-  return next === null
-    ? null
-    : `${aired > 0 ? "Next one" : "Starts"} ${formatDayHeading(new Date(next), new Date(nowMs))}`;
-}
-
-/** The chip of what can be watched of a series or a season; `null` while nothing can. */
-export function episodesReadyChip(episodes: EpisodesReadyView | null): ChipStatus | null {
-  return episodes === null || episodes.ready === 0 ? null : chip("available", readyText(episodes));
-}
-
-const PORTAL_STATE = {
-  have: { tone: "available", word: "In library" },
-  partial: { tone: "available", word: "In library" },
-  downloading: { tone: "downloading", word: "Downloading" },
-  requested: { tone: "upcoming", word: "Requested" },
-  in_library: { tone: "upcoming", word: "Coming" },
-  missing: null,
-} as const satisfies Record<MovieCardView["state"], Entry | null>;
-
-/**
- * The chip of a portal title's served state, or `null` for a title with nothing to say. The
- * caller's own request reads You requested; `download_progress` adds the percent to
- * Downloading; a series held in part says how much, "8 of 9 ready".
- */
-export function portalChip(
-  title: Pick<MovieCardView, "state" | "requested_by_me" | "download_progress" | "episodes">,
-): ChipStatus | null {
-  const entry = PORTAL_STATE[title.state];
-  if (entry === null) {
-    return null;
-  }
-  if (title.state === "partial" && title.episodes !== null) {
-    const { ready, aired } = title.episodes;
-    return chip(entry.tone, `${formatCount(ready)} of ${formatCount(aired)} ready`);
-  }
-  if (title.state === "requested" && title.requested_by_me) {
-    return chip(entry.tone, "You requested");
-  }
-  const percent = title.state === "downloading" ? percentSuffix(title.download_progress) : "";
-  return chip(entry.tone, `${entry.word}${percent}`);
-}
-
-/**
- * The state of a portal series with no season left open: its title's chip, or Coming for
- * one served `missing`, every season of which then still wants an episode.
- */
-export function closedSeriesChip(
-  series: Pick<
-    SeriesBrowseDetailView,
-    "state" | "requested_by_me" | "download_progress" | "episodes"
-  >,
-): ChipStatus {
-  return portalChip(series) ?? chip(PORTAL_STATE.in_library.tone, PORTAL_STATE.in_library.word);
-}
-
-/**
- * The note of a season in the portal series detail's season list, or `null` for a season with
- * nothing to say: how many of its episodes are ready, Requested, or Coming for a season that
- * still wants an episode.
- */
-export function portalSeasonChip(
-  season: Pick<
-    SeriesBrowseDetailView["season_states"][number],
-    "episodes" | "requested" | "wanted"
-  >,
-): ChipStatus | null {
-  const ready = episodesReadyChip(season.episodes);
-  if (ready !== null) {
-    return ready;
-  }
-  if (season.requested) {
-    return chip(PORTAL_STATE.requested.tone, PORTAL_STATE.requested.word);
-  }
-  if (season.wanted) {
-    return chip(PORTAL_STATE.in_library.tone, PORTAL_STATE.in_library.word);
-  }
-  return null;
-}
-
-const HEALTH = {
-  healthy: { tone: "available", word: "Healthy" },
-  unhealthy: { tone: "failed", word: "Unhealthy" },
-} as const satisfies Record<string, Entry>;
-
-function isServedHealth(health: string): health is keyof typeof HEALTH {
-  return Object.hasOwn(HEALTH, health);
-}
-
-/**
- * The chip of a connection's served health; `null` (never probed) reads Unknown, and
- * an unrecognised string keeps its own word on the missing tone.
- */
-export function healthChip(health: string | null | undefined): ChipStatus {
-  if (!health) {
-    return chip("off", "Unknown");
-  }
-  if (isServedHealth(health)) {
-    return chip(HEALTH[health].tone, HEALTH[health].word);
-  }
-  return chip("missing", upperFirst(health));
-}
-
-/** The chip of a `/test` probe: its message on the probe's tone. */
-export function probeChip(result: NormalizedProbe): ChipStatus {
-  const tone = result.ok ? "available" : result.cause === "slowed" ? "missing" : "failed";
-  return chip(tone, result.message);
-}
-
-/** Where a connection check stands: nothing set up to check, running, or its probe's verdict. */
-export type ConnectionCheck =
-  | { readonly state: "unset" }
-  | { readonly state: "checking" }
-  | { readonly state: "probed"; readonly result: NormalizedProbe };
-
-const CHECKING: ChipStatus = chip("off", "Checking");
-
-const CONNECTION_WORDS = {
-  server: { unset: "Not connected", ok: "Connected", failed: "Can't connect" },
-  source: { unset: "Not set up", ok: "Healthy", failed: "Failing" },
-} as const;
-
-/**
- * The chip of a media server (`server`) or metadata source (`source`) on Settings ›
- * Media servers: a server not set up reads Not connected, a source Not set up.
- */
-export function connectionChip(
-  check: ConnectionCheck,
-  kind: keyof typeof CONNECTION_WORDS,
-): ChipStatus {
-  const words = CONNECTION_WORDS[kind];
-  switch (check.state) {
-    case "unset":
-      return chip(kind === "server" ? "off" : "missing", words.unset);
-    case "checking":
-      return CHECKING;
-    case "probed":
-      return check.result.ok ? chip("available", words.ok) : chip("failed", words.failed);
-    default:
-      return unreachable(check, `Unknown connection check: ${JSON.stringify(check)}`);
-  }
-}
-
-/** A resource the operator switched off. */
-export const DISABLED: ChipStatus = chip("off", "Disabled");
-
-/** A download client whose queue cider cannot read. */
-export const NOT_ANSWERING: ChipStatus = chip("failed", "Not answering");
-
-/** The chip of a download client: whether cider reads its queue, else its health. */
-export function clientChip(
-  client: Pick<DownloadClientView, "enabled" | "health" | "unread_since">,
-): ChipStatus {
-  if (!client.enabled) {
-    return DISABLED;
-  }
-  if (client.unread_since !== null) {
-    return NOT_ANSWERING;
-  }
-  return client.health ? healthChip(client.health) : CHECKING;
-}
-
-const SIT_OUT = {
-  rate_limited: { tone: "missing", word: "Slowed down" },
-  timed_out: { tone: "failed", word: "Benched" },
-  challenged: { tone: "missing", word: "Parked" },
-  auth_refused: { tone: "failed", word: "Login refused" },
-  unreachable: { tone: "failed", word: "Unreachable" },
-  malformed: { tone: "failed", word: "Unreadable" },
-  failed: { tone: "failed", word: "Unhealthy" },
-  blocked: { tone: "failed", word: "Not allowed" },
-} as const satisfies Record<SourceCauseView, Entry>;
-
-/** The chip of an indexer sitting out the searches, by why it sits out. */
-export function sitOutChip(cause: SourceCauseView): ChipStatus {
-  return chip(SIT_OUT[cause].tone, SIT_OUT[cause].word);
-}
-
-const HARDLINK = {
-  linked: { tone: "available", word: "Hardlinks", short: "Hardlinks" },
-  copies: { tone: "missing", word: "Imports copy", short: "Copies" },
-  copies_accepted: { tone: "off", word: "Copies accepted", short: "Accepted" },
-  untested: { tone: "off", word: "Not tested", short: "Not tested" },
-} as const satisfies Record<HardlinkStateView, Entry & { readonly short: string }>;
-
-/** How imports from one download client land in a root folder; `short` is the phone's word. */
-export function hardlinkChip(
-  state: HardlinkStateView,
-  { short = false }: { short?: boolean } = {},
-): ChipStatus {
-  const entry = HARDLINK[state];
-  return chip(entry.tone, short ? entry.short : entry.word);
-}
-
-// The worst check names the root: a copy nobody accepted, then a pair not tested.
-const HARDLINK_RANK = [
-  "copies",
-  "untested",
-  "copies_accepted",
-  "linked",
-] as const satisfies readonly HardlinkStateView[];
-
-const ROOT_STATE = {
-  ready: null,
-  missing: { tone: "failed", word: "Not found" },
-  refused: { tone: "failed", word: "No access" },
-} as const satisfies Record<RootFolderStateView, Entry | null>;
-
-/** Why cider cannot use a root folder; `null` while it can. */
-export function rootStateChip(state: RootFolderStateView): ChipStatus | null {
-  const entry = ROOT_STATE[state];
-  return entry === null ? null : chip(entry.tone, entry.word);
-}
-
-/**
- * Why cider cannot use a root folder, else how imports land in it, from its worst check;
- * accepted copies carry the day they were accepted unless `dated` is false. `null` for a
- * usable root before any check covers it.
- */
-export function rootFolderChip(
-  folder: RootFolderView,
-  { dated = true, nowMs = Date.now() }: { dated?: boolean; nowMs?: number } = {},
-): ChipStatus | null {
-  const unusable = rootStateChip(folder.state);
-  if (unusable !== null) {
-    return unusable;
-  }
-  const states = new Set(folder.hardlink.map((check) => check.state));
-  const worst = HARDLINK_RANK.find((state) => states.has(state));
-  if (worst === undefined) {
-    return null;
-  }
-  const accepted = folder.copies_accepted_at;
-  return worst === "copies_accepted" && accepted !== null && dated
-    ? chip("off", `Copies, accepted ${formatUnixDayMonth(accepted, nowMs)}`)
-    : hardlinkChip(worst);
-}
+export {
+  inCinemasChip,
+  nextReleaseText,
+  nextEpisodeText,
+  episodesReadyChip,
+  portalChip,
+  closedSeriesChip,
+  portalSeasonChip,
+} from "@/lib/status/portal";
+export {
+  healthChip,
+  probeChip,
+  type ConnectionCheck,
+  connectionChip,
+  DISABLED,
+  NOT_ANSWERING,
+  clientChip,
+  sitOutChip,
+  hardlinkChip,
+  rootStateChip,
+  rootFolderChip,
+} from "@/lib/status/connections";
 
 const SCAN_STATE = {
   idle: { tone: "off", word: "Not run yet" },
