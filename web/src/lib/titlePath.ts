@@ -3,8 +3,7 @@ import type { PortalKind } from "@/lib/portalKind";
 /** What a title of the library is. */
 export type TitleKind = "movie" | "series" | "artist" | "album";
 
-/** How a title's kind is written in a path, the app's and the API's alike. */
-export const TITLE_SEGMENTS = {
+const TITLE_SEGMENTS = {
   movie: "movies",
   series: "series",
   artist: "artists",
