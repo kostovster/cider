@@ -18,7 +18,7 @@ const schema = z.object({
   quorumRule: z.enum(["half", "any_two"]),
 });
 
-type FormValues = z.input<typeof schema>;
+export type FormValues = z.input<typeof schema>;
 
 // Thrown when the stored mode left Delete watched after the form loaded it.
 class ModeChangedElsewhere extends Error {}
