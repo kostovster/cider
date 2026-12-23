@@ -30,14 +30,12 @@ async-trait = { workspace = true }
 jiff = { workspace = true }
 lofty = { workspace = true }
 rustfft = { workspace = true }
-serde_json = { workspace = true }
 sha2 = { workspace = true }
 symphonia = { workspace = true }
 thiserror = { workspace = true }
 # `process` runs the audio fingerprint's decode in a child process.
 tokio = { workspace = true, features = ["process"] }
 tracing = { workspace = true }
-url = { workspace = true }
 
 [dev-dependencies]
 # Turns on this crate's own `test-util` seam for its tests, so the hung-refresh
@@ -50,10 +48,12 @@ cider-http = { path = "../cider-http", features = ["test-util"] }
 cider-storage = { path = "../cider-storage", features = ["test-util"] }
 cider-test-support = { path = "../cider-test-support" }
 proptest = { workspace = true }
+serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 tracing-subscriber = { workspace = true }
+url = { workspace = true }
 wiremock = { workspace = true }
 
 [lints]

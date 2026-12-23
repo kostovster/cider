@@ -34,7 +34,6 @@ cider-common = { path = "../cider-common", features = ["test-util"] }
 # `test_util` for the fast retry, roomy bucket and open egress guard most test
 # clients take.
 cider-http = { path = "../cider-http", features = ["test-util"] }
-tempfile = { workspace = true }
 wiremock = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 

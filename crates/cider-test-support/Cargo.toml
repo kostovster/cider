@@ -10,14 +10,12 @@ publish = false
 [dependencies]
 cider-core = { path = "../cider-core", features = ["serde"] }
 cider-download = { path = "../cider-download" }
-cider-events = { path = "../cider-events" }
 cider-http = { path = "../cider-http" }
 cider-metadata = { path = "../cider-metadata" }
 cider-storage = { path = "../cider-storage", features = ["crypto"] }
 
 async-trait = { workspace = true }
 bytes = { workspace = true }
-jiff = { workspace = true }
 lofty = { workspace = true }
 reqwest = { workspace = true }
 # `as_plain_user` drops a test thread's capabilities.
@@ -26,8 +24,6 @@ serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["process", "test-util"] }
-tracing = { workspace = true }
-url = { workspace = true }
 wiremock = { workspace = true }
 
 [lints]

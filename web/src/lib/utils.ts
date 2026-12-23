@@ -5,9 +5,7 @@ import { extendTailwindMerge } from "tailwind-merge";
 // Tailwind's own sizes, so it would read `text-<step>` as a colour and drop it beside one.
 const TYPE_SCALE = ["caption", "small", "body", "body-m", "subsection", "section", "page-title"];
 
-const twMerge = extendTailwindMerge({
-  extend: { classGroups: { "font-size": [{ text: TYPE_SCALE }] } },
-});
+const twMerge = extendTailwindMerge({ extend: { theme: { text: TYPE_SCALE } } });
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
