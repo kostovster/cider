@@ -17,7 +17,11 @@ import { makeCleanupPolicy, makeCleanupRuns } from "@/test/library";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders, testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
-import { CleanupCard, CleanupPage } from "@/routes/admin/settings/CleanupCard";
+import {
+  CleanupCard,
+  CleanupPage,
+  CleanupSummaryRow,
+} from "@/routes/admin/settings/cleanup/CleanupCard";
 import { apiError } from "@/test/fixtures";
 
 const NOW = new Date(2026, 10, 13, 18, 0);
@@ -759,54 +763,60 @@ describe("CleanupCard from lg", () => {
       expect(bodies).toHaveLength(1);
     });
 
-    it("refuses a save into Delete watched over a turn-off elsewhere once its confirm was backed out of", async () => {
-      let stored = SETTINGS;
-      stubReads();
-      server.use(http.get("/api/cleanup", () => HttpResponse.json(stored)));
-      const bodies: Record<string, unknown>[] = [];
-      server.use(
-        http.put("/api/cleanup", async ({ request }) => {
-          bodies.push(putBody.parse(await request.json()));
-          return HttpResponse.json(stored);
-        }),
-      );
-      const queryClient = testQueryClient();
-      const user = userEvent.setup();
-      renderWithProviders(<CleanupCard />, [OPEN], { queryClient });
+    it.each([
+      ["choosing another mode", "radio", "Report only"],
+      ["a discard", "button", "Discard"],
+    ])(
+      "refuses a save into Delete watched over a turn-off elsewhere once %s took its confirm back",
+      async (_way, role, name) => {
+        let stored = SETTINGS;
+        stubReads();
+        server.use(http.get("/api/cleanup", () => HttpResponse.json(stored)));
+        const bodies: Record<string, unknown>[] = [];
+        server.use(
+          http.put("/api/cleanup", async ({ request }) => {
+            bodies.push(putBody.parse(await request.json()));
+            return HttpResponse.json(stored);
+          }),
+        );
+        const queryClient = testQueryClient();
+        const user = userEvent.setup();
+        renderWithProviders(<CleanupCard />, [OPEN], { queryClient });
 
-      const margin = await marginInput();
-      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
-      const confirm = await screen.findByRole("dialog");
-      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
-      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-      await user.click(screen.getByRole("radio", { name: "Report only" }));
-      await waitFor(() =>
-        expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument(),
-      );
+        const margin = await marginInput();
+        await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+        const confirm = await screen.findByRole("dialog");
+        await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+        await user.click(screen.getByRole(role, { name }));
+        await waitFor(() =>
+          expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument(),
+        );
 
-      // Another tab turns Delete watched on, and this clean form takes it as its baseline.
-      stored = DELETE_MODE;
-      await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupSettings() });
-      await waitFor(() =>
-        expect(screen.getByRole("radio", { name: "Delete watched" })).toHaveAttribute(
-          "aria-checked",
-          "true",
-        ),
-      );
+        // Another tab turns Delete watched on, and this clean form takes it as its baseline.
+        stored = DELETE_MODE;
+        await queryClient.invalidateQueries({ queryKey: queryKeys.cleanupSettings() });
+        await waitFor(() =>
+          expect(screen.getByRole("radio", { name: "Delete watched" })).toHaveAttribute(
+            "aria-checked",
+            "true",
+          ),
+        );
 
-      // The other tab turns it off again; this form saves an unrelated edit.
-      stored = SETTINGS;
-      await user.clear(margin);
-      await user.type(margin, "24");
-      await user.click(screen.getByRole("button", { name: "Save" }));
+        // The other tab turns it off again; this form saves an unrelated edit.
+        stored = SETTINGS;
+        await user.clear(margin);
+        await user.type(margin, "24");
+        await user.click(screen.getByRole("button", { name: "Save" }));
 
-      expect(
-        await screen.findByText(
-          "Cleanup was switched to Report only elsewhere. Discard to load it, then choose Delete watched again.",
-        ),
-      ).toHaveAttribute("role", "alert");
-      expect(bodies).toEqual([]);
-    });
+        expect(
+          await screen.findByText(
+            "Cleanup was switched to Report only elsewhere. Discard to load it, then choose Delete watched again.",
+          ),
+        ).toHaveAttribute("role", "alert");
+        expect(bodies).toEqual([]);
+      },
+    );
 
     it("keeps the Delete watched confirm through a failed save", async () => {
       stubReads();
@@ -981,6 +991,18 @@ describe("CleanupCard from lg", () => {
 
       expect(await screen.findByText("No run yet.")).toBeInTheDocument();
     });
+  });
+});
+
+describe("CleanupSummaryRow below lg", () => {
+  it("reads the stored policy alone, so no visit to Library asks Plex", async () => {
+    // A read of the runs or the accounts has no answer here, which fails the test.
+    server.use(http.get("/api/cleanup", () => HttpResponse.json(SETTINGS)));
+    renderWithProviders(<CleanupSummaryRow />);
+
+    const row = await screen.findByRole("link", { name: /^Report only/ });
+    expect(row).toHaveTextContent("Report only Daily 05:00 · 2 of 2 accounts");
+    expect(row).toHaveAttribute("href", "/admin/settings/library/cleanup");
   });
 });
 
