@@ -1,8 +1,18 @@
 import { Skeleton } from "@/components/ui/skeleton";
 import { NAV_ITEMS } from "@/routes/admin/shell/nav-items";
-import { SIDEBAR_FRAME } from "@/routes/admin/shell/sidebar";
+import { SIDEBAR_FRAME } from "@/routes/admin/shell/sidebar-frame";
 
-/** The shell's silhouette while `GET /api/me` resolves. */
+/** A page's silhouette while its part of the app is on its way. */
+export function PageSkeleton() {
+  return (
+    <div className="flex flex-col gap-4" aria-hidden data-testid="page-skeleton">
+      <Skeleton className="h-8 w-48" />
+      <Skeleton className="h-64 w-full" />
+    </div>
+  );
+}
+
+/** The shell's silhouette while the admin app is on its way and `GET /api/me` resolves. */
 export function ShellSkeleton() {
   return (
     <div className="flex min-h-dvh" aria-hidden data-testid="shell-skeleton">
@@ -15,9 +25,8 @@ export function ShellSkeleton() {
         <div className="flex-1" />
         <Skeleton className="h-9 w-full" />
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col gap-4 px-4 pt-4 lg:p-8">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-64 w-full" />
+      <div className="min-w-0 flex-1 px-4 pt-4 lg:p-8">
+        <PageSkeleton />
       </div>
       <div className="fixed inset-x-0 bottom-0 h-[calc(var(--tab-bar-height)+var(--inset-bottom))] border-t border-sidebar-border bg-sidebar lg:hidden" />
     </div>

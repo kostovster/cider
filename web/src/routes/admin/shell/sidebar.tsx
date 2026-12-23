@@ -10,6 +10,7 @@ import {
   type NavItem,
 } from "@/routes/admin/shell/nav-items";
 import { navSectionFor } from "@/routes/admin/shell/nav-section";
+import { SIDEBAR_FRAME } from "@/routes/admin/shell/sidebar-frame";
 import { UserBlock } from "@/routes/admin/shell/user-block";
 
 function Badge({ count }: { count: number }) {
@@ -52,9 +53,6 @@ function SidebarLink({
     </Link>
   );
 }
-
-export const SIDEBAR_FRAME =
-  "sticky top-0 hidden h-dvh w-(--sidebar-width) shrink-0 flex-col gap-1 border-r border-sidebar-border bg-sidebar py-3 pr-3 pl-[calc(12px+var(--inset-left))] lg:flex";
 
 export interface SidebarProps {
   onSearch: () => void;
