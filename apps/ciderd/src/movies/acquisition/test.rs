@@ -31,15 +31,16 @@ use crate::acquire::shared::test::{
 };
 use crate::acquire::strategy::TickMetrics;
 use crate::acquire::test_support::no_throttle;
-use crate::reconcile::dead_post::{self, DeadPosts};
-
-use super::test_support::{
+use crate::movies::MovieCollaborators;
+use crate::movies::test_support::{
     ROUTED_MAGNET, ROUTED_RELEASE_TITLE, UHD_COPY, hold_file, hold_file_as, movie_target,
     quiet_collaborators, seed_four_k_movie, seed_indexer, seed_movie, seed_movie_in,
     seed_movie_wanting, seed_movie_with_imdb, seed_named_indexer, seed_usenet_indexer,
     unfetched_nzb_host,
 };
-use super::{MovieCollaborators, movie_search_once, movie_want};
+use crate::reconcile::dead_post::{self, DeadPosts};
+
+use super::{movie_search_once, movie_want};
 
 #[derive(Debug, PartialEq, Eq)]
 struct MovieTake {
