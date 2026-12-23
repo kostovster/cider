@@ -294,8 +294,7 @@ impl TmdbProvider {
     async fn fetch_detail(&self, tmdb_id: TmdbId) -> Result<MovieDetail, MetadataError> {
         let id = tmdb_id.to_string();
         let url = self.request_url(&[PATH_MOVIE, &id], &[(PARAM_APPEND, APPEND_MOVIE_DETAIL)]);
-        let value = self.http.get_json(&url).await?;
-        let movie: TmdbMovie = provider_http::decode(value, "movie detail")?;
+        let movie: TmdbMovie = self.http.get(&url, "movie detail").await?;
         self.to_detail(movie)
     }
 
@@ -441,8 +440,7 @@ impl MovieMetadataProviderCore for TmdbProvider {
             .map(|(key, value)| (*key, value.as_str()))
             .collect();
         let url = self.request_url(&PATH_SEARCH, &borrowed);
-        let value = self.http.get_json(&url).await?;
-        let page: TmdbSearchPage = provider_http::decode(value, "search page")?;
+        let page: TmdbSearchPage = self.http.get(&url, "search page").await?;
         page.results
             .into_iter()
             .map(|result| self.to_candidate(result))
@@ -467,8 +465,7 @@ impl MovieMetadataProviderCore for TmdbProvider {
             &[PATH_FIND, imdb_id.as_str()],
             &[(PARAM_EXTERNAL_SOURCE, EXTERNAL_SOURCE_IMDB)],
         );
-        let value = self.http.get_json(&url).await?;
-        let found: TmdbFindResult = provider_http::decode(value, "find result")?;
+        let found: TmdbFindResult = self.http.get(&url, "find result").await?;
         let Some(first) = found.movie_results.into_iter().next() else {
             return Ok(None);
         };
@@ -483,8 +480,7 @@ impl MovieMetadataProviderCore for TmdbProvider {
             &[PATH_FIND, imdb_id.as_str()],
             &[(PARAM_EXTERNAL_SOURCE, EXTERNAL_SOURCE_IMDB)],
         );
-        let value = self.http.get_json(&url).await?;
-        let found: TmdbFindMovieRows = provider_http::decode(value, "find movie rows")?;
+        let found: TmdbFindMovieRows = self.http.get(&url, "find movie rows").await?;
         found
             .movie_results
             .into_iter()
@@ -520,8 +516,7 @@ impl TmdbProvider {
             &[PATH_FIND, &tvdb_id],
             &[(PARAM_EXTERNAL_SOURCE, EXTERNAL_SOURCE_TVDB)],
         );
-        let value = self.http.get_json(&url).await?;
-        let found: TmdbFindTvResult = provider_http::decode(value, "find tv result")?;
+        let found: TmdbFindTvResult = self.http.get(&url, "find tv result").await?;
         let first = found
             .tv_results
             .into_iter()
@@ -535,8 +530,7 @@ impl TmdbProvider {
     async fn fetch_tv(&self, tmdb_id: TmdbId) -> Result<TmdbTv, MetadataError> {
         let tmdb_id = tmdb_id.to_string();
         let url = self.request_url(&[PATH_TV, &tmdb_id], &[(PARAM_APPEND, APPEND_TV_DETAIL)]);
-        let value = self.http.get_json(&url).await?;
-        provider_http::decode(value, "tv detail")
+        self.http.get(&url, "tv detail").await
     }
 
     fn to_series_detail(
@@ -616,8 +610,7 @@ impl TmdbProvider {
         let tmdb_id = tmdb_id.to_string();
         let season = season.to_string();
         let url = self.request_url(&[PATH_TV, &tmdb_id, SEGMENT_SEASON, &season], &[]);
-        let value = self.http.get_json(&url).await?;
-        let body: TmdbSeason = provider_http::decode(value, &format!("tv season {season}"))?;
+        let body: TmdbSeason = self.http.get(&url, &format!("tv season {season}")).await?;
         Ok(body.episodes.into_iter().map(to_tv_episode).collect())
     }
 
@@ -652,8 +645,7 @@ impl TmdbProvider {
         self.trending_movies_cache
             .get_or_fetch((), Freshness::Cached, || async {
                 let url = self.request_url(&PATH_TRENDING_MOVIE, &[]);
-                let value = self.http.get_json(&url).await?;
-                let page: TmdbSearchPage = provider_http::decode(value, "trending movie page")?;
+                let page: TmdbSearchPage = self.http.get(&url, "trending movie page").await?;
                 page.results
                     .into_iter()
                     .map(|result| self.to_candidate(result))
@@ -672,8 +664,7 @@ impl TmdbProvider {
         self.trending_tv_cache
             .get_or_fetch((), Freshness::Cached, || async {
                 let url = self.request_url(&PATH_TRENDING_TV, &[]);
-                let value = self.http.get_json(&url).await?;
-                let page: TmdbTvSearchPage = provider_http::decode(value, "trending tv page")?;
+                let page: TmdbTvSearchPage = self.http.get(&url, "trending tv page").await?;
                 page.results
                     .into_iter()
                     .map(|row| self.to_series_candidate(row))
@@ -699,8 +690,7 @@ impl SeriesMetadataProviderCore for TmdbProvider {
             .map(|(key, value)| (*key, value.as_str()))
             .collect();
         let url = self.request_url(&PATH_SEARCH_TV, &borrowed);
-        let value = self.http.get_json(&url).await?;
-        let page: TmdbTvSearchPage = provider_http::decode(value, "tv search page")?;
+        let page: TmdbTvSearchPage = self.http.get(&url, "tv search page").await?;
         page.results
             .into_iter()
             .map(|row| self.to_series_candidate(row))
@@ -746,12 +736,11 @@ impl SeriesMetadataProviderCore for TmdbProvider {
         // id available" rather than a hard error (a `None` is the contract).
         let tmdb_id = tmdb_id.to_string();
         let url = self.request_url(&[PATH_TV, &tmdb_id, SEGMENT_EXTERNAL_IDS], &[]);
-        let value = match self.http.get_json(&url).await {
-            Ok(value) => value,
+        let ids: TmdbExternalIds = match self.http.get(&url, "tv external ids").await {
+            Ok(ids) => ids,
             Err(MetadataError::NotFound) => return Ok(None),
             Err(err) => return Err(err),
         };
-        let ids: TmdbExternalIds = provider_http::decode(value, "tv external ids")?;
         let Some(raw) = ids.tvdb_id else {
             return Ok(None);
         };
@@ -769,8 +758,7 @@ impl SeriesMetadataProviderCore for TmdbProvider {
             SeriesExternalId::Imdb(imdb_id) => (imdb_id.as_str().to_owned(), EXTERNAL_SOURCE_IMDB),
         };
         let url = self.request_url(&[PATH_FIND, &external], &[(PARAM_EXTERNAL_SOURCE, source)]);
-        let value = self.http.get_json(&url).await?;
-        let found: TmdbFindTvRows = provider_http::decode(value, "find tv rows")?;
+        let found: TmdbFindTvRows = self.http.get(&url, "find tv rows").await?;
         found
             .tv_results
             .into_iter()

@@ -13,7 +13,7 @@ use std::path::Path;
 use axum::Json;
 use axum::extract::State;
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, Health, LibraryState};
+use cider_core::{Health, LibraryState};
 use cider_search::SourceCauseView;
 use cider_storage::repo::{Arrivals, ArrivedEpisodes, ScanPhase, ScanReviewItem};
 use cider_storage::{
@@ -28,7 +28,7 @@ use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::config_routes::time;
-use crate::library_state::{self, LibraryStateView};
+use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::ws::{
     EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
@@ -433,8 +433,7 @@ pub async fn home(
     State(hub): State<EventHub>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
-    let handles = library_state::in_flight_handles(&storage, &hub).await?;
-    let downloading = library_state::downloading_targets(&storage, &handles).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let sources = sources(&storage, now).await?;
     let download_clients = storage.download_clients().enabled().await?;
     let settings_health = SettingsHealthView {
@@ -455,8 +454,8 @@ pub async fn home(
         titles_got_nothing: NonZeroU32::new(titles_got_nothing(&storage, now).await?)
             .map(|count| TitlesGotNothingView { count }),
         hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
-        movies_missing: movies_missing(&movies, &downloading, now),
-        albums_missing: albums_missing(&storage, &downloading, now).await?,
+        movies_missing: movies_missing(&movies, &in_flight, now),
+        albums_missing: albums_missing(&storage, &in_flight, now).await?,
     };
     let arrived = storage
         .activity()
@@ -720,14 +719,14 @@ fn hardlinks_unavailable(
 
 fn movies_missing(
     movies: &[TrackedMovie],
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Option<MoviesMissingView> {
     let mut count = 0;
     let mut in_cinemas = 0;
     let mut waiting_for_release = 0;
     for tracked in movies.iter().filter(|tracked| tracked.movie.monitored) {
-        match crate::movie_routes::handlers::movie_library_state(tracked, downloading, now) {
+        match crate::movie_routes::lists::movie_library_state(tracked, in_flight, now) {
             LibraryStateView::Missing => {
                 count += 1;
                 in_cinemas += usize::from(
@@ -754,15 +753,10 @@ fn movies_missing(
 
 async fn albums_missing(
     storage: &Storage,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Option<AlbumsMissingView>, CiderError> {
-    let albums = downloading
-        .iter()
-        .filter(|(kind, _)| *kind == GrabTargetKind::Album)
-        .map(|(_, id)| *id)
-        .collect();
-    let count = shelf::monitored(storage, &albums, now)
+    let count = shelf::monitored(storage, in_flight, now)
         .await?
         .iter()
         .filter(|shelved| shelved.state == LibraryState::Missing)

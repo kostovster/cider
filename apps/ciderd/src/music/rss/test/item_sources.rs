@@ -21,12 +21,14 @@ use super::item::{
     slskd_answering, soulseek_fake,
 };
 use super::{
-    ALBUM_RG, RefusesEveryGrab, build_pack_torrent, dialling_cache, mount_torrent, no_throttle,
-    qbit_router, quiet_collaborators, seed_download_client, seed_soulseek_indexer, stored_clients,
+    RefusesEveryGrab, build_pack_torrent, mount_torrent, qbit_router, quiet_collaborators,
+    seed_download_client, seed_soulseek_indexer, stored_clients,
 };
 use crate::acquire::import_loop::ImportLeg as _;
+use crate::acquire::test_support::{dialling_cache, no_throttle};
 use crate::acquire::{ClientList, ClientRouter};
 use crate::music::MusicCollaborators;
+use crate::music::test::ALBUM_RG;
 
 #[tokio::test]
 async fn an_item_grab_s_failure_never_reaches_the_album_s_blocklist_or_backoff() {

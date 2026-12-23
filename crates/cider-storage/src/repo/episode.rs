@@ -196,6 +196,22 @@ struct EpisodeRow {
     monitored: bool,
 }
 
+// `EpisodeRow`'s typed column list, spliced into its queries by `with_sql!`; it
+// names its table, since a query that joins `seasons` reads it too.
+macro_rules! episode_row {
+    (@splice [$($callee:ident)::+] [$($done:tt)*] $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)* r#"episodes.id AS "id!: i64",
+                   episodes.series_id AS "series_id!: i64",
+                   episodes.season_id AS "season_id!: i64",
+                   episodes.number AS "number!: i64",
+                   episodes.absolute_number AS "absolute_number?: i64",
+                   episodes.title AS "title?: String",
+                   episodes.aired_at AS "aired_at?: i64",
+                   episodes.monitored AS "monitored!: bool""#
+        ] $($rest)*)
+    };
+}
+
 /// Persistence for the `episodes` table.
 pub struct EpisodeRepo<'a> {
     pool: &'a Pool,
@@ -224,20 +240,13 @@ impl<'a> EpisodeRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_id(&self, id: i64) -> Result<Option<Episode>, StorageError> {
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             EpisodeRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool"
+                   "# + episode_row!() + r#"
                FROM episodes WHERE id = ?1"#,
             id,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -249,22 +258,15 @@ impl<'a> EpisodeRepo<'a> {
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_series(&self, series_id: i64) -> Result<Vec<Episode>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             EpisodeRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool"
+                   "# + episode_row!() + r#"
                FROM episodes
                WHERE series_id = ?1
                ORDER BY season_id, number, id"#,
             series_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
@@ -282,16 +284,9 @@ impl<'a> EpisodeRepo<'a> {
         &self,
         series_id: i64,
     ) -> Result<Vec<EpisodeWithFile>, StorageError> {
-        let rows = sqlx::query!(
+        let rows = super::with_sql!(sqlx::query {
             r#"SELECT
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool",
+                   "# + episode_row!() + r#",
                    EXISTS (
                        SELECT 1 FROM episode_file_episodes
                        WHERE episode_file_episodes.episode_id = episodes.id
@@ -314,7 +309,7 @@ impl<'a> EpisodeRepo<'a> {
                WHERE series_id = ?1
                ORDER BY season_id, number, id"#,
             series_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter()
@@ -351,21 +346,14 @@ impl<'a> EpisodeRepo<'a> {
         number: u16,
     ) -> Result<Option<Episode>, StorageError> {
         let number = u16_to_i64(number);
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             EpisodeRow,
             r#"SELECT
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool"
+                   "# + episode_row!() + r#"
                FROM episodes WHERE season_id = ?1 AND number = ?2"#,
             season_id,
             number,
-        )
+        })
         .fetch_optional(self.pool.read())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -397,16 +385,9 @@ impl<'a> EpisodeRepo<'a> {
         // by `UNIQUE(season_id, number)` adds the season's episode total. Every episode column is
         // qualified because `seasons` also carries `id`, `series_id`, `number`,
         // and `monitored`.
-        let rows = sqlx::query!(
+        let rows = super::with_sql!(sqlx::query {
             r#"SELECT
-                   episodes.id AS "id!: i64",
-                   episodes.series_id AS "series_id!: i64",
-                   episodes.season_id AS "season_id!: i64",
-                   episodes.number AS "number!: i64",
-                   episodes.absolute_number AS "absolute_number?: i64",
-                   episodes.title AS "title?: String",
-                   episodes.aired_at AS "aired_at?: i64",
-                   episodes.monitored AS "monitored!: bool",
+                   "# + episode_row!() + r#",
                    s.number AS "season_number!: i64",
                    EXISTS (
                        SELECT 1 FROM episode_file_episodes efe
@@ -434,7 +415,7 @@ impl<'a> EpisodeRepo<'a> {
             start,
             end,
             monitored_only,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter()
@@ -834,7 +815,7 @@ impl<'a> EpisodeRepo<'a> {
         update: &EpisodeUpdate,
     ) -> Result<Option<Episode>, StorageError> {
         let aired_at = update.aired_at.map(datetime_to_unix);
-        let row = sqlx::query_as!(
+        let row = super::with_sql!(sqlx::query_as {
             EpisodeRow,
             r#"UPDATE episodes
                    SET title = COALESCE(?2, title),
@@ -842,19 +823,12 @@ impl<'a> EpisodeRepo<'a> {
                        monitored = COALESCE(?4, monitored)
                  WHERE id = ?1
                RETURNING
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool""#,
+                   "# + episode_row!(),
             id,
             update.title,
             aired_at,
             update.monitored,
-        )
+        })
         .fetch_optional(self.pool.write())
         .await?;
         row.map(Self::decode_row).transpose()
@@ -985,21 +959,14 @@ where
     let number = u16_to_i64(episode.number);
     let absolute_number = u16_to_i64_opt(episode.absolute_number);
     let aired_at = episode.aired_at.map(datetime_to_unix);
-    let row = sqlx::query_as!(
+    let row = super::with_sql!(sqlx::query_as {
         EpisodeRow,
         r#"INSERT INTO episodes
                    (series_id, season_id, number, absolute_number, title, aired_at,
                     monitored)
                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                RETURNING
-                   id AS "id!: i64",
-                   series_id AS "series_id!: i64",
-                   season_id AS "season_id!: i64",
-                   number AS "number!: i64",
-                   absolute_number AS "absolute_number?: i64",
-                   title AS "title?: String",
-                   aired_at AS "aired_at?: i64",
-                   monitored AS "monitored!: bool""#,
+                   "# + episode_row!(),
         episode.series_id,
         episode.season_id,
         number,
@@ -1007,7 +974,7 @@ where
         episode.title,
         aired_at,
         episode.monitored,
-    )
+    })
     .fetch_one(executor)
     .await
     .map_err(|err| {

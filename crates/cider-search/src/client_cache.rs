@@ -14,7 +14,7 @@ use cider_download::DownloadClient;
 use cider_events::EventBus;
 use cider_indexers::Indexer;
 
-use crate::service::SearchServiceError;
+use crate::error::SearchServiceError;
 
 /// App-owned cache of live adapter instances keyed by stored row id, carrying the
 /// config-hash that built each. Cheap to clone.

@@ -978,6 +978,34 @@ async fn malformed_body_maps_to_malformed() {
         matches!(err, MetadataError::Malformed { .. }),
         "got {err:?}"
     );
+    assert_eq!(
+        "metadata provider returned malformed data: search page: missing field `title`",
+        err.to_string(),
+    );
+}
+
+#[tokio::test]
+async fn a_body_that_is_no_json_maps_to_unreachable_and_is_not_asked_again() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/3/search/movie"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("<html>busy</html>"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let provider = provider_for(&server);
+    let err = provider
+        .search_movie("anything", None)
+        .await
+        .expect_err("a page in place of the answer must error");
+    assert!(
+        matches!(err, MetadataError::Unreachable { .. }),
+        "got {err:?}"
+    );
+    assert_eq!(
+        "metadata provider unreachable: decode: expected value at line 1 column 1",
+        err.to_string(),
+    );
 }
 
 #[test]
