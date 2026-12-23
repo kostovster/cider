@@ -10,6 +10,7 @@
 //! search until the movie's first release, and a scorer drop that disqualifies
 //! cam, telesync, telecine and workprint rips until a home release is out.
 
+mod adapters;
 pub mod album_match;
 mod client_cache;
 mod error;
@@ -25,6 +26,7 @@ mod scoring;
 mod service;
 mod torrent_meta;
 
+pub use adapters::cached_download_client;
 pub use album_match::{
     AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack,
     match_albums, match_track_files, seen_folders,
@@ -55,8 +57,7 @@ pub use service::{
     PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
     ReleaseOrigin, ReleaseSearchView, ReleaseView, RoutedClient, ScoreView, SearchService,
     SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch, TrackRequest, TrackSearch,
-    UnmatchedRelease, VerifyFor, cached_download_client, classify_release_for_indexer,
-    default_profile, joins_torrent_fan_out, parse_release_url, peer_file_folder, peer_folder,
-    rank_releases, resolve_release_content_for_indexer, searched_for,
-    unserviceable_release_message,
+    UnmatchedRelease, VerifyFor, classify_release_for_indexer, default_profile,
+    joins_torrent_fan_out, parse_release_url, peer_file_folder, peer_folder, rank_releases,
+    resolve_release_content_for_indexer, searched_for, unserviceable_release_message,
 };

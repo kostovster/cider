@@ -8,39 +8,32 @@
 //!
 //! Search results are ephemeral — there is no server-side cache.
 
-use std::collections::hash_map::{DefaultHasher, Entry};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use cider_common::config::SecretString;
 use cider_common::hex;
-use cider_common::settings_validation::{
-    DOWNLOAD_CLIENT_URL_LABEL, EgressPolicy, INDEXER_URL_LABEL,
-};
+use cider_common::settings_validation::EgressPolicy;
 use cider_common::slsk::{self, SEPARATORS, SlskAddress};
 use cider_core::{
-    GrabStatus, GrabTargetKind, ImdbId, IndexerTimeout, MediaType, ProfileLanguage, QualityProfile,
-    QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source, SourceSignals,
-    TrackerKind,
+    GrabStatus, GrabTargetKind, ImdbId, MediaType, ProfileLanguage, QualityProfile, QualityTier,
+    ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source, SourceSignals, TrackerKind,
 };
 use cider_download::nzb::{Nzb, Unreadable};
 use cider_download::{
-    CategoryWrites, CopyFault, DownloadClient, DownloadClientConfig, DownloadClientExt as _,
-    DownloadClientId, DownloadError, DownloadHandle, EnqueueRequest, FileSelection, PathMappings,
-    PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind, TransferFailures, WantedFiles,
-    build as build_download,
+    CopyFault, DownloadClient, DownloadClientExt as _, DownloadClientId, DownloadError,
+    DownloadHandle, EnqueueRequest, FileSelection, PeerFile, QueueItem, QueueState, ReleaseUrl,
+    ReleaseUrlKind, TransferFailures, WantedFiles,
 };
 use cider_http::cache::CacheStatus;
 use cider_http::client::RedirectPolicy;
 use cider_http::egress::EgressGuard;
 use cider_http::error::{HttpError, read_body_capped};
 use cider_indexers::{
-    Grabbable, Indexer, IndexerCategory, IndexerId, Release, SearchRequest, Session, TrackerConfig,
-    build as build_tracker, build_grabbable,
+    Grabbable, Indexer, IndexerCategory, IndexerId, Release, SearchRequest, Session,
 };
 use cider_storage::{
     AnswerCache, BlocklistSnapshot, CoveredFile, DownloadClientRecord, GrabRecord,
@@ -57,6 +50,7 @@ use url::Url;
 use utoipa::ToSchema;
 
 use crate::AdapterCache;
+use crate::adapters;
 use crate::album_match::{
     self, AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, match_albums, seen_folders,
 };
@@ -1232,8 +1226,8 @@ impl StoredClients {
     }
 
     fn built<'row>(&self, row: &'row StoredRow) -> &'row Result<Arc<dyn DownloadClient>, RowFault> {
-        row.built.get_or_init(
-            || match cached_download_client(&self.clients, &row.record) {
+        row.built.get_or_init(|| {
+            match adapters::cached_download_client(&self.clients, &row.record) {
                 Ok(client) => Ok(client),
                 Err(err) => {
                     tracing::warn!(
@@ -1247,8 +1241,8 @@ impl StoredClients {
                         _ => RowFault::Unbuildable,
                     })
                 }
-            },
-        )
+            }
+        })
     }
 
     // The failure is not kept (an error does not clone), so an unbuildable row
@@ -1262,7 +1256,7 @@ impl StoredClients {
         {
             return Err(SearchServiceError::EgressBlocked(reason.clone()));
         }
-        cached_download_client(&self.clients, &lowest.record).map(|client| RoutedClient {
+        adapters::cached_download_client(&self.clients, &lowest.record).map(|client| RoutedClient {
             id: lowest.record.id,
             client,
         })
@@ -2094,9 +2088,9 @@ impl<'a> SearchService<'a> {
             // loop. A storage fault is no indexer's own and still fails it.
             let built = match load_session_for(self.storage, record.id).await {
                 Ok(session) => {
-                    let hash = indexer_config_hash(record, session.as_ref());
+                    let hash = adapters::indexer_config_hash(record, session.as_ref());
                     self.clients.indexer(record.id, hash, |policy| {
-                        build_indexer(record, session, policy)
+                        adapters::build_indexer(record, session, policy)
                     })
                 }
                 Err(SearchServiceError::Storage(err)) => return Err(err.into()),
@@ -2183,17 +2177,21 @@ impl<'a> SearchService<'a> {
             .filter(|record| {
                 record.enabled && (self.joins)(record.kind) && record.sits_out_default_search(now)
             })
-            .filter(|record| match routing_categories(record, &policy) {
-                Ok(served) => categories.is_empty() || orchestrator::routes(&served, categories),
-                Err(err) => {
-                    tracing::debug!(
-                        indexer = %record.name,
-                        error = %err,
-                        "search: skipping unbuildable indexer row"
-                    );
-                    false
-                }
-            })
+            .filter(
+                |record| match adapters::routing_categories(record, &policy) {
+                    Ok(served) => {
+                        categories.is_empty() || orchestrator::routes(&served, categories)
+                    }
+                    Err(err) => {
+                        tracing::debug!(
+                            indexer = %record.name,
+                            error = %err,
+                            "search: skipping unbuildable indexer row"
+                        );
+                        false
+                    }
+                },
+            )
             .map(|record| record.id)
             .collect();
         IndexerFailures::of_runs(records, &sitting, now)
@@ -2727,7 +2725,7 @@ impl<'a> SearchService<'a> {
             return Err(SearchServiceError::NoDownloadClient);
         }
         let reads = future::join_all(records.iter().map(|record| async move {
-            let client = cached_download_client(&self.clients, record)?;
+            let client = adapters::cached_download_client(&self.clients, record)?;
             let queue = match patience {
                 Patience::Full => client.queue().await,
                 Patience::Prompt => client.prompt_queue().await,
@@ -2762,7 +2760,7 @@ impl<'a> SearchService<'a> {
         &self,
         record: &DownloadClientRecord,
     ) -> Result<Vec<QueueItemView>, SearchServiceError> {
-        let queue = cached_download_client(&self.clients, record)?
+        let queue = adapters::cached_download_client(&self.clients, record)?
             .queue()
             .await?;
         let mut items: Vec<QueueItemView> = queue.iter().map(QueueItemView::from_item).collect();
@@ -3102,9 +3100,9 @@ impl SearchService<'_> {
                 sitting.push(record.id);
                 continue;
             }
-            let hash = indexer_config_hash(record, None);
+            let hash = adapters::indexer_config_hash(record, None);
             match self.clients.indexer(record.id, hash, |policy| {
-                build_indexer(record, None, policy)
+                adapters::build_indexer(record, None, policy)
             }) {
                 Ok(indexer) => {
                     indexers.push((IndexerId::new(record.id), indexer));
@@ -3142,7 +3140,7 @@ impl HandleOnClient {
                 client_id: DownloadClientId::new(record.id),
                 external_id: external_id.to_owned(),
             },
-            client: cached_download_client(clients, record)?,
+            client: adapters::cached_download_client(clients, record)?,
         })
     }
 }
@@ -3161,60 +3159,6 @@ pub fn unserviceable_release_message(release_url: &ReleaseUrl) -> String {
         ReleaseUrl::NzbFile { .. } => NZB_NEEDS_USENET_CLIENT,
     };
     format!("no enabled download client can service this release: {needs}")
-}
-
-// The sit-out skip is no egress guard: an explicit `indexers=` filter bypasses it by design, and a row with no run, such as a private row never probed, is dialled on the first default fan-out, before the health loop's first tick.
-pub fn build_indexer(
-    record: &IndexerRecord,
-    session: Option<Session>,
-    policy: &EgressPolicy,
-) -> Result<Box<dyn cider_indexers::Indexer>, SearchServiceError> {
-    if let Some(reason) = policy.block_reason(&record.url, INDEXER_URL_LABEL) {
-        return Err(SearchServiceError::EgressBlocked(reason));
-    }
-    adapter_of(record, session, policy)
-}
-
-fn adapter_of(
-    record: &IndexerRecord,
-    session: Option<Session>,
-    policy: &EgressPolicy,
-) -> Result<Box<dyn cider_indexers::Indexer>, SearchServiceError> {
-    tracker_config(record, session, policy).and_then(|config| {
-        build_tracker(record.kind, config).map_err(SearchServiceError::IndexerBuild)
-    })
-}
-
-// Built with no session and dropped at once: never cached, so no dial can reach it.
-pub fn routing_categories(
-    record: &IndexerRecord,
-    policy: &EgressPolicy,
-) -> Result<BTreeSet<IndexerCategory>, SearchServiceError> {
-    adapter_of(record, None, policy).map(|adapter| adapter.supported_categories().clone())
-}
-
-/// The adapter config a stored indexer record and its `session` describe, its
-/// clients guarded by `policy`.
-///
-/// # Errors
-/// [`SearchServiceError::ParseIndexerUrl`] when the stored URL does not parse.
-pub fn tracker_config(
-    record: &IndexerRecord,
-    session: Option<Session>,
-    policy: &EgressPolicy,
-) -> Result<TrackerConfig, SearchServiceError> {
-    let base_url = url::Url::parse(&record.url).map_err(SearchServiceError::ParseIndexerUrl)?;
-    let mut config = TrackerConfig::new(
-        IndexerId::new(record.id),
-        record.name.clone(),
-        base_url,
-        EgressGuard::for_policy(policy.clone(), INDEXER_URL_LABEL),
-    );
-    config.auth = record.auth.clone();
-    config.session = session;
-    config.categories = record.categories.iter().copied().collect();
-    config.timeout = record.timeout_secs.map(IndexerTimeout::duration);
-    Ok(config)
 }
 
 /// The matched + rejected result of one album's Soulseek leg
@@ -3246,113 +3190,6 @@ impl ExpectedAlbum {
                 .map(|track| track.title)
                 .collect(),
         })
-    }
-}
-
-// Only the cookie-authenticated private trackers implement [`Grabbable`]; a torznab / public-tracker record yields [`None`].
-pub fn build_grabbable_indexer(
-    record: &IndexerRecord,
-    session: Option<Session>,
-    policy: &EgressPolicy,
-) -> Result<Option<Box<dyn Grabbable>>, SearchServiceError> {
-    tracker_config(record, session, policy).and_then(|config| {
-        build_grabbable(record.kind, config).map_err(SearchServiceError::IndexerBuild)
-    })
-}
-
-/// The client configuration a stored download-client record describes, its
-/// connections guarded by `policy`.
-///
-/// # Errors
-/// [`SearchServiceError::EgressBlocked`] when `policy` refuses the stored URL;
-/// [`SearchServiceError::ParseDownloadClientUrl`] when it does not parse.
-pub fn download_client_config(
-    record: &DownloadClientRecord,
-    policy: &EgressPolicy,
-) -> Result<DownloadClientConfig, SearchServiceError> {
-    if let Some(reason) = policy.block_reason(&record.url, DOWNLOAD_CLIENT_URL_LABEL) {
-        return Err(SearchServiceError::EgressBlocked(reason));
-    }
-    let url = url::Url::parse(&record.url).map_err(SearchServiceError::ParseDownloadClientUrl)?;
-    Ok(DownloadClientConfig {
-        id: DownloadClientId::new(record.id),
-        name: record.name.clone(),
-        url,
-        auth_kind: record.auth_kind,
-        username: record.username.clone().map(SecretString::new),
-        password: record.password.clone().map(SecretString::new),
-        category_writes: CategoryWrites::CreateWhenMissing,
-        path_mappings: PathMappings::from_pairs(
-            record
-                .path_mappings
-                .iter()
-                .map(|pair| (pair.remote.clone(), pair.local.clone())),
-        ),
-        downloads_dir: record.downloads_dir.clone(),
-        egress: EgressGuard::for_policy(policy.clone(), DOWNLOAD_CLIENT_URL_LABEL),
-    })
-}
-
-fn build_download_client(
-    record: &DownloadClientRecord,
-    policy: &EgressPolicy,
-) -> Result<Box<dyn DownloadClient>, SearchServiceError> {
-    let config = download_client_config(record, policy)?;
-    Ok(build_download(record.kind, config)?)
-}
-
-/// The client `clients` holds for a stored download-client record, built on the
-/// first call and again once the record changes.
-///
-/// # Errors
-/// When the client is built: [`SearchServiceError::EgressBlocked`] or
-/// [`SearchServiceError::ParseDownloadClientUrl`] for the record, and
-/// [`SearchServiceError::Download`] when the adapter refuses its configuration.
-pub fn cached_download_client(
-    clients: &AdapterCache,
-    record: &DownloadClientRecord,
-) -> Result<Arc<dyn DownloadClient>, SearchServiceError> {
-    clients.download(record.id, download_config_hash(record), |policy| {
-        build_download_client(record, policy)
-    })
-}
-
-// Health-probe columns are excluded (they mutate on every probe and would spuriously invalidate); there is no `updated_at` column to key on by design.
-pub fn indexer_config_hash(record: &IndexerRecord, session: Option<&Session>) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    record.kind.hash(&mut hasher);
-    record.url.hash(&mut hasher);
-    record.name.hash(&mut hasher);
-    hash_serialized(&mut hasher, &record.auth);
-    record.categories.hash(&mut hasher);
-    record.timeout_secs.hash(&mut hasher);
-    hash_serialized(&mut hasher, &session);
-    hasher.finish()
-}
-
-// Every record field the translator turns into the client, so any edit the
-// client would see rebuilds it; the cookie jar inside the cached client is the
-// session kept across calls, so it is not hashed.
-fn download_config_hash(record: &DownloadClientRecord) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    record.kind.hash(&mut hasher);
-    record.url.hash(&mut hasher);
-    record.name.hash(&mut hasher);
-    record.auth_kind.hash(&mut hasher);
-    record.username.hash(&mut hasher);
-    record.password.hash(&mut hasher);
-    for pair in &record.path_mappings {
-        pair.remote.hash(&mut hasher);
-        pair.local.hash(&mut hasher);
-    }
-    record.downloads_dir.hash(&mut hasher);
-    hasher.finish()
-}
-
-// A serialization failure contributes nothing rather than panicking; at worst it widens an entry's validity window, acceptable for a cache key that only gates a rebuild.
-fn hash_serialized<T: Serialize>(hasher: &mut DefaultHasher, value: &T) {
-    if let Ok(bytes) = serde_json::to_vec(value) {
-        bytes.hash(hasher);
     }
 }
 
@@ -4190,10 +4027,12 @@ pub async fn grabbable_for_record(
         .map(deserialize_session)
         .transpose()?;
     Ok(
-        build_grabbable_indexer(record, session, policy)?.map(|grabbable| ResolvedGrabbable {
-            grabbable,
-            indexer_id: record.id,
-            loaded_session,
+        adapters::build_grabbable_indexer(record, session, policy)?.map(|grabbable| {
+            ResolvedGrabbable {
+                grabbable,
+                indexer_id: record.id,
+                loaded_session,
+            }
         }),
     )
 }
