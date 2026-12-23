@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   a.id AS \"id!: i64\",\n                   a.artist_id AS \"artist_id!: i64\",\n                   a.mb_id AS \"mb_id?: String\",\n                   a.title,\n                   a.release_type,\n                   a.released_at AS \"released_at?: i64\",\n                   a.monitored AS \"monitored!: bool\",\n                   a.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums a\n               JOIN artists ar ON ar.id = a.artist_id\n               WHERE a.artist_id = ?1\n                 AND a.mb_id IS NOT NULL\n                 AND ((a.tracks_refreshed_at IS NULL\n                       AND (a.monitored = 1\n                            OR EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))\n                      OR (a.tracks_refreshed_at < ar.discography_checked_at\n                          AND a.monitored = 1\n                          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)))\n               ORDER BY a.title, a.id",
+  "query": "SELECT\n                   albums.id AS \"id!: i64\",\n                   albums.artist_id AS \"artist_id!: i64\",\n                   albums.mb_id AS \"mb_id?: String\",\n                   albums.title,\n                   albums.release_type,\n                   albums.released_at AS \"released_at?: i64\",\n                   albums.monitored AS \"monitored!: bool\",\n                   albums.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums\n               WHERE artist_id = ?1\n                 AND monitored = 1\n                 AND mb_id IS NOT NULL\n                 AND tracks_refreshed_at IS NOT NULL\n                 AND edition_judged_at IS NULL\n                 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)\n               ORDER BY title, id",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "92b2e9bab7589ea5b2412d3e2f6df3438ab67f784a85130f750361488dd5b927"
+  "hash": "b75183595e0e3300b9b42cdb783263f96e24808d005ba93937f1c9530e2e40ba"
 }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE albums\n                   SET title = COALESCE(?2, title),\n                       release_type = COALESCE(?3, release_type),\n                       monitored = COALESCE(?4, monitored)\n                 WHERE id = ?1\n               RETURNING\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"",
+  "query": "SELECT\n                   albums.id AS \"id!: i64\",\n                   albums.artist_id AS \"artist_id!: i64\",\n                   albums.mb_id AS \"mb_id?: String\",\n                   albums.title,\n                   albums.release_type,\n                   albums.released_at AS \"released_at?: i64\",\n                   albums.monitored AS \"monitored!: bool\",\n                   albums.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums\n              WHERE monitored = 1\n                AND artist_id IN (SELECT value FROM json_each(?1))\n              ORDER BY title, id",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 4
+      "Right": 1
     },
     "nullable": [
       false,
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "ad7368fdf8cdf69ed12a1d5e68f74e0c37210d335af60d152f98595d91dc9bfe"
+  "hash": "2ad974ec13ec5dab0c9536115c7f09f1548baa44a9b5bfe5c710b4023024f711"
 }

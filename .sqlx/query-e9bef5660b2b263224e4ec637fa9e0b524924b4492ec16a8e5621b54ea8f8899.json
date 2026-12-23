@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   id AS \"id!: i64\",\n                   artist_id AS \"artist_id!: i64\",\n                   mb_id AS \"mb_id?: String\",\n                   title,\n                   release_type,\n                   released_at AS \"released_at?: i64\",\n                   monitored AS \"monitored!: bool\",\n                   cover_art_url AS \"cover_art_url?: String\"\n               FROM albums WHERE artist_id = ?1 ORDER BY title, id",
+  "query": "SELECT\n                   albums.id AS \"id!: i64\",\n                   albums.artist_id AS \"artist_id!: i64\",\n                   albums.mb_id AS \"mb_id?: String\",\n                   albums.title,\n                   albums.release_type,\n                   albums.released_at AS \"released_at?: i64\",\n                   albums.monitored AS \"monitored!: bool\",\n                   albums.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums WHERE monitored = 1 ORDER BY title, id",
   "describe": {
     "columns": [
       {
@@ -93,7 +93,7 @@
       }
     ],
     "parameters": {
-      "Right": 1
+      "Right": 0
     },
     "nullable": [
       false,
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "0643adea51931ef878433ad97f9958b7e9900e5ce8a03b01ba190168323b20c3"
+  "hash": "e9bef5660b2b263224e4ec637fa9e0b524924b4492ec16a8e5621b54ea8f8899"
 }

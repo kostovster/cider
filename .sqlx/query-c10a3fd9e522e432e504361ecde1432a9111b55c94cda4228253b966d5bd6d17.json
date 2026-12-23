@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   a.id AS \"id!: i64\",\n                   a.artist_id AS \"artist_id!: i64\",\n                   a.mb_id AS \"mb_id?: String\",\n                   a.title,\n                   a.release_type,\n                   a.released_at AS \"released_at?: i64\",\n                   a.monitored AS \"monitored!: bool\",\n                   a.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums a\n               WHERE a.artist_id = ?1\n                 AND a.monitored = 1\n                 AND a.mb_id IS NOT NULL\n                 AND a.tracks_refreshed_at IS NOT NULL\n                 AND a.edition_judged_at IS NULL\n                 AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id)\n               ORDER BY a.title, a.id",
+  "query": "SELECT\n                   albums.id AS \"id!: i64\",\n                   albums.artist_id AS \"artist_id!: i64\",\n                   albums.mb_id AS \"mb_id?: String\",\n                   albums.title,\n                   albums.release_type,\n                   albums.released_at AS \"released_at?: i64\",\n                   albums.monitored AS \"monitored!: bool\",\n                   albums.cover_art_url AS \"cover_art_url?: String\"\n               FROM albums WHERE artist_id = ?1 ORDER BY title, id",
   "describe": {
     "columns": [
       {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "ce08d87417a141467b394140b9ba9534810c4245812d9034971ff82fc2356d28"
+  "hash": "c10a3fd9e522e432e504361ecde1432a9111b55c94cda4228253b966d5bd6d17"
 }
