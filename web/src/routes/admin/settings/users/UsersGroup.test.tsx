@@ -17,7 +17,7 @@ import {
 } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
 import { DirtyProbe } from "@/test/dirty-probe";
-import { UserPage } from "@/routes/admin/settings/groups/UsersGroup";
+import { UserPage } from "@/routes/admin/settings/users/UsersGroup";
 import { SettingsLayout } from "@/routes/admin/settings/SettingsLayout";
 import { UsersAccess } from "@/routes/admin/settings/sections/UsersAccess";
 

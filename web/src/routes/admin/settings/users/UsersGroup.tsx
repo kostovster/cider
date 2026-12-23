@@ -29,7 +29,7 @@ import { PageHeader } from "@/components/primitives/page-header";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { SegmentedControl } from "@/components/primitives/segmented-control";
-import { UserKeysList } from "@/routes/admin/settings/groups/UserKeysList";
+import { UserKeysList } from "@/routes/admin/settings/users/UserKeysList";
 import { SectionActions } from "@/routes/admin/settings/SettingsLayout";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 import { Button } from "@/components/ui/button";
