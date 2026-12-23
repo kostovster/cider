@@ -66,9 +66,8 @@ use cider_storage::repo::{
 use cider_storage::{Storage, StorageError};
 
 use crate::library_publisher;
-use crate::library_scan::{
-    Deferral, ScanError, ScanPipeline, ScanUnit, Unanswered, UnitOnDisk, UnitVerdict,
-};
+use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
+use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::music::{AlbumAdd, ArtistAdd, ListedTracks, MusicCollaborators, Tracklist};
 use crate::tv::TvCollaborators;
@@ -1333,10 +1332,9 @@ impl CiderScanPipeline {
         row: &ScanReviewItem,
     ) -> Result<Rejudgement, ScanError> {
         let roots = self.storage.root_folders().list().await?;
-        let on_disk =
-            crate::library_scan::read_unit_on_pool(&row.path, MediaType::Music, roots.clone())
-                .await
-                .map_err(|err| ScanError::from(ImportError::from(err)))?;
+        let on_disk = walk::read_unit_on_pool(&row.path, MediaType::Music, roots.clone())
+            .await
+            .map_err(|err| ScanError::from(ImportError::from(err)))?;
         match on_disk {
             UnitOnDisk::Partial(unit) | UnitOnDisk::Present(unit) => {
                 let root_folder_id = unit
@@ -2712,7 +2710,7 @@ async fn read_under_mounted(
     let roots = roots.to_vec();
     cider_import::fs::blocking(Path::new(&row.path), move || {
         Ok(crate::file_reconcile::root_is_mounted(&root_path)
-            .then(|| crate::library_scan::read_unit(key, media, &roots)))
+            .then(|| walk::read_unit(key, media, &roots)))
     })
     .await
 }
@@ -2901,7 +2899,7 @@ impl ScanReviewExecutor for CiderScanPipeline {
         let media = MediaType::from(item.media_type);
         let title = query.as_str();
         let roots = self.review_roots().await?;
-        let on_disk = crate::library_scan::read_unit_on_pool(&item.path, media, roots)
+        let on_disk = walk::read_unit_on_pool(&item.path, media, roots)
             .await
             .map_err(|err| review_read_failed(&err))?;
         // A unit read with no file is searched as its key names it, so a movie row keeps the guess its name reads.
@@ -2973,7 +2971,7 @@ struct ListedFile {
 }
 
 fn listed_files_blocking(key: &str, media: MediaType, roots: &[RootFolder]) -> Vec<ListedFile> {
-    let unit = match crate::library_scan::read_unit(key.to_owned(), media, roots) {
+    let unit = match walk::read_unit(key.to_owned(), media, roots) {
         UnitOnDisk::Partial(unit) | UnitOnDisk::Present(unit) => unit,
         UnitOnDisk::Gone | UnitOnDisk::Unreadable(_) => return Vec::new(),
     };

@@ -52,8 +52,9 @@ use super::{
     AdoptionLock, CiderScanPipeline, Rejudged, ScanCollaborators, movie_answer, series_answer,
 };
 use crate::library_publisher::test::RecordingLibrary;
+use crate::library_scan::walk::ScanUnit;
 use crate::library_scan::{
-    Deferral, LibraryScanEngine, ScanError, ScanPipeline, ScanUnit, Unanswered, UnitVerdict,
+    Deferral, LibraryScanEngine, ScanError, ScanPipeline, Unanswered, UnitVerdict,
 };
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;

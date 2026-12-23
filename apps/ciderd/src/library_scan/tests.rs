@@ -20,10 +20,10 @@ use tempfile::TempDir;
 
 use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
 
+use super::walk::{ScanUnit, build_unit, walk_root};
 use super::{
     DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, MAX_CONSECUTIVE_DEFERRALS, POLL,
-    SCAN_MAX_UNITS_PER_TICK, ScanError, ScanPipeline, ScanUnit, TickOutcome, Unanswered,
-    UnitVerdict, build_unit, walk_root,
+    SCAN_MAX_UNITS_PER_TICK, ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
 };
 
 const RUN_START: i64 = 1_000;

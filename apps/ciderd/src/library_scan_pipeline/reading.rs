@@ -17,7 +17,8 @@ use cider_metadata::{
 };
 use cider_parser::LibraryName;
 
-use crate::library_scan::{ScanError, ScanUnit};
+use crate::library_scan::ScanError;
+use crate::library_scan::walk::ScanUnit;
 
 use super::SeriesKeying;
 
@@ -382,7 +383,7 @@ mod test {
     use cider_parser::LibraryName;
     use jiff::Timestamp;
 
-    use crate::library_scan::ScanUnit;
+    use crate::library_scan::walk::ScanUnit;
 
     use super::{located, parsed};
 
