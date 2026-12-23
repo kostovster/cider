@@ -12,7 +12,8 @@ use cider_import::music::{
 use cider_import::reference;
 
 use crate::library_publisher;
-use crate::library_scan::{ScanError, ScanUnit};
+use crate::library_scan::ScanError;
+use crate::library_scan::walk::ScanUnit;
 use crate::music::{AlbumAdd, ArtistAdd, MusicCollaborators, Tracklist};
 
 use super::answers::{self, AlbumFiles, Landing, LeftOutFile, MusicAdoption, Unrecorded};

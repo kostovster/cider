@@ -17,7 +17,8 @@ use cider_metadata::{MetadataError, SeriesMetadataProviderCore};
 use cider_parser::LibraryName;
 use cider_storage::StorageError;
 
-use crate::library_scan::{Deferral, ScanError, ScanUnit, UnitVerdict};
+use crate::library_scan::walk::ScanUnit;
+use crate::library_scan::{Deferral, ScanError, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::tv::TvCollaborators;
 

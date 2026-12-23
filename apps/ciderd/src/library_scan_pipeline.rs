@@ -36,9 +36,8 @@ use cider_parser::LibraryName;
 use cider_storage::repo::{NewScanReviewItem, ParsedGuess, ReviewStatus, ScanReviewItem};
 use cider_storage::{Storage, StorageError};
 
-use crate::library_scan::{
-    Deferral, ScanError, ScanPipeline, ScanUnit, Unanswered, UnitOnDisk, UnitVerdict,
-};
+use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
+use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
 use crate::tv::TvCollaborators;
@@ -470,7 +469,7 @@ async fn read_under_mounted(
     let roots = roots.to_vec();
     cider_import::fs::blocking(Path::new(&row.path), move || {
         Ok(crate::file_reconcile::root_is_mounted(&root_path)
-            .then(|| crate::library_scan::read_unit(key, media, &roots)))
+            .then(|| walk::read_unit(key, media, &roots)))
     })
     .await
 }

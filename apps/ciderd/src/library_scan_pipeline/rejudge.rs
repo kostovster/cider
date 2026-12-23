@@ -18,7 +18,8 @@ use cider_parser::LibraryName;
 use cider_storage::Storage;
 use cider_storage::repo::{ReviewMedia, ReviewStatus, ScanPhase, ScanReviewItem};
 
-use crate::library_scan::{ScanError, ScanPipeline as _, ScanUnit, UnitOnDisk};
+use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
+use crate::library_scan::{ScanError, ScanPipeline as _};
 use crate::music::MusicCollaborators;
 
 use super::music_judge::{Contender, MusicJudging, MusicSearched, PROVEN_CANDIDATES_PER_UNIT};
@@ -327,10 +328,9 @@ impl CiderScanPipeline {
         row: &ScanReviewItem,
     ) -> Result<Rejudgement, ScanError> {
         let roots = self.storage.root_folders().list().await?;
-        let on_disk =
-            crate::library_scan::read_unit_on_pool(&row.path, MediaType::Music, roots.clone())
-                .await
-                .map_err(|err| ScanError::from(ImportError::from(err)))?;
+        let on_disk = walk::read_unit_on_pool(&row.path, MediaType::Music, roots.clone())
+            .await
+            .map_err(|err| ScanError::from(ImportError::from(err)))?;
         match on_disk {
             UnitOnDisk::Partial(unit) | UnitOnDisk::Present(unit) => {
                 let root_folder_id = unit

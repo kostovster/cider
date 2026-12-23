@@ -14,7 +14,8 @@ use cider_parser::LibraryName;
 use cider_storage::StorageError;
 use cider_storage::repo::ScanReviewItem;
 
-use crate::library_scan::{Deferral, ScanError, ScanUnit, Unanswered, UnitVerdict};
+use crate::library_scan::walk::ScanUnit;
+use crate::library_scan::{Deferral, ScanError, Unanswered, UnitVerdict};
 use crate::music::{ListedTracks, MusicCollaborators};
 
 use super::answers::{self, MusicAdoption};

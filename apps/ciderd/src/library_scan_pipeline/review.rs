@@ -23,7 +23,8 @@ use cider_metadata::matcher;
 use cider_parser::LibraryName;
 use cider_storage::repo::ScanReviewItem;
 
-use crate::library_scan::{ScanError, ScanUnit, UnitOnDisk};
+use crate::library_scan::ScanError;
+use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
 
 use super::video::{self, SeriesKeying};
 use super::{CiderScanPipeline, Halt, answers, reading};
@@ -246,7 +247,7 @@ impl ScanReviewExecutor for CiderScanPipeline {
         let media = MediaType::from(item.media_type);
         let title = query.as_str();
         let roots = self.review_roots().await?;
-        let on_disk = crate::library_scan::read_unit_on_pool(&item.path, media, roots)
+        let on_disk = walk::read_unit_on_pool(&item.path, media, roots)
             .await
             .map_err(|err| review_read_failed(&err))?;
         // A unit read with no file is searched as its key names it, so a movie row keeps the guess its name reads.
@@ -327,7 +328,7 @@ struct ListedFile {
 }
 
 fn listed_files_blocking(key: &str, media: MediaType, roots: &[RootFolder]) -> Vec<ListedFile> {
-    let unit = match crate::library_scan::read_unit(key.to_owned(), media, roots) {
+    let unit = match walk::read_unit(key.to_owned(), media, roots) {
         UnitOnDisk::Partial(unit) | UnitOnDisk::Present(unit) => unit,
         UnitOnDisk::Gone | UnitOnDisk::Unreadable(_) => return Vec::new(),
     };
