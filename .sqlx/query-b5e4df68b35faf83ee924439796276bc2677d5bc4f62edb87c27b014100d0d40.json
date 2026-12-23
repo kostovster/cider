@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n                   f.id AS \"id!: i64\",\n                   f.track_id AS \"track_id!: i64\",\n                   f.path AS \"path!: String\",\n                   f.size_bytes AS \"size_bytes!: i64\",\n                   f.quality AS \"quality?: String\",\n                   f.parsed AS \"parsed?: String\",\n                   f.imported_at AS \"imported_at!: i64\",\n                   f.grab_id AS \"grab_id?: i64\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               WHERE t.album_id = ?1\n               ORDER BY t.disc_number, t.track_number, t.id, f.imported_at, f.id",
+  "query": "SELECT\n                   track_files.id AS \"id!: i64\",\n                   track_files.track_id AS \"track_id!: i64\",\n                   track_files.path,\n                   track_files.size_bytes AS \"size_bytes!: i64\",\n                   track_files.quality AS \"quality?: String\",\n                   track_files.parsed AS \"parsed?: String\",\n                   track_files.imported_at AS \"imported_at!: i64\",\n                   track_files.grab_id AS \"grab_id?: i64\"\n               FROM track_files\n               JOIN tracks t ON t.id = track_files.track_id\n               WHERE t.album_id = ?1\n               ORDER BY t.disc_number, t.track_number, t.id, track_files.imported_at, track_files.id",
   "describe": {
     "columns": [
       {
@@ -26,7 +26,7 @@
         }
       },
       {
-        "name": "path!: String",
+        "name": "path",
         "ordinal": 2,
         "type_info": "Text",
         "origin": {
@@ -106,5 +106,5 @@
       true
     ]
   },
-  "hash": "81c1d723d2402b30d52315c5afb78e83f16b4f6326ba53f73583e804aa7da289"
+  "hash": "b5e4df68b35faf83ee924439796276bc2677d5bc4f62edb87c27b014100d0d40"
 }

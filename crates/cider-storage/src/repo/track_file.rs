@@ -423,23 +423,16 @@ impl<'a> TrackFileRepo<'a> {
     /// unrecognised stored quality tier), or [`StorageError::Query`] on a query
     /// failure.
     pub async fn by_album(&self, album_id: i64) -> Result<Vec<TrackFile>, StorageError> {
-        let rows = sqlx::query_as!(
+        let rows = super::with_sql!(sqlx::query_as {
             TrackFileRow,
             r#"SELECT
-                   f.id AS "id!: i64",
-                   f.track_id AS "track_id!: i64",
-                   f.path AS "path!: String",
-                   f.size_bytes AS "size_bytes!: i64",
-                   f.quality AS "quality?: String",
-                   f.parsed AS "parsed?: String",
-                   f.imported_at AS "imported_at!: i64",
-                   f.grab_id AS "grab_id?: i64"
-               FROM track_files f
-               JOIN tracks t ON t.id = f.track_id
+                   "# + track_file_row!() + r#"
+               FROM track_files
+               JOIN tracks t ON t.id = track_files.track_id
                WHERE t.album_id = ?1
-               ORDER BY t.disc_number, t.track_number, t.id, f.imported_at, f.id"#,
+               ORDER BY t.disc_number, t.track_number, t.id, track_files.imported_at, track_files.id"#,
             album_id,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?;
         rows.into_iter().map(Self::decode_row).collect()
