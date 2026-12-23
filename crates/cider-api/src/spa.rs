@@ -90,7 +90,8 @@ pub async fn spa_handler(uri: Uri) -> Response<Body> {
 }
 
 /// The gzip layer for the SPA fallback: compresses a web file for a client that
-/// accepts it, and leaves fonts, pictures and JSON errors as they are.
+/// accepts it, SVG included, and leaves fonts, every other picture and JSON
+/// errors as they are.
 pub(crate) fn compression() -> CompressionLayer<impl Predicate> {
     const FONTS: NotForContentType = NotForContentType::const_new("font/woff2");
     const JSON_ERRORS: NotForContentType = NotForContentType::const_new("application/json");
@@ -373,6 +374,7 @@ mod test {
         let (app, _storage, _dir) = test_harness::router().await;
         let script = asset_ending(".js");
         let stylesheet = asset_ending(".css");
+        let icon = asset_ending(".svg");
         for (path, name, content_type, cache) in [
             (
                 format!("/{script}"),
@@ -384,6 +386,12 @@ mod test {
                 format!("/{stylesheet}"),
                 stylesheet.as_str(),
                 "text/css",
+                IMMUTABLE,
+            ),
+            (
+                format!("/{icon}"),
+                icon.as_str(),
+                "image/svg+xml",
                 IMMUTABLE,
             ),
             (
@@ -431,7 +439,7 @@ mod test {
 
     #[cfg(feature = "web-embedded")]
     #[tokio::test]
-    async fn a_font_or_picture_is_never_compressed_again() {
+    async fn a_font_or_png_is_never_compressed_again() {
         let (app, _storage, _dir) = test_harness::router().await;
         for name in [asset_ending(".woff2"), asset_ending(".png")] {
             let resp = answer(&app, Method::GET, &format!("/{name}"), GZIP).await;
