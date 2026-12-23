@@ -3529,11 +3529,7 @@ pub fn parse_release_url(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
 // `remote_dir` is an opaque slskd argument, never a local filesystem path; `..`, drive letters, and UNC prefixes pass through by design.
 fn parse_peer_folder(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
     SlskAddress::parse(raw)
-        .filter(|address| {
-            [&address.peer, &address.path]
-                .into_iter()
-                .all(|half| !half.is_empty() && !has_control_char(half))
-        })
+        .filter(SlskAddress::is_well_formed)
         .map(|SlskAddress { peer, path }| ReleaseUrl::PeerFolder {
             peer,
             remote_dir: path,
@@ -3544,11 +3540,6 @@ fn parse_peer_folder(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
                     .to_owned(),
             )
         })
-}
-
-// A legitimate Soulseek peer / folder never carries one, and refusing at the seam kills log/terminal-injection and NUL-in-path hazards instead of pushing the obligation downstream.
-fn has_control_char(s: &str) -> bool {
-    s.bytes().any(|b| b < 0x20 || b == 0x7F)
 }
 
 /// Tell an `.nzb` release from a `.torrent` one by the indexer that serves it.

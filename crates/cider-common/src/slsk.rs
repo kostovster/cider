@@ -62,6 +62,17 @@ impl SlskAddress {
         })
     }
 
+    /// Whether the peer and the path are each non-empty and free of ASCII
+    /// control characters.
+    #[must_use]
+    pub fn is_well_formed(&self) -> bool {
+        // Only the ASCII ones: a real name in an older 8-bit encoding can read
+        // as holding U+0080 to U+009F.
+        [&self.peer, &self.path]
+            .into_iter()
+            .all(|half| !half.is_empty() && !half.contains(|c: char| c.is_ascii_control()))
+    }
+
     /// The handle a download client keys this folder's batch on: every byte
     /// outside the URL unreserved set, `.` included, percent-encoded.
     #[must_use]
@@ -218,6 +229,32 @@ mod test {
                 SlskAddress::folder("p".to_owned(), r"Music\Album\/"),
                 SlskAddress::folder("p".to_owned(), "Album"),
             ),
+        );
+    }
+
+    #[test]
+    fn an_address_with_an_empty_half_or_an_ascii_control_character_is_not_well_formed() {
+        assert_eq!(
+            vec![true, true, false, false, false, false, false, false],
+            [
+                ("peer", r"Music\Déjà Vu"),
+                ("peer", "Don\u{92}t"),
+                ("", "Album"),
+                ("peer", ""),
+                ("pe\ner", "Album"),
+                ("peer", "\0\\Album"),
+                ("peer", "Al\u{1f}bum"),
+                ("peer", "Album\u{7f}"),
+            ]
+            .into_iter()
+            .map(|(peer, path)| {
+                SlskAddress {
+                    peer: peer.to_owned(),
+                    path: path.to_owned(),
+                }
+                .is_well_formed()
+            })
+            .collect::<Vec<_>>(),
         );
     }
 
