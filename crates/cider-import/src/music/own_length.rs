@@ -6,7 +6,8 @@ use std::time::Duration;
 use cider_core::{MbId, Track, TrackMetadata};
 use cider_metadata::{MetadataError, TrackListings};
 
-use super::{MusicImportOutcome, ResolvedFile};
+use super::import::ResolvedFile;
+use super::outcome::MusicImportOutcome;
 use crate::error::ImportError;
 
 const OWN_NUMBER_TOLERANCE: Duration = Duration::from_secs(10);
