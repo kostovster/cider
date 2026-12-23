@@ -17,7 +17,8 @@ import {
 } from "@/components/ui/dialog";
 import { useLayout } from "@/hooks/useLayout";
 import { asksForHome, type ProbeResult } from "@/lib/normalizeProbe";
-import { factChip, probeChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
+import { probeChip } from "@/lib/status/connections";
 import { cn } from "@/lib/utils";
 
 /**

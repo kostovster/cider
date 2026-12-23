@@ -21,7 +21,7 @@ import {
   type ReviewCandidate,
   type UnrecordedCause,
 } from "@/lib/scanReview";
-import { REFUSED } from "@/lib/status";
+import { REFUSED } from "@/lib/status/scan";
 import { cn } from "@/lib/utils";
 import { DESKTOP_BUTTON } from "@/routes/admin/library/review-classes";
 import { PHONE_BLEED } from "@/routes/admin/shell/gutter";

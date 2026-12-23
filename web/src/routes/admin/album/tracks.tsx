@@ -7,7 +7,7 @@ import { commonFolder } from "@/lib/deleteFile";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { fileName, formatBytes, formatDuration } from "@/lib/format";
 import { audioQualityLabel, isMultiDisc } from "@/lib/musicMeta";
-import { libraryChip } from "@/lib/status";
+import { libraryChip } from "@/lib/status/library";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import type { Layout } from "@/hooks/useLayout";
