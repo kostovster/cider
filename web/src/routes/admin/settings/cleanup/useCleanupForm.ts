@@ -46,12 +46,21 @@ function useKnownAccounts({ settings, runs, accounts }: CleanupQueries): Cleanup
   }, [saved, runs.data, accounts.data]);
 }
 
-function useCleanupForm(
-  queries: CleanupQueries,
-  knownAccounts: CleanupAccount[],
-  afterSave: () => void,
-) {
+interface ModeChoice {
+  // The stored mode the confirm speaks of.
+  stored: CleanupMode;
+  select: (mode: CleanupMode) => void;
+  // Asks before Delete watched is chosen; a rejection keeps the mode.
+  confirmDelete: () => Promise<unknown>;
+}
+
+/**
+ * The cleanup policy's form. A save turns deleting on only over the stored mode that choosing
+ * Delete watched was confirmed for; another mode, a save and a discard take that confirm back.
+ */
+export function useCleanupForm(queries: CleanupQueries, afterSave: () => void = () => undefined) {
   const queryClient = useQueryClient();
+  const knownAccounts = useKnownAccounts(queries);
   // The stored mode the Delete watched confirm was accepted over, until the form's mode
   // leaves Delete watched, a save or a discard.
   const confirmedOver = useRef<CleanupMode | null>(null);
@@ -94,19 +103,22 @@ function useCleanupForm(
     },
     mapServerError: (err) => (err instanceof ModeChangedElsewhere ? { mode: err.message } : null),
   });
-  return { cleanupForm, confirmedOver };
-}
-
-export function useCleanupEdit(queries: CleanupQueries, afterSave: () => void = () => undefined) {
-  const knownAccounts = useKnownAccounts(queries);
-  const { cleanupForm, confirmedOver } = useCleanupForm(queries, knownAccounts, afterSave);
+  const chooseMode = async (next: CleanupMode, { stored, select, confirmDelete }: ModeChoice) => {
+    if (next !== "delete") {
+      confirmedOver.current = null;
+    } else if (cleanupForm.form.getValues("mode") !== "delete") {
+      await confirmDelete();
+      confirmedOver.current = stored;
+    }
+    select(next);
+  };
   const discard = () => {
     confirmedOver.current = null;
     cleanupForm.discard();
   };
-  return { queries, knownAccounts, cleanupForm, confirmedOver, discard };
+  return { queries, knownAccounts, cleanupForm, chooseMode, discard };
 }
 
-export type CleanupEdit = ReturnType<typeof useCleanupEdit>;
+export type CleanupEdit = ReturnType<typeof useCleanupForm>;
 
 export type FormControl = Control<FormValues, unknown, z.output<typeof schema>>;

@@ -30,7 +30,7 @@ import {
   RunReportButton,
   RunStanding,
 } from "@/routes/admin/settings/cleanup/run-report";
-import { useCleanupEdit } from "@/routes/admin/settings/cleanup/useCleanupForm";
+import { useCleanupForm } from "@/routes/admin/settings/cleanup/useCleanupForm";
 import { useRunReport } from "@/routes/admin/settings/cleanup/useRunReport";
 
 const LIBRARY_PATH = settingsSection("library").path;
@@ -78,7 +78,7 @@ export function CleanupCard() {
   const queries = useCleanupQueries();
   const runReport = useRunReport();
   const pane = useEditPane("cleanup");
-  const edit = useCleanupEdit(queries, pane.close);
+  const edit = useCleanupForm(queries, pane.close);
   const { toggle, discardDialog } = usePaneToggle(pane, {
     isDirty: edit.cleanupForm.isDirty,
     onDiscard: edit.discard,
@@ -151,7 +151,7 @@ export function CleanupSummaryRow() {
 export function CleanupPage() {
   const layout = useLayout();
   const queries = useCleanupQueries();
-  const edit = useCleanupEdit(queries);
+  const edit = useCleanupForm(queries);
   const runReport = useRunReport();
   if (layout === "desktop") {
     return <Navigate to={settingsHref("library", "cleanup")} replace />;

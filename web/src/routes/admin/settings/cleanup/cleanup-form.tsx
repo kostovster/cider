@@ -306,7 +306,7 @@ export function CleanupForm({
   /** What the form ends with above its save bar: the desktop pane's Run report now. */
   footer?: ReactNode;
 }) {
-  const { queries, knownAccounts, cleanupForm, confirmedOver } = edit;
+  const { queries, knownAccounts, cleanupForm } = edit;
   const { settings: settingsQuery, runs: runsQuery } = queries;
   const { confirm, dialog } = useConfirmDialog();
   const settings = settingsQuery.data;
@@ -327,7 +327,7 @@ export function CleanupForm({
   const quorum = quorumOf(settings, accountIds, quorumRule);
   const errors = form.formState.errors;
 
-  const chooseDelete = async (choose: (mode: CleanupMode) => void) => {
+  const confirmDelete = () => {
     setConfirmError(null);
     const ticked = formatCountOf(accountIds.length, { one: "account", many: "accounts" });
     const who = quorum === null ? "the ticked accounts" : `${formatCount(quorum)} of the ${ticked}`;
@@ -335,23 +335,24 @@ export function CleanupForm({
       accountIds.length === 0
         ? `No account is ticked, so from the next run at ${scheduleTime} cider deletes nothing until you tick the accounts whose watches count.`
         : `From the next run at ${scheduleTime}, cider deletes the files of movies and episodes that ${who} watched, ${marginHours} hours after the latest watch.`;
+    return confirm({
+      title: `Delete watched media ${cadenceWord(settings)}?`,
+      description: (
+        <>
+          <span className="block text-body-m text-foreground">{effect}</span>
+          <span className="mt-2 block text-small text-muted-foreground">
+            {`${lastRunFinding(runsQuery.data ?? [])} Music is never deleted.`}
+          </span>
+        </>
+      ),
+      icon: TriangleAlert,
+      confirmLabel: "Delete watched",
+      drawn: true,
+    });
+  };
+  const handleChooseMode = async (next: CleanupMode, select: (mode: CleanupMode) => void) => {
     try {
-      await confirm({
-        title: `Delete watched media ${cadenceWord(settings)}?`,
-        description: (
-          <>
-            <span className="block text-body-m text-foreground">{effect}</span>
-            <span className="mt-2 block text-small text-muted-foreground">
-              {`${lastRunFinding(runsQuery.data ?? [])} Music is never deleted.`}
-            </span>
-          </>
-        ),
-        icon: TriangleAlert,
-        confirmLabel: "Delete watched",
-        drawn: true,
-      });
-      confirmedOver.current = cleanupMode(settings);
-      choose("delete");
+      await edit.chooseMode(next, { stored: cleanupMode(settings), select, confirmDelete });
     } catch (err) {
       if (!(err instanceof ConfirmCancelledError)) {
         setConfirmError(err);
@@ -373,17 +374,8 @@ export function CleanupForm({
               options={phone ? PHONE_MODES : MODES}
               value={field.value}
               fill={phone}
-              onChange={(next) => {
-                if (next === "delete" && field.value !== "delete") {
-                  // Fire-and-forget is safe: chooseDelete catches every failure and shows it.
-                  void chooseDelete(field.onChange);
-                  return;
-                }
-                if (next !== "delete") {
-                  confirmedOver.current = null;
-                }
-                field.onChange(next);
-              }}
+              // Fire-and-forget is safe: handleChooseMode catches every failure and shows it.
+              onChange={(next) => void handleChooseMode(next, field.onChange)}
             />
           )}
         />
