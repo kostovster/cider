@@ -46,7 +46,8 @@ use url::Url;
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{AdoptionLock, CiderScanPipeline, Rejudged, ScanCollaborators};
+use super::rejudge::Rejudged;
+use super::{AdoptionLock, CiderScanPipeline, ScanCollaborators};
 use crate::library_publisher::test::RecordingLibrary;
 use crate::library_scan::{
     Deferral, LibraryScanEngine, ScanError, ScanPipeline, ScanUnit, Unanswered, UnitVerdict,
@@ -4742,7 +4743,7 @@ async fn due_rows(storage: &Storage) -> Vec<i64> {
         .scan_review_items()
         .due_pending(
             ReviewMedia::Music,
-            (Timestamp::now() - super::REJUDGE_AFTER).as_second(),
+            (Timestamp::now() - super::rejudge::REJUDGE_AFTER).as_second(),
         )
         .await
         .expect("the due rows")
@@ -5644,7 +5645,7 @@ async fn a_series_row_whose_folder_is_gone_is_settled() {
 // real clock.
 async fn repeat_once() {
     tokio::time::pause();
-    tokio::time::advance(super::REJUDGE_REPEAT).await;
+    tokio::time::advance(super::rejudge::REJUDGE_REPEAT).await;
     tokio::time::resume();
 }
 
@@ -5660,7 +5661,7 @@ async fn the_repeat_pass_judges_a_row_the_provider_left_unanswered_once_it_answe
     let row = twin_review_row(&storage, &stage_unit_titled(&dir, "Track")).await;
     cider_storage::test_util::forget_scan_judgements(&storage).await;
 
-    let repeating = tokio::spawn(super::run_review_rejudge(Arc::new(pipeline), None));
+    let repeating = tokio::spawn(super::rejudge::run_review_rejudge(Arc::new(pipeline), None));
     // The boot pass ends with the unanswered proof, so the loop already
     // waits for its next tick when the call is seen.
     let booted = tokio::time::timeout(ADOPTION_DEADLOCK_GUARD, async {
@@ -5712,7 +5713,7 @@ async fn the_repeat_pass_settles_a_row_whose_folder_went_away_after_boot() {
     let moved = stage_folder_titled(&dir, "Moved (2020)", "Track");
     let row = row_at(&storage, MediaType::Music, PathBuf::from(&moved.key)).await;
 
-    let repeating = tokio::spawn(super::run_review_rejudge(Arc::new(pipeline), None));
+    let repeating = tokio::spawn(super::rejudge::run_review_rejudge(Arc::new(pipeline), None));
     // The boot pass ends by stamping the marker row it judged.
     let booted = tokio::time::timeout(ADOPTION_DEADLOCK_GUARD, async {
         while calls.calls(MusicCall::Editions) < 2 || !due_rows(&storage).await.is_empty() {

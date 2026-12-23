@@ -648,7 +648,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             scan_seam,
         ));
         tokio::spawn(library_scan::run_library_scan_loop(scan_engine));
-        tokio::spawn(library_scan_pipeline::run_review_rejudge(
+        tokio::spawn(library_scan_pipeline::rejudge::run_review_rejudge(
             Arc::clone(&scan_pipeline),
             plex,
         ));
