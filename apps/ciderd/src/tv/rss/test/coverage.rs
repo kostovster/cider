@@ -1,8 +1,8 @@
 use cider_search::ReleaseView;
 use cider_test_support::file_grab_link::{FileTable, file_grab_links};
 
+use crate::tv::rss;
 use crate::tv::test_support::ROKU_PROMETHEUS;
-use crate::tv::{grab, rss};
 
 use super::*;
 
@@ -288,21 +288,7 @@ async fn a_multi_episode_release_adds_no_row_to_an_episode_already_in_flight() {
     let (bus, _disp) = quiet_bus();
     let episodes = seed_library_for(&storage, release).await;
     let in_flight = "South.Park.S23E02.1080p.WEB.h264-GRP";
-    let grab = storage
-        .grab_history()
-        .insert(&NewGrab {
-            external_id: Some("hash-e02".to_owned()),
-            media_target: Some(GrabTarget {
-                kind: GrabTargetKind::Series,
-                id: 1,
-            }),
-            ..test_util::new_grab("rid-e02", in_flight, at(5_000).as_second())
-        })
-        .await
-        .expect("the open E02 grab");
-    grab::record_series_grab_coverage(&storage, &[episodes[1]], grab.id, in_flight, at(5_000))
-        .await
-        .expect("the open grab covers E02");
+    record_open_grab(&storage, &episodes[1..2], in_flight, at(5_000)).await;
     let indexer = tv_newznab_mock(release, RELEASE_MAGNET).await;
     seed_indexer(&storage, "primary", &indexer).await;
     let client = FakeDownloadClient::new();

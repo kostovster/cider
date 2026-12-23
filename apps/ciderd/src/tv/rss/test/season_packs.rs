@@ -2,13 +2,13 @@ use std::collections::BTreeMap;
 
 use cider_core::{SearchTurn, SearchedItem, Sought, TitledSeries};
 use cider_download::{FileSelection, WantedFiles};
-use cider_storage::{NewEpisodeHistory, SearchCycle, SearchEnd};
+use cider_storage::{SearchCycle, SearchEnd};
 
 use crate::acquire::shared::test::{Held, held_response};
 use crate::acquire::strategy::Candidate;
 use crate::tv::acquisition::{self, TvMatch, TvQueryForm};
+use crate::tv::rss;
 use crate::tv::test_support::seed_span_series;
-use crate::tv::{grab, rss};
 
 use super::*;
 
@@ -579,27 +579,7 @@ async fn a_season_grabbed_while_its_pack_search_runs_is_not_grabbed_again() {
     let TestStorage { storage, dir: _dir } = storage().await;
 
     let PackTick { enqueued, .. } = tick_with_the_pack_search_held(&storage, async |episodes| {
-        let grab = storage
-            .grab_history()
-            .insert(&NewGrab {
-                external_id: Some("hash-pack".to_owned()),
-                media_target: Some(GrabTarget {
-                    kind: GrabTargetKind::Series,
-                    id: 1,
-                }),
-                ..test_util::new_grab("rid-pack", SEASON_PACK_TITLE, at(9_000).as_second())
-            })
-            .await
-            .expect("the grab row is stored");
-        grab::record_series_grab_coverage(
-            &storage,
-            episodes,
-            grab.id,
-            SEASON_PACK_TITLE,
-            at(9_000),
-        )
-        .await
-        .expect("the grab covers every episode of the season");
+        record_open_grab(&storage, episodes, SEASON_PACK_TITLE, at(9_000)).await;
     })
     .await;
 

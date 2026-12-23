@@ -11,8 +11,8 @@ use cider_core::{
 use cider_download::DownloadClientKind;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, ConsecutiveFailures, EpisodeUpdate, GrabTarget, NewEpisode, NewGrab,
-    NewSeason, NewSeries, SeriesFilter, SourceNames, Storage, TargetSearchOutcome,
+    ActivitySubject, ConsecutiveFailures, EpisodeUpdate, GrabTarget, NewEpisode, NewEpisodeHistory,
+    NewGrab, NewSeason, NewSeries, SeriesFilter, SourceNames, Storage, TargetSearchOutcome,
 };
 use cider_test_support::FakeDownloadClient;
 use cider_test_support::mocks::{
@@ -1021,6 +1021,37 @@ async fn seed_library_for(storage: &Storage, release: &str) -> Vec<i64> {
         release,
     )
     .await
+}
+
+// A grab of the seeded series by another run, still downloading `episodes`.
+async fn record_open_grab(storage: &Storage, episodes: &[i64], title: &str, grabbed_at: Timestamp) {
+    let grab = storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("hash-open".to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: 1,
+            }),
+            ..test_util::new_grab("rid-open", title, grabbed_at.as_second())
+        })
+        .await
+        .expect("the open grab is stored");
+    for &episode_id in episodes {
+        storage
+            .episode_history()
+            .record(&NewEpisodeHistory {
+                episode_id,
+                kind: EpisodeHistoryKind::Grabbed,
+                release_title: Some(title.to_owned()),
+                quality: None,
+                error: None,
+                grab_id: Some(grab.id),
+                created_at: grabbed_at,
+            })
+            .await
+            .expect("the grab covers the episode");
+    }
 }
 
 async fn grabbed_rows_of(storage: &Storage, episodes: &[i64]) -> Vec<usize> {

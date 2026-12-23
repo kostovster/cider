@@ -293,7 +293,7 @@ where
         .collect())
 }
 
-pub async fn record_series_grab_coverage(
+async fn record_series_grab_coverage(
     storage: &Storage,
     covered: &[i64],
     grab_id: i64,
