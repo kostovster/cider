@@ -455,7 +455,7 @@ impl LibraryScanEngine {
         Ok(outcome)
     }
 
-    // What the scan does for one unit; `None` for one already decided, which it passes over: the library holds it, or the operator answered its review row.
+    // What the scan does for one unit; `None` for one it passes over: the library holds it, or its review row is no longer pending, whoever resolved it, the operator or the system.
     async fn step(&self, unit: &ScanUnit, now: i64) -> Result<Option<UnitVerdict>, ScanError> {
         let review_row = self.storage.scan_review_items().by_path(&unit.key).await?;
         let terminal_row = review_row
