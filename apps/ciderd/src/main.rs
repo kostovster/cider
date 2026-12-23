@@ -14,10 +14,10 @@ mod file_reconcile;
 mod fingerprint;
 mod hardlink_probe;
 mod indexer_health;
-mod library_loops;
 mod library_publisher;
 mod library_scan;
 mod library_scan_pipeline;
+mod loops;
 mod media_length;
 mod movies;
 mod music;
@@ -432,9 +432,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         tv_collaborators.clone(),
         events.clone(),
     ));
-    let removal_reconcile = Arc::clone(&request_collaborators);
     // The unsize coercion happens at the typed binding (no `as` cast).
-    let request_api: Arc<dyn cider_api::RequestOps> = request_collaborators;
+    let request_api: Arc<dyn cider_api::RequestOps> = request_collaborators.clone();
     let request_ops: Option<Arc<dyn cider_api::RequestOps>> = Some(request_api);
 
     // Browse-discovery port for the public `/api/request/browse/*` surface. Built
@@ -533,87 +532,16 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         );
     }
 
-    // The hard-link check runs at boot and again after every download-client or
-    // root-folder write, for the life of the process. Advisory only, so it is
-    // spawned rather than awaited.
-    tokio::spawn(hardlink_probe::run(
-        shared.storage.clone(),
-        shared.adapter_cache.clone(),
-        events.clone(),
-    ));
-    let scan_hub = events.clone();
-    tokio::spawn(queue_poll::run(
-        shared.storage.clone(),
-        shared.adapter_cache.clone(),
-        events,
-    ));
-    // Failed-download reconciliation loop: qBittorrent never signals a bad grab,
-    // so an errored/stalled/vanished download would otherwise leave its grab stuck
-    // `grabbed` forever, blocking re-search of its target (the no-double-grab gate
-    // keys off an open grab). This loop retires those grabs — status → `failed`,
-    // release blocklisted, per-child `Failed` history (none for a Soulseek peer's
-    // fault), and the dead torrent + its partial files removed from the client.
-    // It re-reads the `reconcile_settings` row each tick, so the cadence,
-    // policy, and enabled flag all apply without a restart — always spawned, idle while the row is disabled, like the
-    // cleanup loop. The write boundary rejects a zero interval.
     let search_wakes = SearchWakes::default();
-    tokio::spawn(reconcile::run(
-        shared.storage.clone(),
-        shared.adapter_cache.clone(),
-        search_wakes.clone(),
-    ));
-    // Orphan `.tmp` sweep: reclaims staged temp files an
-    // interrupted or SIGKILLed import stranded under a library root. The loop's
-    // first tick is the startup sweep; it then re-reads the sweep cadence and the
-    // `.tmp` min-age from the `reconcile_settings` row each tick, so a
-    // change applies without a restart. The per-root delete is guarded and
-    // fail-closed inside `cleanup_orphan_tmps`, so an unmounted root (the music
-    // root is a separate filesystem here) is skipped, never mistaken for a
-    // directory full of orphans.
-    tokio::spawn(orphan_sweep::run(shared.storage.clone()));
-    // Library file-row reconciliation: retire `*_files` rows whose file was
-    // deleted out-of-band so the media goes file-less and re-acquirable again. Its
-    // own slow, guarded sweep loop, independent of the grab reconciler above.
-    tokio::spawn(file_reconcile::run_file_reconcile_loop(
-        shared.storage.clone(),
-        Arc::clone(&loop_publisher),
-    ));
-    tokio::spawn(requests::run_removal_reconcile_loop(removal_reconcile));
-    // Background indexer health re-probe, so a dead indexer is found without a
-    // manual `/test`.
-    tokio::spawn(indexer_health::run_health_reprobe_loop(
-        shared.storage.clone(),
-        shared.adapter_cache.clone(),
-    ));
-    // An slskd hung half way through a disconnect is asked to reconnect,
-    // never restarted.
-    tokio::spawn(soulseek_reconnect::run(
-        shared.storage.clone(),
-        shared.adapter_cache.clone(),
-    ));
-    // The watched-media cleanup loop is DB-driven, not a fixed-interval
-    // job: it re-reads the `cleanup_settings` row every poll so a policy or
-    // cadence change applies without a restart, and stays idle until enabled.
-    tokio::spawn(cleanup::run_cleanup_loop(cleanup_engine));
-    // First-run library scan: the walk → parse → match → adopt
-    // engine, spawned like the other DB-driven background loops and idle until an
-    // operator starts a scan. Wired even when some providers are unconfigured —
-    // those media types route their units to review as no-match rather than
-    // silently skipping, so a misconfiguration stays visible. Built before the
-    // acquisition-loop blocks below consume the collaborator bundles.
-    {
-        let scan_seam: Arc<dyn library_scan::ScanPipeline> = scan_pipeline.clone();
-        let scan_engine = Arc::new(library_scan::LibraryScanEngine::new(
-            shared.storage.clone(),
-            scan_hub,
-            scan_seam,
-        ));
-        tokio::spawn(library_scan::run_library_scan_loop(scan_engine));
-        tokio::spawn(library_scan_pipeline::run_review_rejudge(
-            Arc::clone(&scan_pipeline),
-            shared.plex.clone(),
-        ));
-    }
+    loops::start_shared(
+        &shared,
+        &events,
+        &loop_publisher,
+        &search_wakes,
+        request_collaborators,
+        cleanup_engine,
+        scan_pipeline,
+    );
     // The boot re-file moves each grabbed episode file onto the episode its
     // release's title names; shutdown waits for it up to the drain deadline,
     // so a stop rarely falls between the record of its moves and their renames.
@@ -677,13 +605,13 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // A leg with no bundle here gets its loops when a metadata save restarts
     // cider.
     if let Some(collaborators) = &collaborators {
-        library_loops::start_movie(collaborators, &loop_publisher, &search_wakes);
+        loops::start_movie(collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(tv_collaborators) = &tv_collaborators {
-        library_loops::start_tv(tv_collaborators, &loop_publisher, &search_wakes);
+        loops::start_tv(tv_collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(music_collaborators) = &music_collaborators {
-        library_loops::start_music(music_collaborators, &loop_publisher, &search_wakes);
+        loops::start_music(music_collaborators, &loop_publisher, &search_wakes);
     }
     let listener = tokio::net::TcpListener::bind(cfg.server.bind_address())
         .await

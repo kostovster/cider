@@ -1,14 +1,78 @@
-//! The background loops of each media type, started once per process at boot.
+//! The background loops, each started once per process at boot.
 
 use std::sync::Arc;
 
+use cider_api::EventHub;
 use cider_core::GrabTargetKind;
 use cider_events::LibraryPublisher;
 
 use crate::acquire::SearchWakes;
+use crate::cleanup::{self, CleanupEngine};
+use crate::library_scan::{self, LibraryScanEngine, ScanPipeline};
+use crate::library_scan_pipeline::{self, CiderScanPipeline};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
+use crate::requests::{self, RequestCollaborators};
+use crate::shared_parts::SharedParts;
 use crate::tv::TvCollaborators;
+use crate::{
+    file_reconcile, hardlink_probe, indexer_health, orphan_sweep, queue_poll, reconcile,
+    soulseek_reconnect,
+};
+
+/// Start the loops that belong to no one library, whatever is configured: the
+/// hard-link check, the queue poll, the failed-download reconciler, the orphan
+/// sweep, the file reconcile, the removed-request reconcile, the indexer
+/// re-probe, the Soulseek reconnect, the cleanup, the library scan and its
+/// review pass.
+pub fn start_shared(
+    shared: &SharedParts,
+    hub: &EventHub,
+    library: &Arc<dyn LibraryPublisher>,
+    wakes: &SearchWakes,
+    requests: Arc<RequestCollaborators>,
+    cleanup: CleanupEngine,
+    scan: Arc<CiderScanPipeline>,
+) {
+    tokio::spawn(hardlink_probe::run(
+        shared.storage.clone(),
+        shared.adapter_cache.clone(),
+        hub.clone(),
+    ));
+    tokio::spawn(queue_poll::run(
+        shared.storage.clone(),
+        shared.adapter_cache.clone(),
+        hub.clone(),
+    ));
+    tokio::spawn(reconcile::run(
+        shared.storage.clone(),
+        shared.adapter_cache.clone(),
+        wakes.clone(),
+    ));
+    tokio::spawn(orphan_sweep::run(shared.storage.clone()));
+    tokio::spawn(file_reconcile::run_file_reconcile_loop(
+        shared.storage.clone(),
+        Arc::clone(library),
+    ));
+    tokio::spawn(requests::run_removal_reconcile_loop(requests));
+    tokio::spawn(indexer_health::run_health_reprobe_loop(
+        shared.storage.clone(),
+        shared.adapter_cache.clone(),
+    ));
+    tokio::spawn(soulseek_reconnect::run(
+        shared.storage.clone(),
+        shared.adapter_cache.clone(),
+    ));
+    tokio::spawn(cleanup::run_cleanup_loop(cleanup));
+    let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
+    tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
+        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), scan_seam),
+    )));
+    tokio::spawn(library_scan_pipeline::run_review_rejudge(
+        scan,
+        shared.plex.clone(),
+    ));
+}
 
 /// Start the movie leg's loops: import, art / metadata backfill, and the
 /// search / grab loop, which also runs when `wakes` wakes movies. The first two
