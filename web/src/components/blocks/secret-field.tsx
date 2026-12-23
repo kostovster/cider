@@ -26,7 +26,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatusChip } from "@/components/primitives/status-chip";
-import { factChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 
 const SECRET_SET = factChip("available", "Secret set");

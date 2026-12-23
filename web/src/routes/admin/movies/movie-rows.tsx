@@ -20,7 +20,7 @@ import {
   releaseLine,
 } from "@/lib/movieMeta";
 import { searchResultWord } from "@/lib/musicMeta";
-import { movieChip, notMonitored, releaseDayChip } from "@/lib/status";
+import { movieChip, notMonitored, releaseDayChip } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { cn, unreachable } from "@/lib/utils";
 import { XL_UP, type Layout } from "@/hooks/useLayout";

@@ -3,7 +3,8 @@ import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import type { AttentionItem } from "@/lib/attention";
-import { factChip, sitOutChip } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
+import { sitOutChip } from "@/lib/status/connections";
 import { AttentionList } from "@/components/blocks/attention-list";
 
 const SOURCE: AttentionItem = {
