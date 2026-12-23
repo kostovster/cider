@@ -17,7 +17,7 @@ import { makeCleanupPolicy, makeCleanupRuns } from "@/test/library";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders, testQueryClient } from "@/test/render";
 import { server } from "@/test/server";
-import { CleanupCard, CleanupPage } from "@/routes/admin/settings/CleanupCard";
+import { CleanupCard, CleanupPage } from "@/routes/admin/settings/cleanup/CleanupCard";
 import { apiError } from "@/test/fixtures";
 
 const NOW = new Date(2026, 10, 13, 18, 0);
