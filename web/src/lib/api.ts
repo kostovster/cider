@@ -327,10 +327,10 @@ async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, code, message, { apiKeyCount, retryAfter });
 }
 
-async function call<M extends Method, P extends PathOf<M>>(
+async function call<M extends Method, P extends PathOf<M>, Q>(
   method: M,
   template: P,
-  ...[options]: OptionsArgument<M, P>
+  ...[options]: OptionsArgument<M, P, Q>
 ): Promise<Answer<M, P>> {
   const { path: params, body, query, signal }: RequestOptions = options ?? {};
   const path = fillPath(template, params);

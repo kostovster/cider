@@ -1,6 +1,12 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 
-import { fillPath, type Answer, type OptionsArgument, type PathOf } from "@/lib/apiCall";
+import {
+  fillPath,
+  type Answer,
+  type Method,
+  type OptionsArgument,
+  type PathOf,
+} from "@/lib/apiCall";
 import type { MovieView } from "@/lib/api";
 
 describe("fillPath", () => {
@@ -35,21 +41,39 @@ describe("what a request takes and answers", () => {
   });
 
   it("takes the options of its operation alone, and requires the ones it needs", () => {
-    type Series = OptionsArgument<"patch", "/api/series/{id}">;
+    type Series = OptionsArgument<"patch", "/api/series/{id}", unknown>;
     expectTypeOf<[{ path: { id: number }; body: { new_seasons: true } }]>().toExtend<Series>();
     expectTypeOf<[{ path: { id: number } }]>().not.toExtend<Series>();
     expectTypeOf<[{ path: { id: string }; body: { new_seasons: true } }]>().not.toExtend<Series>();
     expectTypeOf<[{ path: { id: number }; body: { new_seasons: 1 } }]>().not.toExtend<Series>();
 
-    expectTypeOf<[]>().toExtend<OptionsArgument<"get", "/api/movies">>();
-    expectTypeOf<[]>().not.toExtend<OptionsArgument<"get", "/api/library/search">>();
+    expectTypeOf<[]>().toExtend<OptionsArgument<"get", "/api/movies", unknown>>();
+    expectTypeOf<[]>().not.toExtend<OptionsArgument<"get", "/api/library/search", unknown>>();
   });
 
   it("lets only an optional filter be undefined", () => {
-    type Requests = OptionsArgument<"get", "/api/admin/requests">;
-    type Search = OptionsArgument<"get", "/api/library/search">;
+    type Requests = OptionsArgument<"get", "/api/admin/requests", unknown>;
+    type Search = OptionsArgument<"get", "/api/library/search", unknown>;
     expectTypeOf<[{ query: { status: undefined } }]>().toExtend<Requests>();
     expectTypeOf<[{ query: { q: undefined } }]>().not.toExtend<Search>();
     expectTypeOf<[{ query: { q: string } }]>().toExtend<Search>();
+  });
+
+  it("refuses a filter the operation does not have in a query built before the call", () => {
+    function request<M extends Method, P extends PathOf<M>, Q>(
+      _method: M,
+      _path: P,
+      ..._options: OptionsArgument<M, P, Q>
+    ) {}
+    const page = { limit: 50, offset: 0 };
+    const sorted = { ...page, sort: "path" };
+    request("get", "/api/library/scan/review", { query: page });
+    // @ts-expect-error the review queue has no filter `sort`.
+    request("get", "/api/library/scan/review", { query: sorted });
+
+    type Either = { limit: number } | { offset: number; sort: string };
+    expectTypeOf<[{ query: Either }]>().not.toExtend<
+      OptionsArgument<"get", "/api/library/scan/review", Either>
+    >();
   });
 });

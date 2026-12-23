@@ -109,10 +109,10 @@ async function toError(res: Response): Promise<RequestApiError | RequestAuthErro
   return new RequestApiError(res.status, code, message);
 }
 
-async function call<M extends Method, P extends PathOf<M>>(
+async function call<M extends Method, P extends PathOf<M>, Q>(
   method: M,
   template: P,
-  ...[options]: OptionsArgument<M, P>
+  ...[options]: OptionsArgument<M, P, Q>
 ): Promise<Answer<M, P>> {
   const { path, body, query, signal }: RequestOptions = options ?? {};
   const headers: Record<string, string> = { ...csrfHeaders(method) };

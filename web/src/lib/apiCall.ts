@@ -29,11 +29,21 @@ type Options<O> = (O extends { parameters: infer P }
     ? { body: B }
     : unknown) & { signal?: AbortSignal | undefined };
 
-/** A request's last argument, required once the operation needs a parameter or a body. */
-export type OptionsArgument<M extends Method, P extends PathOf<M>> =
+type FilterOf<O> = O extends { parameters: { query?: infer Q } } ? keyof NonNullable<Q> : never;
+
+type NameIn<Q> = Q extends unknown ? keyof Q : never;
+
+// TypeScript refuses an unknown name only in an object written inside the call; `never` refuses it in any other.
+type NoOtherFilter<O, Q> = { query?: Q & { [K in Exclude<NameIn<Q>, FilterOf<O>>]?: never } };
+
+/**
+ * A request's last argument, required once the operation needs a parameter or a body. `Q` is
+ * the type of the query given: a filter in it that the operation does not have is refused.
+ */
+export type OptionsArgument<M extends Method, P extends PathOf<M>, Q> =
   object extends Options<Operation<M, P>>
-    ? [options?: Options<Operation<M, P>>]
-    : [options: Options<Operation<M, P>>];
+    ? [options?: Options<Operation<M, P>> & NoOtherFilter<Operation<M, P>, Q>]
+    : [options: Options<Operation<M, P>> & NoOtherFilter<Operation<M, P>, Q>];
 
 /** The options of any request, as a client reads them. */
 export interface RequestOptions {
