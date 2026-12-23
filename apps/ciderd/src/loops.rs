@@ -9,7 +9,7 @@ use cider_events::LibraryPublisher;
 use crate::acquire::SearchWakes;
 use crate::cleanup::{self, CleanupEngine};
 use crate::library_scan::{self, LibraryScanEngine, ScanPipeline};
-use crate::library_scan_pipeline::{self, CiderScanPipeline};
+use crate::library_scan_pipeline::{CiderScanPipeline, rejudge};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
 use crate::requests::{self, RequestCollaborators};
@@ -68,10 +68,7 @@ pub fn start_shared(
     tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
         LibraryScanEngine::new(shared.storage.clone(), hub.clone(), scan_seam),
     )));
-    tokio::spawn(library_scan_pipeline::run_review_rejudge(
-        scan,
-        shared.plex.clone(),
-    ));
+    tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
 }
 
 /// Start the movie leg's loops: import, art / metadata backfill, and the

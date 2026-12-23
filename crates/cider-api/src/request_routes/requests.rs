@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
-use crate::library_state;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 use super::ops::{self, RequestOps, require_request_ops};
@@ -330,13 +330,13 @@ async fn create(
     target: RequestTarget,
     partial: Option<SeasonPartial>,
 ) -> Result<(StatusCode, Json<RequestView>), CiderError> {
-    let downloading = library_state::downloading_now(storage, hub).await?;
+    let in_flight = InFlight::read(storage, hub).await?;
     let created = service
         .create_request(
             user_id,
             target,
             partial,
-            &downloading,
+            in_flight.titles(),
             time::now_whole_second(),
         )
         .await?;

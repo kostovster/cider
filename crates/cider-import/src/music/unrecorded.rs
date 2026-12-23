@@ -14,10 +14,10 @@ use crate::landing;
 use crate::reference;
 
 use super::duplicates::Verdict;
-use super::{
-    CandidateTrack, CopyNames, HeldFiles, MusicImportOutcome, NameRule, RescanFile,
-    UnrecordedFiles, folder_split,
-};
+use super::matching::{self, CandidateTrack};
+use super::outcome::MusicImportOutcome;
+use super::rescan::{self, RescanFile, UnrecordedFiles};
+use super::{CopyNames, HeldFiles, NameRule, folder, folder_split};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordSummary {
@@ -97,17 +97,17 @@ async fn unrecorded_of(
     artist: &Artist,
 ) -> Result<Vec<RescanFile>, ImportError> {
     let root = reference::root_path(storage, artist.root_folder_id).await?;
-    let canonical = super::scheme_folder(storage, album, artist, &root).await?;
+    let canonical = folder::scheme_folder(storage, album, artist, &root).await?;
     let recorded = folder_split::album_files(storage, album.id).await?;
-    let folders = super::album_folders(storage, album.id, &canonical, &recorded).await?;
+    let folders = rescan::album_folders(storage, album.id, &canonical, &recorded).await?;
     let owned = recorded
         .iter()
-        .filter_map(|file| super::parent_folder(&file.path))
+        .filter_map(|file| rescan::parent_folder(&file.path))
         .filter(|folder| folders.contains(folder))
         .collect();
     let held = recorded.iter().map(|file| file.track_id).collect();
     let candidates = CandidateTrack::prepare(storage.tracks().by_album(album.id).await?, &held);
-    super::unrecorded_files(storage, &folders, &owned, album, artist, &candidates).await
+    rescan::unrecorded_files(storage, &folders, &owned, album, artist, &candidates).await
 }
 
 struct AlbumPass<'album> {
@@ -149,7 +149,7 @@ impl AlbumPass<'_> {
         !self.deletes.paths.contains(&file.path)
             && file.claim.as_ref().is_some_and(|slot| {
                 !self.deletes.tracks.contains(&slot.track.id)
-                    && super::length_matches(file.tags.duration, &slot.track) == Some(true)
+                    && matching::length_matches(file.tags.duration, &slot.track) == Some(true)
             })
     }
 
@@ -211,7 +211,7 @@ impl AlbumPass<'_> {
         } else if self.deletes.paths.contains(&file.path) {
             "the file was deleted from the library by hand"
         } else {
-            match super::length_matches(file.tags.duration, track) {
+            match matching::length_matches(file.tags.duration, track) {
                 Some(false) => "its length is not the track's",
                 None => "its length or the track's is not known",
                 Some(true) if claims_it => "another file claims the track too",

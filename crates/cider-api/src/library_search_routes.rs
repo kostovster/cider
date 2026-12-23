@@ -1,20 +1,20 @@
 //! `GET /api/library/search` — the library's own titles by a typed name.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{GrabTargetKind, NameMatch, NameQuery};
+use cider_core::{NameMatch, NameQuery};
 use cider_storage::{LibraryTitleKind, MovieFilter, SeriesFilter, Storage};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
 use crate::config_routes::time;
-use crate::library_state;
+use crate::library_state::InFlight;
 use crate::movie_routes::view::MovieView;
 use crate::movie_routes::{self, MovieLibrary, error};
 use crate::music_routes::view::{AlbumListItemView, ArtistView};
@@ -118,16 +118,12 @@ pub async fn search_library(
     if best.is_empty() {
         return Ok(Json(Vec::new()));
     }
-    let handles = library_state::in_flight_handles(&storage, &hub).await?;
-    let downloading = Downloading {
-        targets: library_state::downloading_targets(&storage, &handles).await?,
-        handles,
-    };
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let now = time::now_whole_second();
     let mut found = Vec::new();
     for (shelf, hits) in best {
         let ids = hits.iter().map(|hit| hit.id).collect();
-        let mut titles = shelf.views(&storage, ids, &downloading, now).await?;
+        let mut titles = shelf.views(&storage, ids, &in_flight, now).await?;
         found.extend(
             hits.into_iter()
                 .filter_map(|hit| titles.remove(&hit.id).map(|title| (hit, title))),
@@ -202,11 +198,6 @@ async fn best_hits(
     Ok(hits)
 }
 
-struct Downloading {
-    handles: HashMap<String, f32>,
-    targets: HashSet<(GrabTargetKind, i64)>,
-}
-
 // One of the library's lists, with the library its views need when it is switched on.
 enum Shelf<'library> {
     Movies,
@@ -229,7 +220,7 @@ impl Shelf<'_> {
         &self,
         storage: &Storage,
         ids: Vec<i64>,
-        downloading: &Downloading,
+        in_flight: &InFlight,
         now: Timestamp,
     ) -> Result<HashMap<i64, LibraryTitleView>, CiderError> {
         match self {
@@ -240,8 +231,7 @@ impl Shelf<'_> {
                 };
                 let movies = storage.movies().list(&filter).await?;
                 let views =
-                    movie_routes::handlers::movie_views(storage, movies, &downloading.targets, now)
-                        .await?;
+                    movie_routes::lists::movie_views(storage, movies, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Movie))
             }
             Self::Series(library) => {
@@ -253,38 +243,21 @@ impl Shelf<'_> {
                     .list(&filter)
                     .await
                     .map_err(error::map_import_error)?;
-                let views = series_routes::handlers::series_views(
-                    storage,
-                    series,
-                    &downloading.handles,
-                    &downloading.targets,
-                    now,
-                )
-                .await?;
+                let views =
+                    series_routes::lists::series_views(storage, series, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Series))
             }
             Self::Artists(library) => {
                 let artists = storage.artists().by_ids(&ids).await?;
-                let music =
-                    music_routes::handlers::music_among(storage, &downloading.targets).await?;
-                let views = music_routes::handlers::artist_views(
-                    storage,
-                    *library,
-                    artists,
-                    &music.artists,
-                    &music.albums,
-                    now,
-                )
-                .await?;
+                let views =
+                    music_routes::lists::artist_views(storage, *library, artists, in_flight, now)
+                        .await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Artist))
             }
             Self::Albums => {
                 let albums = storage.albums().list_with_artist(&ids).await?;
-                let music =
-                    music_routes::handlers::music_among(storage, &downloading.targets).await?;
                 let views =
-                    music_routes::handlers::album_views(storage, albums, &music.albums, now)
-                        .await?;
+                    music_routes::lists::album_views(storage, albums, in_flight, now).await?;
                 Ok(by_id(views, |view| view.id, LibraryTitleView::Album))
             }
         }

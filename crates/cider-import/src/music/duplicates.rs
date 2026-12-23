@@ -12,9 +12,9 @@ use cider_core::{
 };
 use cider_storage::Storage;
 
+use super::matching::{self, AS_WRITTEN, CandidateTrack, SlotMatch};
 use super::parse::{self, FilePlacement, MusicTags};
 use super::payload;
-use super::{AS_WRITTEN, CandidateTrack, SlotMatch};
 use crate::error::ImportError;
 use crate::landing;
 use crate::place::{self, TitleFolder};
@@ -1039,7 +1039,7 @@ pub(super) fn title_as_written(
     candidates: &[CandidateTrack],
 ) -> bool {
     let placement = FilePlacement::read(source, &landing::file_stem_lossy(source));
-    let slot = super::placed(candidates, &placement, tags);
+    let slot = matching::placed(candidates, &placement, tags);
     slot.disc == track.disc_number
         && slot.track == Some(track.track_number)
         && tags
@@ -1073,7 +1073,7 @@ fn strict_claim(tags: &MusicTags, track: &Track, title_as_written: bool) -> Clai
 
 fn is_image(length: Option<Duration>, track: &Track) -> bool {
     length
-        .zip(super::length_of(track))
+        .zip(matching::length_of(track))
         .is_some_and(|(held, stored)| {
             stored.saturating_mul(IMAGE_LENGTH_FACTOR) < held
                 && stored.saturating_add(IMAGE_MIN_EXCESS) <= held
@@ -1102,7 +1102,7 @@ fn slot_copy(
         recording: tags.recording_mbid.clone(),
         in_title_folder,
         size,
-        at_slot_length: super::length_matches(tags.duration, track) == Some(true),
+        at_slot_length: matching::length_matches(tags.duration, track) == Some(true),
         image_of_slot: is_image(tags.duration, track),
         heard: BTreeMap::new(),
     }

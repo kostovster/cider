@@ -669,6 +669,44 @@ async fn enqueue_leaves_out_a_listed_file_with_a_control_character_in_its_name()
 }
 
 #[tokio::test]
+async fn enqueue_queues_a_listed_file_whose_size_is_out_of_range_as_one_stating_none() {
+    let server = MockServer::start().await;
+    mount_listing(
+        &server,
+        serde_json::json!([{"name": "Album", "files": [
+            {"filename": "01 One.flac", "size": 100},
+            {"filename": "02 Two.flac", "size": -1},
+            {"filename": "03 Three.flac"}
+        ]}]),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(BATCHES))
+        .respond_with(batch_created(&["t1", "t2", "t3"]))
+        .mount(&server)
+        .await;
+
+    client_for(&server)
+        .enqueue(peer_folder("peer", "Album", Some(3)))
+        .await
+        .expect("the folder is queued");
+
+    assert_eq!(
+        vec![serde_json::json!({
+            "username": "peer",
+            "files": [
+                {"filename": r"Album\01 One.flac", "size": 100},
+                {"filename": r"Album\02 Two.flac", "size": 0},
+                {"filename": r"Album\03 Three.flac", "size": 0}
+            ],
+            "options": {"destination": "Album"}
+        })],
+        batch_bodies(&server).await,
+        "every listed file is queued, a size out of range as a size not stated",
+    );
+}
+
+#[tokio::test]
 async fn enqueue_refuses_a_traversal_shaped_name_that_holds_a_control_character() {
     let server = MockServer::start().await;
     mount_listing(
@@ -1069,6 +1107,43 @@ async fn queue_aggregates_a_batch_and_reports_bytes() {
     // content_path is the reconstructed host path; save_path is the dir.
     assert_eq!(PathBuf::from("/downloads/Album"), item.content_path);
     assert_eq!(PathBuf::from("/downloads"), item.save_path);
+}
+
+#[tokio::test]
+async fn queue_reads_a_size_out_of_range_as_not_stated() {
+    let server = MockServer::start().await;
+    mount_downloads(
+        &server,
+        serde_json::json!([
+            {"username": "peer", "directories": [
+                {"directory": "Odd", "files": [
+                    {"id": "f1", "filename": "01.flac", "state": "InProgress", "size": -1},
+                    {"id": "f2", "filename": "02.flac", "state": "InProgress", "size": 200}
+                ]},
+                {"directory": "Album", "files": [
+                    {"id": "f3", "filename": "01.flac", "state": "InProgress", "size": 100}
+                ]}
+            ]}
+        ]),
+    )
+    .await;
+
+    let sizes = client_with_dir(&server, Some(PathBuf::from("/downloads")))
+        .queue()
+        .await
+        .expect("the queue reads")
+        .into_iter()
+        .map(|item| (item.handle.external_id, item.size_bytes))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        vec![
+            ("slsk://peer/Odd".to_owned(), 200),
+            ("slsk://peer/Album".to_owned(), 100),
+        ],
+        sizes,
+        "a batch counts the sizes its files state",
+    );
 }
 
 #[tokio::test]
@@ -1820,7 +1895,7 @@ async fn a_queue_listing_that_does_not_decode_never_repeats_its_text() {
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
             {"username": "peer", "directories": [{"directory": "Album", "files": [
                 {"id": "f1", "filename": "Album\\01.flac", "state": "Completed, Succeeded",
-                 "size": SLSKD_MARK, "bytesTransferred": 1}
+                 "size": 1, "bytesTransferred": SLSKD_MARK}
             ]}]}
         ])))
         .mount(&server)

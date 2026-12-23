@@ -254,7 +254,7 @@ fn file(state: &str, size: u64, transferred: u64) -> SlskdFile {
         id: "id".to_owned(),
         filename: "a.flac".to_owned(),
         state: state.to_owned(),
-        size,
+        size: Some(size),
         bytes_transferred: transferred,
         average_speed: 0.0,
         requested_at: None,
