@@ -25,7 +25,7 @@ crypto = ["cider-common/crypto"]
 # Test-only `test_util`: one migrated database per test process, copied for each
 # test. Off by default; enabled only from [dev-dependencies], so no production
 # build carries it.
-test-util = ["dep:tempfile"]
+test-util = ["dep:tempfile", "cider-core/test-util"]
 
 [dependencies]
 cider-core = { path = "../cider-core", features = ["serde"] }

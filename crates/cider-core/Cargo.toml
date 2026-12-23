@@ -14,6 +14,9 @@ publish = false
 # impls (the workspace serde is default-features = false); `jiff/serde` and
 # `url/serde` turn on the dated and URL field impls those records need.
 serde = ["dep:serde", "serde/std", "jiff/serde", "url/serde"]
+# Lets a test store a failure reason in words of its own; without it only the
+# listed reasons build.
+test-util = []
 
 [dependencies]
 # `Timestamp` and `SignedDuration` for the movie records and the availability

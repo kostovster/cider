@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use cider_common::redact;
-use cider_core::GrabTargetKind;
+use cider_core::{FailureReason, GrabTargetKind};
 use cider_download::{DownloadClientKind, TransferFailures};
 use cider_search::{
     AdapterCache, ErrorCause, QueueItemView, QueueStateView, SearchService, SearchServiceError,
@@ -84,17 +84,15 @@ pub enum FailReason {
 
 impl FailReason {
     // Safe to persist wherever it lands: the only caller-supplied half is the client's own words, already redacted and bounded by their type.
-    fn label(&self) -> String {
+    fn stored(&self) -> FailureReason {
         match self {
-            Self::Stalled => "stalled: no download progress within the stall TTL".to_owned(),
+            Self::Stalled => FailureReason::Stalled,
             Self::Errored(reason) | Self::DeadPost(reason) => {
-                format!("download client reported an error: {reason}")
+                FailureReason::ClientError(reason.to_string())
             }
-            Self::Removed => "download vanished from the client before completing".to_owned(),
-            Self::Unusable(content) => content.label().to_owned(),
-            Self::Unwanted => "completed download matched no episode the library wants \
-                 (series removed, or none monitored or grabbed); release not blocklisted"
-                .to_owned(),
+            Self::Removed => FailureReason::Vanished,
+            Self::Unusable(content) => content.stored(),
+            Self::Unwanted => FailureReason::EpisodesUnwanted,
         }
     }
 
@@ -139,13 +137,11 @@ pub enum UnusableContent {
 }
 
 impl UnusableContent {
-    const fn label(self) -> &'static str {
+    const fn stored(self) -> FailureReason {
         match self {
-            Self::NoWantedEpisode => "completed download matched no wanted episode in the library",
-            Self::NoVideoFile => "completed download holds no video file cider imports",
-            Self::TooSmallForRuntime => {
-                "completed download's movie file is too small for the movie's runtime"
-            }
+            Self::NoWantedEpisode => FailureReason::NoWantedEpisode,
+            Self::NoVideoFile => FailureReason::NoVideoFile,
+            Self::TooSmallForRuntime => FailureReason::TooSmallForRuntime,
         }
     }
 }
@@ -883,7 +879,7 @@ async fn retire_grab(
         grab_id = grab.id,
         release_id = %grab.release_id,
         target = ?grab.media_target,
-        reason = %reason.label(),
+        reason = %reason.stored(),
         "reconcile: retired a failed grab",
     );
     // A client-removal failure is only logged: the grab is already retired in the
@@ -910,11 +906,11 @@ async fn retire_in_storage(
     // The status flip goes last: a crash between steps leaves the grab open for
     // the next tick to replay, and the opposite order could leave a failed grab
     // whose release is still acquirable.
-    let label = reason.label();
+    let why = reason.stored();
     if let Some(kind) = reason.blocklist_kind() {
         storage
             .blocklist()
-            .insert_for_grab(grab, &label, now_dt.as_second(), kind)
+            .insert_for_grab(grab, why.clone(), now_dt.as_second(), kind)
             .await?;
     }
     if history == ChildHistory::Failed {
@@ -927,23 +923,13 @@ async fn retire_in_storage(
         Some(external_id) if history == ChildHistory::RetryAtOnce => {
             storage
                 .grab_history()
-                .fail_asking_for_a_retry(
-                    grab.download_client,
-                    external_id,
-                    &label,
-                    now_dt.as_second(),
-                )
+                .fail_asking_for_a_retry(grab.download_client, external_id, why, now_dt.as_second())
                 .await?;
         }
         Some(external_id) => {
             storage
                 .grab_history()
-                .fail_by_client_handle(
-                    grab.download_client,
-                    external_id,
-                    &label,
-                    now_dt.as_second(),
-                )
+                .fail_by_client_handle(grab.download_client, external_id, why, now_dt.as_second())
                 .await?;
         }
         None => {
@@ -954,7 +940,7 @@ async fn retire_in_storage(
             );
             storage
                 .grab_history()
-                .fail_by_id(grab.id, &label, now_dt.as_second())
+                .fail_by_id(grab.id, why, now_dt.as_second())
                 .await?;
         }
     }
@@ -1024,7 +1010,7 @@ async fn fail_movie_once(
             movie_id,
             MovieFailure::Retired {
                 grab_id: grab.id,
-                reason: &reason.label(),
+                reason: &reason.stored(),
                 release_title: &grab.title,
             },
             now_dt,
@@ -1039,7 +1025,7 @@ async fn fail_covered_episodes_once(
     reason: &FailReason,
     now_dt: Timestamp,
 ) -> Result<(), StorageError> {
-    let reason = reason.label();
+    let reason = reason.stored();
     let episode_ids = storage
         .episode_history()
         .episode_ids_for_grab(grab.id)
@@ -1075,7 +1061,8 @@ pub mod test {
     use crate::acquire::shared::test::ALWAYS_BLOCKED_CLIENT_URL;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
-        EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, QualityProfile, QualityTier,
+        EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, QualityProfile,
+        QualityTier,
     };
     use cider_download::{TransferFailures, TransferOutcome};
     use cider_search::{
@@ -1773,7 +1760,7 @@ pub mod test {
             "a vanished release stays acquirable",
         );
         assert_eq!(
-            Some(FailReason::Removed.label()),
+            Some(FailureReason::Vanished.to_string()),
             failure_reason_of(&storage, "hash-vanished-trace").await,
             "but the grab records why it was retired",
         );
@@ -1923,7 +1910,10 @@ pub mod test {
             .await
             .expect("grab lookup")
             .expect("grab row");
-        assert_eq!(Some(FailReason::Stalled.label()), reloaded.failure_reason);
+        assert_eq!(
+            Some(FailureReason::Stalled.to_string()),
+            reloaded.failure_reason
+        );
     }
 
     #[tokio::test]
@@ -2577,7 +2567,7 @@ pub mod test {
             Ok(()),
             GrabRecord {
                 status: GrabStatus::Failed,
-                failure_reason: Some(FailReason::Stalled.label()),
+                failure_reason: Some(FailureReason::Stalled.to_string()),
                 media_target: None,
                 ..grab
             },
@@ -4708,7 +4698,7 @@ pub mod test {
         assert_eq!(
             (
                 retired_blocklisted(),
-                Some(FailReason::Stalled.label()),
+                Some(FailureReason::Stalled.to_string()),
                 vec![NzbgetEdit {
                     command: "GroupFinalDelete".to_owned(),
                     jobs: vec![28],

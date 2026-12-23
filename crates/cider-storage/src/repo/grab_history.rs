@@ -10,7 +10,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cider_core::{EpisodeHistoryKind, GrabStatus, GrabTargetKind, RETRY_WINDOW, RetryAtOnce};
+use cider_core::{
+    EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, RETRY_WINDOW, RetryAtOnce,
+};
 use jiff::Timestamp;
 #[cfg(feature = "crypto")]
 use sqlx::SqliteConnection;
@@ -22,8 +24,6 @@ use super::failure_backoff::{ConsecutiveFailures, StoredStreak, TRACK_STREAK_END
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::redact;
-
-const IMPORTED_FOR_ANOTHER_REASON: &str = "its download was imported for another title";
 
 const ITEM_FAILURES: &str = "WITH floor AS MATERIALIZED (
          SELECT MAX(created_at) AS at FROM track_history WHERE track_id = ?1 AND kind = ?3
@@ -626,6 +626,7 @@ impl<'a> GrabHistoryRepo<'a> {
         // a handle can carry two open rows; ending only one strands the other.
         let imported_for = TitleColumns::of(title);
         let is_known = title.is_some();
+        let imported_for_another = FailureReason::ImportedForAnother.to_string();
         sqlx::query!(
             r#"UPDATE grab_history
                SET finished_at = ?4,
@@ -643,7 +644,7 @@ impl<'a> GrabHistoryRepo<'a> {
             at,
             GrabStatus::Failed.as_str(),
             GrabStatus::Imported.as_str(),
-            IMPORTED_FOR_ANOTHER_REASON,
+            imported_for_another,
             is_known,
             imported_for.movie,
             imported_for.series,
@@ -674,10 +675,10 @@ impl<'a> GrabHistoryRepo<'a> {
         &self,
         download_client: i64,
         external_id: &str,
-        reason: &str,
+        reason: impl Into<FailureReason>,
         at: i64,
     ) -> Result<(), StorageError> {
-        self.fail_handle(download_client, external_id, reason, at, false)
+        self.fail_handle(download_client, external_id, &reason.into(), at, false)
             .await
     }
 
@@ -692,10 +693,10 @@ impl<'a> GrabHistoryRepo<'a> {
         &self,
         download_client: i64,
         external_id: &str,
-        reason: &str,
+        reason: impl Into<FailureReason>,
         at: i64,
     ) -> Result<(), StorageError> {
-        self.fail_handle(download_client, external_id, reason, at, true)
+        self.fail_handle(download_client, external_id, &reason.into(), at, true)
             .await
     }
 
@@ -703,11 +704,11 @@ impl<'a> GrabHistoryRepo<'a> {
         &self,
         download_client: i64,
         external_id: &str,
-        reason: &str,
+        reason: &FailureReason,
         at: i64,
         retry_at_once: bool,
     ) -> Result<(), StorageError> {
-        let reason = redact::sanitize_failure_reason(reason);
+        let reason = redact::sanitize_failure_reason(&reason.to_string());
         sqlx::query!(
             r#"UPDATE grab_history
                SET status = ?3, failure_reason = ?4, finished_at = ?6, retry_at_once = ?7
@@ -822,8 +823,13 @@ impl<'a> GrabHistoryRepo<'a> {
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
-    pub async fn fail_by_id(&self, id: i64, reason: &str, at: i64) -> Result<(), StorageError> {
-        let reason = redact::sanitize_failure_reason(reason);
+    pub async fn fail_by_id(
+        &self,
+        id: i64,
+        reason: impl Into<FailureReason>,
+        at: i64,
+    ) -> Result<(), StorageError> {
+        let reason = redact::sanitize_failure_reason(&reason.into().to_string());
         sqlx::query!(
             r#"UPDATE grab_history
                SET status = ?2, failure_reason = ?3, finished_at = ?5

@@ -2,8 +2,8 @@
 //! the title it added goes with it.
 
 use cider_core::{
-    EpisodeHistoryKind, GrabStatus, MovieHistoryKind, Request, RequestStatus, RequestTarget,
-    SeasonPartial,
+    EpisodeHistoryKind, FailureReason, GrabStatus, MovieHistoryKind, Request, RequestStatus,
+    RequestTarget, SeasonPartial,
 };
 use sqlx::SqliteConnection;
 
@@ -12,8 +12,6 @@ use crate::error::StorageError;
 use crate::repo::convert;
 use crate::repo::title_delete::{LeftDownload, RetiredGrab};
 use crate::repo::{movie, series};
-
-pub(super) const REQUEST_TAKEN_BACK_REASON: &str = "the request it was grabbed for was taken back";
 
 /// How taking a request back ended; every outcome but the first wrote nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -274,6 +272,7 @@ async fn retire_movie_grabs(
     request: &Request,
     movie_id: i64,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
+    let reason = FailureReason::RequestTakenBack.to_string();
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
     let since = decided_at(request)?;
@@ -285,7 +284,7 @@ async fn retire_movie_grabs(
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         movie_id,
         failed,
-        REQUEST_TAKEN_BACK_REASON,
+        reason,
         grabbed,
         since,
     )
@@ -331,6 +330,7 @@ async fn retire_series_grabs(
     series_id: i64,
     asked: &str,
 ) -> Result<Vec<RetiredGrab>, StorageError> {
+    let reason = FailureReason::RequestTakenBack.to_string();
     let failed = GrabStatus::Failed.as_str();
     let grabbed = GrabStatus::Grabbed.as_str();
     let since = decided_at(request)?;
@@ -354,7 +354,7 @@ async fn retire_series_grabs(
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         series_id,
         failed,
-        REQUEST_TAKEN_BACK_REASON,
+        reason,
         grabbed,
         since,
         covers,

@@ -1,9 +1,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use cider_core::{
-    Album, AlbumEdition, Artist, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType,
-    MetadataProfile, MetadataProfileKind, QualityProfile, QualityTier, ReleaseType, Track,
-    TrackFile, TrackHistoryKind,
+    Album, AlbumEdition, Artist, EditionExtra, FailureReason, GrabStatus, GrabTargetKind, MbId,
+    MediaType, MetadataProfile, MetadataProfileKind, QualityProfile, QualityTier, ReleaseType,
+    Track, TrackFile, TrackHistoryKind,
 };
 use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
 use cider_storage::repo::{
@@ -18,7 +18,7 @@ use cider_storage::{
     AlbumEntry, AlbumFileCounts, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind,
     ConsecutiveFailures, CopySettled, Coverage, CoveredFile, EntryGrab, GrabRecord, GrabTarget,
     MatcherVersion, NewBlocklistEntry, NewGrab, NewGrabTrack, OnDelete, OneWorkPair, Reassignment,
-    Replacement, SettledUnit, Storage, StorageError, TRACK_DELETED_REASON,
+    Replacement, SettledUnit, Storage, StorageError,
 };
 use jiff::Timestamp;
 use jiff::tz::{self, Offset};
@@ -7434,7 +7434,10 @@ async fn a_track_delete_retires_the_open_item_grab_it_leaves_covering_no_track()
 
     assert_eq!(
         (
-            (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
+            (
+                GrabStatus::Failed,
+                Some(FailureReason::TrackDeleted.to_string())
+            ),
             (GrabStatus::Grabbed, None),
             vec![5_000],
         ),
@@ -7482,7 +7485,10 @@ async fn an_edition_rewrite_dropping_an_item_grab_s_track_retires_the_grab() {
     assert_eq!(
         (
             true,
-            (GrabStatus::Failed, Some(TRACK_DELETED_REASON.to_owned())),
+            (
+                GrabStatus::Failed,
+                Some(FailureReason::TrackDeleted.to_string())
+            ),
             (GrabStatus::Grabbed, None),
             vec![5_000],
             Vec::<BlocklistEntry>::new(),

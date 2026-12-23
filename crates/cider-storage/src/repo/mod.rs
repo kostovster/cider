@@ -36,6 +36,8 @@ macro_rules! with_sql {
 }
 pub(crate) use with_sql;
 
+use cider_core::FailureReason;
+
 pub mod activity;
 mod activity_days;
 pub mod activity_event;
@@ -164,9 +166,7 @@ pub use grab_history::{
     OpenGrabTarget, RetryScope, StuckGrab,
 };
 pub use grab_refusal::{GrabRefusal, GrabRefusalRepo, NewGrabRefusal, Refusal};
-pub use grab_track::{
-    Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack, TRACK_DELETED_REASON,
-};
+pub use grab_track::{Coverage, CoveredFile, GrabTrack, GrabTrackRepo, NewGrabTrack};
 #[cfg(feature = "crypto")]
 pub use indexer::{FormLoginUpdate, IndexerRecord, IndexerRepo, IndexerUpdate, NewIndexer};
 pub use indexer_health_settings::{
@@ -255,5 +255,8 @@ fn vanished_note(path: &str) -> String {
 const IMPORT_CONFLICT_LEAD: &str = "import conflict: ";
 
 fn import_conflict_note(path: &str) -> String {
-    format!("{IMPORT_CONFLICT_LEAD}{path} already exists")
+    FailureReason::ImportConflict {
+        destination: path.to_owned(),
+    }
+    .to_string()
 }

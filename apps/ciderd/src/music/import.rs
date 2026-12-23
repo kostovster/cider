@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_core::{GrabStatus, GrabTargetKind, MediaType};
+use cider_core::{FailureReason, GrabStatus, GrabTargetKind, MediaType};
 use cider_download::{
     DownloadClient, DownloadClientId, DownloadHandle, QueueItem, QueueState, TransferFailures,
 };
@@ -933,28 +933,17 @@ impl DrainReason {
 
     // The leg's only durable record of why a download retired: `track_history`
     // has no reason column.
-    fn label(self) -> String {
+    fn stored(self) -> FailureReason {
         match self {
-            Self::SourceGone => {
-                "completed download's source files were deleted outside cider".to_owned()
+            Self::SourceGone => FailureReason::SourceGone,
+            Self::ZeroProgress => FailureReason::NothingNew,
+            Self::Unmatched => FailureReason::NoTrackMatch,
+            Self::LengthRefused => FailureReason::LengthRefused,
+            Self::NoImportableAudio => FailureReason::NoAudioFile,
+            Self::TransferFailed { failures, .. } => {
+                FailureReason::TransferFailed(failures.to_string())
             }
-            Self::ZeroProgress => {
-                "completed download imported no new files across repeated ticks while its album still wanted tracks"
-                    .to_owned()
-            }
-            Self::Unmatched => "completed download matched no track of its album".to_owned(),
-            Self::LengthRefused => {
-                "completed download landed no file: each matched no track of its album or lay more than 10 s from every length MusicBrainz lists for its track"
-                    .to_owned()
-            }
-            Self::NoImportableAudio => {
-                "completed download holds no audio file in a format cider imports".to_owned()
-            }
-            Self::TransferFailed { failures, .. } => failures.to_string(),
-            Self::UntargetedUnimported { .. } => {
-                "completed download with no library target imported nothing within a day of its grab"
-                    .to_owned()
-            }
+            Self::UntargetedUnimported { .. } => FailureReason::NoLibraryTitle,
         }
     }
 
@@ -1376,12 +1365,12 @@ async fn retire_drained_download(
         if let Some(kind) = reason.blocklist_kind() {
             match storage
                 .blocklist()
-                .insert_for_grab(grab, &reason.label(), now.as_second(), kind)
+                .insert_for_grab(grab, reason.stored(), now.as_second(), kind)
                 .await
             {
                 Ok(written) => blocklisted = written,
                 Err(err) => {
-                    tracing::warn!(external_id = %external_id, reason = %reason.label(), error = %err, "music import loop could not blocklist a retired release; leaving the client record for a retry");
+                    tracing::warn!(external_id = %external_id, reason = %reason.stored(), error = %err, "music import loop could not blocklist a retired release; leaving the client record for a retry");
                     return;
                 }
             }
@@ -1399,7 +1388,7 @@ async fn retire_drained_download(
             .fail_by_client_handle(
                 item.handle.client_id.row(),
                 external_id,
-                &reason.label(),
+                reason.stored(),
                 now.as_second(),
             )
             .await
@@ -1429,7 +1418,7 @@ async fn retire_drained_download(
     };
     tracing::warn!(
         external_id = %external_id,
-        reason = %reason.label(),
+        reason = %reason.stored(),
         blocklisted,
         download = disposal,
         "music import loop retired an undrainable completed download",
@@ -1483,8 +1472,8 @@ mod test {
 
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{
-        GrabStatus, GrabTargetKind, MbId, MediaType, MetadataProfileKind, QualityTier, ReleaseType,
-        Track,
+        FailureReason, GrabStatus, GrabTargetKind, MbId, MediaType, MetadataProfileKind,
+        QualityTier, ReleaseType, Track,
     };
     use cider_events::NoopLibraryPublisher;
     use cider_storage::test_util::{self, Placement, TestStorage, at, storage, track_file};
@@ -3598,7 +3587,7 @@ mod test {
                 Vec::<String>::new(),
                 vec![(
                     "rid-hash-stuck".to_owned(),
-                    super::DrainReason::ZeroProgress.label(),
+                    super::DrainReason::ZeroProgress.stored().to_string(),
                     BlocklistKind::Matcher {
                         version: MatcherVersion::new(cider_import::MATCHER_VERSION),
                     },
@@ -4079,7 +4068,7 @@ mod test {
         assert_eq!(
             ItemCells::removed_with(
                 GrabStatus::Failed,
-                Some(super::DrainReason::SourceGone.label())
+                Some(super::DrainReason::SourceGone.stored().to_string())
             ),
             item_cells(&grabbed).await,
             "a selected file gone from the download retires the grab with no blocklist entry \
@@ -4111,7 +4100,7 @@ mod test {
                 vec![GrabStatus::Grabbed; 3],
                 ItemCells::removed_with(
                     GrabStatus::Failed,
-                    Some(super::DrainReason::NoImportableAudio.label()),
+                    Some(super::DrainReason::NoImportableAudio.stored().to_string()),
                 ),
             ),
             (open, item_cells(&grabbed).await),
@@ -4142,7 +4131,11 @@ mod test {
             (
                 ItemCells::removed_with(
                     GrabStatus::Failed,
-                    Some(super::item::ItemEnd::NotLanded { name_taken: true }.label()),
+                    Some(
+                        super::item::ItemEnd::NotLanded { name_taken: true }
+                            .stored()
+                            .to_string()
+                    ),
                 ),
                 false,
                 true,
@@ -4234,7 +4227,7 @@ mod test {
         assert_eq!(
             ItemCells::removed_with(
                 GrabStatus::Failed,
-                Some(cider_storage::TRACK_DELETED_REASON.to_owned()),
+                Some(FailureReason::TrackDeleted.to_string()),
             ),
             item_cells(&grabbed).await,
             "the track delete retires the item grab with no blocklist entry or Failed row, and \
@@ -4502,7 +4495,7 @@ mod test {
                     id: album_id,
                 }),
                 None,
-                super::DrainReason::Unmatched.label(),
+                super::DrainReason::Unmatched.stored().to_string(),
             )],
             blocklisted,
             "the wrong edition's release is blocklisted with the seeded grab's \
@@ -4930,7 +4923,7 @@ mod test {
             (
                 GrabStatus::Failed,
                 (vec![("hash-mixed".to_owned(), true)], Vec::<String>::new()),
-                vec![super::DrainReason::ZeroProgress.label()],
+                vec![super::DrainReason::ZeroProgress.stored().to_string()],
             ),
             (
                 grab_status(&storage, "hash-mixed").await,
@@ -5259,7 +5252,7 @@ mod test {
             .blocklist()
             .insert_for_grab(
                 &grab,
-                &super::DrainReason::Unmatched.label(),
+                super::DrainReason::Unmatched.stored(),
                 Timestamp::now().as_second(),
                 BlocklistKind::Matcher {
                     version: MatcherVersion::new(cider_import::MATCHER_VERSION),
@@ -5613,7 +5606,8 @@ mod test {
             failures: one_file_refused(),
             remove_failed: super::Fact::Known(true),
         }
-        .label()
+        .stored()
+        .to_string()
     }
 
     #[tokio::test]
@@ -5860,7 +5854,8 @@ mod test {
                     super::DrainReason::UntargetedUnimported {
                         remove_failed: super::Fact::Known(true),
                     }
-                    .label(),
+                    .stored()
+                    .to_string(),
                 ),
                 0,
                 0,

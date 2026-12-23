@@ -3,14 +3,11 @@
 //! Grab rows are never deleted: file rows and `episode_history` rows reference
 //! them.
 
-use cider_core::GrabStatus;
+use cider_core::{FailureReason, GrabStatus};
 use sqlx::SqliteConnection;
 
 use super::grab_history::{GrabTarget, TitleColumns};
 use crate::error::StorageError;
-
-/// The `failure_reason` a title delete records on each open grab it retires.
-pub const TITLE_DELETED_REASON: &str = "its library title was deleted";
 
 /// The grab targets one title delete removes.
 #[derive(Debug, Clone, Copy)]
@@ -90,7 +87,7 @@ const TITLE_DELETE_LEFT_ON_CLIENT: &str = "a library title delete retired its op
                                            download stays on its client, remove it there by hand";
 
 /// Retire every open grab of `deleted` as failed with
-/// [`TITLE_DELETED_REASON`]. Runs on the caller's transaction, which must still
+/// [`FailureReason::TitleDeleted`]. Runs on the caller's transaction, which must still
 /// hold the title rows.
 ///
 /// # Errors
@@ -99,6 +96,7 @@ pub async fn retire_open(
     conn: &mut SqliteConnection,
     deleted: DeletedTitle,
 ) -> Result<RetiredOpenGrabs, StorageError> {
+    let reason = FailureReason::TitleDeleted.to_string();
     let retired = match deleted {
         DeletedTitle::One(target) => {
             let title = TitleColumns::of(Some(target));
@@ -111,7 +109,7 @@ pub async fn retire_open(
                 title.series,
                 title.album,
                 GrabStatus::Failed.as_str(),
-                TITLE_DELETED_REASON,
+                reason,
                 GrabStatus::Grabbed.as_str(),
             )
             .fetch_all(&mut *conn)
@@ -126,7 +124,7 @@ pub async fn retire_open(
                    RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
                 artist_id,
                 GrabStatus::Failed.as_str(),
-                TITLE_DELETED_REASON,
+                reason,
                 GrabStatus::Grabbed.as_str(),
             )
             .fetch_all(&mut *conn)

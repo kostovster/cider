@@ -12,7 +12,7 @@ use axum::extract::Query;
 #[cfg(test)]
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::MediaType;
+use cider_core::{FailureReason, MediaType};
 use cider_import::{ImportError, TitleLevel};
 use cider_storage::{GrabRecord, NewBlocklistEntry, OnDelete, Storage, StorageError};
 use jiff::Timestamp;
@@ -21,9 +21,6 @@ use serde::Deserialize;
 use crate::movie_routes::error;
 use crate::search_missing::{self, SearchMissingSummary};
 use crate::ws::{EventHub, LibraryChange};
-
-// Distinct from the reconciler's own reasons so an operator reading the list can tell a release they rejected from one the reconciler retired.
-const REASON_OPERATOR_DELETE: &str = "deleted by operator";
 
 // The size every file the route tests seed records.
 #[cfg(test)]
@@ -362,7 +359,7 @@ fn blocklist_origin(
             release_id: grab.release_id.clone(),
             title: Some(grab.title.clone()),
             target: grab.media_target,
-            reason: REASON_OPERATOR_DELETE.to_owned(),
+            reason: FailureReason::DeletedByOperator.to_string(),
             indexer: grab.indexer.clone(),
             blocklisted_at: now.as_second(),
         })

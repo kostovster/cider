@@ -15,9 +15,9 @@ use jiff::{SignedDuration, Timestamp};
 use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_core::{
-    BetterCopy, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate, MovieDetail,
-    MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought, TargetSummary,
-    TitledWork, TmdbId,
+    BetterCopy, FailureReason, GrabTargetKind, ImdbId, LeafWant, MediaType, Movie, MovieCandidate,
+    MovieDetail, MovieHistory, MovieHistoryKind, QualityTier, SearchTurn, SearchedItem, Sought,
+    TargetSummary, TitledWork, TmdbId,
 };
 use cider_download::{DownloadClient, FileSelection, QueueState, ReleaseUrlKind};
 use cider_events::{BusConfig, Event, EventBus, MediaGrabbed};
@@ -1037,7 +1037,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
             .insert(&NewMovieHistory {
                 movie_id: sub.movie.id,
                 event: MovieHistoryKind::Failed,
-                detail: Some("grab failed before it could be recorded".to_owned()),
+                detail: Some(FailureReason::GrabUnrecorded.to_string()),
                 created_at: now,
             })
             .await?;

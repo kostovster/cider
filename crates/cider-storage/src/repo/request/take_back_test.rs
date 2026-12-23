@@ -2,13 +2,12 @@
 use std::collections::BTreeSet;
 
 use cider_core::{
-    EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, Request,
-    RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
+    EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind,
+    Request, RequestStatus, RequestTarget, Role, SeasonPartial, SeriesStatus, TmdbId, TvdbId,
 };
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use super::take_back::REQUEST_TAKEN_BACK_REASON;
 use super::{
     ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
 };
@@ -432,7 +431,7 @@ fn taken_back(title: TitleChange, handles: &[&str]) -> TakeBack {
 fn retired() -> (GrabStatus, Option<String>) {
     (
         GrabStatus::Failed,
-        Some(REQUEST_TAKEN_BACK_REASON.to_owned()),
+        Some(FailureReason::RequestTakenBack.to_string()),
     )
 }
 

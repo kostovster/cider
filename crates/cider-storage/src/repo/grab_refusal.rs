@@ -6,7 +6,7 @@
 //! forgotten, so a copy whose temporary entry has expired starts again with
 //! none.
 
-use cider_core::GrabTargetKind;
+use cider_core::{FailureReason, GrabTargetKind};
 
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -16,9 +16,6 @@ use super::blocklist::{self, BlocklistKind, NewBlocklistEntry, TEMPORARY_BLOCKLI
 use super::grab_history::{GrabTarget, TitleColumns};
 
 const REFUSALS_TO_BLOCKLIST: i64 = 2;
-
-// Migration 0096 sorts an entry whose reason starts with this as temporary.
-const REFUSED_TWICE: &str = "grab refused twice: ";
 
 /// One refusal of a copy at its grab.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,7 +150,7 @@ impl<'a> GrabRefusalRepo<'a> {
                         release_id: refusal.release_id.clone(),
                         title: Some(refusal.title.clone()),
                         target: refusal.target,
-                        reason: format!("{REFUSED_TWICE}{reason}"),
+                        reason: FailureReason::RefusedTwice(reason).to_string(),
                         indexer: refusal.indexer.clone(),
                         blocklisted_at: refusal.refused_at,
                     },

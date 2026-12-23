@@ -26,7 +26,7 @@ use cider_metadata::{Freshness, SeriesMetadataProviderCore, SeriesMetadataProvid
 use cider_requests::SeriesListing;
 use cider_storage::{EpisodeFailure, GrabRecord, Storage, StorageError};
 
-use cider_core::MediaType;
+use cider_core::{FailureReason, MediaType};
 
 use crate::acquire::{self, ClaimedGrab, LoopClaim, import_loop, loop_claim};
 use crate::reconcile::{Refused, UnusableContent};
@@ -679,7 +679,7 @@ async fn record_pack_gap_failures(
                 episode_id,
                 EpisodeFailure::Release {
                     release_title: &grab.title,
-                    reason: PACK_GAP_FAILURE,
+                    reason: &FailureReason::EpisodeMissing,
                     grab_id: Some(grab.id),
                 },
                 now,
@@ -691,9 +691,6 @@ async fn record_pack_gap_failures(
     }
     fully_landed
 }
-
-// Doubles as the dedup key, so a repeated pass recognises its own row.
-const PACK_GAP_FAILURE: &str = "grab completed without landing this episode";
 
 // A lookup failure is logged and skipped — the reconcile is best-effort and must not abort the import tick.
 async fn imported_series_tvdbs(

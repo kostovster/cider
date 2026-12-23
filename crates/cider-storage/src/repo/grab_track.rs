@@ -2,7 +2,7 @@
 //! file the grab selected. A grab with a coverage row is an item grab, and
 //! stays one when its track is deleted.
 
-use cider_core::GrabStatus;
+use cider_core::{FailureReason, GrabStatus};
 use jiff::Timestamp;
 use sqlx::{Executor, Sqlite, SqliteConnection};
 
@@ -11,10 +11,6 @@ use super::grab_history::{self, GrabRecord, NewGrab};
 use super::title_delete::{RetiredGrab, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
-
-/// The `failure_reason` a track delete records on an open item grab it leaves
-/// covering no track.
-pub const TRACK_DELETED_REASON: &str = "the track it was grabbed for was deleted";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NewGrabTrack<'a> {
@@ -165,6 +161,7 @@ pub(super) async fn retire_uncovered(
     at: Timestamp,
 ) -> Result<RetiredOpenGrabs, StorageError> {
     let at = convert::datetime_to_unix(at);
+    let reason = FailureReason::TrackDeleted.to_string();
     let retired = sqlx::query_as!(
         RetiredGrab,
         r#"UPDATE grab_history SET status = ?1, failure_reason = ?2, finished_at = ?3
@@ -174,7 +171,7 @@ pub(super) async fn retire_uncovered(
                                WHERE c.grab_id = grab_history.id AND c.track_id IS NOT NULL)
            RETURNING id AS "id!", download_client AS "download_client!", external_id"#,
         GrabStatus::Failed.as_str(),
-        TRACK_DELETED_REASON,
+        reason,
         at,
         GrabStatus::Grabbed.as_str(),
     )

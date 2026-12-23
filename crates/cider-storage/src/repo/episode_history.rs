@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use cider_core::{EpisodeHistory, EpisodeHistoryKind, QualityTier};
+use cider_core::{EpisodeHistory, EpisodeHistoryKind, FailureReason, QualityTier};
 use jiff::Timestamp;
 use sqlx::{Executor, QueryBuilder, Sqlite};
 
@@ -78,7 +78,7 @@ pub enum EpisodeFailure<'a> {
     /// the stored error.
     Release {
         release_title: &'a str,
-        reason: &'a str,
+        reason: &'a FailureReason,
         grab_id: Option<i64>,
     },
     /// An import of `source` found another file at `destination`, keyed by the
@@ -143,7 +143,7 @@ impl<'a> EpisodeHistoryRepo<'a> {
                 grab_id,
             } => (
                 release_title,
-                redact::sanitize_failure_reason(reason),
+                redact::sanitize_failure_reason(&reason.to_string()),
                 grab_id,
                 true,
             ),
@@ -498,8 +498,8 @@ mod test {
     use crate::storage::Storage;
     use crate::test_util::{TestStorage, at, storage};
     use cider_core::{
-        EpisodeHistoryKind, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage, QualityProfile,
-        QualityTier, Series, SeriesStatus, TvdbId,
+        EpisodeHistoryKind, FailureReason, GrabStatus, GrabTargetKind, MediaType, ProfileLanguage,
+        QualityProfile, QualityTier, Series, SeriesStatus, TvdbId,
     };
     use std::collections::{BTreeSet, HashMap};
 
@@ -880,7 +880,7 @@ mod test {
     fn release(release_title: &str) -> EpisodeFailure<'_> {
         EpisodeFailure::Release {
             release_title,
-            reason: "stalled",
+            reason: &FailureReason::Stalled,
             grab_id: None,
         }
     }
@@ -915,7 +915,7 @@ mod test {
                 oldest_first: vec![
                     StoredFailure {
                         release_title: Some("Show.S01E01".to_owned()),
-                        error: Some("stalled".to_owned()),
+                        error: Some(FailureReason::Stalled.to_string()),
                     },
                     StoredFailure {
                         release_title: Some("/dl/a.mkv".to_owned()),
