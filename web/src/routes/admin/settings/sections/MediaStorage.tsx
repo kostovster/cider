@@ -1,6 +1,6 @@
 import { useLayout } from "@/hooks/useLayout";
 import { BrowseRootsCard } from "@/routes/admin/settings/BrowseRootsCard";
-import { CleanupCard, CleanupSummaryRow } from "@/routes/admin/settings/CleanupCard";
+import { CleanupCard, CleanupSummaryRow } from "@/routes/admin/settings/cleanup/CleanupCard";
 import { RootFoldersGroup } from "@/routes/admin/settings/groups/RootFoldersGroup";
 import { ScanCard, ScanSummary } from "@/routes/admin/settings/ScanCard";
 

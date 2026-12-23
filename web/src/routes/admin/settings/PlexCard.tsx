@@ -9,7 +9,7 @@ import { formatCountOf } from "@/lib/format";
 import { applySecret } from "@/lib/secret";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { connectionChip } from "@/lib/status";
+import { connectionChip } from "@/lib/status/connections";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";

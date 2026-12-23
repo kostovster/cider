@@ -12,7 +12,7 @@ import {
 } from "@/lib/movieMeta";
 import { LAST_RESORT_AUDIO_TIER, audioQualityLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
-import { CANT_EDIT } from "@/lib/status";
+import { CANT_EDIT } from "@/lib/status/chip";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";

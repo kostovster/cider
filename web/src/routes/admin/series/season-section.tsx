@@ -17,7 +17,8 @@ import {
   isWanted,
   removalWord,
 } from "@/lib/seriesMeta";
-import { BEST_QUALITY, episodeChip, isDeleted, TONE_TEXT } from "@/lib/status";
+import { TONE_TEXT } from "@/lib/status/chip";
+import { BEST_QUALITY, episodeChip, isDeleted } from "@/lib/status/library";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteFile } from "@/hooks/useDeleteFile";
