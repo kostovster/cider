@@ -163,7 +163,7 @@ function PhoneRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking
             {releaseName(entry)}
           </p>
           <p className="text-small wrap-break-word text-muted-foreground">
-            {failureLabel(entry.reason)} ·{fate(entry, "phone")}
+            {failureLabel(entry.reason)} · {fate(entry, "phone")}
           </p>
         </div>
         <UnblockButton entry={entry} unblocking={unblocking} layout="phone" />
