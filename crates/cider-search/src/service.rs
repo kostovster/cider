@@ -235,7 +235,8 @@ impl<'a> SearchService<'a> {
     /// The `kept` field holds the ranked, non-disqualified releases best →
     /// worst. The `unmatched` field
     /// carries the releases the fan-out saw on an indexer but dropped for a
-    /// reason worth surfacing (an [`UnmatchedReason`] classifies each).
+    /// reason worth surfacing (an [`UnmatchedReason`](crate::UnmatchedReason)
+    /// classifies each).
     /// The healthy drops — a
     /// classified tier the profile excludes, or a prerelease drop —
     /// are absent from both fields.

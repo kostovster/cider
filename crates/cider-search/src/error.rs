@@ -49,8 +49,8 @@ pub enum SearchServiceError {
     ParseReleaseUrl(#[source] ParseError),
     /// Download clients are enabled, but none of their kinds accepts the
     /// release's transport, so it was never pushed. Carries
-    /// [`unserviceable_release_message`]'s text, and renders with the same
-    /// prefix and status as [`Self::Invalid`].
+    /// [`unserviceable_release_message`](crate::unserviceable_release_message)'s
+    /// text, and renders with the same prefix and status as [`Self::Invalid`].
     #[error("invalid request: {0}")]
     NoCapableClient(String),
     /// A stored download-client URL is not a permitted egress target under the

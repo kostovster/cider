@@ -226,7 +226,7 @@ impl SearchService<'_> {
     /// that somebody waits on; never a partial view.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// [`DownloadError::NoAnswer`](cider_download::DownloadError::NoAnswer) when a client takes no connection or more
     /// than a few seconds, [`SearchServiceError::NoDownloadClient`] when none
     /// is enabled, any other [`SearchServiceError`] when a queue does not read.
     pub async fn prompt_queue(&self) -> Result<Vec<QueueItemView>, SearchServiceError> {
@@ -288,7 +288,7 @@ impl SearchService<'_> {
     /// Pause a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// [`DownloadError::NoAnswer`](cider_download::DownloadError::NoAnswer) when a client takes no connection or more
     /// than a few seconds for its queue, any other [`SearchServiceError`] when
     /// a queue does not read or the client holding the item refuses.
     pub async fn pause(&self, external_id: &str) -> Result<(), SearchServiceError> {
@@ -300,7 +300,7 @@ impl SearchService<'_> {
     /// Resume a queue item by its client-side handle id.
     ///
     /// # Errors
-    /// [`DownloadError::NoAnswer`] when a client takes no connection or more
+    /// [`DownloadError::NoAnswer`](cider_download::DownloadError::NoAnswer) when a client takes no connection or more
     /// than a few seconds for its queue, any other [`SearchServiceError`] when
     /// a queue does not read or the client holding the item refuses.
     pub async fn resume(&self, external_id: &str) -> Result<(), SearchServiceError> {
@@ -315,7 +315,7 @@ impl SearchService<'_> {
     ///
     /// # Errors
     /// [`SearchServiceError::StillGrabbed`] for a finished job whose completed
-    /// output a grab still waits on, [`DownloadError::NoAnswer`] for a client
+    /// output a grab still waits on, [`DownloadError::NoAnswer`](cider_download::DownloadError::NoAnswer) for a client
     /// silent for a few seconds, any other [`SearchServiceError`] as it fails.
     pub async fn remove(
         &self,

@@ -141,9 +141,9 @@ pub struct ReleaseView {
     /// re-grabs knowingly. Nothing filters or re-sorts on it: a flagged release is
     /// still returned, still ranked in place.
     //
-    // Private — a security gate, not a data field: `pick` auto-grabs anything
-    // reading `false`, so `from_ranked` (which takes a `BlocklistSnapshot`) is the
-    // only mint outside a `test-util` build. A second release source (Soulseek
+    // Kept inside `service` — a security gate, not a data field: `pick` auto-grabs
+    // anything reading `false`, so `from_ranked` (which takes a `BlocklistSnapshot`)
+    // is the only mint outside a `test-util` build. A second release source (Soulseek
     // leg) therefore cannot hand `pick` a `ReleaseView` it stamped itself.
     // Deliberately NOT a doc comment: utoipa publishes `///` verbatim into the
     // OpenAPI `description`, and this rationale is internal, not wire contract.
@@ -167,12 +167,14 @@ impl ReleaseView {
         matches!(self.seeders, Some(0))
     }
 
-    /// The release's link as its grab sends it: [`parse_release_url`]'s
-    /// reading, except that the `http(s)` link of a [`ReleaseProtocol::Usenet`]
-    /// release is its `.nzb`, never a `.torrent`.
+    /// The release's link as its grab sends it:
+    /// [`parse_release_url`](crate::parse_release_url)'s reading, except that the
+    /// `http(s)` link of a [`ReleaseProtocol::Usenet`] release is its `.nzb`,
+    /// never a `.torrent`.
     ///
     /// # Errors
-    /// As [`parse_release_url`], for a link no grab accepts.
+    /// As [`parse_release_url`](crate::parse_release_url), for a link no grab
+    /// accepts.
     pub fn release_url(&self) -> Result<ReleaseUrl, SearchServiceError> {
         release_fetch::parse_release_url(&self.download_url).map(|release_url| {
             match (release_url, self.protocol) {
