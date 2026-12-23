@@ -1133,16 +1133,16 @@ impl MbReleaseGroupLookup {
             .collect()
     }
 
-    // The rule of the browse's `website-default`: a group with a release of one of these statuses,
-    // or none of whose releases has a status. It reads a group's first 25 releases alone, all a
-    // lookup holds.
+    // The rule of the browse's `website-default`: a group with no release, or with a release of one
+    // of these statuses or of none. It reads a group's first 25 releases alone, all a lookup holds.
     fn is_on_artist_pages(&self) -> bool {
-        self.releases.iter().any(|release| {
-            matches!(
-                release.status.as_deref(),
-                Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
-            )
-        }) || self.releases.iter().all(|release| release.status.is_none())
+        self.releases.is_empty()
+            || self.releases.iter().any(|release| {
+                matches!(
+                    release.status.as_deref(),
+                    None | Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
+                )
+            })
     }
 }
 
@@ -1970,7 +1970,7 @@ mod test {
             (vec![Some("Pseudo-Release"), bootleg], false),
             (vec![Some("Cancelled")], false),
             (vec![None, None], true),
-            (vec![None, bootleg], false),
+            (vec![None, bootleg], true),
             (vec![bootleg; 25], false),
         ];
         for (statuses, listed) in cases {
