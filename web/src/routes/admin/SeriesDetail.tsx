@@ -12,32 +12,13 @@ import {
   type SeasonDetailView,
   type SeriesDetailView,
   type SeriesOwnedFilesView,
-  type SeriesRefreshView,
   type SeriesView,
 } from "@/lib/api";
-import { failureLabel } from "@/lib/failure-reasons";
 import { dotJoin, formatBytes, wholePercent } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { downloadProgressBySeries } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import {
-  SEASON_PICK_REPLACES,
-  SERIES_PICK_REPLACES,
-  episodeReleasesSubject,
-  pickReplaces,
-} from "@/lib/releaseHeading";
-import { SPECIALS, seasonName } from "@/lib/seasons";
-import {
-  airDay,
-  broadcastWord,
-  episodeCode,
-  episodeRowId,
-  episodesLabel,
-  historyMeta,
-  historyQualityLabel,
-  isWanted,
-  missingSentence,
-} from "@/lib/seriesMeta";
+import { broadcastWord, episodeRowId, episodesLabel, missingSentence } from "@/lib/seriesMeta";
 import { notMonitored, seriesHolding, TONE_TEXT } from "@/lib/status";
 import { EPISODE_PARAM } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
@@ -55,7 +36,7 @@ import {
   ReadFailed,
   SectionHeading,
 } from "@/components/blocks/detail-header";
-import { HISTORY_SHOWN, HistoryFeed, type HistoryEntry } from "@/components/blocks/history-feed";
+import { HISTORY_SHOWN, HistoryFeed } from "@/components/blocks/history-feed";
 import { QueryBand } from "@/components/blocks/query-band";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { SeriesAliasesDialog } from "@/components/blocks/series-aliases-dialog";
@@ -67,6 +48,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 import { NewSeasonsCard } from "@/routes/admin/series/new-seasons";
 import { SeasonSection } from "@/routes/admin/series/season-section";
+import {
+  comingWords,
+  historyEntry,
+  openSeasonId,
+  pickerReplaces,
+  pickerSubject,
+  refreshMessage,
+  seasonEpisodes,
+  seasonOrder,
+} from "@/routes/admin/series/series-state";
 
 /** The series page: its header, every season as a section (one open), and its history. */
 export function SeriesDetail() {
@@ -84,11 +75,6 @@ export function SeriesDetail() {
       {(detail, id) => <SeriesPage key={id} detail={detail} />}
     </DetailRoute>
   );
-}
-
-function seasonOrder(seasons: readonly SeasonDetailView[]): SeasonDetailView[] {
-  const rank = (season: SeasonDetailView) => (season.number === SPECIALS ? -1 : season.number);
-  return [...seasons].sort((a, b) => rank(b) - rank(a));
 }
 
 function SeriesPage({ detail }: { detail: SeriesDetailView }) {
@@ -161,7 +147,7 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
       <SeriesHistory query={history} episodes={list} seasons={seasons} phone={phone} />
       <ReleasePickerDialog
         target={target}
-        subject={pickerSubject(series, seasons, list, target)}
+        subject={pickerSubject({ series, seasons, episodes: list, target })}
         profileId={series.quality_profile_id}
         replaces={pickerReplaces({ seasons, episodes: list, target })}
         onClose={() => setTarget(null)}
@@ -169,17 +155,6 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
       {actions.dialog}
     </ContentContainer>
   );
-}
-
-function comingWords(series: SeriesView, now: Date): string | null {
-  const next = series.next_airing;
-  const day = next ? airDay({ aired_at: next.at }, now) : null;
-  if (next && day) {
-    return `${episodeCode(next.season_number, next.episode_number)} airs ${day}`;
-  }
-  return series.announced_season === null
-    ? null
-    : `${seasonName(series.announced_season)} announced, no date yet`;
 }
 
 function toComeParts({
@@ -342,75 +317,6 @@ function SeasonList({
   );
 }
 
-function seasonEpisodes(episodes: readonly EpisodeView[], seasonId: number): EpisodeView[] {
-  return episodes
-    .filter((episode) => episode.season_id === seasonId)
-    .sort((a, b) => a.number - b.number);
-}
-
-function openSeasonId({
-  series,
-  newestFirst,
-  episodes,
-  linkedEpisodeId,
-}: {
-  series: SeriesView;
-  newestFirst: readonly SeasonDetailView[];
-  episodes: readonly EpisodeView[];
-  linkedEpisodeId: number | null;
-}): number | undefined {
-  const linked = episodes.find((episode) => episode.id === linkedEpisodeId)?.season_id;
-  if (linked !== undefined) {
-    return linked;
-  }
-  const wanted = new Set(episodes.filter(isWanted).map((episode) => episode.season_id));
-  const open =
-    newestFirst.find((season) => season.number === series.next_airing?.season_number) ??
-    newestFirst.find((season) => wanted.has(season.id)) ??
-    newestFirst.find((season) => season.downloaded_episodes > 0) ??
-    newestFirst[0];
-  return open?.id;
-}
-
-function pickerSubject(
-  series: SeriesView,
-  seasons: readonly SeasonDetailView[],
-  episodes: readonly EpisodeView[],
-  target: ReleaseTarget | null,
-): string {
-  if (target?.kind === "season") {
-    return `${series.title} · ${seasonName(target.seasonNumber).toLowerCase()} packs`;
-  }
-  if (target?.kind === "episode") {
-    const episode = episodes.find((e) => e.id === target.episodeId);
-    const season = seasons.find((s) => s.id === episode?.season_id);
-    if (episode && season) {
-      return episodeReleasesSubject({ series, seasonNumber: season.number, episode });
-    }
-  }
-  return series.title;
-}
-
-function pickerReplaces({
-  seasons,
-  episodes,
-  target,
-}: {
-  seasons: readonly SeasonDetailView[];
-  episodes: readonly EpisodeView[];
-  target: ReleaseTarget | null;
-}): string | undefined {
-  if (target?.kind === "episode") {
-    const episode = episodes.find((e) => e.id === target.episodeId);
-    return episode?.has_file ? pickReplaces(episode.quality) : undefined;
-  }
-  if (target?.kind === "season") {
-    const season = seasons.find((s) => s.number === target.seasonNumber);
-    return season && season.downloaded_episodes > 0 ? SEASON_PICK_REPLACES : undefined;
-  }
-  return seasons.some((s) => s.downloaded_episodes > 0) ? SERIES_PICK_REPLACES : undefined;
-}
-
 const PHONE_HISTORY_SHOWN = 3;
 
 function SeriesHistory({
@@ -445,51 +351,6 @@ function SeriesHistory({
       )}
     </QueryBand>
   );
-}
-
-// The phone row is the event and its episode code alone, as drawn.
-function historyEntry(
-  row: EpisodeHistoryView,
-  {
-    episodesById,
-    seasonsById,
-    phone,
-  }: {
-    episodesById: ReadonlyMap<number, EpisodeView>;
-    seasonsById: ReadonlyMap<number, SeasonDetailView>;
-    phone: boolean;
-  },
-): HistoryEntry {
-  const meta = historyMeta(row.event);
-  const episode = episodesById.get(row.episode_id);
-  const season = episode ? seasonsById.get(episode.season_id) : undefined;
-  const code = episode && season ? episodeCode(season.number, episode.number) : null;
-  const heading = [meta.verb, code].filter(Boolean).join(" ");
-  return {
-    id: row.id,
-    icon: meta.icon,
-    iconClassName: meta.className,
-    title: episode?.title && !phone ? `${heading} · ${episode.title}` : heading,
-    release: phone ? null : (row.release_title ?? null),
-    detail: phone
-      ? null
-      : row.error == null
-        ? historyQualityLabel(row.quality)
-        : failureLabel(row.error),
-    at: row.created_at,
-  };
-}
-
-function refreshMessage(result: SeriesRefreshView): string {
-  const parts = [
-    result.new_seasons > 0
-      ? `${result.new_seasons} new season${result.new_seasons === 1 ? "" : "s"}`
-      : null,
-    result.new_episodes > 0
-      ? `${result.new_episodes} new episode${result.new_episodes === 1 ? "" : "s"}`
-      : null,
-  ].filter((part): part is string => part !== null);
-  return parts.length === 0 ? "Metadata refreshed" : `Metadata refreshed: ${parts.join(", ")}`;
 }
 
 function useSeriesActions(series: SeriesView) {
