@@ -16,7 +16,7 @@ pub const RG_MBID_B: &str = "1b022e01-4da6-387b-8658-8678046e4cef";
 const RG_MBID_C: &str = "3c1e5d2a-7b49-4f0e-9a6d-8e2f4b7c1d05";
 pub const RELEASE_MBID: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 pub const RELEASE_MBID_B: &str = "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6";
-const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
+pub const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
 const UA: &str = "cider/0.1.0 (+https://github.com/kostovster/cider; test@example.com)";
 
 pub fn mbid(raw: &str) -> MbId {
@@ -116,28 +116,6 @@ fn release_group_browse_body() -> serde_json::Value {
                 "secondary-types": ["Live"],
                 "first-release-date": "2001"
             }
-        ]
-    })
-}
-
-fn release_group_releases_body() -> serde_json::Value {
-    let row = |id: &str, status: &str, date: &str| {
-        serde_json::json!({
-            "id": id,
-            "title": "OK Computer",
-            "status": status,
-            "date": date,
-            "disambiguation": "",
-            "media": [{ "position": 1, "format": "CD", "track-count": 12 }],
-            "release-group": { "id": RG_MBID, "title": "OK Computer" }
-        })
-    };
-    serde_json::json!({
-        "release-count": 2,
-        "release-offset": 0,
-        "releases": [
-            row(RELEASE_MBID_B, "Promotion", "1996-01-01"),
-            row(RELEASE_MBID, "Official", "1997-05-21")
         ]
     })
 }
@@ -624,11 +602,6 @@ async fn search_release_group_empty_results_is_ok_empty_vec() {
         .await
         .expect("search");
     assert!(results.is_empty());
-}
-
-async fn mount_album_tracks(server: &MockServer, release_body: serde_json::Value) {
-    mount_browse_page(server, 0, release_group_releases_body()).await;
-    mount_release_detail(server, RELEASE_MBID, release_body, 1).await;
 }
 
 pub async fn mount_browse_page(server: &MockServer, offset: usize, page: serde_json::Value) {
@@ -1193,186 +1166,6 @@ async fn release_group_listings_of_a_busy_provider_is_rate_limited() {
     assert!(matches!(err, MetadataError::RateLimited), "got {err:?}");
 }
 
-#[tokio::test]
-async fn album_tracks_single_artist_album() {
-    let server = MockServer::start().await;
-    mount_album_tracks(&server, single_artist_release_body()).await;
-    let provider = provider_for(&server);
-    let tracks = provider.album_tracks(&mbid(RG_MBID)).await.expect("tracks");
-    assert_eq!(2, tracks.len());
-    assert_eq!(1, tracks[0].disc_number);
-    assert_eq!(1, tracks[0].track_number);
-    assert_eq!("Airbag", tracks[0].title);
-    assert_eq!("Radiohead", tracks[0].artist_credit);
-    assert_eq!(
-        Some(RECORDING_MBID.to_owned()),
-        tracks[0].mb_id.as_ref().map(|id| id.as_str().to_owned())
-    );
-    assert_eq!(Some(284_000), tracks[0].duration_ms);
-    // Every track on a single-artist album carries the same credit.
-    assert_eq!("Radiohead", tracks[1].artist_credit);
-}
-
-#[tokio::test]
-async fn album_tracks_various_artists_compilation_keeps_per_track_credit() {
-    let compilation = serde_json::json!({
-        "id": RELEASE_MBID,
-        "title": "A Compilation",
-        "media": [
-            {
-                "position": 1,
-                "tracks": [
-                    {
-                        "number": "1",
-                        "position": 1,
-                        "title": "Track One",
-                        "artist-credit": [{ "name": "Artist Alpha", "joinphrase": "" }]
-                    },
-                    {
-                        "number": "2",
-                        "position": 2,
-                        "title": "Track Two",
-                        "artist-credit": [
-                            { "name": "Artist Beta", "joinphrase": " feat. " },
-                            { "name": "Artist Gamma", "joinphrase": "" }
-                        ]
-                    }
-                ]
-            }
-        ]
-    });
-    let server = MockServer::start().await;
-    mount_album_tracks(&server, compilation).await;
-    let provider = provider_for(&server);
-    let tracks = provider.album_tracks(&mbid(RG_MBID)).await.expect("tracks");
-    assert_eq!(2, tracks.len());
-    // Per-track credit differs across the compilation — not inherited.
-    assert_eq!("Artist Alpha", tracks[0].artist_credit);
-    assert_eq!("Artist Beta feat. Artist Gamma", tracks[1].artist_credit);
-    assert_ne!(tracks[0].artist_credit, tracks[1].artist_credit);
-}
-
-#[tokio::test]
-async fn album_tracks_clamps_a_pathological_artist_credit() {
-    // A hostile release pads one track's artist-credit with a huge name; the
-    // joined credit must be clamped (like every other provider string field)
-    // so a 16 MiB body cannot land a multi-MB credit into a stored row.
-    let huge_name = "A".repeat(5_000);
-    let release = serde_json::json!({
-        "id": RELEASE_MBID,
-        "title": "Hostile Release",
-        "media": [
-            {
-                "position": 1,
-                "tracks": [
-                    {
-                        "number": "1",
-                        "position": 1,
-                        "title": "Track",
-                        "artist-credit": [{ "name": huge_name, "joinphrase": "" }]
-                    }
-                ]
-            }
-        ]
-    });
-    let server = MockServer::start().await;
-    mount_album_tracks(&server, release).await;
-    let provider = provider_for(&server);
-    let tracks = provider.album_tracks(&mbid(RG_MBID)).await.expect("tracks");
-    assert_eq!(1, tracks.len());
-    assert!(
-        tracks[0].artist_credit.chars().count() <= 1024,
-        "artist_credit must be clamped to the title bound, got {} chars",
-        tracks[0].artist_credit.chars().count(),
-    );
-}
-
-#[tokio::test]
-async fn album_tracks_clamps_pathological_durations() {
-    // `track.length` is an untrusted i64 from the MB JSON. A negative value
-    // and an absurdly large one (here ~115 days, far past the 24 h bound)
-    // must both clamp to `None` ("unknown duration"); a real in-bounds length
-    // passes through unchanged.
-    let release = serde_json::json!({
-        "id": RELEASE_MBID,
-        "title": "Hostile Durations",
-        "media": [
-            {
-                "position": 1,
-                "tracks": [
-                    {
-                        "number": "1", "position": 1, "title": "Negative",
-                        "length": -1,
-                        "artist-credit": [{ "name": "X", "joinphrase": "" }]
-                    },
-                    {
-                        "number": "2", "position": 2, "title": "Absurd",
-                        "length": 9_999_999_999_i64,
-                        "artist-credit": [{ "name": "X", "joinphrase": "" }]
-                    },
-                    {
-                        "number": "3", "position": 3, "title": "Sane",
-                        "length": 240_000,
-                        "artist-credit": [{ "name": "X", "joinphrase": "" }]
-                    }
-                ]
-            }
-        ]
-    });
-    let server = MockServer::start().await;
-    mount_album_tracks(&server, release).await;
-    let provider = provider_for(&server);
-    let tracks = provider.album_tracks(&mbid(RG_MBID)).await.expect("tracks");
-    assert_eq!(3, tracks.len());
-    assert_eq!(
-        None, tracks[0].duration_ms,
-        "negative length clamps to None"
-    );
-    assert_eq!(
-        None, tracks[1].duration_ms,
-        "above-24h length clamps to None"
-    );
-    assert_eq!(
-        Some(240_000),
-        tracks[2].duration_ms,
-        "an in-bounds length passes through unchanged"
-    );
-}
-
-#[tokio::test]
-async fn album_tracks_two_disc_preserves_disc_boundaries() {
-    let two_disc = serde_json::json!({
-        "id": RELEASE_MBID,
-        "title": "A Double Album",
-        "media": [
-            {
-                "position": 1,
-                "tracks": [
-                    { "number": "1", "position": 1, "title": "D1T1", "artist-credit": [{ "name": "X", "joinphrase": "" }] },
-                    { "number": "2", "position": 2, "title": "D1T2", "artist-credit": [{ "name": "X", "joinphrase": "" }] }
-                ]
-            },
-            {
-                "position": 2,
-                "tracks": [
-                    { "number": "1", "position": 1, "title": "D2T1", "artist-credit": [{ "name": "X", "joinphrase": "" }] },
-                    { "number": "2", "position": 2, "title": "D2T2", "artist-credit": [{ "name": "X", "joinphrase": "" }] }
-                ]
-            }
-        ]
-    });
-    let server = MockServer::start().await;
-    mount_album_tracks(&server, two_disc).await;
-    let provider = provider_for(&server);
-    let tracks = provider.album_tracks(&mbid(RG_MBID)).await.expect("tracks");
-    assert_eq!(4, tracks.len());
-    assert_eq!((1, 1), (tracks[0].disc_number, tracks[0].track_number));
-    assert_eq!((1, 2), (tracks[1].disc_number, tracks[1].track_number));
-    // Disc 2 — numbering restarts per disc.
-    assert_eq!((2, 1), (tracks[2].disc_number, tracks[2].track_number));
-    assert_eq!((2, 2), (tracks[3].disc_number, tracks[3].track_number));
-}
-
 // Every retried attempt — not just the first — must pass through the 1-req/sec rate-limit bucket, or a jittered backoff dipping below 1 s could breach MusicBrainz's hard cap.
 #[tokio::test]
 async fn retries_are_rate_limited_too() {
@@ -1424,53 +1217,6 @@ async fn malformed_body_maps_to_malformed() {
         matches!(err, MetadataError::Malformed { .. }),
         "got {err:?}"
     );
-}
-
-#[tokio::test]
-async fn sparse_artist_record_deserializes_ok() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("/ws/2/artist/{ARTIST_MBID}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": ARTIST_MBID,
-            "name": "Minimal"
-        })))
-        .mount(&server)
-        .await;
-    let provider = provider_for(&server);
-    let artist = provider
-        .get_artist_by_mbid(&mbid(ARTIST_MBID))
-        .await
-        .expect("sparse record is Ok, not Malformed");
-    assert_eq!("Minimal", artist.name);
-    assert_eq!(None, artist.country);
-    assert_eq!(None, artist.disambiguation);
-    assert!(artist.genres.is_empty());
-}
-
-#[tokio::test]
-async fn partial_dates_parse_to_year() {
-    let body = serde_json::json!({
-        "release-group-count": 2,
-        "release-groups": [
-            { "id": RG_MBID, "title": "Bare Year", "primary-type": "Album", "first-release-date": "1969" },
-            { "id": "1b022e01-4da6-387b-8658-8678046e4cef", "title": "Year Month", "primary-type": "Album", "first-release-date": "1969-08" }
-        ]
-    });
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/ws/2/release-group"))
-        .and(query_param("release-group-status", "website-default"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
-        .mount(&server)
-        .await;
-    let provider = provider_for(&server);
-    let albums = provider
-        .artist_release_groups(&mbid(ARTIST_MBID))
-        .await
-        .expect("browse");
-    assert_eq!(Some(1969), albums[0].year);
-    assert_eq!(Some(1969), albums[1].year);
 }
 
 #[test]
