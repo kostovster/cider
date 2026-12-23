@@ -130,8 +130,8 @@ function MusicHeader({
 export function Artists() {
   const layout = useLayout();
   const artists = useLibraryList({
-    queryKey: queryKeys.artists({}),
-    queryFn: (signal) => api.listArtists({}, signal),
+    queryKey: queryKeys.artists(),
+    queryFn: (signal) => api.listArtists(signal),
     lenses: ARTIST_LENSES,
     nameOf: artistNames,
   });

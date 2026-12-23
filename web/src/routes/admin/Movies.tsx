@@ -54,8 +54,8 @@ function MoviesBody({
 export function Movies() {
   const layout = useLayout();
   const list = useLibraryList({
-    queryKey: queryKeys.movies({}),
-    queryFn: (signal) => api.listMovies({}, signal),
+    queryKey: queryKeys.movies(),
+    queryFn: (signal) => api.listMovies(signal),
     lenses: MOVIE_LENSES,
     nameOf: movieNames,
   });

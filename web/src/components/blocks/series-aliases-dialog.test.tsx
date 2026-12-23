@@ -167,7 +167,7 @@ describe("SeriesAliasesDialog", () => {
       series: makeSeriesView({ id: 26, title: "Great Greek Myths", missing_episodes: 7 }),
     });
     queryClient.setQueryData(queryKeys.series(26), before);
-    queryClient.setQueryData(queryKeys.seriesList({}), [before.series]);
+    queryClient.setQueryData(queryKeys.seriesList(), [before.series]);
     servePut(() =>
       HttpResponse.json(makeSeriesView({ id: 26, missing_episodes: 0, aliases: [ILIAD] })),
     );
@@ -183,7 +183,7 @@ describe("SeriesAliasesDialog", () => {
     await screen.findByText("Dialog closed");
 
     await waitFor(() =>
-      expect(queryClient.getQueryState(queryKeys.seriesList({}))?.isInvalidated).toBe(true),
+      expect(queryClient.getQueryState(queryKeys.seriesList())?.isInvalidated).toBe(true),
     );
     expect(queryClient.getQueryData(queryKeys.series(26))).toEqual({
       ...before,

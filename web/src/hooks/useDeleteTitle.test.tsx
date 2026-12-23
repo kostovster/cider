@@ -77,7 +77,7 @@ describe("useDeleteTitle", () => {
 
   it("drops the title's own reads and lets a lookup offer it again", async () => {
     const queryClient = testQueryClient();
-    const lookup = queryKeys.seriesLookup("mobland", undefined);
+    const lookup = queryKeys.seriesLookup("mobland");
     queryClient.setQueryData(queryKeys.series(1), {});
     queryClient.setQueryData(lookup, [{ ...SEVERANCE, library: { id: 1, held: true } }]);
     const onDone = vi.fn();

@@ -597,9 +597,8 @@ function useGrab({
     onSuccess: () => {
       setDoneFor(shownAnswer.current);
       notifyDownload(`Downloading ${subject}`);
-      // Neither re-read rejects; a failed one shows in that query's own error state.
+      // Never rejects: a failed re-read shows in that query's own error state.
       void invalidateLibrary(queryClient, TITLE_LIBRARY[target.kind]);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.queue() });
     },
   });
   return { grab, done: doneFor === searchedAt };

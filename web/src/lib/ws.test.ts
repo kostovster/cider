@@ -155,7 +155,7 @@ describe("useQueueSocket", () => {
   });
 
   it("marks Home and the changed library's open pages stale on a changed frame", () => {
-    for (const queryKey of [["home"], ["movies", 7], ["series", 3], ["queue"]]) {
+    for (const queryKey of [["home"], ["movies", 7], ["series", 3], ["indexers"]]) {
       queryClient.setQueryData(queryKey, {});
     }
     renderSocket();
@@ -168,7 +168,7 @@ describe("useQueueSocket", () => {
     const stale = (queryKey: readonly unknown[]) =>
       queryClient.getQueryState(queryKey)?.isInvalidated ?? false;
     expect(
-      [["home"], ["movies", 7], ["series", 3], ["queue"]].map(stale),
+      [["home"], ["movies", 7], ["series", 3], ["indexers"]].map(stale),
       "an import into movie 7 refreshes Home and the movie pages, nothing else",
     ).toEqual([true, true, false, false]);
   });
@@ -187,7 +187,7 @@ describe("useQueueSocket", () => {
   });
 
   it("offers a title another page deleted for adding again, and keeps a changed one", () => {
-    const key = queryKeys.movieLookup("dune", undefined);
+    const key = queryKeys.movieLookup("dune");
     queryClient.setQueryData(key, [{ ...DUNE, library: { id: 7, held: true } }]);
     renderSocket();
     const frame = (action: string) => ({
@@ -489,7 +489,6 @@ describe("invalidateLibrary", () => {
     "album-lookup",
     "my-sessions",
     "plex-settings",
-    "queue",
     "reconcile-settings",
     "release-picker", // searches every indexer
     "scan-review",

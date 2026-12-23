@@ -30,8 +30,8 @@ export function Series() {
   const layout = useLayout();
   const now = useMemo(() => new Date(), []);
   const list = useLibraryList({
-    queryKey: queryKeys.seriesList({}),
-    queryFn: (signal) => api.listSeries({}, signal),
+    queryKey: queryKeys.seriesList(),
+    queryFn: (signal) => api.listSeries(signal),
     lenses: SERIES_LENSES,
     nameOf: seriesNames,
   });
