@@ -50,14 +50,13 @@ export function useDeleteFile(): UseDeleteFile {
             </>
           ),
           confirmLabel: "Delete file",
-          checkboxLabel: "Delete from disk",
-          checkboxDefault: true,
-          extraCheckboxLabel: file.forOneSong
-            ? "Block this release for this song"
-            : "Blocklist this release",
-          extraCheckboxDetail: file.forOneSong
-            ? "It won’t be grabbed for this song again"
-            : "It won’t be grabbed again",
+          checkbox: { label: "Delete from disk", checked: true },
+          extraCheckbox: file.forOneSong
+            ? {
+                label: "Block this release for this song",
+                detail: "It won’t be grabbed for this song again",
+              }
+            : { label: "Blocklist this release", detail: "It won’t be grabbed again" },
           takeover:
             file.anotherCopy === null
               ? undefined
