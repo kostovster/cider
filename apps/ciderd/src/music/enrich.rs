@@ -12,14 +12,31 @@ use cider_storage::Storage;
 use cider_storage::repo::ArtistEnrichment as StoredEnrichment;
 
 use super::MusicCollaborators;
-use super::refresh::{self, TickMetrics};
+use super::refresh;
 
 // Small enough that a systematic failure surfaces within a minute of MusicBrainz-paced work, large enough not to flood the logs.
 const ENRICH_LOG_EVERY: usize = 25;
 
+/// What became of the artists one enrichment tick looked at.
+#[derive(Debug, Default)]
+pub(super) struct Metrics {
+    /// Artists that resolved to at least one image/bio datum.
+    enriched: usize,
+    /// Artists that resolved to a genuine absence (stamped, so not retried).
+    absent: usize,
+    /// Artists hit by a provider or storage failure (left unstamped to retry).
+    errored: usize,
+}
+
+enum Outcome {
+    Enriched,
+    Absent,
+    Errored,
+}
+
 impl MusicCollaborators {
     // A transport error leaves the four columns NULL and unstamped so the refresh pass retries.
-    pub(super) async fn enrich_artist(
+    pub(super) async fn enrich_added(
         &self,
         artist_id: i64,
         wikidata_qid: Option<&str>,
@@ -61,23 +78,26 @@ pub(super) async fn enrich_once(
     enrichment: &dyn ArtistEnrichmentSource,
     library: &dyn LibraryPublisher,
     now: Timestamp,
-) -> TickMetrics {
+) -> Metrics {
     let candidates = match storage.artists().list_needing_enrichment().await {
         Ok(artists) => artists,
         Err(err) => {
             tracing::warn!(error = %err, "music enrichment could not list candidates");
-            return TickMetrics::default();
+            return Metrics::default();
         }
     };
 
     let pending = candidates.len();
-    let mut metrics = TickMetrics::default();
+    let mut metrics = Metrics::default();
     for (index, artist) in candidates.iter().enumerate() {
-        let enriched = enrich_artist(storage, metadata, enrichment, artist, now).await;
-        if 0 < enriched.enriched {
-            refresh::tell(library, artist.id);
+        match enrich_listed(storage, metadata, enrichment, artist, now).await {
+            Outcome::Enriched => {
+                refresh::tell(library, artist.id);
+                metrics.enriched += 1;
+            }
+            Outcome::Absent => metrics.absent += 1,
+            Outcome::Errored => metrics.errored += 1,
         }
-        metrics.merge(enriched);
         // Emit running counts during the sweep, not only at the end: a first-run
         // pass over a full library is serial at MusicBrainz's 1 req/sec, so the
         // end-of-pass summary can be 15+ minutes away. A systematic failure (e.g.
@@ -90,7 +110,7 @@ pub(super) async fn enrich_once(
                 processed = index + 1,
                 enriched = metrics.enriched,
                 absent = metrics.absent,
-                errored = metrics.enrich_errored,
+                errored = metrics.errored,
                 "music enrichment progress",
             );
         }
@@ -104,7 +124,7 @@ pub(super) async fn enrich_once(
             pending,
             enriched = metrics.enriched,
             absent = metrics.absent,
-            errored = metrics.enrich_errored,
+            errored = metrics.errored,
             "music enrichment tick complete",
         );
     }
@@ -112,13 +132,13 @@ pub(super) async fn enrich_once(
 }
 
 // A completed lookup is stamped so it never recurs; a transport error is counted and left unstamped for a later tick.
-async fn enrich_artist(
+async fn enrich_listed(
     storage: &Storage,
     metadata: &dyn MusicMetadataProviderCore,
     enrichment: &dyn ArtistEnrichmentSource,
     artist: &Artist,
     now: Timestamp,
-) -> TickMetrics {
+) -> Outcome {
     // No MBID → the QID can never be resolved; stamp absence so the artist stops
     // recurring rather than being re-listed every tick forever.
     let Some(mb_id) = artist.mb_id.clone() else {
@@ -131,10 +151,7 @@ async fn enrich_artist(
         Err(MetadataError::NotFound) => None,
         Err(err) => {
             tracing::warn!(artist_id = artist.id, error = %err, "music enrichment MusicBrainz lookup failed; retrying next tick");
-            return TickMetrics {
-                enrich_errored: 1,
-                ..TickMetrics::default()
-            };
+            return Outcome::Errored;
         }
     };
     let Some(qid) = wikidata_qid else {
@@ -153,50 +170,32 @@ async fn enrich_artist(
                 .await
             {
                 tracing::warn!(artist_id = artist.id, error = %err, "music enrichment could not persist result");
-                return TickMetrics {
-                    enrich_errored: 1,
-                    ..TickMetrics::default()
-                };
+                return Outcome::Errored;
             }
             if has_data {
-                TickMetrics {
-                    enriched: 1,
-                    ..TickMetrics::default()
-                }
+                Outcome::Enriched
             } else {
-                TickMetrics {
-                    absent: 1,
-                    ..TickMetrics::default()
-                }
+                Outcome::Absent
             }
         }
         Err(err) => {
             tracing::warn!(artist_id = artist.id, error = %err, "music enrichment Wikimedia transport error; retrying next tick");
-            TickMetrics {
-                enrich_errored: 1,
-                ..TickMetrics::default()
-            }
+            Outcome::Errored
         }
     }
 }
 
 // A persist failure is counted as a transport error (the artist stays a candidate and retries).
-async fn stamp_absence(storage: &Storage, artist_id: i64, now: Timestamp) -> TickMetrics {
+async fn stamp_absence(storage: &Storage, artist_id: i64, now: Timestamp) -> Outcome {
     match storage
         .artists()
         .record_enrichment(artist_id, &StoredEnrichment::default(), now)
         .await
     {
-        Ok(()) => TickMetrics {
-            absent: 1,
-            ..TickMetrics::default()
-        },
+        Ok(()) => Outcome::Absent,
         Err(err) => {
             tracing::warn!(artist_id, error = %err, "music enrichment could not stamp absence");
-            TickMetrics {
-                enrich_errored: 1,
-                ..TickMetrics::default()
-            }
+            Outcome::Errored
         }
     }
 }

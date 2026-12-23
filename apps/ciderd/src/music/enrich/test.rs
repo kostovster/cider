@@ -91,7 +91,7 @@ async fn enrich_once_persists_and_stamps_a_candidate() {
     );
     assert_eq!(1, metrics.enriched, "the candidate resolved image/bio");
     assert_eq!(0, metrics.absent);
-    assert_eq!(0, metrics.enrich_errored);
+    assert_eq!(0, metrics.errored);
 
     let artist = storage
         .artists()
@@ -136,7 +136,7 @@ async fn enrich_once_absence_stamps_without_data() {
 
     assert_eq!(1, metrics.absent, "the lookup completed with no data");
     assert_eq!(0, metrics.enriched);
-    assert_eq!(0, metrics.enrich_errored);
+    assert_eq!(0, metrics.errored);
 
     let artist = storage
         .artists()
@@ -174,7 +174,7 @@ async fn enrich_once_transport_error_leaves_candidate() {
     )
     .await;
 
-    assert_eq!(1, metrics.enrich_errored, "a transport error is counted");
+    assert_eq!(1, metrics.errored, "a transport error is counted");
     assert_eq!(0, metrics.enriched);
     assert_eq!(0, metrics.absent);
 
@@ -220,7 +220,7 @@ async fn enrich_once_no_qid_is_absence() {
     .await;
 
     assert_eq!(1, metrics.absent, "no Wikidata relation is an absence");
-    assert_eq!(0, metrics.enrich_errored);
+    assert_eq!(0, metrics.errored);
     let still_candidate = storage
         .artists()
         .list_needing_enrichment()
@@ -257,7 +257,7 @@ async fn enrich_once_skips_already_stamped() {
 
     assert_eq!(0, metrics.enriched, "the stamped artist is not reprocessed");
     assert_eq!(0, metrics.absent);
-    assert_eq!(0, metrics.enrich_errored);
+    assert_eq!(0, metrics.errored);
     let artist = storage
         .artists()
         .by_id(id)
@@ -297,7 +297,7 @@ async fn enrich_once_aggregates_counts_across_candidates() {
         "all three candidates aggregate into the emitted enriched count",
     );
     assert_eq!(0, metrics.absent);
-    assert_eq!(0, metrics.enrich_errored);
+    assert_eq!(0, metrics.errored);
     assert_eq!(
         0,
         storage

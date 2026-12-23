@@ -432,7 +432,7 @@ impl MusicCollaborators {
             }
         }
 
-        self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+        self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
             .await;
         // Re-read so the returned record carries the now-derived `monitored`
         // (the `create` above ran before any album existed, so its derived value
@@ -536,7 +536,7 @@ impl MusicCollaborators {
             .create(&new_artist(request, metadata, now))
             .await;
         if let Ok(artist) = &created {
-            self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+            self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
                 .await;
         }
         match created {

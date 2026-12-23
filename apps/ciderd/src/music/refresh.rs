@@ -29,47 +29,40 @@ mod refill;
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TickMetrics {
     /// Track-refresh candidates examined this tick.
-    pub(super) considered: usize,
+    considered: usize,
     /// Albums that gained tracks this tick.
-    pub(super) populated: usize,
+    populated: usize,
     /// Track rows created across all populated albums.
-    pub(super) tracks_created: usize,
+    tracks_created: usize,
     /// Surplus files moved onto a track created this tick.
-    pub(super) relinked: usize,
+    relinked: usize,
     /// Albums left untouched (and stamped) because their tracks and the
     /// provider's tracklist are not the same release.
-    pub(super) mismatched: usize,
+    mismatched: usize,
     /// Albums stamped because the provider does not know their release group, or
     /// the release a library scan filled them from.
-    pub(super) not_found: usize,
+    not_found: usize,
     /// Albums left unstamped because the provider listed no tracks for them yet.
-    pub(super) awaiting_tracklist: usize,
+    awaiting_tracklist: usize,
     /// Albums compared with their standard edition.
-    pub(super) judged: usize,
+    judged: usize,
     /// Tracks made optional because they are not on their album's standard
     /// edition.
-    pub(super) made_optional: usize,
+    made_optional: usize,
     /// Per-album provider / persist failures (counted, never aborting the tick).
-    pub(super) errored: usize,
-    /// Enrichment candidates that resolved to at least one image/bio datum.
-    pub(super) enriched: usize,
-    /// Enrichment candidates that resolved to a genuine absence (stamped, so not
-    /// retried).
-    pub(super) absent: usize,
-    /// Enrichment candidates hit by a transport error (left unstamped to retry).
-    pub(super) enrich_errored: usize,
+    errored: usize,
     // Artists whose release groups were read again.
-    pub(super) discographies_checked: usize,
-    pub(super) albums_added: usize,
+    discographies_checked: usize,
+    albums_added: usize,
     // Albums a re-check marked as listed or left out anew.
-    pub(super) albums_noted: u64,
+    albums_noted: u64,
     // Discography re-checks a provider or storage failure left for a later
     // tick.
-    pub(super) recheck_errored: usize,
+    recheck_errored: usize,
 }
 
 impl TickMetrics {
-    pub(super) fn merge(&mut self, other: Self) {
+    fn merge(&mut self, other: Self) {
         self.considered += other.considered;
         self.populated += other.populated;
         self.tracks_created += other.tracks_created;
@@ -80,9 +73,6 @@ impl TickMetrics {
         self.judged += other.judged;
         self.made_optional += other.made_optional;
         self.errored += other.errored;
-        self.enriched += other.enriched;
-        self.absent += other.absent;
-        self.enrich_errored += other.enrich_errored;
         self.discographies_checked += other.discographies_checked;
         self.albums_added += other.albums_added;
         self.albums_noted += other.albums_noted;
