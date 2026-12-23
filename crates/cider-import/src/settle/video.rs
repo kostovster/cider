@@ -927,7 +927,7 @@ impl Disk {
     }
 
     async fn subtitles_follow(&self, from: &Path, to: &Path) -> bool {
-        fs::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
+        fs::subtitles::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(path = %from.display(), error = %err, "a subtitle of a settled video stays");

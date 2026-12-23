@@ -33,14 +33,13 @@ pub(crate) mod orphans;
 pub(crate) mod probe;
 mod roots;
 pub(crate) mod staging;
+pub(crate) mod subtitles;
 pub(crate) mod temp_name;
 
 pub use cider_common::path::sanitise_component;
 
 use self::leftover::Leftover;
-use self::roots::{
-    ReachableRoot, destination_within_blocking, reachable_root_blocking, target_within_blocking,
-};
+use self::roots::{ReachableRoot, reachable_root_blocking};
 
 // The link count of an inode no other name shares.
 const SOLE_LINK: u64 = 1;
@@ -50,8 +49,6 @@ const PLEXMATCH: &str = ".plexmatch";
 
 // Audio cider does not import still keeps its folder from a prune.
 const UNIMPORTED_AUDIO_EXTENSIONS: [&str; 6] = ["ape", "wv", "aif", "aiff", "dsf", "dff"];
-
-const SUBTITLE_EXTENSIONS: [&str; 8] = ["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi"];
 
 // Maximum byte length of a whole path (Linux `PATH_MAX`).
 const MAX_PATH_BYTES: usize = 4096;
@@ -313,93 +310,6 @@ fn destination_exists(path: &Path) -> FileOpError {
     FileOpError::DestinationExists {
         path: path.display().to_string(),
     }
-}
-
-/// Settle the subtitles named after the video `from` against the video `to`.
-///
-/// `<from stem>.<rest>` moves beside `to` as `<to stem>.<rest>` when that name
-/// is free, is deleted when the file of that name holds its bytes, and stays
-/// otherwise; `true` when none stays.
-///
-/// # Errors
-/// `OutsideLibrary` for a subtitle or destination outside the roots; the first
-/// move or delete that fails. The subtitles settled before it stay settled.
-pub async fn move_subtitles(
-    roots: Vec<PathBuf>,
-    from: PathBuf,
-    to: PathBuf,
-) -> Result<bool, FileOpError> {
-    blocking(&from.clone(), move || {
-        move_subtitles_blocking(roots, &from, &to)
-    })
-    .await
-}
-
-fn move_subtitles_blocking(
-    roots: Vec<PathBuf>,
-    from: &Path,
-    to: &Path,
-) -> Result<bool, FileOpError> {
-    let (Some(folder), Some(stem), Some(home), Some(new_stem)) = (
-        from.parent(),
-        from.file_stem().and_then(OsStr::to_str),
-        to.parent(),
-        to.file_stem().and_then(OsStr::to_str),
-    ) else {
-        return Ok(true);
-    };
-    if folder == home && stem == new_stem {
-        return Ok(true);
-    }
-    let reachable: Vec<ReachableRoot> = roots
-        .into_iter()
-        .filter_map(reachable_root_blocking)
-        .collect();
-    match std::fs::read_dir(folder) {
-        Ok(entries) => {
-            let mut settled = true;
-            for entry in entries {
-                let entry = entry.map_err(|err| FileOpError::from_io(folder, err))?;
-                let name = entry.file_name();
-                let Some(rest) = name.to_str().and_then(|name| subtitle_suffix(name, stem)) else {
-                    continue;
-                };
-                let path = entry.path();
-                if !entry
-                    .file_type()
-                    .map_err(|err| FileOpError::from_io(&path, err))?
-                    .is_file()
-                {
-                    continue;
-                }
-                let dest = home.join(format!("{new_stem}{rest}"));
-                destination_within_blocking(&reachable, &dest)?;
-                let Some(source) = target_within_blocking(&reachable, &path)? else {
-                    continue;
-                };
-                if let Some(leftover) = leftover::leftover_blocking(source, dest) {
-                    leftover::settle_leftover_blocking(&leftover)?;
-                } else {
-                    tracing::info!(subtitle = %path.display(), "a subtitle stays: another file holds its name beside the kept video");
-                    settled = false;
-                }
-            }
-            Ok(settled)
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(true),
-        Err(err) => Err(FileOpError::from_io(folder, err)),
-    }
-}
-
-fn subtitle_suffix<'name>(name: &'name str, stem: &str) -> Option<&'name str> {
-    let rest = name
-        .strip_prefix(stem)
-        .filter(|rest| rest.starts_with('.'))?;
-    let (_before, extension) = rest.rsplit_once('.')?;
-    SUBTITLE_EXTENSIONS
-        .iter()
-        .any(|subtitle| subtitle.eq_ignore_ascii_case(extension))
-        .then_some(rest)
 }
 
 /// Remove each emptied folder and those above it up to its top.
