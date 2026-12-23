@@ -6,9 +6,7 @@ use std::sync::Arc;
 use cider_common::base_url::BaseUrl;
 use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
 use cider_events::{BusConfig, EventBus};
-use cider_mediaserver::{
-    JellyfinClient, JellyfinConfig, LibraryNotifier, PlexClient, PlexConfig, PlexSections,
-};
+use cider_mediaserver::{JellyfinClient, JellyfinConfig, PlexClient, PlexConfig, PlexSections};
 use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_metadata::wikimedia::{WikimediaClient, WikimediaConfig};
@@ -198,17 +196,6 @@ pub fn build_jellyfin(
     JellyfinClient::create(jellyfin_config, limiter, cider_http::retry::DEFAULT_POLICY)
         .map(Some)
         .map_err(|err| format!("build jellyfin client: {err}"))
-}
-
-/// The media servers a bundle refreshes after an import, Plex first.
-#[must_use]
-pub fn media_servers(
-    plex: Option<Arc<PlexClient>>,
-    jellyfin: Option<Arc<JellyfinClient>>,
-) -> Vec<Arc<dyn LibraryNotifier>> {
-    let plex = plex.map(|client| -> Arc<dyn LibraryNotifier> { client });
-    let jellyfin = jellyfin.map(|client| -> Arc<dyn LibraryNotifier> { client });
-    plex.into_iter().chain(jellyfin).collect()
 }
 
 // The only legitimate `http` use is a local mirror or the test wiremock server on `127.0.0.1` / `localhost`.

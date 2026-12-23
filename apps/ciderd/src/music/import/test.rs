@@ -46,6 +46,7 @@ use crate::music::test::{
     write_plain_flac,
 };
 use crate::music::{manual_import, refresh::refresh_once};
+use crate::shared_parts::SharedParts;
 
 const SLSKD_FOLDER: &str = "Animals";
 
@@ -311,12 +312,11 @@ async fn an_import_refreshes_the_music_section_its_plex_client_carries() {
     .map(Arc::new);
     let (bus, _disp) = quiet_bus();
     let collaborators = Arc::new(MusicCollaborators::new(
-        storage.clone(),
+        &SharedParts {
+            plex: boot_plex,
+            ..SharedParts::for_tests(storage.clone(), bus)
+        },
         Box::new(provider),
-        bus,
-        boot_plex,
-        None,
-        cider_search::AdapterCache::default(),
     ));
 
     let dl = TempDir::new().expect("download dir");
@@ -366,12 +366,11 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_music_library() {
     .map(Arc::new);
     let (bus, _disp) = quiet_bus();
     let collaborators = Arc::new(MusicCollaborators::new(
-        storage.clone(),
+        &SharedParts {
+            jellyfin: live_jellyfin,
+            ..SharedParts::for_tests(storage.clone(), bus)
+        },
         Box::new(provider),
-        bus,
-        None,
-        live_jellyfin,
-        cider_search::AdapterCache::default(),
     ));
 
     let dl = TempDir::new().expect("download dir");
