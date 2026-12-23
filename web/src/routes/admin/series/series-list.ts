@@ -3,7 +3,7 @@ import { formatCount, formatCountOf, formatDayHeading } from "@/lib/format";
 import type { SearchedName } from "@/lib/names";
 import { seasonName } from "@/lib/seasons";
 import { broadcastWord, episodeCode } from "@/lib/seriesMeta";
-import { isMissing } from "@/lib/status";
+import { isMissing } from "@/lib/status/library";
 import { unreachable } from "@/lib/utils";
 import type { Lens } from "@/hooks/useLibraryList";
 import type { Thumb } from "@/components/primitives/artwork";

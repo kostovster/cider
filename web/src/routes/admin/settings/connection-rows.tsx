@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { StatusReason } from "@/components/primitives/status-chip";
 import { errorMessage } from "@/lib/api";
-import { connectionChip, type ConnectionCheck } from "@/lib/status";
+import { connectionChip, type ConnectionCheck } from "@/lib/status/connections";
 import { cn } from "@/lib/utils";
 import { checkReason } from "@/routes/admin/settings/connection-check";
 

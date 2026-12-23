@@ -11,7 +11,9 @@ import { api, type LibraryMediaView, type SetupStatusView } from "@/lib/api";
 import { LIBRARY_MEDIA, MEDIA } from "@/lib/libraryMedia";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
-import { clientChip, factChip, rootStateChip, skippedFolders } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
+import { clientChip, rootStateChip } from "@/lib/status/connections";
+import { skippedFolders } from "@/lib/status/scan";
 import { cn } from "@/lib/utils";
 import { useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
 import { DownloadClientEditor } from "@/components/blocks/download-client-editor";
@@ -37,7 +39,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { AddRootFolderDialog } from "@/routes/admin/settings/groups/RootFoldersGroup";
+import { AddRootFolderDialog } from "@/routes/admin/settings/root-folders/AddRootFolderDialog";
 import { JellyfinCard } from "@/routes/admin/settings/JellyfinCard";
 import { MetadataCard } from "@/routes/admin/settings/MetadataCard";
 import { PlexCard } from "@/routes/admin/settings/PlexCard";

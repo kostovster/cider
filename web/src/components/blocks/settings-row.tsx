@@ -4,7 +4,7 @@ import { ChevronRight, type LucideIcon } from "lucide-react";
 
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { StatusChip } from "@/components/primitives/status-chip";
-import { TONE_TEXT, type ChipStatus, type ReasonTone } from "@/lib/status";
+import { TONE_TEXT, type ChipStatus, type ReasonTone } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 
 /**

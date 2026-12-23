@@ -4,7 +4,7 @@ import { dotJoin, formatCount } from "@/lib/format";
 import { trackCountLabel } from "@/lib/musicMeta";
 import { seasonName } from "@/lib/seasons";
 import { episodeCode } from "@/lib/seriesMeta";
-import type { StatusTone } from "@/lib/status";
+import type { StatusTone } from "@/lib/status/chip";
 import { titlePath } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 

@@ -85,6 +85,37 @@ describe("BrowseRootsPage", () => {
     expect(put).toBe(false);
   });
 
+  it("says one thing under each path it refuses, and saves them trimmed once they stand", async () => {
+    stubGet({ ...SETTINGS, roots: ["/srv/media", "/srv/../etc", "../etc"] });
+    let body: unknown = null;
+    server.use(
+      http.put("/api/browse-settings", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(SETTINGS);
+      }),
+    );
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.click(await screen.findByRole("button", { name: "Add root" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Path is required")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Path /).map((said) => said.textContent)).toEqual([
+      "Path must not contain ..",
+      "Path must be absolute (start with /)",
+      "Path is required",
+    ]);
+    expect(body).toBeNull();
+
+    await user.type(screen.getByLabelText("Browse root 4"), " /srv/tv ");
+    await user.click(screen.getByRole("button", { name: "Remove browse root 3" }));
+    await user.click(screen.getByRole("button", { name: "Remove browse root 2" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(body).toEqual({ roots: ["/srv/media", "/srv/tv"] }));
+  });
+
   it("surfaces a server 400 in the card, not a silent failure", async () => {
     stubGet();
     server.use(
