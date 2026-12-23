@@ -43,7 +43,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
-use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
 use crate::place::Destination;
@@ -488,6 +488,10 @@ impl<'a> TvImportPipeline<'a> {
             arriving.scheme,
         )
         .await?;
+        let paths = Paths {
+            source: arriving.source,
+            destination: &destination,
+        };
         let pick = match arriving.grab {
             Some(grab) => {
                 let covered = grab.covered_episode_ids.clone();
@@ -504,8 +508,7 @@ impl<'a> TvImportPipeline<'a> {
                     leaves: held.episodes,
                 })
                 .collect();
-        let unfinished =
-            landing::unfinished(pick.as_ref(), &held, arriving.source, &destination).await?;
+        let unfinished = landing::unfinished(pick.as_ref(), &held, paths).await?;
         let Weighed {
             refusal,
             supersession,
@@ -522,8 +525,7 @@ impl<'a> TvImportPipeline<'a> {
             unfinished,
             pick.as_ref(),
             &supersession,
-            arriving.source,
-            &destination,
+            paths,
             Ruler {
                 program: self.lengths,
                 runtime: None,
@@ -532,20 +534,16 @@ impl<'a> TvImportPipeline<'a> {
         )
         .await?;
         match (at_destination, refusal) {
-            (AtDestination::Unfinished(recorded), _) => landing::finish(
-                self.storage,
-                MediaType::Tv,
-                arriving.source,
-                &destination,
-                recorded,
-            )
-            .await
-            .map(|file| {
-                Landed::Recorded(Recorded {
-                    file,
-                    landed_as: LandedAs::Imported,
-                })
-            }),
+            (AtDestination::Unfinished(recorded), _) => {
+                landing::finish(self.storage, MediaType::Tv, paths, recorded)
+                    .await
+                    .map(|file| {
+                        Landed::Recorded(Recorded {
+                            file,
+                            landed_as: LandedAs::Imported,
+                        })
+                    })
+            }
             (AtDestination::ReplacedFile, _) => self.land_over(&request).await,
             (AtDestination::Collided(Collided::Settled(outcome)), _) => {
                 Ok(Landed::Settled(outcome))
@@ -588,12 +586,11 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
-        let staged = fs::stage_and_commit(vec![(
-            request.source.to_path_buf(),
-            request.destination.to_path_buf(),
-        )])
-        .await;
-        match staged {
+        let paths = Paths {
+            source: request.source,
+            destination: request.destination,
+        };
+        match paths.stage_and_commit().await {
             Ok(()) => self.record_landed(request).await.map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => {
                 let collision = Collision {
@@ -624,8 +621,10 @@ impl<'a> TvImportPipeline<'a> {
         let persisted = landing::land_over(
             self.storage,
             MediaType::Tv,
-            request.source,
-            request.destination,
+            Paths {
+                source: request.source,
+                destination: request.destination,
+            },
             |size_bytes| self.persist_import(request, size_bytes),
         )
         .await?;

@@ -28,7 +28,7 @@ use cider_storage::{
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
-use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
 use crate::length::{self, Ruler};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
@@ -423,6 +423,10 @@ impl<'a> ImportPipeline<'a> {
         let paths: Vec<&str> = held.iter().map(|file| file.path.as_str()).collect();
         let home = place::home_of(MediaType::Movies, &paths, &roots);
         let destination = movie_destination(home, arriving.scheme)?;
+        let paths = Paths {
+            source: arriving.source,
+            destination: &destination,
+        };
         let leaves = BTreeSet::from([arriving.movie.id]);
         let pick = Pick::read(self.storage, arriving.grab_id, leaves.clone()).await?;
         let held: Vec<Held<MovieFile>> = held
@@ -432,8 +436,7 @@ impl<'a> ImportPipeline<'a> {
                 leaves: leaves.clone(),
             })
             .collect();
-        let unfinished =
-            landing::unfinished(pick.as_ref(), &held, arriving.source, &destination).await?;
+        let unfinished = landing::unfinished(pick.as_ref(), &held, paths).await?;
         let Weighed {
             refusal,
             supersession,
@@ -449,8 +452,7 @@ impl<'a> ImportPipeline<'a> {
             unfinished,
             pick.as_ref(),
             &supersession,
-            arriving.source,
-            &destination,
+            paths,
             Ruler {
                 program: self.lengths,
                 runtime: length::stored_runtime(arriving.movie),
@@ -465,20 +467,16 @@ impl<'a> ImportPipeline<'a> {
             monitors_movie: false,
         };
         match (at_destination, refusal) {
-            (AtDestination::Unfinished(recorded), _) => landing::finish(
-                self.storage,
-                MediaType::Movies,
-                arriving.source,
-                &destination,
-                recorded,
-            )
-            .await
-            .map(|file| {
-                Landed::Recorded(Recorded {
-                    file,
-                    previous_quality: None,
-                })
-            }),
+            (AtDestination::Unfinished(recorded), _) => {
+                landing::finish(self.storage, MediaType::Movies, paths, recorded)
+                    .await
+                    .map(|file| {
+                        Landed::Recorded(Recorded {
+                            file,
+                            previous_quality: None,
+                        })
+                    })
+            }
             (AtDestination::ReplacedFile, _) => {
                 self.land_over(arriving, &destination, landing).await
             }
@@ -554,7 +552,11 @@ impl<'a> ImportPipeline<'a> {
         landing: Landing<'_>,
         now: Timestamp,
     ) -> Result<Landed, ImportError> {
-        match fs::stage_and_commit(vec![(source.to_path_buf(), destination.to_path_buf())]).await {
+        let paths = Paths {
+            source,
+            destination,
+        };
+        match paths.stage_and_commit().await {
             Ok(()) => self
                 .record_landed(movie, destination, quality, landing, now)
                 .await
@@ -596,8 +598,10 @@ impl<'a> ImportPipeline<'a> {
         let persisted = landing::land_over(
             self.storage,
             MediaType::Movies,
-            arriving.source,
-            destination,
+            Paths {
+                source: arriving.source,
+                destination,
+            },
             |size_bytes| {
                 self.persist_import(
                     arriving.movie,
