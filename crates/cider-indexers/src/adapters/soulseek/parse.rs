@@ -70,9 +70,9 @@ pub(super) fn is_complete(body: &str) -> bool {
 
 /// Map a slskd search response body into per-file [`Release`] rows.
 ///
-/// A file whose peer or filename is empty, or whose assembled `slsk://` URI
-/// does not parse, is skipped (a single bad row must not fail the whole
-/// response). `seeders` / `leechers` stay empty (non-torrent convention);
+/// A file whose peer or filename is empty or holds an ASCII control character,
+/// or whose assembled `slsk://` URI does not parse, is skipped (a single bad
+/// row must not fail the whole response).`seeders` / `leechers` stay empty (non-torrent convention);
 /// `published_at` is stamped with ingest time because slskd reports none.
 ///
 /// # Errors
@@ -146,14 +146,12 @@ where
 
 // The peer's case is load-bearing — Soulseek usernames are case-sensitive — so `Url::parse` must not fold it.
 fn build_slsk_url(peer: &str, filename: &str) -> Option<Url> {
-    if peer.is_empty() || filename.is_empty() {
-        return None;
-    }
-    SlskAddress {
+    Some(SlskAddress {
         peer: peer.to_owned(),
         path: filename.to_owned(),
-    }
-    .file_url()
+    })
+    .filter(SlskAddress::is_well_formed)
+    .and_then(|address| address.file_url())
 }
 
 #[cfg(test)]
@@ -341,6 +339,46 @@ mod test {
                 None,
             ],
             links,
+        );
+    }
+
+    #[test]
+    fn a_file_whose_peer_or_path_holds_a_control_character_is_left_out() {
+        let peer = |username: &str, filenames: &[&str]| {
+            serde_json::json!({
+                "username": username,
+                "files": filenames
+                    .iter()
+                    .map(|filename| serde_json::json!({"filename": filename, "size": 1}))
+                    .collect::<Vec<_>>(),
+            })
+        };
+        let body = serde_json::json!({
+            "isComplete": true,
+            "responses": [
+                peer(
+                    "one",
+                    &[
+                        "\0\\A\\01 - One.flac",
+                        "A\\02 - \nTwo.flac",
+                        "A\\03 - Three\u{7f}.flac",
+                        r"A\04 - Four.flac",
+                    ],
+                ),
+                peer("\0two", &[r"B\01 - One.flac"]),
+                peer("three", &["C\\01 - Don\u{92}t.flac"]),
+            ],
+        });
+        let titles: Vec<String> = releases(&body.to_string())
+            .expect("a body with odd names parses")
+            .into_iter()
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(
+            vec![r"A\04 - Four.flac", "C\\01 - Don\u{92}t.flac"],
+            titles,
+            "the same peer's other file and the other peers' files are read, a name in an older \
+             8-bit encoding included",
         );
     }
 

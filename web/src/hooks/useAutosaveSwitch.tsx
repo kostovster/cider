@@ -28,20 +28,11 @@ import { lowerFirst } from "@/lib/format";
 import {
   ConfirmCancelledError,
   useConfirmDialog,
-  type ConfirmOptions,
+  type PlainConfirm,
 } from "@/components/primitives/confirm-dialog";
 
-type UnsupportedOption =
-  | "deleteShape"
-  | "checkboxLabel"
-  | "checkboxDefault"
-  | "extraCheckboxLabel"
-  | "action"
-  | "returnFocus";
-
-// A switch's confirm cannot offer checkboxes, since nothing would act on their answers. It cannot run its own write either: the switch writes through its queued mutation once the confirm resolves, and a second write inside the dialog would jump that queue.
-type SwitchConfirm = Omit<ConfirmOptions, UnsupportedOption> &
-  Partial<Record<UnsupportedOption, never>>;
+// A switch asks a plain confirm: nothing would act on the checkboxes of a delete. It cannot run its own write either: the switch writes through its queued mutation once the confirm resolves, and a second write inside the dialog would jump that queue.
+type SwitchConfirm = PlainConfirm & { action?: never; returnFocus?: never };
 
 export type ConfirmSpec = SwitchConfirm | (() => Promise<SwitchConfirm>);
 

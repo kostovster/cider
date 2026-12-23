@@ -6,22 +6,15 @@ import { ShieldX, type LucideIcon } from "lucide-react";
 import {
   ConfirmCancelledError,
   useConfirmDialog,
-  type ConfirmOptions,
   type ConfirmRequest,
+  type DeleteConfirm,
+  type PlainConfirm,
   type UseConfirmDialog,
 } from "@/components/primitives/confirm-dialog";
 import { ApiError } from "@/lib/api";
 import { AT_REST_AND_HOVERED, classesOf, expectText } from "@/test/contrast";
 
-function Harness({
-  onResult,
-  icon,
-  extraCheckboxLabel,
-}: {
-  onResult: (result: unknown) => void;
-  icon?: LucideIcon;
-  extraCheckboxLabel?: string;
-}) {
+function Harness({ onResult, icon }: { onResult: (result: unknown) => void; icon?: LucideIcon }) {
   const { confirm, dialog } = useConfirmDialog();
   return (
     <>
@@ -31,11 +24,9 @@ function Harness({
           confirm({
             title: "Delete 3 movies?",
             description: "This cannot be undone.",
-            checkboxLabel: "Delete files from disk?",
             ...(icon ? { icon } : {}),
-            ...(extraCheckboxLabel ? { extraCheckboxLabel } : {}),
           }).then(
-            (result) => onResult({ ok: true, result }),
+            () => onResult({ ok: true }),
             (error) => onResult({ ok: false, error: String(error) }),
           );
         }}
@@ -61,7 +52,7 @@ function RequestHarness({
         type="button"
         onClick={() => {
           confirm(request()).then(
-            (result) => onResult({ ok: true, result }),
+            () => onResult({ ok: true }),
             (error: unknown) => onResult({ ok: false, error }),
           );
         }}
@@ -89,50 +80,107 @@ function gate<T>(): { wait: Promise<T>; open: (value: T) => void; fail: (error: 
   return { wait, open, fail };
 }
 
+const DELETE_TITLE: DeleteConfirm = {
+  deleteShape: "title",
+  title: "Delete Heat?",
+  confirmLabel: "Delete movie",
+  checkbox: { label: "Also delete files", checked: false },
+  action: () => Promise.resolve(),
+};
+
+const DELETE_FILE: DeleteConfirm = {
+  deleteShape: "file",
+  title: "Delete this file?",
+  confirmLabel: "Delete file",
+  checkbox: { label: "Delete from disk", checked: false },
+  extraCheckbox: { label: "Blocklist this release", detail: "It won’t be grabbed again" },
+  action: () => Promise.resolve(),
+};
+
 describe("useConfirmDialog", () => {
-  it("resolves with the checkbox state on confirm", async () => {
+  it("takes no option of the other dialog", () => {
+    const ask = (request: ConfirmRequest) => request;
+    // @ts-expect-error A plain confirm has no checkbox.
+    ask({ title: "Stop?", checkbox: { label: "Also stop the rest", checked: false } });
+    // @ts-expect-error Nor one that takes the others over.
+    ask({ title: "Stop?", takeover: { label: "All", detail: "Now", confirmLabel: "All" } });
+    const { title, checkbox, action } = DELETE_TITLE;
+    // @ts-expect-error A delete has no badge.
+    ask({ deleteShape: "title", title, checkbox, action, icon: ShieldX });
+    // @ts-expect-error Nor the drawn layout of a plain confirm.
+    ask({ deleteShape: "title", title, checkbox, action, drawn: true });
+    const look = { tone: "primary", drawn: true, cancelLabel: "Keep" } as const;
+    // @ts-expect-error A delete's options, spread into a plain confirm.
+    ask({ title: "Stop?", ...{ checkbox } });
+    // @ts-expect-error A plain confirm's options, spread into a delete.
+    ask({ ...DELETE_TITLE, ...look });
+    // @ts-expect-error Its second choice always says what it does.
+    ask({ ...DELETE_FILE, extraCheckbox: { label: "Blocklist this release" } });
+  });
+
+  it("hands the action the checkbox state on confirm, then resolves", async () => {
     const onResult = vi.fn();
-    render(<Harness onResult={onResult} />);
+    const action = vi.fn(() => Promise.resolve());
+    render(<RequestHarness onResult={onResult} request={() => ({ ...DELETE_TITLE, action })} />);
 
     await userEvent.click(screen.getByRole("button", { name: "open" }));
-    expect(screen.getByText("Delete 3 movies?")).toBeInTheDocument();
+    expect(screen.getByText("Delete Heat?")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("checkbox", { name: "Delete files from disk?" }));
-    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Also delete files" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete movie" }));
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: true }));
+    expect(action).toHaveBeenCalledWith({
+      checkbox: true,
+      extraCheckbox: false,
+      takeover: false,
+    });
+  });
+
+  it("hands the action both checkbox states independently", async () => {
+    const action = vi.fn(() => Promise.resolve());
+    render(<RequestHarness onResult={vi.fn()} request={() => ({ ...DELETE_FILE, action })} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "open" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Blocklist this release" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete file" }));
 
     await waitFor(() =>
-      expect(onResult).toHaveBeenCalledWith({
-        ok: true,
-        result: { checkbox: true, extraCheckbox: false, takeover: false },
+      expect(action).toHaveBeenCalledWith({
+        checkbox: false,
+        extraCheckbox: true,
+        takeover: false,
       }),
     );
   });
 
-  it("resolves both checkbox states independently", async () => {
-    const onResult = vi.fn();
-    render(<Harness onResult={onResult} extraCheckboxLabel="Don't download this release again" />);
-
-    await userEvent.click(screen.getByRole("button", { name: "open" }));
-    await userEvent.click(
-      screen.getByRole("checkbox", { name: "Don't download this release again" }),
+  it("starts a delete that replaces another with ticks of its own", async () => {
+    const user = userEvent.setup();
+    let confirm: UseConfirmDialog["confirm"] | null = null;
+    render(
+      <ExposedHarness
+        expose={(next) => {
+          confirm = next;
+        }}
+      />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    const open = (request: ConfirmRequest) =>
+      act(() => {
+        void confirm?.(request).catch(() => undefined);
+      });
 
-    await waitFor(() =>
-      expect(onResult).toHaveBeenCalledWith({
-        ok: true,
-        result: { checkbox: false, extraCheckbox: true, takeover: false },
-      }),
-    );
+    open(DELETE_TITLE);
+    await user.click(screen.getByRole("checkbox", { name: "Also delete files" }));
+    open({ ...DELETE_TITLE, title: "Delete Ronin?" });
+
+    expect(screen.getByRole("dialog", { name: "Delete Ronin?" })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Also delete files" })).not.toBeChecked();
   });
 
   describe("a checkbox that takes the two others over", () => {
     const takeover = {
-      title: "Delete this file?",
-      confirmLabel: "Delete file",
+      ...DELETE_FILE,
       takeover: { label: "Get another copy", detail: "Searches now", confirmLabel: "Get it" },
-      checkboxLabel: "Delete from disk",
-      extraCheckboxLabel: "Blocklist this release",
     };
     const boxes = () =>
       ["Get another copy", "Delete from disk", "Blocklist this release"].map((name) => {
@@ -142,8 +190,8 @@ describe("useConfirmDialog", () => {
 
     it("ticks and locks both, names the button and answers all three", async () => {
       const user = userEvent.setup();
-      const onResult = vi.fn();
-      render(<RequestHarness onResult={onResult} request={() => takeover} />);
+      const action = vi.fn(() => Promise.resolve());
+      render(<RequestHarness onResult={vi.fn()} request={() => ({ ...takeover, action })} />);
       await user.click(screen.getByRole("button", { name: "open" }));
       expect(boxes()).toEqual([
         ["false", false],
@@ -161,17 +209,18 @@ describe("useConfirmDialog", () => {
       expect(screen.queryByRole("button", { name: "Delete file" })).toBeNull();
       await user.click(screen.getByRole("button", { name: "Get it" }));
       await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({
-          ok: true,
-          result: { checkbox: true, extraCheckbox: true, takeover: true },
+        expect(action).toHaveBeenCalledWith({
+          checkbox: true,
+          extraCheckbox: true,
+          takeover: true,
         }),
       );
     });
 
     it("gives both back what they held once unticked", async () => {
       const user = userEvent.setup();
-      const onResult = vi.fn();
-      render(<RequestHarness onResult={onResult} request={() => takeover} />);
+      const action = vi.fn(() => Promise.resolve());
+      render(<RequestHarness onResult={vi.fn()} request={() => ({ ...takeover, action })} />);
       await user.click(screen.getByRole("button", { name: "open" }));
       await user.click(screen.getByRole("checkbox", { name: "Blocklist this release" }));
       await user.click(screen.getByRole("checkbox", { name: "Get another copy" }));
@@ -184,9 +233,10 @@ describe("useConfirmDialog", () => {
       ]);
       await user.click(screen.getByRole("button", { name: "Delete file" }));
       await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({
-          ok: true,
-          result: { checkbox: false, extraCheckbox: true, takeover: false },
+        expect(action).toHaveBeenCalledWith({
+          checkbox: false,
+          extraCheckbox: true,
+          takeover: false,
         }),
       );
     });
@@ -207,7 +257,7 @@ describe("useConfirmDialog", () => {
   });
 
   it("renders no second checkbox when none is asked for", async () => {
-    render(<Harness onResult={vi.fn()} />);
+    render(<RequestHarness onResult={vi.fn()} request={() => DELETE_TITLE} />);
 
     await userEvent.click(screen.getByRole("button", { name: "open" }));
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
@@ -239,7 +289,7 @@ describe("useConfirmDialog", () => {
 
   it("renders the primary blue confirm button for what gets something, also while loading", async () => {
     const user = userEvent.setup();
-    const load = gate<ConfirmOptions>();
+    const load = gate<PlainConfirm>();
     render(
       <RequestHarness
         onResult={vi.fn()}
@@ -315,12 +365,7 @@ describe("useConfirmDialog", () => {
       expect(onResult).not.toHaveBeenCalled();
 
       write.open();
-      await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({
-          ok: true,
-          result: { checkbox: false, extraCheckbox: false, takeover: false },
-        }),
-      );
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: true }));
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
@@ -412,11 +457,32 @@ describe("useConfirmDialog", () => {
       expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
     });
 
+    it("keeps focus on a delete's pending confirm, then moves it to Close when refused", async () => {
+      const user = userEvent.setup();
+      const write = gate<void>();
+      render(
+        <RequestHarness
+          onResult={vi.fn()}
+          request={() => ({ ...DELETE_TITLE, action: () => write.wait })}
+        />,
+      );
+
+      await user.click(screen.getByRole("button", { name: "open" }));
+      const pending = screen.getByRole("button", { name: "Delete movie" });
+      await user.click(pending);
+      expect(pending).toBeEnabled();
+      expect(pending).toHaveFocus();
+
+      write.fail(new ApiError(409, "conflict", "busy"));
+      await screen.findByRole("alert");
+      expect(screen.getByRole("button", { name: "Close" })).toHaveFocus();
+    });
+
     it("asks again when the action resolves to another question", async () => {
       const user = userEvent.setup();
       const onResult = vi.fn();
       const second = vi.fn(() => Promise.resolve());
-      const next = gate<ConfirmOptions>();
+      const next = gate<PlainConfirm>();
       render(
         <RequestHarness
           onResult={onResult}
@@ -570,11 +636,8 @@ describe("useConfirmDialog", () => {
         <RequestHarness
           onResult={vi.fn()}
           request={() => ({
-            title: "Delete this file?",
-            confirmLabel: "Delete file",
-            checkboxLabel: "Delete from disk",
-            checkboxDefault: true,
-            extraCheckboxLabel: "Blocklist this release",
+            ...DELETE_FILE,
+            checkbox: { label: "Delete from disk", checked: true },
             action,
           })}
         />,
@@ -638,7 +701,7 @@ describe("useConfirmDialog", () => {
     it.each([
       [
         "a cancel while loading",
-        () => new Promise<ConfirmOptions>(() => {}),
+        () => new Promise<PlainConfirm>(() => {}),
         (user: ReturnType<typeof userEvent.setup>) =>
           user.click(screen.getByRole("button", { name: "Cancel" })),
       ],
@@ -700,12 +763,7 @@ describe("useConfirmDialog", () => {
       });
       await user.click(await screen.findByRole("button", { name: "Block" }));
 
-      await waitFor(() =>
-        expect(onResult).toHaveBeenCalledWith({
-          ok: true,
-          result: { checkbox: false, extraCheckbox: false, takeover: false },
-        }),
-      );
+      await waitFor(() => expect(onResult).toHaveBeenCalledWith({ ok: true }));
     });
 
     it("closes and rejects with the load error when the options fail to load", async () => {

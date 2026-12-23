@@ -9,7 +9,7 @@ import { invalidateLibrary } from "@/lib/ws";
 import {
   ConfirmCancelledError,
   useConfirmDialog,
-  type ConfirmOptions,
+  type PlainConfirm,
 } from "@/components/primitives/confirm-dialog";
 
 class NothingToGetError extends Error {}
@@ -33,7 +33,7 @@ export function useGetStudioAlbums({ id, name }: Pick<ArtistView, "id" | "name">
   // The number got, or `null` when the question was cancelled.
   const askAndGet = async (): Promise<number | null> => {
     let got = 0;
-    const question = (lacking: number, before?: number): ConfirmOptions => ({
+    const question = (lacking: number, before?: number): PlainConfirm => ({
       ...shape,
       title: `Get ${formatCountOf(lacking, { one: "studio album", many: "studio albums" })}?`,
       description: (
