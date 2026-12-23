@@ -6,7 +6,7 @@
 #     caller OUTSIDE `cider-import` cannot reach one — that half IS a compile
 #     error. INSIDE the crate they are freely callable from any async fn in the
 #     same module, which is exactly where every wrap lives: writing
-#     `fs::same_bytes_blocking(a, b)` instead of
+#     `fs::compare::same_bytes_blocking(a, b)` instead of
 #     `files_have_same_bytes(a, b).await` compiles clean and puts a multi-gigabyte
 #     copy back on a tokio worker thread. A `*_blocking(` call — or a bare
 #     `Type::method_blocking` path handed to a combinator — is allowed only inside
