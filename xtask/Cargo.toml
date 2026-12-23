@@ -12,7 +12,6 @@ path = "src/main.rs"
 
 [dependencies]
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }
-serde = { version = "1", default-features = false }
 
 [lints]
 workspace = true

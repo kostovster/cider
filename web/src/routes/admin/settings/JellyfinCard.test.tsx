@@ -243,6 +243,8 @@ describe("JellyfinCard", () => {
     await user.click(screen.getByRole("button", { name: "Save and restart" }));
     await waitFor(() => expect(calls.puts).toHaveLength(2));
     expect(calls.puts[1]).toMatchObject({ api_key: null });
+    // The first save's notice may still be up, so only the closed pane says this restart is over.
+    await screen.findByRole("button", { name: /^(Edit|Connect) Jellyfin$/ });
   });
 
   it("re-reads the row from the API before the PUT", async () => {
@@ -257,6 +259,7 @@ describe("JellyfinCard", () => {
 
     await waitFor(() => expect(calls.puts).toHaveLength(1));
     expect(calls.gets()).toBeGreaterThan(before);
+    await screen.findByText("cider is back");
   });
 
   it("shows the server's 400 in the save bar", async () => {

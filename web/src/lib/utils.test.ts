@@ -26,6 +26,14 @@ describe("cn", () => {
     expect(cn(`text-${step}`, "text-sm")).toBe("text-sm");
     expect(cn("text-sm", `text-${step}`)).toBe(`text-${step}`);
   });
+
+  it.each([
+    ["outline-hidden", "outline-none"],
+    ["pr-(--inset-right)", "pr-4"],
+    ["max-h-[90dvh]", "max-h-none"],
+  ])("reads the class names of Tailwind 4: %s gives way to %s", (earlier, later) => {
+    expect(cn(earlier, later)).toBe(later);
+  });
 });
 
 type Light = "on" | "off";

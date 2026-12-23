@@ -1,7 +1,7 @@
 //! Shared infrastructure — errors, tracing, request extractors, config, auth.
 //!
-//! Its only workspace dependency is `cider-core`; HTTP-client primitives live
-//! in the sibling `cider-http` crate.
+//! It depends on no other workspace crate; HTTP-client primitives live in the
+//! sibling `cider-http` crate.
 
 pub mod api;
 #[cfg(feature = "auth")]

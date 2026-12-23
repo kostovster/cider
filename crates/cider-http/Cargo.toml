@@ -15,7 +15,6 @@ publish = false
 test-util = []
 
 [dependencies]
-cider-core = { path = "../cider-core" }
 cider-common = { path = "../cider-common" }
 base64ct = { workspace = true }
 jiff = { workspace = true }
@@ -23,7 +22,6 @@ reqwest = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["net"] }
-tower = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }
 
