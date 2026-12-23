@@ -15,6 +15,15 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 ## Unreleased
 
+- **The page of a movie, a series and an artist says at its top what it is about.** The description stood at the bottom of a movie's and an artist's page, and a series' page had none. It stands under the buttons now, in three lines, with More where it is longer; it is still open when you come back to the page. An artist's names Wikipedia, where it comes from, with a link.
+- The menu with the three dots stands at the top right of every title page, on the line with the way back. On an artist's page with nothing missing it used to stand alone under the name.
+- On the phone "Find releases" stands beside "Search now" and "Search missing" on a movie's and a series' page, instead of in the menu.
+- An artist's page no longer says "18 in your library" under the name: the heading "In your library" below has the number.
+- When something you started on a title's page fails, the message stands right under the buttons.
+- On the phone the seasons of a series are cards like every other part of the page, and an episode's title is shown whole.
+- Home has the heading "Next 4 weeks" with the choice of all, episodes, movies or albums beside or under it, and that choice narrows the coming weeks alone. "Arrived this week" always shows everything that came. The line under Home's title is gone, since it said the same numbers again.
+- Requests, My requests and Downloads no longer repeat under their title what the headings below say. Downloads says beside "Downloading" how many are queued, paused or stuck.
+- **An administrator can go to the pages the household requests on**, with "Browse and request" on the Requests page, and back again with "Requests" at the top of Browse.
 - **The buttons "Watch in Plex" and "Listen in Plex" are gone**, on your own pages and in the request pages: cider brings the files, and playing them is left to Plex and Jellyfin. What cider does with Plex besides is as before: the library refresh after an import, the merge of albums Plex shows twice and the cleanup after watching. API: `plex-link` is gone under `/api/movies/{id}`, `/api/series/{id}`, `/api/artists/{id}`, `/api/albums/{id}`, `/api/request/browse/movies/{tmdb_id}` and `/api/request/browse/series/{tvdb_id}`; all six answer 404. No migration, nothing to do.
 
 ## v0.71.0
