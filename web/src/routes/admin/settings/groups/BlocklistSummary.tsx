@@ -6,11 +6,11 @@ import type { BlocklistEntryView } from "@/lib/api";
 import { expires, expiryDays } from "@/lib/blocklist";
 import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
 import { queries } from "@/lib/queries";
+import { BLOCKLIST_PATH } from "@/lib/settingsSections";
 import { QueryBand } from "@/components/blocks/query-band";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useLayout, type Layout } from "@/hooks/useLayout";
-import { BLOCKLIST_PATH } from "@/routes/admin/settings/sections";
 
 function blocked(count: number): string {
   if (count === 0) {

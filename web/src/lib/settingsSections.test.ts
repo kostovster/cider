@@ -9,7 +9,7 @@ import {
   settingsSection,
   type GuardId,
   type SettingsSectionId,
-} from "./sections";
+} from "@/lib/settingsSections";
 
 describe("SETTINGS_SECTIONS", () => {
   it("lists Account, then the seven goal sections, in nav order", () => {

@@ -10,8 +10,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useMe } from "@/hooks/useMe";
 import { initialOf } from "@/lib/format";
+import { settingsSection } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
-import { settingsSection } from "@/routes/admin/settings/sections";
 import { useLogout } from "@/routes/admin/shell/logout";
 
 // The shell resolved `GET /api/me` before mounting, so this reads the cache.

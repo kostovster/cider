@@ -7,6 +7,7 @@ import { api, type SetupStatusView } from "@/lib/api";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
+import { SETTINGS_ROOT } from "@/lib/settingsSections";
 import { useHome } from "@/hooks/useHome";
 import { useLayout } from "@/hooks/useLayout";
 import { useLibraryList } from "@/hooks/useLibraryList";
@@ -24,7 +25,6 @@ import { ArrivedCard } from "@/routes/admin/home/arrived-card";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
 import { UpcomingList } from "@/routes/admin/home/upcoming-list";
 import { LENSES, useCalendar, windowsAt } from "@/routes/admin/home/upcoming-reads";
-import { SETTINGS_ROOT } from "@/routes/admin/settings/sections";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 
 function HomePhoneActions() {

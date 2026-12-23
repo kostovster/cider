@@ -2,6 +2,7 @@ import type { AttentionView, HomeView, MissingSetting, SittingOutSourceView } fr
 import { CAUSE_PHRASES, atTime } from "@/lib/connections";
 import { dotJoin, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
+import { settingsHref } from "@/lib/settingsSections";
 import {
   factChip,
   hardlinkChip,
@@ -11,7 +12,6 @@ import {
   type ChipStatus,
 } from "@/lib/status";
 import { unreachable } from "@/lib/utils";
-import { settingsHref } from "@/routes/admin/settings/sections";
 
 /** A condition Home shows: one field of the served `attention`. */
 export type AttentionKind = keyof AttentionView;

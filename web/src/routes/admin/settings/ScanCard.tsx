@@ -25,8 +25,8 @@ import {
   formatUnixWeekdayDay,
 } from "@/lib/format";
 import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
+import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { scanChip, skippedFolders } from "@/lib/status";
-import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const SCAN_PAGE = `${LIBRARY_PATH}/scan`;

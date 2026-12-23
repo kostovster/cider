@@ -1,5 +1,6 @@
 import { Navigate, Route, Routes } from "react-router";
 
+import { SETTINGS_ROOT, settingsHref, settingsSection } from "@/lib/settingsSections";
 import { RedirectKeepingQuery } from "@/routes/admin/redirect-keeping-query";
 import { Blocklist } from "@/routes/admin/settings/Blocklist";
 import { BrowseRootsPage } from "@/routes/admin/settings/BrowseRootsCard";
@@ -8,7 +9,6 @@ import { LibraryScanPage } from "@/routes/admin/settings/ScanCard";
 import { SettingsLayout } from "@/routes/admin/settings/SettingsLayout";
 import { RootFolderPage } from "@/routes/admin/settings/groups/RootFoldersGroup";
 import { UserPage } from "@/routes/admin/settings/groups/UsersGroup";
-import { SETTINGS_ROOT, settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 import { Account, AccountPassword } from "@/routes/admin/settings/sections/Account";
 import { Downloading } from "@/routes/admin/settings/sections/Downloading";
 import { Index } from "@/routes/admin/settings/sections/Index";

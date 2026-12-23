@@ -25,6 +25,7 @@ import {
 import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
 import { queryKeys } from "@/lib/queryKeys";
 import { episodeCode } from "@/lib/seriesMeta";
+import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { factChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
@@ -44,7 +45,6 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const MODE_LABELS = {
   off: "Off",

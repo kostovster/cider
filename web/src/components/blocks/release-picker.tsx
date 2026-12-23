@@ -20,6 +20,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { formatBytes, formatList, formatReleaseAge, lowerFirst } from "@/lib/format";
 import { profileWantsLabel, releaseTierLabel } from "@/lib/movieMeta";
 import { seasonName } from "@/lib/seasons";
+import { settingsHref } from "@/lib/settingsSections";
 import { BLOCKLISTED } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
@@ -42,7 +43,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { settingsHref } from "@/routes/admin/settings/sections";
 
 export type ReleaseTarget =
   | { kind: "movie"; id: number }

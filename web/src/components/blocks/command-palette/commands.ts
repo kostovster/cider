@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 
 import { byMatch, nameQuery } from "@/lib/names";
-import { SETTINGS_ROOT, settingsSection } from "@/routes/admin/settings/sections";
+import { SETTINGS_ROOT, settingsSection } from "@/lib/settingsSections";
 
 /** A page or an action the palette runs by its name. */
 export interface Command {

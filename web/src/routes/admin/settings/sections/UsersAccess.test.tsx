@@ -3,11 +3,11 @@ import { screen, within } from "@testing-library/react";
 import { Route, Routes } from "react-router";
 import { http, HttpResponse } from "msw";
 
+import { SECTION_ANCHORS } from "@/lib/settingsSections";
 import { makeHomeView, makeIdentity, makeUserView } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { SECTION_ANCHORS } from "@/routes/admin/settings/sections";
 import { SettingsLayout } from "@/routes/admin/settings/SettingsLayout";
 import { UsersAccess } from "@/routes/admin/settings/sections/UsersAccess";
 

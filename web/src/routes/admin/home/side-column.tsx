@@ -7,6 +7,7 @@ import { errorMessage, type HomeView } from "@/lib/api";
 import { libraryLines, needsYou, type AttentionItem, type LibraryLine } from "@/lib/attention";
 import { formatBytes, formatCount, formatCountOf } from "@/lib/format";
 import { NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
+import { settingsHref } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { AttentionList } from "@/components/blocks/attention-list";
@@ -16,7 +17,6 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
-import { settingsHref } from "@/routes/admin/settings/sections";
 
 const FOCUS_RING =
   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";

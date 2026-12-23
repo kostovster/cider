@@ -1,4 +1,4 @@
-import { SETTINGS_ROOT } from "@/routes/admin/settings/sections";
+import { SETTINGS_ROOT } from "@/lib/settingsSections";
 
 /** A navigation item of the admin shell: a sidebar item on desktop, a tab on the phone. */
 export type NavSection = "home" | "movies" | "series" | "music" | "requests" | "settings";

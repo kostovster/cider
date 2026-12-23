@@ -35,8 +35,8 @@ import {
   type To,
 } from "react-router";
 
+import type { GuardId } from "@/lib/settingsSections";
 import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
-import type { GuardId } from "@/routes/admin/settings/sections";
 
 export type { GuardId };
 

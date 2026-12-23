@@ -12,15 +12,15 @@ import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useHome } from "@/hooks/useHome";
 import { useLayout } from "@/hooks/useLayout";
 import { sectionHealth } from "@/lib/attention";
-import { cn } from "@/lib/utils";
-import { QualityPhoneAdd } from "@/routes/admin/settings/sections/Quality";
 import {
   movedAnchorPath,
   SETTINGS_ROOT,
   settingsPlaceFor,
   type SettingsPlace,
   type SettingsSectionId,
-} from "@/routes/admin/settings/sections";
+} from "@/lib/settingsSections";
+import { cn } from "@/lib/utils";
+import { QualityPhoneAdd } from "@/routes/admin/settings/sections/Quality";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
 import { PhoneHeaderSlot } from "@/routes/admin/settings/phone-header-slot";
 

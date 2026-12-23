@@ -3,11 +3,11 @@ import { screen, waitFor, within } from "@testing-library/react";
 import { http, HttpResponse, ws } from "msw";
 
 import { App } from "@/App";
+import { SECTION_ANCHORS, settingsHref } from "@/lib/settingsSections";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { makeIdentity } from "@/test/fixtures";
-import { SECTION_ANCHORS, settingsHref } from "@/routes/admin/settings/sections";
 import {
   SETTINGS_REGISTRY,
   searchSettings,

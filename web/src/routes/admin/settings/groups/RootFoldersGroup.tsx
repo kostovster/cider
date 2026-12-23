@@ -20,6 +20,7 @@ import {
   formatUnixDayMonth,
 } from "@/lib/format";
 import { queries } from "@/lib/queries";
+import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { hardlinkChip, rootFolderChip, rootStateChip } from "@/lib/status";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
@@ -61,7 +62,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { settingsHref, settingsSection } from "@/routes/admin/settings/sections";
 
 const DEFAULT_MEDIA_TYPE: LibraryMediaView = "movies";
 

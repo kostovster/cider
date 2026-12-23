@@ -20,6 +20,7 @@ import { formatCount, formatCountOf } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
 import { itemSearch } from "@/lib/scanReview";
+import { settingsHref } from "@/lib/settingsSections";
 import { cn, unreachable } from "@/lib/utils";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
@@ -38,7 +39,6 @@ import {
 } from "@/routes/admin/library/review-evidence";
 import { ReviewQueue } from "@/routes/admin/library/review-queue";
 import { SearchAnotherTitle } from "@/routes/admin/library/review-search";
-import { settingsHref } from "@/routes/admin/settings/sections";
 import { PHONE_BLEED } from "@/routes/admin/shell/gutter";
 import { useTaskScreen } from "@/routes/admin/shell/task-screen";
 

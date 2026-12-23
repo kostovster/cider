@@ -11,6 +11,7 @@ import { failureLabel } from "@/lib/failure-reasons";
 import { formatCount, formatCountOf, formatUnixDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { runBulk } from "@/lib/runBulk";
+import { settingsSection } from "@/lib/settingsSections";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList, useShownRows, type Lens } from "@/hooks/useLibraryList";
 import { LensChips } from "@/components/blocks/lens-chips";
@@ -27,7 +28,6 @@ import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { settingsSection } from "@/routes/admin/settings/sections";
 
 type Show = "all" | "expiring" | "staying";
 

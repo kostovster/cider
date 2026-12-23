@@ -16,8 +16,8 @@ import { formatRole } from "@/lib/format";
 import { runProbe } from "@/lib/normalizeProbe";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
+import { settingsSection, type SettingsSectionId } from "@/lib/settingsSections";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
-import { settingsSection, type SettingsSectionId } from "@/routes/admin/settings/sections";
 import {
   accessLines,
   downloadingLines,

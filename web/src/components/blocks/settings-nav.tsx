@@ -1,12 +1,12 @@
 import { Link } from "react-router";
 
 import type { SectionHealth } from "@/lib/attention";
-import { cn } from "@/lib/utils";
 import {
   SETTINGS_SECTIONS,
   type SettingsSection,
   type SettingsSectionId,
-} from "@/routes/admin/settings/sections";
+} from "@/lib/settingsSections";
+import { cn } from "@/lib/utils";
 
 const HEALTH_DOT: Readonly<Record<SectionHealth, { dot: string; words: string }>> = {
   failed: { dot: "bg-status-failed-dot", words: "(failing)" },
