@@ -302,12 +302,12 @@ async function toApiError(res: Response): Promise<ApiError> {
   try {
     const body: unknown = await res.json();
     if (typeof body === "object" && body !== null) {
-      const envelope = body as {
+      const envelope: {
         code?: unknown;
         message?: unknown;
         api_key_count?: unknown;
         retry_after_secs?: unknown;
-      };
+      } = body;
       if (typeof envelope.message === "string" && envelope.message) {
         message = envelope.message;
       }
@@ -318,6 +318,7 @@ async function toApiError(res: Response): Promise<ApiError> {
         apiKeyCount = envelope.api_key_count;
       }
       if (typeof envelope.retry_after_secs === "number") {
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the one place a WaitSecs is made
         retryAfter = envelope.retry_after_secs as WaitSecs;
       }
     }
@@ -354,13 +355,11 @@ async function call<M extends Method, P extends PathOf<M>, Q>(
     }
     throw await toApiError(res);
   }
-  if (res.status === NO_CONTENT) {
-    return undefined as Answer<M, P>;
-  }
   // The session endpoints (login / logout / bootstrap / password change) answer
   // 200/201 with an empty body; treat any empty payload as `undefined` rather
   // than letting `res.json()` throw on the blank body.
-  const text = await res.text();
+  const text = res.status === NO_CONTENT ? "" : await res.text();
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the type is generated from the server's own spec, and the browser holds nothing to check an answer with
   return (text === "" ? undefined : JSON.parse(text)) as Answer<M, P>;
 }
 

@@ -32,6 +32,7 @@ const EMPTY: SignInValues = { username: "", password: "", token: "" };
 type Deadline = number & { readonly __brand: "Deadline" };
 
 function deadlineAfter(wait: WaitSecs): Deadline {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the one place a Deadline is made
   return (Date.now() + wait * MS_PER_SECOND) as Deadline;
 }
 

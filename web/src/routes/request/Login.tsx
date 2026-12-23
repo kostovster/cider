@@ -9,6 +9,10 @@ import { requestKeys } from "@/lib/requestQueryKeys";
 import { PortalSkeleton } from "@/routes/request/portal-skeleton";
 import { portalRedirectTo } from "@/routes/request/redirect";
 
+function sentFrom(state: unknown): unknown {
+  return typeof state === "object" && state !== null && "from" in state ? state.from : undefined;
+}
+
 /**
  * The request portal's sign-in screen at `/request`. A signed-in visitor, or one who has just
  * signed in, goes on to the portal page that sent them here, else Browse.
@@ -16,7 +20,7 @@ import { portalRedirectTo } from "@/routes/request/redirect";
 export function Login() {
   const forcedNavigate = useForcedNavigate();
   const location = useLocation();
-  const destination = portalRedirectTo((location.state as { from?: unknown } | null)?.from);
+  const destination = portalRedirectTo(sentFrom(location.state));
   const queryClient = useQueryClient();
   const { isLoading, isAuthenticated } = useRequestIdentity();
 
