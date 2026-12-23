@@ -6,6 +6,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList, useListSort } from "@/hooks/useLibraryList";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import {
   LibraryControls,
   LibraryFirstRun,
@@ -39,7 +40,8 @@ function MoviesBody({
   grouped: boolean;
   zero: ReactNode;
 }) {
-  const { items: queue } = useQueueContext();
+  useMinuteTick();
+  const queue = useQueueContext();
   const progress = useMemo(() => downloadProgressByMovie(queue ?? []), [queue]);
   const movies = useMemo(() => sortMovies(visible, sort), [visible, sort]);
   if (movies.length === 0) {
@@ -54,8 +56,8 @@ function MoviesBody({
 export function Movies() {
   const layout = useLayout();
   const list = useLibraryList({
-    queryKey: queryKeys.movies({}),
-    queryFn: (signal) => api.listMovies({}, signal),
+    queryKey: queryKeys.movies(),
+    queryFn: (signal) => api.listMovies(signal),
     lenses: MOVIE_LENSES,
     nameOf: movieNames,
   });

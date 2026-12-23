@@ -27,6 +27,7 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgr
 use axum::http::HeaderMap;
 use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use axum::response::{IntoResponse, Response};
+use bytes::Bytes;
 use cider_core::{MediaType, RootFolder, RootFolderKey};
 use cider_search::QueueItemView;
 use cider_storage::Storage;
@@ -46,10 +47,10 @@ use crate::state::ApiKeyVerifier;
 // The server negotiates this back so the handshake completes; the key, the other offered subprotocol value, is never echoed.
 const WS_SUBPROTOCOL: &str = "cider.v1";
 
-// A slow client that falls this many messages behind is lagged and resynced from the next snapshot (queue state is fully self-describing, so a dropped intermediate frame is harmless).
+// A slow client that falls this many messages behind loses the oldest, and is sent what a joining one is.
 const QUEUE_BROADCAST_CAPACITY: usize = 32;
 
-// The queue poll pushes a frame every two seconds; rechecking per frame would cost each socket two indexed reads that often, while 30 s bounds the exposure at a fifteenth of the load.
+// While something downloads the queue poll pushes a frame every two seconds; rechecking per frame would cost each socket two indexed reads that often, while 30 s bounds the exposure at a fifteenth of the load.
 const CREDENTIAL_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 // A client sends only control frames (close, ping, pong — at most 125 payload bytes each), so anything larger ends the socket instead of being buffered.
@@ -352,14 +353,15 @@ impl EventHub {
         }
     }
 
-    /// Keep how the last read of `client`'s queue ended and broadcast the
-    /// downloads of every client that answers. A client that stays unread
-    /// sends no frame.
+    /// Keep how the last read of `client`'s queue ended, and broadcast the
+    /// downloads of every client that answers when they changed or this is the
+    /// first read of any client.
     pub fn publish_client_queue(&self, client: i64, queue: ClientQueue) {
         self.publish_queues(|queues| queues.note(client, queue));
     }
 
-    /// Forget every client not in `enabled`, its downloads with it.
+    /// Forget every client not in `enabled`, and broadcast the downloads left
+    /// when that changed them or no client is left.
     pub fn keep_clients(&self, enabled: &BTreeSet<i64>) {
         self.publish_queues(|queues| queues.keep(enabled));
     }
@@ -630,8 +632,8 @@ impl Recheck {
     }
 }
 
-// What a socket is sent on connecting: the downloads as last read, then a
-// running search of every missing album's latest progress.
+// What a socket is sent on connecting, and again once it lagged: the downloads
+// as last read, then a running search of every missing album's latest progress.
 fn joining_frames(hub: &EventHub) -> Vec<ServerEvent> {
     hub.client_queues()
         .items()
@@ -648,10 +650,11 @@ async fn serve_socket(mut socket: WebSocket, hub: EventHub, recheck: Recheck) {
         CREDENTIAL_RECHECK_INTERVAL,
     );
     recheck_due.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    for frame in joining_frames(&hub) {
-        if send_event(&mut socket, &frame).await.is_err() {
-            return;
-        }
+    if send_events(&mut socket, joining_frames(&hub))
+        .await
+        .is_err()
+    {
+        return;
     }
     loop {
         // Biased so a due recheck runs before any further frame goes out.
@@ -660,6 +663,11 @@ async fn serve_socket(mut socket: WebSocket, hub: EventHub, recheck: Recheck) {
             _ = recheck_due.tick() => {
                 if let Some(frame) = recheck.close_frame().await {
                     let _ = socket.send(Message::Close(Some(frame))).await;
+                    return;
+                }
+                // Hours may pass with no event, and a proxy closes a socket nothing is sent on
+                // (nginx after 60 s by default).
+                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
                     return;
                 }
                 continue;
@@ -672,21 +680,29 @@ async fn serve_socket(mut socket: WebSocket, hub: EventHub, recheck: Recheck) {
             },
             next_event = receiver.recv() => next_event,
         };
-        match next_event {
-            Ok(event) => {
-                if send_event(&mut socket, &event).await.is_err() {
-                    return;
-                }
-            }
-            // Lagged: the client fell behind the channel capacity. The next
-            // recv yields the freshest event; queue snapshots are
-            // self-describing, so a skipped intermediate frame is harmless.
+        let due = match next_event {
+            Ok(event) => vec![event],
+            // The client fell behind the channel's capacity and the oldest
+            // events are gone. The newest queue may be among them, and no other
+            // comes until the downloads change, so it is sent here; the events
+            // still kept follow it.
             Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::debug!(skipped, "ws client lagged; resyncing from next event");
+                tracing::debug!(skipped, "ws client lagged; sending the current state");
+                joining_frames(&hub)
             }
             Err(broadcast::error::RecvError::Closed) => return,
+        };
+        if send_events(&mut socket, due).await.is_err() {
+            return;
         }
     }
+}
+
+async fn send_events(socket: &mut WebSocket, events: Vec<ServerEvent>) -> Result<(), ()> {
+    for event in events {
+        send_event(socket, &event).await?;
+    }
+    Ok(())
 }
 
 async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), ()> {
@@ -848,6 +864,7 @@ mod test {
 
         hub.publish_client_queue(2, ClientQueue::answering(vec![other]));
         hub.publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
+        hub.publish_client_queue(1, ClientQueue::answering(vec![sample_item()]));
         hub.publish_client_queue(2, ClientQueue::Unread);
         hub.publish_client_queue(2, ClientQueue::Unread);
         hub.keep_clients(&BTreeSet::from([1, 2]));
@@ -860,7 +877,7 @@ mod test {
         assert_eq!(
             vec![vec!["other"], vec!["abc", "other"], vec!["abc"], vec![]],
             sent,
-            "a client that stays unread, or stays enabled, sends no frame",
+            "a client that answers the same, stays unread or stays enabled sends no frame",
         );
     }
 

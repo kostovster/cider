@@ -1,10 +1,4 @@
-import type {
-  DayShow,
-  ArtistListFilters,
-  CalendarRange,
-  MovieListFilters,
-  SeriesListFilters,
-} from "@/lib/api";
+import type { CalendarRange, DayShow } from "@/lib/api";
 
 /** A connection Settings › Media servers probes. */
 export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz";
@@ -20,7 +14,6 @@ export const queryKeys = {
   downloads: () => ["downloads"] as const,
   activityAll: () => ["activity"] as const,
   activity: (show: DayShow) => ["activity", show] as const,
-  queue: () => ["queue"] as const,
   blocklist: () => ["blocklist"] as const,
   indexers: () => ["indexers"] as const,
   downloadClients: () => ["download-clients"] as const,
@@ -54,30 +47,28 @@ export const queryKeys = {
   librarySearch: (query: string) => ["library-search", query] as const,
 
   moviesAll: () => ["movies"] as const,
-  movies: (filters: MovieListFilters) => ["movies", filters] as const,
+  movies: () => ["movies", "list"] as const,
   movie: (id: number) => ["movies", id] as const,
   movieHistory: (id: number) => ["movies", id, "history"] as const,
   movieFiles: (id: number) => ["movies", id, "files"] as const,
   movieAcquisition: (id: number) => ["movies", id, "acquisition"] as const,
-  movieLookup: (query: string, year: number | undefined) =>
-    ["movie-lookup", query, year ?? ""] as const,
+  movieLookup: (query: string) => ["movie-lookup", query] as const,
 
   seriesAll: () => ["series"] as const,
-  seriesList: (filters: SeriesListFilters) => ["series", filters] as const,
+  seriesList: () => ["series", "list"] as const,
   series: (id: number) => ["series", id] as const,
   seriesEpisodes: (id: number) => ["series", id, "episodes"] as const,
   seriesHistory: (id: number) => ["series", id, "history"] as const,
   seriesOwnedFiles: (id: number) => ["series", id, "owned-files"] as const,
   episodeFiles: (seriesId: number, episodeId: number) =>
     ["series", seriesId, "episodes", episodeId, "files"] as const,
-  seriesLookup: (query: string, year: number | undefined) =>
-    ["series-lookup", query, year ?? ""] as const,
+  seriesLookup: (query: string) => ["series-lookup", query] as const,
   calendarAll: () => ["calendar"] as const,
   calendarEntries: (range: CalendarRange) => ["calendar", range] as const,
   calendarTokens: () => ["calendar-tokens"] as const,
 
   artistsAll: () => ["artists"] as const,
-  artists: (filters: ArtistListFilters) => ["artists", filters] as const,
+  artists: () => ["artists", "list"] as const,
   artist: (id: number) => ["artists", id] as const,
   artistLookup: (query: string) => ["artist-lookup", query] as const,
   albumLookup: (query: string) => ["album-lookup", query] as const,

@@ -9,13 +9,11 @@ const held = (id: number) => ({ library: { id, held: true } });
 
 function answered(): QueryClient {
   const queryClient = new QueryClient();
-  queryClient.setQueryData(queryKeys.movieLookup("dune", undefined), [
+  queryClient.setQueryData(queryKeys.movieLookup("dune"), [
     { ...DUNE, ...held(1) },
     { ...DUNE, tmdb_id: 1, ...held(2) },
   ]);
-  queryClient.setQueryData(queryKeys.seriesLookup("severance", undefined), [
-    { ...SEVERANCE, ...held(1) },
-  ]);
+  queryClient.setQueryData(queryKeys.seriesLookup("severance"), [{ ...SEVERANCE, ...held(1) }]);
   queryClient.setQueryData(queryKeys.artistLookup("radiohead"), [{ ...RADIOHEAD, ...held(1) }]);
   queryClient.setQueryData(queryKeys.albumLookup("ok computer"), [
     { ...OK_COMPUTER, ...held(1), artist_id: 1 },
@@ -30,8 +28,8 @@ function rows(queryClient: QueryClient) {
       .getQueryData<{ library: { id: number } | null; artist_id?: number | null }[]>(key)
       ?.map(({ library, artist_id }) => [library?.id ?? null, artist_id ?? null]);
   return {
-    movies: read(queryKeys.movieLookup("dune", undefined)),
-    series: read(queryKeys.seriesLookup("severance", undefined)),
+    movies: read(queryKeys.movieLookup("dune")),
+    series: read(queryKeys.seriesLookup("severance")),
     artists: read(queryKeys.artistLookup("radiohead")),
     albums: read(queryKeys.albumLookup("ok computer")),
   };

@@ -89,13 +89,13 @@ export const queries = {
     }),
   movieLookup: (query: string) =>
     queryOptions({
-      queryKey: queryKeys.movieLookup(query, undefined),
-      queryFn: ({ signal }) => api.lookupMovies(query, undefined, signal),
+      queryKey: queryKeys.movieLookup(query),
+      queryFn: ({ signal }) => api.lookupMovies(query, signal),
     }),
   seriesLookup: (query: string) =>
     queryOptions({
-      queryKey: queryKeys.seriesLookup(query, undefined),
-      queryFn: ({ signal }) => api.lookupSeries(query, undefined, signal),
+      queryKey: queryKeys.seriesLookup(query),
+      queryFn: ({ signal }) => api.lookupSeries(query, signal),
     }),
   artistLookup: (query: string) =>
     queryOptions({

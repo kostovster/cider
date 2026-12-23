@@ -792,6 +792,42 @@ mod test {
         server
     }
 
+    #[tokio::test]
+    async fn a_queue_is_sent_at_its_first_read_and_again_only_once_it_changed() {
+        const HASH: &str = "0123456789abcdef0123456789abcdef01234567";
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let lists = Arc::new(AtomicBool::new(false));
+        let server = qbittorrent_listing(HASH, &lists).await;
+        store_qbittorrent(&storage, &server.uri()).await;
+        let mut poll = poll_of(&storage);
+        let mut frames = poll.events.subscribe();
+
+        let mut sent = Vec::new();
+        for (at, listed) in [
+            (1_000, false),
+            (1_002, false),
+            (1_004, true),
+            (1_006, true),
+            (1_008, false),
+        ] {
+            lists.store(listed, Ordering::SeqCst);
+            tick(&mut poll, second(at)).await;
+            let shown: Vec<usize> = std::iter::from_fn(|| frames.try_recv().ok())
+                .filter_map(|event| match event {
+                    ServerEvent::QueueUpdate(items) => Some(items.len()),
+                    _ => None,
+                })
+                .collect();
+            sent.push(shown);
+        }
+
+        assert_eq!(
+            vec![vec![0], vec![], vec![1], vec![], vec![0]],
+            sent,
+            "an empty first read is sent too, since a page waits for its first frame",
+        );
+    }
+
     fn told(frames: &mut Receiver<ServerEvent>) -> Vec<(String, i64)> {
         std::iter::from_fn(|| frames.try_recv().ok())
             .filter_map(|event| match event {

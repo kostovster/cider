@@ -11,6 +11,7 @@ import { inListOrder, NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgres
 import { cn } from "@/lib/utils";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import {
   ActivityHistory,
   HistorySegment,
@@ -262,9 +263,10 @@ function useRemoveDownload() {
 /** What cider is downloading and what imported or failed. */
 export function Downloads() {
   useAnchorHighlight();
+  useMinuteTick();
   const layout = useLayout();
   const downloads = useDownloads();
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const { remove, dialog } = useRemoveDownload();
 
   const stuckIds = new Set(downloads.data?.stuck.map((grab) => grab.queue_id) ?? []);

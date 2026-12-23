@@ -33,6 +33,7 @@ import { movieReleasesSubject, pickReplaces } from "@/lib/releaseHeading";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -154,7 +155,8 @@ function MovieHeader({
   facts: MovieFactReads;
   actions: MovieActions;
 }) {
-  const { items } = useQueueContext();
+  useMinuteTick();
+  const items = useQueueContext();
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
   const history = useMovieHistory(movie.id);
   const lostFile = history.data?.some((row) => row.event === "deleted") ?? false;

@@ -74,16 +74,25 @@ impl ClientQueues {
 
     // Whether the downloads shown changed.
     pub(crate) fn note(&mut self, client: i64, queue: ClientQueue) -> bool {
-        let unread = queue == ClientQueue::Unread;
-        let before = self.0.insert(client, queue);
-        !(unread && before == Some(ClientQueue::Unread))
+        self.changes_what_is_shown(|queues| {
+            queues.insert(client, queue);
+        })
     }
 
-    // Whether a client left.
+    // Whether the downloads shown changed.
     pub(crate) fn keep(&mut self, enabled: &BTreeSet<i64>) -> bool {
-        let before = self.0.len();
-        self.0.retain(|client, _queue| enabled.contains(client));
-        self.0.len() < before
+        self.changes_what_is_shown(|queues| {
+            queues.retain(|client, _queue| enabled.contains(client));
+        })
+    }
+
+    fn changes_what_is_shown<Change>(&mut self, change: Change) -> bool
+    where
+        Change: FnOnce(&mut BTreeMap<i64, ClientQueue>),
+    {
+        let before = self.items();
+        change(&mut self.0);
+        self.items() != before
     }
 }
 
@@ -91,6 +100,7 @@ impl ClientQueues {
 mod test {
     use std::collections::BTreeSet;
 
+    use cider_search::{QueueItemView, QueueStateView};
     use cider_storage::OpenDownload;
 
     use super::{ClientQueue, ClientQueues};
@@ -146,7 +156,7 @@ mod test {
         let mut queues = ClientQueues::default();
 
         assert_eq!(
-            [true, false, true, true],
+            [true, false, false, false],
             [
                 queues.note(1, ClientQueue::Unread),
                 queues.note(1, ClientQueue::Unread),
@@ -154,5 +164,66 @@ mod test {
                 queues.note(1, answered(0)),
             ],
         );
+    }
+
+    #[test]
+    fn a_read_changes_what_is_shown_only_with_the_downloads_or_as_the_first_of_all() {
+        let mut queues = ClientQueues::default();
+
+        assert_eq!(
+            [true, false, true, false, true],
+            [
+                queues.note(1, answered(0)),
+                queues.note(1, answered(1)),
+                queues.note(1, listing("handle", 2)),
+                queues.note(1, listing("handle", 3)),
+                queues.note(1, ClientQueue::Unread),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_client_that_leaves_changes_what_is_shown_with_its_downloads_or_as_the_last() {
+        let mut queues = ClientQueues::default();
+        queues.note(1, answered(0));
+        queues.note(2, listing("handle", 0));
+        queues.note(3, answered(0));
+
+        assert_eq!(
+            [false, false, true, true],
+            [
+                queues.keep(&BTreeSet::from([1, 2, 3])),
+                queues.keep(&BTreeSet::from([1, 2])),
+                queues.keep(&BTreeSet::from([1])),
+                queues.keep(&BTreeSet::new()),
+            ],
+        );
+    }
+
+    fn listing(id: &str, newest_grab: i64) -> ClientQueue {
+        ClientQueue::Answered {
+            items: vec![QueueItemView {
+                id: id.to_owned(),
+                client_id: 1,
+                name: "Show.S01E01".to_owned(),
+                client: "qbittorrent".to_owned(),
+                category: "cider".to_owned(),
+                progress: 0.5,
+                state: QueueStateView::Downloading,
+                size_bytes: 1000,
+                downloaded_bytes: 500,
+                speed_bytes_per_sec: 250,
+                eta_secs: Some(2),
+                save_path: "/downloads".to_owned(),
+                movie_id: None,
+                series_id: None,
+                poster_url: None,
+                album_id: None,
+                artist_id: None,
+                title: None,
+                artist: None,
+            }],
+            newest_grab,
+        }
     }
 }

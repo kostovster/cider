@@ -43,6 +43,7 @@ import { EPISODE_PARAM } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { useLayout, type Layout } from "@/hooks/useLayout";
+import { useMinuteTick } from "@/hooks/useMinuteTick";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
@@ -108,7 +109,8 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
     queryFn: ({ signal }) => api.seriesOwnedFiles(series.id, signal),
   });
   const profiles = useQuery(queries.qualityProfiles());
-  const { items } = useQueueContext();
+  useMinuteTick();
+  const items = useQueueContext();
   const progress = downloadProgressBySeries(items ?? []).get(series.id);
   const [target, setTarget] = useState<ReleaseTarget | null>(null);
   const actions = useSeriesActions(series);
