@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use cider_core::{EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesExternalId, TmdbId, TvdbId};
+use cider_core::{
+    EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesExternalId, SeriesFull, TmdbId, TvdbId,
+};
 use cider_metadata::{Freshness, MetadataError, SeriesMetadataProviderCore};
 
 use crate::fake_script::{BeforeCall, FakeFailure, Script};
@@ -20,7 +22,6 @@ use crate::fake_script::{BeforeCall, FakeFailure, Script};
 pub enum SeriesCall {
     Search,
     Series,
-    Episodes,
     ResolveTvdb,
     Find,
 }
@@ -60,7 +61,7 @@ impl FakeSeriesMetadataProvider {
         self
     }
 
-    /// Seed (or replace) the detail `get_series` answers for `tvdb_id`.
+    /// Seed (or replace) the series `get_series_full` answers for `tvdb_id`.
     #[must_use]
     pub fn with_series(mut self, tvdb_id: TvdbId, detail: SeriesDetail) -> Self {
         self.series.insert(tvdb_id.get(), detail);
@@ -136,29 +137,19 @@ impl SeriesMetadataProviderCore for FakeSeriesMetadataProvider {
         Ok(self.candidates.clone())
     }
 
-    async fn get_series(
+    async fn get_series_full(
         &self,
         id: TvdbId,
         _freshness: Freshness,
-    ) -> Result<SeriesDetail, MetadataError> {
+    ) -> Result<SeriesFull, MetadataError> {
         self.script.enter(SeriesCall::Series).await?;
         self.series
             .get(&id.get())
-            .cloned()
+            .map(|detail| SeriesFull {
+                detail: detail.clone(),
+                episodes: self.episodes.get(&id.get()).cloned().unwrap_or_default(),
+            })
             .ok_or(MetadataError::NotFound)
-    }
-
-    async fn get_series_episodes(
-        &self,
-        id: TvdbId,
-        _freshness: Freshness,
-    ) -> Result<Vec<EpisodeDetail>, MetadataError> {
-        self.script.enter(SeriesCall::Episodes).await?;
-        if self.series.contains_key(&id.get()) {
-            Ok(self.episodes.get(&id.get()).cloned().unwrap_or_default())
-        } else {
-            Err(MetadataError::NotFound)
-        }
     }
 
     async fn resolve_tvdb_from_tmdb(
@@ -188,7 +179,9 @@ impl SeriesMetadataProviderCore for FakeSeriesMetadataProvider {
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-    use cider_core::{EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId, TvdbId};
+    use cider_core::{
+        EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus, TmdbId, TvdbId,
+    };
     use cider_metadata::{Freshness, MetadataError, SeriesMetadataProviderCore};
 
     use super::{FakeSeriesMetadataProvider, SeriesCall};
@@ -276,53 +269,39 @@ mod test {
 
     #[tokio::test]
     async fn a_seeded_series_and_its_episodes_are_answered_by_id() {
-        let provider = provider();
         assert_eq!(
-            (detail("Breaking Bad"), vec![pilot()]),
-            (
-                provider
-                    .get_series(tvdb(81_189), Freshness::Cached)
-                    .await
-                    .expect("series"),
-                provider
-                    .get_series_episodes(tvdb(81_189), Freshness::Cached)
-                    .await
-                    .expect("episodes"),
-            ),
+            SeriesFull {
+                detail: detail("Breaking Bad"),
+                episodes: vec![pilot()],
+            },
+            provider()
+                .get_series_full(tvdb(81_189), Freshness::Cached)
+                .await
+                .expect("series"),
             "the seeded series and its episodes answer"
         );
     }
 
     #[tokio::test]
     async fn a_series_seeded_without_episodes_has_none() {
-        let episodes = provider()
-            .get_series_episodes(tvdb(79_349), Freshness::Cached)
+        let full = provider()
+            .get_series_full(tvdb(79_349), Freshness::Cached)
             .await
-            .expect("episodes");
+            .expect("series");
         assert!(
-            episodes.is_empty(),
+            full.episodes.is_empty(),
             "a series seeded without episodes lists none"
         );
     }
 
     #[tokio::test]
     async fn an_unseeded_series_is_not_found() {
-        let provider = provider();
         assert!(
             matches!(
-                provider.get_series(tvdb(1), Freshness::Cached).await,
+                provider().get_series_full(tvdb(1), Freshness::Cached).await,
                 Err(MetadataError::NotFound)
             ),
             "an unseeded series is not found"
-        );
-        assert!(
-            matches!(
-                provider
-                    .get_series_episodes(tvdb(1), Freshness::Cached)
-                    .await,
-                Err(MetadataError::NotFound)
-            ),
-            "an unseeded series has no episodes to list"
         );
     }
 

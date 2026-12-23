@@ -564,6 +564,7 @@ dependencies = [
  "cider-common",
  "cider-core",
  "cider-http",
+ "futures-util",
  "jiff",
  "reqwest",
  "serde",

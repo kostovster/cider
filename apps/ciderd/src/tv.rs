@@ -24,7 +24,7 @@ use cider_import::settle::fingerprint::Program;
 use cider_import::tv::{SeriesGrab, TvImportOutcome, TvImportPipeline};
 use cider_import::{AdoptionLock, ImportError};
 use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
-use cider_metadata::{Freshness, SeriesMetadataProviderCore, SeriesMetadataProviderExt as _};
+use cider_metadata::{Freshness, SeriesMetadataProviderCore};
 use cider_requests::SeriesListing;
 use cider_storage::{EpisodeFailure, GrabRecord, Storage, StorageError};
 

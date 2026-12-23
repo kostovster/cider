@@ -5379,14 +5379,9 @@ mod tests {
             .expect("the review Adopt adopts into the stored series");
 
         assert_eq!(
-            ([0, 0, 0], true),
+            ([0, 0], true),
             (
-                [
-                    SeriesCall::ResolveTvdb,
-                    SeriesCall::Series,
-                    SeriesCall::Episodes,
-                ]
-                .map(|call| provider.calls(call)),
+                [SeriesCall::ResolveTvdb, SeriesCall::Series].map(|call| provider.calls(call)),
                 records_episode_file(&storage, Path::new(&unit.files[0])).await,
             ),
             "the Adopt recorded the unit's file on the stored series without a provider call",
@@ -12027,7 +12022,7 @@ mod tests {
             .before_each_call(Arc::new(|call| {
                 Box::pin(async move {
                     assert!(
-                        !matches!(call, SeriesCall::Series | SeriesCall::Episodes),
+                        !matches!(call, SeriesCall::Series),
                         "a review search never fetches a series or its episodes",
                     );
                 })
