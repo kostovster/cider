@@ -16,7 +16,7 @@ use cider_core::{
     SeasonAirDates, Series, SeriesAlias, SeriesAliasError, SeriesDetail, SeriesStatus, TmdbId,
     TvdbId,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 async fn relist(
     storage: &Storage,
@@ -1252,6 +1252,36 @@ async fn create_with_children_names_the_episode_it_refused() {
         format!("episode season {} number 1", season.id),
         entity,
         "the refusal names the inserted season and the episode number",
+    );
+}
+
+#[tokio::test]
+async fn titles_for_names_only_the_series_asked_for() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let (root, profile) = fixtures(&storage).await;
+    let repo = storage.series();
+    let mut ids = Vec::new();
+    for (tvdb_id, title) in [(1, "Severance"), (2, "Dark"), (3, "Andor")] {
+        let series = NewSeries {
+            tmdb_id: None,
+            imdb_id: None,
+            ..sample(tvdb_id, title, root, profile)
+        };
+        ids.push(repo.create(&series).await.expect("series").id);
+    }
+
+    let titles = repo
+        .titles_for(&[ids[2], ids[0], 9_999])
+        .await
+        .expect("titles_for");
+
+    assert_eq!(
+        HashMap::from([
+            (ids[0], "Severance".to_owned()),
+            (ids[2], "Andor".to_owned()),
+        ]),
+        titles,
+        "a series not asked for and an id of no series have no entry",
     );
 }
 
