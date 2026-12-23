@@ -439,13 +439,8 @@ impl AlbumRepo<'_> {
         start: Timestamp,
         end: Timestamp,
     ) -> Result<Vec<AlbumRelease>, StorageError> {
-        let mut builder = QueryBuilder::new(
-            "SELECT a.id, a.artist_id, a.mb_id, a.title, a.release_type, \
-                 a.released_at, a.monitored, a.cover_art_url, ar.name AS artist_name \
-             FROM albums a \
-             JOIN artists ar ON a.artist_id = ar.id \
-             WHERE a.released_at >= ",
-        );
+        let mut builder = QueryBuilder::new(ALBUM_WITH_ARTIST);
+        builder.push(" WHERE a.released_at >= ");
         builder.push_bind(datetime_to_unix(start));
         builder.push(" AND a.released_at < ");
         builder.push_bind(datetime_to_unix(end));
