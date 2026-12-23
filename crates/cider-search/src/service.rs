@@ -2181,15 +2181,19 @@ impl<'a> SearchService<'a> {
         kept: &[ReleaseView],
         matched_at: i64,
     ) -> Result<(), SearchServiceError> {
-        for view in kept {
-            if let Some(matched) = &view.soulseek_match {
-                self.storage
-                    .soulseek_expectations()
-                    .upsert(&view.release_id, matched, matched_at)
-                    .await?;
-            }
-        }
-        Ok(())
+        let matches: Vec<(&str, &SoulseekMatch)> = kept
+            .iter()
+            .filter_map(|view| {
+                view.soulseek_match
+                    .as_ref()
+                    .map(|matched| (view.release_id.as_str(), matched))
+            })
+            .collect();
+        self.storage
+            .soulseek_expectations()
+            .record(&matches, matched_at)
+            .await
+            .map_err(SearchServiceError::from)
     }
 
     // Runs under the API clamp; Soulseek, the one leg needing longer, has a path of its own.
@@ -10917,9 +10921,11 @@ mod test {
         with_soulseek(&storage, &slskd).await;
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url("slsk://peer/Album"),
-                &folder_match(2, "Album"),
+            .record(
+                &[(
+                    &super::release_id_of_url("slsk://peer/Album"),
+                    &folder_match(2, "Album"),
+                )],
                 100,
             )
             .await
@@ -11050,7 +11056,7 @@ mod test {
         let key = super::release_id_of_url("slsk://peer/Album");
         storage
             .soulseek_expectations()
-            .upsert(&key, &folder_match(2, "Album"), 100)
+            .record(&[(&key, &folder_match(2, "Album"))], 100)
             .await
             .expect("persist the match-time expectation");
 
@@ -11402,7 +11408,7 @@ mod test {
         let other_key = super::release_id_of_url("slsk://peer/OtherAlbum");
         storage
             .soulseek_expectations()
-            .upsert(&other_key, &folder_match(2, "OtherAlbum"), 100)
+            .record(&[(&other_key, &folder_match(2, "OtherAlbum"))], 100)
             .await
             .expect("persist the other folder's expectation");
 
@@ -14977,9 +14983,11 @@ mod test {
             .to_owned();
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url(&link),
-                &SoulseekMatch::one_file(folder),
+            .record(
+                &[(
+                    &super::release_id_of_url(&link),
+                    &SoulseekMatch::one_file(folder),
+                )],
                 100,
             )
             .await
