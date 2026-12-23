@@ -1,43 +1,15 @@
 use cider_api::music_routes::port::{AddArtist, ArtistLibrary as _};
-use cider_core::{ArtistMetadata, MbId};
+use cider_core::MbId;
 use cider_storage::Storage;
 use cider_storage::test_util::at;
-use cider_test_support::{FakeEnrichmentSource, FakeFailure, FakeMusicMetadataProvider};
 
+use super::{ENRICH_QID, EnrichOutcome, enrichment_fake, full_enrichment, provider_with_qid};
 use crate::music::MusicCollaborators;
 use crate::music::test::{
     ARTIST_MBID, collaborators_with, quiet_bus, seeded_storage, standard_profile,
 };
 
-const ENRICH_QID: &str = "Q11649";
-
-enum EnrichOutcome {
-    Data(cider_metadata::wikimedia::ArtistEnrichment),
-    Absent,
-    Transport,
-}
-
-fn enrichment_fake(outcome: EnrichOutcome) -> FakeEnrichmentSource {
-    match outcome {
-        EnrichOutcome::Data(enrichment) => FakeEnrichmentSource::new().with_enrichment(enrichment),
-        EnrichOutcome::Absent => FakeEnrichmentSource::new(),
-        EnrichOutcome::Transport => FakeEnrichmentSource::new().failing(FakeFailure::RateLimited),
-    }
-}
-
 // The QID makes the add path enrich; the discography is not under test here.
-fn provider_with_qid() -> FakeMusicMetadataProvider {
-    FakeMusicMetadataProvider::new().with_artist(ArtistMetadata {
-        mb_id: MbId::try_from(ARTIST_MBID).expect("artist mbid"),
-        name: "Pink Floyd".to_owned(),
-        sort_name: Some("Pink Floyd".to_owned()),
-        disambiguation: None,
-        country: Some("GB".to_owned()),
-        genres: Vec::new(),
-        wikidata_qid: Some(ENRICH_QID.to_owned()),
-    })
-}
-
 fn enriched_add_request(
     storage: &Storage,
     root_id: i64,
@@ -48,7 +20,7 @@ fn enriched_add_request(
     let (bus, _disp) = quiet_bus();
     let collaborators = collaborators_with(
         storage,
-        provider_with_qid(),
+        provider_with_qid(Some(ENRICH_QID)),
         bus,
         cider_search::AdapterCache::default(),
     )
@@ -62,16 +34,6 @@ fn enriched_add_request(
         release_group: None,
     };
     (collaborators, request)
-}
-
-fn full_enrichment() -> cider_metadata::wikimedia::ArtistEnrichment {
-    cider_metadata::wikimedia::ArtistEnrichment {
-        image_url: Some(
-            "https://commons.wikimedia.org/wiki/Special:FilePath/x.png?width=344".to_owned(),
-        ),
-        bio: Some("An English rock band.".to_owned()),
-        bio_source_url: Some("https://en.wikipedia.org/wiki/Pink_Floyd".to_owned()),
-    }
 }
 
 // Add-time enrichment success: the resolved image/bio is persisted and the
