@@ -170,7 +170,7 @@ impl<'a> MusicImportPipeline<'a> {
         }
 
         // Phase 2: per album, decide complete-vs-partial and emit ONE event.
-        self.emit_album_events(&outcomes, now).await?;
+        self.emit_album_events(&outcomes).await?;
 
         Ok(outcomes)
     }
@@ -678,7 +678,6 @@ impl<'a> MusicImportPipeline<'a> {
     pub(super) async fn emit_album_events(
         &self,
         outcomes: &[MusicImportOutcome],
-        now: Timestamp,
     ) -> Result<(), ImportError> {
         // Albums the pass imported or replaced a file in, in first-seen order;
         // a NoTrackMatch (no album), pure-skip or pure-conflict album fires no
@@ -710,7 +709,7 @@ impl<'a> MusicImportPipeline<'a> {
             .filter(|album_id| imported_into.contains(album_id))
         {
             let landed = album_landed.remove(&album_id).unwrap_or_default();
-            self.emit_one_album(album_id, landed, now).await?;
+            self.emit_one_album(album_id, landed).await?;
         }
         Ok(())
     }
@@ -719,7 +718,6 @@ impl<'a> MusicImportPipeline<'a> {
         &self,
         album_id: i64,
         mut landed: Vec<LandedTrack>,
-        _now: Timestamp,
     ) -> Result<(), ImportError> {
         let album = reference::album(self.storage, album_id).await?;
         let context = self.album_context(&album).await?;

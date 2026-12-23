@@ -315,7 +315,7 @@ impl MusicImportPipeline<'_> {
                 outcome,
             });
         }
-        if let Err(err) = self.emit_album_events(&landed, now).await {
+        if let Err(err) = self.emit_album_events(&landed).await {
             match &failure {
                 Some(_) => {
                     tracing::warn!(album_id, error = %err, "manual import could not emit the album's event after a landing failed");

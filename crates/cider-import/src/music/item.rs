@@ -584,7 +584,7 @@ async fn land_selected(
             },
         });
     }
-    pipeline.emit_album_events(&outcomes, now).await?;
+    pipeline.emit_album_events(&outcomes).await?;
     Ok(outcomes)
 }
 
