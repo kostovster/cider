@@ -1,5 +1,13 @@
 import type { components } from "@/types/api.gen";
 
+import {
+  fillPath,
+  type Answer,
+  type Method,
+  type OptionsArgument,
+  type PathOf,
+  type RequestOptions as CallOptions,
+} from "@/lib/apiCall";
 import { csrfHeaders } from "@/lib/session";
 
 type Schemas = components["schemas"];
@@ -22,7 +30,6 @@ export type DownloadsView = Schemas["DownloadsView"];
 export type StuckGrabView = Schemas["StuckGrabView"];
 export type TitleDayView = Schemas["TitleDayView"];
 export type DayOutcomeView = Schemas["DayOutcomeView"];
-type TitleDaysPage = Schemas["TitleDaysPage"];
 /** Which days the history by title lists: every day when absent. */
 export type DayShow = "imported" | "failed" | undefined;
 
@@ -113,7 +120,6 @@ export type SeriesAliasInput = Schemas["SeriesAliasInput"];
 type SetSeriesAliasesRequest = Schemas["SetSeriesAliasesRequest"];
 export type SeriesDetailView = Schemas["SeriesDetailView"];
 export type SeasonDetailView = Schemas["SeasonDetailView"];
-type SeasonView = Schemas["SeasonView"];
 export type EpisodeView = Schemas["EpisodeView"];
 export type EpisodeFileView = Schemas["EpisodeFileView"];
 export type SeriesOwnedFilesView = Schemas["SeriesOwnedFilesView"];
@@ -122,9 +128,7 @@ export type SeriesCandidateView = Schemas["SeriesCandidateView"];
 export type AddSeriesRequest = Schemas["AddSeriesRequest"];
 export type SeasonMonitorInput = Schemas["SeasonMonitorInput"];
 type GrabReleaseRequest = Schemas["GrabReleaseRequest"];
-type MovieGrabAck = Schemas["MovieGrabAck"];
 export type GrabSeriesRequest = Schemas["GrabSeriesRequest"];
-type SeriesGrabAck = Schemas["SeriesGrabAck"];
 export type SeriesRefreshView = Schemas["SeriesRefreshView"];
 
 export type ArtistView = Schemas["ArtistView"];
@@ -370,6 +374,15 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   return (text === "" ? undefined : JSON.parse(text)) as T;
 }
 
+function call<M extends Method, P extends PathOf<M>>(
+  method: M,
+  template: P,
+  ...[options]: OptionsArgument<M, P>
+): Promise<Answer<M, P>> {
+  const { path, ...sent }: CallOptions = options ?? {};
+  return request(fillPath(template, path), { method: method.toUpperCase(), ...sent });
+}
+
 function get<T>(
   path: string,
   signal?: AbortSignal,
@@ -407,7 +420,7 @@ type ListedFile = Pick<MovieFileView, "id" | "path" | "size_bytes">;
 // `path` and `size_bytes` echo the listed file: file ids are reused, and a copy that
 // replaces a file can take its path too, so the server deletes only the row that still
 // holds both and answers 404 otherwise.
-function fileDeleteQuery(file: ListedFile, purpose: FileDeletePurpose): Record<string, QueryValue> {
+function fileDeleteQuery(file: ListedFile, purpose: FileDeletePurpose) {
   return {
     path: file.path,
     size_bytes: file.size_bytes,
@@ -435,246 +448,256 @@ export const api = {
    * Resolve the identity behind the current session (or api key). A 401 (thrown
    * as ApiError) means the caller is unauthenticated.
    */
-  getMe(signal?: AbortSignal): Promise<Identity> {
-    return get<Identity>("/api/me", signal);
+  getMe(signal?: AbortSignal) {
+    return call("get", "/api/me", { signal });
   },
 
   /** Verify a username + password; on success the server sets the session cookies. */
-  login(body: LoginRequest): Promise<void> {
-    return post<void>("/api/login", body);
+  login(body: LoginRequest) {
+    return call("post", "/api/login", { body });
   },
   /** Revoke the current session and clear its cookies. */
-  logout(): Promise<void> {
-    return post<void>("/api/logout");
+  logout() {
+    return call("post", "/api/logout");
   },
   /** Whether first-run admin bootstrap is still open (no credentialed admin yet). */
-  bootstrapStatus(signal?: AbortSignal): Promise<BootstrapStatus> {
-    return get<BootstrapStatus>("/api/bootstrap/status", signal);
+  bootstrapStatus(signal?: AbortSignal) {
+    return call("get", "/api/bootstrap/status", { signal });
   },
   /** Create the first admin (one-time token) and auto-log-in on success. */
-  bootstrap(body: BootstrapRequest): Promise<void> {
-    return post<void>("/api/bootstrap", body);
+  bootstrap(body: BootstrapRequest) {
+    return call("post", "/api/bootstrap", { body });
   },
   /** Change the signed-in operator's password; revokes every session server-side. */
-  changePassword(body: ChangePasswordRequest): Promise<void> {
-    return post<void>("/api/me/password", body);
+  changePassword(body: ChangePasswordRequest) {
+    return call("post", "/api/me/password", { body });
   },
   /** The signed-in account's live sessions, the current one first. */
-  listMySessions(signal?: AbortSignal): Promise<SessionView[]> {
-    return get<SessionView[]>("/api/me/sessions", signal);
+  listMySessions(signal?: AbortSignal) {
+    return call("get", "/api/me/sessions", { signal });
   },
   /** Ends every session of the account but the current one. */
-  signOutMyOtherSessions(): Promise<void> {
-    return post<void>("/api/me/sessions/sign-out-others");
+  signOutMyOtherSessions() {
+    return call("post", "/api/me/sessions/sign-out-others");
   },
 
-  getHome(signal?: AbortSignal): Promise<HomeView> {
-    return get<HomeView>("/api/home", signal);
+  getHome(signal?: AbortSignal) {
+    return call("get", "/api/home", { signal });
   },
-  getDownloads(signal?: AbortSignal): Promise<DownloadsView> {
-    return get<DownloadsView>("/api/downloads", signal);
+  getDownloads(signal?: AbortSignal) {
+    return call("get", "/api/downloads", { signal });
   },
   /** One newest-first page of the history by title and day, narrowed to `show`; every day without it. */
   listTitleDays(
     params: { cursor?: string | undefined; limit?: number; show: DayShow },
     signal?: AbortSignal,
-  ): Promise<TitleDaysPage> {
-    return get<TitleDaysPage>("/api/activity/days", signal, params);
+  ) {
+    return call("get", "/api/activity/days", { query: params, signal });
   },
 
-  pauseQueueItem(id: string): Promise<void> {
-    return post<void>(`/api/queue/${encodeURIComponent(id)}/pause`);
+  pauseQueueItem(id: string) {
+    return call("post", "/api/queue/{id}/pause", { path: { id } });
   },
-  resumeQueueItem(id: string): Promise<void> {
-    return post<void>(`/api/queue/${encodeURIComponent(id)}/resume`);
+  resumeQueueItem(id: string) {
+    return call("post", "/api/queue/{id}/resume", { path: { id } });
   },
-  removeQueueItem(id: string, deleteFiles: boolean): Promise<void> {
-    return del<void>(`/api/queue/${encodeURIComponent(id)}`, { delete_files: deleteFiles });
+  removeQueueItem(id: string, deleteFiles: boolean) {
+    return call("delete", "/api/queue/{id}", {
+      path: { id },
+      query: { delete_files: deleteFiles },
+    });
   },
 
   /** List every blocklisted release, most recently blocklisted first. */
-  listBlocklist(signal?: AbortSignal): Promise<BlocklistEntryView[]> {
-    return get<BlocklistEntryView[]>("/api/blocklist", signal);
+  listBlocklist(signal?: AbortSignal) {
+    return call("get", "/api/blocklist", { signal });
   },
   /** Clear one blocklist entry so a later search can re-acquire the release; 404 if absent. */
-  deleteBlocklist(releaseId: string): Promise<void> {
-    return del<void>(`/api/blocklist/${encodeURIComponent(releaseId)}`);
+  deleteBlocklist(releaseId: string) {
+    return call("delete", "/api/blocklist/{release_id}", { path: { release_id: releaseId } });
   },
 
-  listIndexers(signal?: AbortSignal): Promise<IndexerView[]> {
-    return get<IndexerView[]>("/api/indexers", signal);
+  listIndexers(signal?: AbortSignal) {
+    return call("get", "/api/indexers", { signal });
   },
-  createIndexer(body: CreateIndexerRequest): Promise<IndexerView> {
-    return post<IndexerView>("/api/indexers", body);
+  createIndexer(body: CreateIndexerRequest) {
+    return call("post", "/api/indexers", { body });
   },
-  updateIndexer(id: number, body: UpdateIndexerRequest): Promise<IndexerView> {
-    return patch<IndexerView>(`/api/indexers/${id}`, body);
+  updateIndexer(id: number, body: UpdateIndexerRequest) {
+    return call("patch", "/api/indexers/{id}", { path: { id }, body });
   },
-  deleteIndexer(id: number): Promise<void> {
-    return del<void>(`/api/indexers/${id}`);
+  deleteIndexer(id: number) {
+    return call("delete", "/api/indexers/{id}", { path: { id } });
   },
-  testIndexer(id: number): Promise<ProbeResult> {
-    return post<ProbeResult>(`/api/indexers/${id}/test`);
+  testIndexer(id: number) {
+    return call("post", "/api/indexers/{id}/test", { path: { id } });
   },
-  probeIndexer(body: ProbeIndexerRequest): Promise<ProbeResult> {
-    return post<ProbeResult>("/api/indexers/test", body);
-  },
-
-  listDownloadClients(signal?: AbortSignal): Promise<DownloadClientView[]> {
-    return get<DownloadClientView[]>("/api/download-clients", signal);
-  },
-  createDownloadClient(body: CreateDownloadClientRequest): Promise<DownloadClientView> {
-    return post<DownloadClientView>("/api/download-clients", body);
-  },
-  updateDownloadClient(id: number, body: UpdateDownloadClientRequest): Promise<DownloadClientView> {
-    return patch<DownloadClientView>(`/api/download-clients/${id}`, body);
-  },
-  deleteDownloadClient(id: number): Promise<void> {
-    return del<void>(`/api/download-clients/${id}`);
-  },
-  testDownloadClient(id: number): Promise<ProbeResult> {
-    return post<ProbeResult>(`/api/download-clients/${id}/test`);
-  },
-  probeDownloadClient(body: ProbeDownloadClientRequest): Promise<ProbeResult> {
-    return post<ProbeResult>("/api/download-clients/test", body);
+  probeIndexer(body: ProbeIndexerRequest) {
+    return call("post", "/api/indexers/test", { body });
   },
 
-  listWebhooks(signal?: AbortSignal): Promise<SubscriberView[]> {
-    return get<SubscriberView[]>("/api/webhooks", signal);
+  listDownloadClients(signal?: AbortSignal) {
+    return call("get", "/api/download-clients", { signal });
+  },
+  createDownloadClient(body: CreateDownloadClientRequest) {
+    return call("post", "/api/download-clients", { body });
+  },
+  updateDownloadClient(id: number, body: UpdateDownloadClientRequest) {
+    return call("patch", "/api/download-clients/{id}", { path: { id }, body });
+  },
+  deleteDownloadClient(id: number) {
+    return call("delete", "/api/download-clients/{id}", { path: { id } });
+  },
+  testDownloadClient(id: number) {
+    return call("post", "/api/download-clients/{id}/test", { path: { id } });
+  },
+  probeDownloadClient(body: ProbeDownloadClientRequest) {
+    return call("post", "/api/download-clients/test", { body });
+  },
+
+  listWebhooks(signal?: AbortSignal) {
+    return call("get", "/api/webhooks", { signal });
   },
 
   /** The library's own titles named by `query`, best match first, a few of each kind. */
-  searchLibrary(query: string, signal?: AbortSignal): Promise<LibraryHitView[]> {
-    return get<LibraryHitView[]>("/api/library/search", signal, { q: query });
+  searchLibrary(query: string, signal?: AbortSignal) {
+    return call("get", "/api/library/search", { query: { q: query }, signal });
   },
 
-  listMovies(signal?: AbortSignal): Promise<MovieView[]> {
-    return get<MovieView[]>("/api/movies", signal);
+  listMovies(signal?: AbortSignal) {
+    return call("get", "/api/movies", { signal });
   },
-  addMovie(body: AddMovieRequest): Promise<MovieView> {
-    return post<MovieView>("/api/movies", body);
+  addMovie(body: AddMovieRequest) {
+    return call("post", "/api/movies", { body });
   },
-  getMovie(id: number, signal?: AbortSignal): Promise<MovieView> {
-    return get<MovieView>(`/api/movies/${id}`, signal);
+  getMovie(id: number, signal?: AbortSignal) {
+    return call("get", "/api/movies/{id}", { path: { id }, signal });
   },
-  updateMovie(id: number, body: UpdateMovieRequest): Promise<MovieView> {
-    return patch<MovieView>(`/api/movies/${id}`, body);
+  updateMovie(id: number, body: UpdateMovieRequest) {
+    return call("patch", "/api/movies/{id}", { path: { id }, body });
   },
-  deleteMovie(id: number, deleteFiles: boolean): Promise<void> {
-    return del<void>(`/api/movies/${id}`, { delete_files: deleteFiles });
+  deleteMovie(id: number, deleteFiles: boolean) {
+    return call("delete", "/api/movies/{id}", {
+      path: { id },
+      query: { delete_files: deleteFiles },
+    });
   },
-  movieHistory(id: number, signal?: AbortSignal): Promise<MovieHistoryView[]> {
-    return get<MovieHistoryView[]>(`/api/movies/${id}/history`, signal);
+  movieHistory(id: number, signal?: AbortSignal) {
+    return call("get", "/api/movies/{id}/history", { path: { id }, signal });
   },
-  movieAcquisition(id: number, signal?: AbortSignal): Promise<AcquisitionStatusView> {
-    return get<AcquisitionStatusView>(`/api/movies/${id}/acquisition`, signal);
+  movieAcquisition(id: number, signal?: AbortSignal) {
+    return call("get", "/api/movies/{id}/acquisition", { path: { id }, signal });
   },
-  searchMovie(id: number): Promise<ReleaseSearchView> {
-    return post<ReleaseSearchView>(`/api/movies/${id}/search`);
+  searchMovie(id: number) {
+    return call("post", "/api/movies/{id}/search", { path: { id } });
   },
-  grabMovie(id: number, body: GrabReleaseRequest): Promise<MovieGrabAck> {
-    return post<MovieGrabAck>(`/api/movies/${id}/grab`, body);
+  grabMovie(id: number, body: GrabReleaseRequest) {
+    return call("post", "/api/movies/{id}/grab", { path: { id }, body });
   },
-  searchMissingMovie(id: number): Promise<SearchMissingView> {
-    return post<SearchMissingView>(`/api/movies/${id}/search-missing`);
+  searchMissingMovie(id: number) {
+    return call("post", "/api/movies/{id}/search-missing", { path: { id } });
   },
-  refreshMovie(id: number): Promise<MovieView> {
-    return post<MovieView>(`/api/movies/${id}/refresh`);
+  refreshMovie(id: number) {
+    return call("post", "/api/movies/{id}/refresh", { path: { id } });
   },
-  listMovieFiles(id: number, signal?: AbortSignal): Promise<MovieFileView[]> {
-    return get<MovieFileView[]>(`/api/movies/${id}/files`, signal);
+  listMovieFiles(id: number, signal?: AbortSignal) {
+    return call("get", "/api/movies/{id}/files", { path: { id }, signal });
   },
-  deleteMovieFile(
-    id: number,
-    file: ListedFile,
-    purpose: FileDeletePurpose,
-  ): Promise<DeleteFileOutcome> {
-    return del<DeleteFileOutcome>(
-      `/api/movies/${id}/files/${file.id}`,
-      fileDeleteQuery(file, purpose),
-    );
+  deleteMovieFile(id: number, file: ListedFile, purpose: FileDeletePurpose) {
+    return call("delete", "/api/movies/{id}/files/{file_id}", {
+      path: { id, file_id: file.id },
+      query: fileDeleteQuery(file, purpose),
+    });
   },
-  lookupMovies(query: string, signal?: AbortSignal): Promise<MovieCandidateView[]> {
-    return get<MovieCandidateView[]>("/api/movies/lookup", signal, { query });
+  lookupMovies(query: string, signal?: AbortSignal) {
+    return call("get", "/api/movies/lookup", { query: { query }, signal });
   },
 
-  listSeries(signal?: AbortSignal): Promise<SeriesView[]> {
-    return get<SeriesView[]>("/api/series", signal);
+  listSeries(signal?: AbortSignal) {
+    return call("get", "/api/series", { signal });
   },
-  addSeries(body: AddSeriesRequest): Promise<SeriesView> {
-    return post<SeriesView>("/api/series", body);
+  addSeries(body: AddSeriesRequest) {
+    return call("post", "/api/series", { body });
   },
-  getSeries(id: number, signal?: AbortSignal): Promise<SeriesDetailView> {
-    return get<SeriesDetailView>(`/api/series/${id}`, signal);
+  getSeries(id: number, signal?: AbortSignal) {
+    return call("get", "/api/series/{id}", { path: { id }, signal });
   },
-  deleteSeries(id: number, deleteFiles: boolean): Promise<void> {
-    return del<void>(`/api/series/${id}`, { delete_files: deleteFiles });
+  deleteSeries(id: number, deleteFiles: boolean) {
+    return call("delete", "/api/series/{id}", {
+      path: { id },
+      query: { delete_files: deleteFiles },
+    });
   },
-  setSeriesAliases(id: number, body: SetSeriesAliasesRequest): Promise<SeriesView> {
-    return put<SeriesView>(`/api/series/${id}/aliases`, body);
+  setSeriesAliases(id: number, body: SetSeriesAliasesRequest) {
+    return call("put", "/api/series/{id}/aliases", { path: { id }, body });
   },
-  listEpisodes(id: number, signal?: AbortSignal): Promise<EpisodeView[]> {
-    return get<EpisodeView[]>(`/api/series/${id}/episodes`, signal);
+  listEpisodes(id: number, signal?: AbortSignal) {
+    return call("get", "/api/series/{id}/episodes", { path: { id }, signal });
   },
-  setNewSeasonsMonitored(id: number, monitored: boolean): Promise<SeriesView> {
-    return patch<SeriesView>(`/api/series/${id}`, { new_seasons: monitored });
+  setNewSeasonsMonitored(id: number, monitored: boolean) {
+    return call("patch", "/api/series/{id}", { path: { id }, body: { new_seasons: monitored } });
   },
-  setSeasonMonitored(id: number, number: number, monitored: boolean): Promise<SeasonView> {
-    return patch<SeasonView>(`/api/series/${id}/seasons/${number}`, { monitored });
+  setSeasonMonitored(id: number, number: number, monitored: boolean) {
+    return call("patch", "/api/series/{id}/seasons/{number}", {
+      path: { id, number },
+      body: { monitored },
+    });
   },
-  setEpisodeMonitored(id: number, episodeId: number, monitored: boolean): Promise<EpisodeView> {
-    return patch<EpisodeView>(`/api/series/${id}/episodes/${episodeId}`, { monitored });
+  setEpisodeMonitored(id: number, episodeId: number, monitored: boolean) {
+    return call("patch", "/api/series/{id}/episodes/{episode_id}", {
+      path: { id, episode_id: episodeId },
+      body: { monitored },
+    });
   },
-  searchSeries(id: number): Promise<ReleaseSearchView> {
-    return post<ReleaseSearchView>(`/api/series/${id}/search`);
+  searchSeries(id: number) {
+    return call("post", "/api/series/{id}/search", { path: { id } });
   },
-  searchMissingSeries(id: number): Promise<SearchMissingView> {
-    return post<SearchMissingView>(`/api/series/${id}/search-missing`);
+  searchMissingSeries(id: number) {
+    return call("post", "/api/series/{id}/search-missing", { path: { id } });
   },
-  refreshSeries(id: number): Promise<SeriesRefreshView> {
-    return post<SeriesRefreshView>(`/api/series/${id}/refresh`);
+  refreshSeries(id: number) {
+    return call("post", "/api/series/{id}/refresh", { path: { id } });
   },
-  searchSeason(id: number, number: number): Promise<ReleaseSearchView> {
-    return post<ReleaseSearchView>(`/api/series/${id}/seasons/${number}/search`);
+  searchSeason(id: number, number: number) {
+    return call("post", "/api/series/{id}/seasons/{number}/search", { path: { id, number } });
   },
-  searchEpisode(id: number, episodeId: number): Promise<ReleaseSearchView> {
-    return post<ReleaseSearchView>(`/api/series/${id}/episodes/${episodeId}/search`);
+  searchEpisode(id: number, episodeId: number) {
+    return call("post", "/api/series/{id}/episodes/{episode_id}/search", {
+      path: { id, episode_id: episodeId },
+    });
   },
-  grabSeries(id: number, body: GrabSeriesRequest): Promise<SeriesGrabAck> {
-    return post<SeriesGrabAck>(`/api/series/${id}/grab`, body);
+  grabSeries(id: number, body: GrabSeriesRequest) {
+    return call("post", "/api/series/{id}/grab", { path: { id }, body });
   },
-  grabSeason(id: number, number: number, body: GrabSeriesRequest): Promise<SeriesGrabAck> {
-    return post<SeriesGrabAck>(`/api/series/${id}/seasons/${number}/grab`, body);
+  grabSeason(id: number, number: number, body: GrabSeriesRequest) {
+    return call("post", "/api/series/{id}/seasons/{number}/grab", { path: { id, number }, body });
   },
-  grabEpisode(id: number, episodeId: number, body: GrabSeriesRequest): Promise<SeriesGrabAck> {
-    return post<SeriesGrabAck>(`/api/series/${id}/episodes/${episodeId}/grab`, body);
+  grabEpisode(id: number, episodeId: number, body: GrabSeriesRequest) {
+    return call("post", "/api/series/{id}/episodes/{episode_id}/grab", {
+      path: { id, episode_id: episodeId },
+      body,
+    });
   },
-  seriesOwnedFiles(id: number, signal?: AbortSignal): Promise<SeriesOwnedFilesView> {
-    return get<SeriesOwnedFilesView>(`/api/series/${id}/owned-files`, signal);
+  seriesOwnedFiles(id: number, signal?: AbortSignal) {
+    return call("get", "/api/series/{id}/owned-files", { path: { id }, signal });
   },
-  seriesHistory(id: number, signal?: AbortSignal): Promise<EpisodeHistoryView[]> {
-    return get<EpisodeHistoryView[]>(`/api/series/${id}/history`, signal);
+  seriesHistory(id: number, signal?: AbortSignal) {
+    return call("get", "/api/series/{id}/history", { path: { id }, signal });
   },
-  listEpisodeFiles(
-    id: number,
-    episodeId: number,
-    signal?: AbortSignal,
-  ): Promise<EpisodeFileView[]> {
-    return get<EpisodeFileView[]>(`/api/series/${id}/episodes/${episodeId}/files`, signal);
+  listEpisodeFiles(id: number, episodeId: number, signal?: AbortSignal) {
+    return call("get", "/api/series/{id}/episodes/{episode_id}/files", {
+      path: { id, episode_id: episodeId },
+      signal,
+    });
   },
-  deleteEpisodeFile(
-    id: number,
-    episodeId: number,
-    file: ListedFile,
-    purpose: FileDeletePurpose,
-  ): Promise<DeleteFileOutcome> {
-    return del<DeleteFileOutcome>(
-      `/api/series/${id}/episodes/${episodeId}/files/${file.id}`,
-      fileDeleteQuery(file, purpose),
-    );
+  deleteEpisodeFile(id: number, episodeId: number, file: ListedFile, purpose: FileDeletePurpose) {
+    return call("delete", "/api/series/{id}/episodes/{episode_id}/files/{file_id}", {
+      path: { id, episode_id: episodeId, file_id: file.id },
+      query: fileDeleteQuery(file, purpose),
+    });
   },
-  lookupSeries(query: string, signal?: AbortSignal): Promise<SeriesCandidateView[]> {
-    return get<SeriesCandidateView[]>("/api/series/lookup", signal, { query });
+  lookupSeries(query: string, signal?: AbortSignal) {
+    return call("get", "/api/series/lookup", { query: { query }, signal });
   },
 
   listArtists(signal?: AbortSignal): Promise<ArtistView[]> {
