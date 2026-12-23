@@ -253,6 +253,34 @@ async fn a_batch_naming_one_destination_twice_stages_nothing() {
     );
 }
 
+#[tokio::test]
+async fn a_batch_whose_staging_fails_part_way_leaves_no_staged_copy() {
+    let root = TempDir::new().expect("root");
+    let first = root.path().join("Copy/01.flac");
+    let missing = root.path().join("Copy/02.flac");
+    let album = root.path().join("Album");
+    write(&first, b"first copy");
+
+    let failed = stage_moves(
+        roots(&[&root]),
+        vec![
+            Move::new(first.clone(), album.join("01 - Song.flac")),
+            Move::new(missing, album.join("02 - Song.flac")),
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        (true, true, 0),
+        (
+            matches!(failed, Err(FileOpError::Io { .. })),
+            first.exists(),
+            fs::read_dir(&album).expect("list").count(),
+        ),
+        "the copy staged before the failure goes, its source stays: {failed:?}",
+    );
+}
+
 #[test]
 fn a_batch_whose_commit_fails_part_way_takes_back_the_names_it_landed() {
     let root = TempDir::new().expect("root");

@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
@@ -134,6 +134,49 @@ fn commit_never_overwrites_existing_destination() {
     assert!(tmp.exists(), "tmp left intact for the caller to resolve");
 }
 
+#[tokio::test]
+async fn a_second_landing_onto_one_name_is_refused_and_leaves_no_staged_file() {
+    let dir = TempDir::new().expect("tempdir");
+    let src = dir.path().join("dl/x.mkv");
+    write(&src, b"payload");
+    let dst = dir.path().join("lib/x.mkv");
+
+    stage_and_commit(vec![(src.clone(), dst.clone())])
+        .await
+        .expect("a free name takes the file");
+    let again = stage_and_commit(vec![(src.clone(), dst.clone())]).await;
+
+    assert_eq!(
+        (true, true, vec!["x.mkv".to_owned()]),
+        (
+            matches!(
+                &again,
+                Err(FileOpError::DestinationExists { path }) if *path == dst.display().to_string()
+            ),
+            cider_test_support::hard_link::is_hard_link_of(&src, &dst),
+            names_beside(&dst),
+        ),
+        "the first landing links the source, the second is refused by the name it wants: {again:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_landing_of_a_missing_source_leaves_no_file() {
+    let dir = TempDir::new().expect("tempdir");
+    let dst = dir.path().join("lib/missing.mkv");
+
+    let failed = stage_and_commit(vec![(dir.path().join("dl/missing.mkv"), dst.clone())]).await;
+
+    assert_eq!(
+        (true, Vec::<String>::new()),
+        (
+            matches!(failed, Err(FileOpError::Io { .. })),
+            names_beside(&dst)
+        ),
+        "neither the file nor a staged one stands in the library: {failed:?}",
+    );
+}
+
 #[test]
 fn stage_then_commit_lands_every_file() {
     let dir = TempDir::new().expect("tempdir");
@@ -244,4 +287,16 @@ fn a_source_rewritten_during_the_copy_aborts_the_move() {
         ),
         "the torn copy is removed and the source kept",
     );
+}
+
+fn names_beside(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path.parent().expect("a folder"))
+        .expect("list")
+        .map(|entry| {
+            let name = entry.expect("an entry").file_name();
+            name.to_string_lossy().into_owned()
+        })
+        .collect();
+    names.sort_unstable();
+    names
 }
