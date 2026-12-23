@@ -47,6 +47,10 @@ use crate::finished_output::FinishedOutput;
 use crate::http_client;
 use crate::path_mapping::PathMappings;
 
+mod address;
+
+pub use self::address::{AlbumFolder, PeerFile, is_bare_name, is_soulseek_handle};
+
 // slskd holds the listing open while it dials the peer and answers an offline one only after about 11s, past the shared 10s default, which would read a dead peer as a dead slskd.
 const LISTING_TIMEOUT: Duration = Duration::from_secs(15);
 // Bounds all of one grab's folder listings, whose count the peer's search answer sets; twice one listing's, so a two-disc copy gets each disc the time one folder had.
@@ -67,8 +71,6 @@ const QUERY_LIMIT: &str = "limit";
 // A page of slskd's largest events stays far under the response-body cap.
 const EVENTS_PAGE: usize = 1000;
 const DOWNLOAD_FILE_COMPLETE: &str = "DownloadFileComplete";
-const LOCAL_SEPARATOR: char = '/';
-const DISC_FOLDER: &str = "Disc ";
 const FOLDER_NOT_LISTED: &str = "the peer directory listing did not include the requested folder";
 const FILE_NOT_LISTED: &str = "the peer folder no longer lists the file the grab names";
 const DISC_TWICE: &str = "the peer folder holds two disc folders of one number";
@@ -104,138 +106,6 @@ const PEER_QUEUE_WAIT: SignedDuration = SignedDuration::from_hours(24);
 const TIMED_OUT_RETRY_DELAY: SignedDuration = SignedDuration::from_mins(10);
 // slskd writes a time it read back from its database as UTC with no offset.
 const SLSKD_UTC_WITHOUT_OFFSET: &str = "%Y-%m-%dT%H:%M:%S%.f";
-/// A peer directory as part of an album batch: a disc folder (`<album>\CD1`)
-/// belongs to its parent album folder, any other directory is an album folder
-/// of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AlbumFolder<'dir> {
-    album: &'dir str,
-    disc: Option<u16>,
-}
-
-impl<'dir> AlbumFolder<'dir> {
-    #[must_use]
-    pub fn of(directory: &'dir str) -> Self {
-        let directory = directory.trim_end_matches(SEPARATORS);
-        directory
-            .rsplit_once(SEPARATORS)
-            .and_then(|(parent, name)| {
-                let album = parent.trim_end_matches(SEPARATORS);
-                (!album.is_empty())
-                    .then_some(album)
-                    .zip(cider_core::disc_folder_number(name))
-            })
-            .map_or(
-                Self {
-                    album: directory,
-                    disc: None,
-                },
-                |(album, disc)| Self {
-                    album,
-                    disc: Some(disc),
-                },
-            )
-    }
-
-    /// The album folder's remote path, without trailing separators.
-    #[must_use]
-    pub const fn album(&self) -> &'dir str {
-        self.album
-    }
-
-    /// The album folder's own name: its remote path's last component.
-    #[must_use]
-    pub fn name(&self) -> &'dir str {
-        last_component(self.album)
-    }
-
-    /// The disc the directory holds, when it is a disc folder of its album.
-    #[must_use]
-    pub const fn disc(&self) -> Option<u16> {
-        self.disc
-    }
-
-    /// Whether two distinct `directories` are disc folders of one album with
-    /// one disc number.
-    #[must_use]
-    pub fn repeat_a_disc<I>(directories: I) -> bool
-    where
-        I: IntoIterator<Item = &'dir str>,
-    {
-        let discs: BTreeSet<(&str, u16, &str)> = directories
-            .into_iter()
-            .filter_map(|directory| {
-                let folder = Self::of(directory);
-                folder
-                    .disc()
-                    .map(|disc| (folder.album, disc, directory.trim_end_matches(SEPARATORS)))
-            })
-            .collect();
-        let numbers: BTreeSet<(&str, u16)> = discs
-            .iter()
-            .map(|&(album, disc, _directory)| (album, disc))
-            .collect();
-        numbers.len() < discs.len()
-    }
-
-    // An album path already folded: its last component is never read as a disc.
-    const fn whole(album: &'dir str) -> Self {
-        Self { album, disc: None }
-    }
-
-    // Built only from a sanitised last component and cider's own disc folder
-    // name, so slskd's path sanitising leaves it as is and no peer text reaches
-    // a local path as a separator or traversal token.
-    fn destination(&self) -> String {
-        let album = sanitise_component(self.name());
-        match self.disc {
-            Some(disc) => format!("{album}{LOCAL_SEPARATOR}{DISC_FOLDER}{disc}"),
-            None => album,
-        }
-    }
-}
-
-/// One file a peer path names: the folder before the path's last separator,
-/// and the bare file name after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PeerFile<'path> {
-    folder: &'path str,
-    name: &'path str,
-}
-
-impl<'path> PeerFile<'path> {
-    /// The peer folder holding the file.
-    #[must_use]
-    pub const fn folder(&self) -> &'path str {
-        self.folder
-    }
-
-    /// The file's bare name in its folder.
-    #[must_use]
-    pub const fn name(&self) -> &'path str {
-        self.name
-    }
-
-    /// The file `path` names, or `None` when it names no bare file in a folder.
-    #[must_use]
-    pub fn of(path: &'path str) -> Option<Self> {
-        path.rsplit_once(SEPARATORS)
-            .filter(|(folder, name)| {
-                !folder.trim_end_matches(SEPARATORS).is_empty() && is_bare_name(name)
-            })
-            .map(|(folder, name)| Self { folder, name })
-    }
-
-    /// The file's path relative to the content path of the album batch its
-    /// folder belongs to.
-    #[must_use]
-    pub fn content_file(&self) -> String {
-        AlbumFolder::of(self.folder).disc.map_or_else(
-            || self.name.to_owned(),
-            |disc| format!("{DISC_FOLDER}{disc}{LOCAL_SEPARATOR}{}", self.name),
-        )
-    }
-}
 
 /// A configured Soulseek download client.
 pub struct SoulseekClient {
@@ -336,7 +206,7 @@ impl SoulseekClient {
         album: &AlbumDownloads,
         now: Timestamp,
     ) -> Option<QueueItem> {
-        let remote_folder = last_component(&album.album).to_owned();
+        let remote_folder = address::last_component(&album.album).to_owned();
         let Some(content_path) = self.reconstruct_content_path(AlbumFolder::whole(&album.album))
         else {
             tracing::warn!(
@@ -482,7 +352,7 @@ impl SoulseekClient {
                     .list_directory(peer, folder)
                     .await?
                     .into_iter()
-                    .find(|listing| dir_names_match(folder, &listing.name))
+                    .find(|listing| address::dir_names_match(folder, &listing.name))
                     .ok_or_else(|| DownloadError::CopyRefused {
                         reason: FOLDER_NOT_LISTED.to_owned(),
                         fault: CopyFault::Peer,
@@ -1234,7 +1104,7 @@ impl FolderBatch {
         let mut folders: Vec<(AlbumFolder<'_>, &SlskdDirectoryListing)> = listings
             .iter()
             .map(|listing| (AlbumFolder::of(&listing.name), listing))
-            .filter(|(folder, _listing)| dir_names_match(remote_dir, folder.album()))
+            .filter(|(folder, _listing)| address::dir_names_match(remote_dir, folder.album()))
             .collect();
         folders.sort_by_key(|(folder, _listing)| folder.disc());
         if folders.is_empty() {
@@ -1267,7 +1137,7 @@ impl FolderBatch {
     ) -> Result<Self, DownloadError> {
         let listing = listings
             .iter()
-            .find(|listing| dir_names_match(remote_dir, &listing.name))
+            .find(|listing| address::dir_names_match(remote_dir, &listing.name))
             .ok_or_else(|| DownloadError::CopyRefused {
                 reason: FOLDER_NOT_LISTED.to_owned(),
                 fault: CopyFault::Peer,
@@ -1275,7 +1145,7 @@ impl FolderBatch {
         let mut batch = Self::of_folder(AlbumFolder::of(remote_dir), listing)?;
         let wanted: BTreeSet<String> = names
             .iter()
-            .map(|name| join_remote_path(&listing.name, name))
+            .map(|name| address::join_remote_path(&listing.name, name))
             .collect();
         batch.files.retain(|file| wanted.contains(&file.filename));
         if batch.files.len() == names.len() {
@@ -1297,12 +1167,12 @@ impl FolderBatch {
             .iter()
             .filter(|file| is_audio(&file.filename))
             .filter_map(|file| {
-                if is_bare_name(&file.filename) {
+                if address::is_bare_name(&file.filename) {
                     // The search left a file with a control character out of the
                     // count its match recorded, so it must not count here either.
                     (!slsk::has_control_char(&file.filename)).then(|| {
                         Ok(EnqueueFile {
-                            filename: join_remote_path(&listing.name, &file.filename),
+                            filename: address::join_remote_path(&listing.name, &file.filename),
                             size: file.size,
                         })
                     })
@@ -1539,38 +1409,6 @@ fn map_listing_send_error(err: reqwest::Error) -> DownloadError {
 fn is_audio(filename: &str) -> bool {
     let name = filename.rsplit(SEPARATORS).next().unwrap_or(filename);
     AudioFormat::of_file_name(name).is_some()
-}
-
-/// Whether `name` is one plain path component: not empty, not `.` or `..`,
-/// and holding neither `/` nor `\`.
-#[must_use]
-pub fn is_bare_name(name: &str) -> bool {
-    // A peer listing a name with a separator or a traversal segment would
-    // otherwise point the enqueue at an arbitrary remote path.
-    !name.is_empty() && !name.contains(SEPARATORS) && name != "." && name != ".."
-}
-
-// slskd's directory endpoint returns each file's name RELATIVE to the requested folder, while the transfers enqueue endpoint wants the FULL remote path.
-fn join_remote_path(remote_dir: &str, filename: &str) -> String {
-    let dir = remote_dir.trim_end_matches(SEPARATORS);
-    format!(r"{dir}\{filename}")
-}
-
-// The comparison is otherwise exact, since a peer response is untrusted and a near-miss is refused rather than guessed at.
-fn dir_names_match(requested: &str, listing_name: &str) -> bool {
-    requested.trim_end_matches(SEPARATORS) == listing_name.trim_end_matches(SEPARATORS)
-}
-
-/// Whether `external_id` is a Soulseek batch handle (`slsk://<peer>/<folder>`)
-/// rather than another client's handle, such as a qBittorrent info-hash.
-#[must_use]
-pub fn is_soulseek_handle(external_id: &str) -> bool {
-    external_id.starts_with(slsk::SCHEME)
-}
-
-// slskd paths are Windows-style, and slskd itself splits on both when it names local files.
-fn last_component(path: &str) -> &str {
-    path.rsplit(SEPARATORS).next().unwrap_or(path)
 }
 
 fn transfer_ids<'dirs>(

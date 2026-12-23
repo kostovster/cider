@@ -14,10 +14,11 @@ use tempfile::TempDir;
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+use super::address::{AlbumFolder, PeerFile, last_component};
 use super::{
-    AlbumFolder, DiskReport, FILE_NOT_LISTED, FOLDER_NOT_LISTED, FileOutcome, FileState,
-    PEER_SILENT, PeerFile, SlskAddress, SlskdFile, SoulseekClient, aggregate_state, is_audio,
-    is_bare_name, is_soulseek_handle, last_component, map_file_state, parse_slskd_time,
+    DiskReport, FILE_NOT_LISTED, FOLDER_NOT_LISTED, FileOutcome, FileState, PEER_SILENT,
+    SlskAddress, SlskdFile, SoulseekClient, aggregate_state, is_audio, map_file_state,
+    parse_slskd_time,
 };
 use crate::client::{
     Connection, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
@@ -108,7 +109,7 @@ fn failures(outcomes: &[TransferOutcome]) -> TransferFailures {
     TransferFailures::of(outcomes.iter().copied()).expect("a failure among the outcomes")
 }
 
-fn batch_external_id(peer: &str, dir: &str) -> String {
+pub(super) fn batch_external_id(peer: &str, dir: &str) -> String {
     SlskAddress::folder(peer.to_owned(), dir).client_handle()
 }
 
@@ -149,25 +150,6 @@ fn peer_file(peer: &str, dir: &str, file: &str) -> EnqueueRequest {
         files: FileSelection::Only(WantedFiles::one(file.to_owned())),
         ..peer_folder(peer, dir, Some(1))
     }
-}
-
-#[test]
-fn an_album_folder_is_named_by_its_last_component_its_disc_folders_by_the_album() {
-    assert_eq!(
-        [
-            "Artist - Album",
-            "Artist - Album",
-            "Artist - Album",
-            "Artist - Album"
-        ],
-        [
-            AlbumFolder::of(r"@@share\Music\Artist - Album").name(),
-            AlbumFolder::of("Share/Artist - Album/").name(),
-            AlbumFolder::of(r"@@share\Artist - Album\CD2").name(),
-            AlbumFolder::of("Artist - Album").name(),
-        ],
-        "a folder's name is its last component, a disc folder's its album folder's",
-    );
 }
 
 #[test]
@@ -464,26 +446,6 @@ fn is_audio_selects_audio_case_and_separator_insensitive() {
 }
 
 #[test]
-fn safe_listing_name_accepts_bare_components_and_rejects_traversal_shapes() {
-    // A legitimate directory-listing entry is a bare filename (the live
-    // shape) — including leading-dot and drive-letter-looking names that carry
-    // no separator.
-    assert!(is_bare_name("01.flac"));
-    assert!(is_bare_name("..flac"));
-    assert!(is_bare_name("X: The Album.flac"));
-    // Anything carrying a separator or a `.`/`..` traversal segment is refused.
-    assert!(!is_bare_name(r"..\..\evil.flac"));
-    assert!(!is_bare_name("../evil.flac"));
-    assert!(!is_bare_name(r"Album\01.flac"));
-    assert!(!is_bare_name("Album/01.flac"));
-    assert!(!is_bare_name(r"\\server\share\x.flac"));
-    assert!(!is_bare_name(r"C:\Windows\x.flac"));
-    assert!(!is_bare_name(".."));
-    assert!(!is_bare_name("."));
-    assert!(!is_bare_name(""));
-}
-
-#[test]
 fn external_id_round_trips_peer_and_dir() {
     let id = batch_external_id("Peer", r"Music\Album");
     assert_eq!(
@@ -491,17 +453,6 @@ fn external_id_round_trips_peer_and_dir() {
         split_external_id(&id)
     );
     assert_eq!(None, split_external_id("magnet:?xt=x"));
-}
-
-#[test]
-fn only_a_batch_external_id_is_a_soulseek_handle() {
-    assert_eq!(
-        (true, false),
-        (
-            is_soulseek_handle(&batch_external_id("Peer", r"Music\Album")),
-            is_soulseek_handle("0123456789abcdef0123456789abcdef01234567"),
-        )
-    );
 }
 
 #[tokio::test]
@@ -4304,26 +4255,6 @@ async fn a_soulseek_item_enqueue_refuses_a_folder_the_peer_no_longer_lists() {
             } if reason == FOLDER_NOT_LISTED
         ),
         "the peer's refusal for a folder its listing leaves out: {err:?}",
-    );
-}
-
-#[test]
-fn a_peer_file_path_splits_at_its_last_separator_of_either_kind() {
-    let split = |path| PeerFile::of(path).map(|file| (file.folder(), file.name()));
-    assert_eq!(
-        (
-            Some((r"@@abc\Music\Comp", "05 - Five.flac")),
-            Some(("Music/Comp", "05 - Five.flac")),
-            None,
-            None,
-        ),
-        (
-            split(r"@@abc\Music\Comp\05 - Five.flac"),
-            split("Music/Comp/05 - Five.flac"),
-            split(r"Music\Comp\"),
-            split(r"Music\Comp\.."),
-        ),
-        "the last separator of either kind splits folder from file; a folder or `..` names no file",
     );
 }
 
