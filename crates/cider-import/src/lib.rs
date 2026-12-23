@@ -23,6 +23,9 @@ mod audio_fixtures;
 pub mod error;
 pub mod fs;
 mod landing;
+// Public as a module: its items read under its name (`length::of`,
+// `length::answer`, `length::SUBCOMMAND`).
+pub mod length;
 pub mod music;
 pub mod naming;
 pub mod pipeline;

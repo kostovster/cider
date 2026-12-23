@@ -8,15 +8,8 @@ import { Toaster } from "sonner";
 
 import type { AcquisitionStatusView, MovieHistoryView, MovieView } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
-import { invalidateLibrary } from "@/lib/ws";
-import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
-import {
-  clientHoldingHome,
-  renderWithProviders,
-  staleHomeReads,
-  testQueryClient,
-} from "@/test/render";
+import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
   HD_ENGLISH,
   MOVIES_ROOT_FOLDER,
@@ -30,6 +23,7 @@ import {
   makeWildwoodMockup,
 } from "@/test/fixtures";
 import { htmlElement, renderMusicInShell, stubDesktop } from "@/test/music";
+import { layOutText } from "@/test/text-layout";
 import { Where } from "@/test/where";
 import { MovieDetail } from "@/routes/admin/MovieDetail";
 
@@ -154,7 +148,7 @@ describe("MovieDetail header", () => {
     renderMovie();
 
     await loaded();
-    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
+    expect(rowButtons()).toEqual(["More movie actions", "Find releases"]);
   });
 
   it("offers Search now on a held movie sought for a better copy", async () => {
@@ -163,10 +157,10 @@ describe("MovieDetail header", () => {
     renderMovie();
 
     await loaded();
-    expect(rowButtons()).toEqual(["Search now", "Find releases", "More movie actions"]);
+    expect(rowButtons()).toEqual(["More movie actions", "Search now", "Find releases"]);
   });
 
-  it("holds Find releases in the phone menu while Search now is drawn", async () => {
+  it("opens the releases from the words beside Search now on the phone", async () => {
     serveMovie();
     server.use(
       http.post(`/api/movies/${WILDWOOD.movie.id}/search`, () =>
@@ -177,30 +171,44 @@ describe("MovieDetail header", () => {
     renderMovie();
 
     await loaded();
-    expect(rowButtons()).toEqual(["Search now", "More movie actions"]);
-    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
-    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
-      "Find releases",
-      "Edit",
-      "Stop monitoring",
-      "Refresh metadata",
-      "Delete movie",
-    ]);
-    await userEvent.click(screen.getByRole("menuitem", { name: "Find releases" }));
+    expect(rowButtons()).toEqual(["More movie actions", "Search now", "Find releases"]);
+    await userEvent.click(screen.getByRole("button", { name: "Find releases" }));
 
     expect(await screen.findByRole("dialog", { name: "Releases" })).toBeInTheDocument();
   });
 
-  it("leads the phone row with Find releases without Search now, and leaves it out of the menu", async () => {
-    serveMovie(HORSE);
-    renderMovie(HORSE.movie.id);
+  it.each([
+    { width: "phone", sought: true, monitored: true, monitor: "Stop monitoring" },
+    { width: "phone", sought: false, monitored: false, monitor: "Monitor" },
+    { width: "desktop", sought: true, monitored: true, monitor: "Stop monitoring" },
+    { width: "desktop", sought: false, monitored: false, monitor: "Monitor" },
+  ])(
+    "holds the same menu on the $width, sought: $sought",
+    async ({ width, sought, monitored, monitor }) => {
+      if (width === "desktop") {
+        stubDesktop();
+      }
+      const { movie } = WILDWOOD;
+      serveMovie({
+        movie: { ...movie, monitored, next_search_at: sought ? movie.next_search_at : null },
+      });
+      renderMovie();
 
-    await loaded(HORSE.movie.title);
-    expect(rowButtons()).toEqual(["Find releases", "More movie actions"]);
-    expect(screen.getByRole("button", { name: "Find releases" })).toHaveClass("h-11", "flex-1");
-    await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
-    expect((await screen.findAllByRole("menuitem"))[0]).toHaveTextContent("Edit");
-  });
+      await loaded();
+      expect(rowButtons()).toEqual([
+        "More movie actions",
+        ...(sought ? ["Search now"] : []),
+        "Find releases",
+      ]);
+      await userEvent.click(screen.getByRole("button", { name: "More movie actions" }));
+      expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+        "Edit",
+        monitor,
+        "Refresh metadata",
+        "Delete movie",
+      ]);
+    },
+  );
 
   it("sets the phone title at the section size and its sentence at 16 px medium", async () => {
     serveMovie(HORSE);
@@ -338,7 +346,8 @@ describe("MovieDetail header", () => {
     await loaded();
     await userEvent.click(screen.getByRole("button", { name: "Search now" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+    const header = within(screen.getByRole("banner"));
+    expect(await header.findByRole("alert")).toHaveTextContent("The search failed.");
   });
 
   it("opens Find releases on the movie's own search", async () => {
@@ -664,14 +673,26 @@ describe("MovieDetail sections", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("clamps About to three lines until More opens it", async () => {
+  it("says what the movie is about in its header, More opening a long text", async () => {
+    layOutText(300);
     serveMovie(HORSE);
     renderMovie(HORSE.movie.id);
 
-    const about = await screen.findByText(/^Shortly before the 1973 Chilean coup/);
-    expect(about).toHaveClass("line-clamp-3");
-    await userEvent.click(screen.getByRole("button", { name: "More" }));
-    expect(about).not.toHaveClass("line-clamp-3");
+    await loaded(HORSE.movie.title);
+    const about = within(within(screen.getByRole("banner")).getByRole("region", { name: "About" }));
+    expect(about.getByText(/^Shortly before the 1973 Chilean coup/)).toBeInTheDocument();
+    await userEvent.click(about.getByRole("button", { name: "More" }));
+    expect(about.getByRole("button", { name: "Less" })).toBeInTheDocument();
+    expect(screen.getAllByText(/^Shortly before the 1973 Chilean coup/)).toHaveLength(1);
+  });
+
+  it("draws no description of a movie without one", async () => {
+    serveMovie({ movie: { ...WILDWOOD.movie, overview: null } });
+    renderMovie();
+
+    await loaded();
+    expect(screen.queryByRole("region", { name: "About" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "About" })).toBeNull();
   });
 
   it("lists the movie's file and deletes it from its row", async () => {
@@ -849,73 +870,5 @@ describe("MovieDetail in the shell", () => {
     );
     await waitFor(() => expect(reads).toEqual({ movie: 2, acquisition: 2, history: 2 }));
     vi.useRealTimers();
-  });
-});
-
-describe("MovieDetail Watch in Plex", () => {
-  const PATH = `/api/movies/${WILDWOOD.movie.id}`;
-  const held = (fields: Partial<MovieView> = {}) => ({
-    movie: { ...WILDWOOD.movie, ...HELD, ...fields },
-  });
-
-  it.each([
-    {
-      layout: "desktop" as const,
-      searches: true,
-      row: ["Search now", "Watch in Plex", "Find releases", "More movie actions"],
-    },
-    {
-      layout: "desktop" as const,
-      searches: false,
-      row: ["Watch in Plex", "Find releases", "More movie actions"],
-    },
-    {
-      layout: "phone" as const,
-      searches: true,
-      row: ["Search now", "Watch in Plex", "More movie actions"],
-    },
-    {
-      layout: "phone" as const,
-      searches: false,
-      row: ["Find releases", "Watch in Plex", "More movie actions"],
-    },
-  ])(
-    "stands before Find releases from lg and beside the menu below it, $layout, searching: $searches",
-    async (page) => {
-      if (page.layout === "desktop") {
-        stubDesktop();
-      }
-      serveMovie(held(page.searches ? {} : { next_search_at: null }));
-      servePlexLink(PATH, PLEX_LISTING);
-      renderMovie();
-
-      const link = await screen.findByRole("link", { name: "Watch in Plex" });
-      expect(link).toHaveAttribute("href", PLEX_LISTING.web_url);
-      expect(link).toHaveAttribute("data-variant", "outline");
-      expect(headerActions()).toEqual(page.row);
-    },
-  );
-
-  it("comes when the first file lands and goes with the last one, with no reload", async () => {
-    stubDesktop();
-    const plex = servePlexLink(PATH, PLEX_LISTING);
-    const page = held({ last_imported_at: null });
-    serveMovie(page);
-    server.use(http.get(PATH, () => HttpResponse.json(page.movie)));
-    const queryClient = testQueryClient();
-    renderMovie(WILDWOOD.movie.id, queryClient);
-    await loaded();
-    expect(plex.asked).toBe(0);
-
-    page.movie = held().movie;
-    await act(() => invalidateLibrary(queryClient, "movies"));
-    expect(await screen.findByRole("link", { name: "Watch in Plex" })).toBeInTheDocument();
-
-    page.movie = held({ last_imported_at: null }).movie;
-    await act(() => invalidateLibrary(queryClient, "movies"));
-    await waitFor(() =>
-      expect(screen.queryByRole("link", { name: "Watch in Plex" })).not.toBeInTheDocument(),
-    );
-    expect(plex.asked).toBe(1);
   });
 });

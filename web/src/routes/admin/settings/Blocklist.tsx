@@ -21,6 +21,7 @@ import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { Heading } from "@/components/primitives/heading";
 import { PageHeader } from "@/components/primitives/page-header";
+import { ReleaseName } from "@/components/primitives/release-name";
 import { RowError } from "@/components/primitives/row-error";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
@@ -73,13 +74,13 @@ interface Unblocking {
 function Target({ entry }: { entry: BlocklistEntryView }) {
   const to = targetLink(entry);
   return to === null ? (
-    <span className="block truncate text-body font-medium">
+    <span className="block text-body font-medium wrap-anywhere">
       {targetName(entry) ?? releaseName(entry)}
     </span>
   ) : (
     <Link
       to={to}
-      className="block truncate rounded-sm text-body font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      className="block rounded-sm text-body font-medium wrap-anywhere outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
     >
       {targetName(entry) ?? releaseName(entry)}
     </Link>
@@ -125,23 +126,23 @@ function RowFailure({ entry, unblocking }: { entry: BlocklistEntryView; unblocki
 function DesktopRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking: Unblocking }) {
   return (
     <li className="border-t border-border first:border-t-0">
-      <div className="grid min-h-16 grid-cols-[minmax(0,1fr)_196px_128px_84px] items-center gap-3 px-4 py-2.5">
+      <div className="grid min-h-16 grid-cols-[minmax(0,1fr)_196px_128px_84px] items-center gap-x-3 gap-y-1 px-4 py-2.5 @max-[44rem]:grid-cols-[minmax(0,1fr)_auto]">
         <div className="min-w-0">
           <Target entry={entry} />
-          <p className="truncate font-mono text-small text-muted-foreground">
-            {releaseName(entry)}
+          <p className="font-mono text-small wrap-anywhere text-muted-foreground">
+            <ReleaseName name={releaseName(entry)} />
           </p>
         </div>
-        <div className="min-w-0 text-small">
-          <p>{failureLabel(entry.reason)}</p>
-          {entry.indexer == null ? null : (
-            <p className="truncate text-muted-foreground">{entry.indexer}</p>
-          )}
+        <div className="contents text-small @max-[44rem]:flex @max-[44rem]:flex-wrap @max-[44rem]:justify-between @max-[44rem]:gap-x-3">
+          <div className="min-w-0">
+            <p className="wrap-anywhere">{failureLabel(entry.reason)}</p>
+            {entry.indexer == null ? null : (
+              <p className="wrap-anywhere text-muted-foreground">{entry.indexer}</p>
+            )}
+          </div>
+          <span className="text-muted-foreground tabular-nums">{fate(entry, "desktop")}</span>
         </div>
-        <span className="text-small text-muted-foreground tabular-nums">
-          {fate(entry, "desktop")}
-        </span>
-        <span className="flex justify-end">
+        <span className="flex justify-end @max-[44rem]:col-start-2 @max-[44rem]:row-span-2 @max-[44rem]:row-start-1">
           <UnblockButton entry={entry} unblocking={unblocking} layout="desktop" />
         </span>
       </div>
@@ -161,7 +162,7 @@ function PhoneRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking
           <p className="truncate font-mono text-caption text-muted-foreground">
             {releaseName(entry)}
           </p>
-          <p className="text-small text-muted-foreground">
+          <p className="text-small wrap-break-word text-muted-foreground">
             {failureLabel(entry.reason)} · {fate(entry, "phone")}
           </p>
         </div>
@@ -316,8 +317,8 @@ export function Blocklist() {
   return (
     <div className="flex flex-col gap-4">
       <BlocklistHeader layout={layout} />
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-        <div className="relative lg:w-80 lg:shrink-0">
+      <div className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-center">
+        <div className="relative lg:w-full xl:w-80 xl:shrink-0">
           <Search
             aria-hidden
             className="pointer-events-none absolute top-1/2 left-3 size-5 -translate-y-1/2 text-muted-foreground lg:size-4"
@@ -375,7 +376,7 @@ export function Blocklist() {
           const next = Math.min(left, BLOCKLIST_PAGE);
           return (
             <div className={CARD_SURFACE}>
-              <ul role="list" aria-label="Blocked releases">
+              <ul role="list" aria-label="Blocked releases" className="@container">
                 {rows.map((entry) => (
                   <Row key={entry.release_id} entry={entry} unblocking={unblocking} />
                 ))}

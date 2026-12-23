@@ -341,7 +341,9 @@ pub struct EpisodeCopyView {
     pub best_quality_reached: bool,
     /// Whether cider searches for a copy better than the episode's files: it is
     /// monitored and aired, its best file is below its profile's cutoff under a
-    /// profile with upgrades on, and no open grab or failure backoff holds it.
+    /// profile with upgrades on, none of the files the copy would replace is an
+    /// AVI, WMV, TS, M2TS or MOV, whose length cider cannot read, and no open
+    /// grab or failure backoff holds it.
     pub seeks_better_copy: bool,
 }
 

@@ -13,6 +13,36 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.72.0
+
+**Nothing to do** before or after the update, and no migration runs. If you switched "Allow upgrades" off only because v0.71.0 could replace a whole movie with a short file, you can switch it on again after the update: the first change below stops that.
+
+**If you use scripts,** the addresses behind the Plex buttons are gone (the last change), and a failed download or a blocklist entry can name three new reasons ("cider refuses a movie or episode file").
+
+**To go back to v0.71.0**, start its image. The database needs nothing: this version writes nothing v0.71.0 cannot read. Files replaced meanwhile stay replaced, and v0.71.0 takes short files again, so switch "Allow upgrades" off before you go back if you want none.
+
+- **cider refuses a movie or episode file that is far shorter than the title, before it replaces anything.** v0.71.0 judged a downloaded movie by its size alone, so a clip of a few minutes in a large file could pass as the better copy of a whole movie and replace it. cider now reads from the file's header how long it is, and refuses it when that is less than half of:
+  - the movie's runtime, whether you hold the movie or not. A movie with no known runtime is held to the file the copy would replace.
+  - the file an episode's copy would replace. cider knows no runtime for an episode, so one you hold no file of is taken at any length, as before. A copy of several episodes is held to all of them together, one you do not hold counting as long as the others.
+
+  This holds for the copies cider picks and for the ones you pick in the release list. A refused copy places, replaces and deletes nothing in the library. Its download ends as failed ("Only 6 of 107 minutes long"), its release is blocklisted for good, and it leaves the download client while "Remove failed downloads from the client" is on. The search goes on as after any failed download. A file that v0.71.0 replaced stays replaced: "Get another copy" on the short one deletes it, blocks its release and searches again. API: the reason of a grab or a blocklist entry can be three new sentences: "completed download's video is only 6 of 107 minutes long", with its own numbers, "completed download's video states no length cider can read, so it replaced no file" and "the file in the library states no length cider can read, so it was not replaced".
+- **A length cider cannot read** (an AVI, WMV, TS, M2TS or MOV file, an MP4 written in fragments that does not say how long it is as a whole, a damaged header): a copy cider picked then never replaces a file you hold and ends as failed with "Its length couldn't be read". It still lands where you hold nothing, and a copy you pick yourself goes on as before.
+- **If you hold an episode as an AVI, WMV, TS, M2TS or MOV file, cider looks for no better copy of it by itself**, and its page says of none, because it cannot tell how long your file is, and so it could not tell a whole copy from a short one. One you pick in the release list replaces your file as before. The same goes for a movie held in such a file whose runtime cider does not know. Where cider downloads a copy that would replace a file whose length cannot be read all the same (a damaged file of yours, or one copy for two episodes, one of which you hold as an AVI), your file stays. If nothing of the download lands, it ends as failed with "Your file's length couldn't be read" and, since that is not its fault, its release is blocklisted for 14 days only. A season pack that brings another episode counts as imported, and nothing is blocklisted.
+- When cider itself fails to read a length, because a disk does not answer for example, nothing is decided: the download stays, nothing is blocklisted, and cider tries again at its next look at the finished downloads.
+- cider believes the length a header states, so a file whose header lies is not caught. The check of a movie's size stays beside this one.
+- The length check touches nothing that is already in your library, and music works as before. So does the library scan, but it now knows how long an MP4 without sound is, so it can settle a duplicate of one.
+- **The page of a movie, a series and an artist says at its top what it is about.** The description stood at the bottom of a movie's and an artist's page, and a series' page had none. It stands under the buttons now, in three lines, with More where it is longer; it is still open when you come back to the page. An artist's description names Wikipedia, where it comes from, with a link.
+- The menu with the three dots stands at the top right of every title page, on the line with the way back. On an artist's page with nothing missing it used to stand alone under the name.
+- On the phone "Find releases" stands beside "Search now" and "Search missing" on a movie's and a series' page, instead of in the menu.
+- An artist's page no longer says "18 in your library" under the name: the heading "In your library" below has the number.
+- When something you started on a title's page fails, the message stands right under the buttons.
+- On the phone the seasons of a series are cards like every other part of the page, and an episode's title is shown whole.
+- Home has the heading "Next 4 weeks" with the choice of all, episodes, movies or albums beside or under it, and that choice narrows the coming weeks alone. "Arrived this week" always shows everything that came. The line under Home's title is gone, since it said the same numbers again.
+- Requests and Downloads no longer repeat under their title what the headings below say, and My requests no longer repeats the number that "My requests" in the navigation has. Downloads says beside "Downloading" how many are queued, paused or stuck.
+- On a small computer window the blocklist fits the page again, and at every window size on the computer a title and its release are shown whole instead of cut.
+- **An administrator can go to the pages the household requests on**, with "Browse and request" on the Requests page, and back again with "Requests" at the top of Browse.
+- **The buttons "Watch in Plex" and "Listen in Plex" are gone**, on your own pages and in the request pages: cider brings the files, and playing them is left to Plex and Jellyfin. What cider does with Plex besides is as before: the library refresh after an import, the merge of albums Plex shows twice and the cleanup after watching. API: `plex-link` is gone under `/api/movies/{id}`, `/api/series/{id}`, `/api/artists/{id}`, `/api/albums/{id}`, `/api/request/browse/movies/{tmdb_id}` and `/api/request/browse/series/{tvdb_id}`; all six answer 404.
+
 ## v0.71.0
 
 This version runs migrations 0132, 0133, 0134 and 0135: take the snapshot above first.

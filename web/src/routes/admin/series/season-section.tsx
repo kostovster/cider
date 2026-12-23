@@ -24,6 +24,7 @@ import { useDeleteFile } from "@/hooks/useDeleteFile";
 import type { Layout } from "@/hooks/useLayout";
 import { HEADER_ACTION } from "@/components/blocks/detail-header";
 import type { ReleaseTarget } from "@/components/blocks/release-picker";
+import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { RowError } from "@/components/primitives/row-error";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
@@ -34,7 +35,7 @@ import { Switch } from "@/components/ui/switch";
 const ICON_TARGET =
   "grid size-[44px] shrink-0 place-items-center rounded-md text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 const EPISODE_GRID =
-  "grid grid-cols-[28px_1fr_44px_44px] items-center gap-x-3 lg:grid-cols-[40px_1fr_112px_152px_80px_44px_44px]";
+  "grid grid-cols-[calc(12px+1rem)_minmax(0,1fr)_44px_44px] items-center lg:grid-cols-[40px_1fr_112px_152px_80px_44px_44px] lg:gap-x-3";
 
 function useSeriesRefresh() {
   const queryClient = useQueryClient();
@@ -130,10 +131,12 @@ function SeasonHeader({
   const align = pack && phone ? "items-start" : "items-center";
   return (
     <div>
-      <div className={cn("flex gap-3 py-2 pr-1 lg:pr-2", open ? "min-h-15.75" : "min-h-16", align)}>
+      <div
+        className={cn("flex py-2 pr-1 lg:gap-3 lg:pr-2", open ? "min-h-15.75" : "min-h-16", align)}
+      >
         <CollapsibleTrigger
           className={cn(
-            "ml-1 flex min-h-11 min-w-0 flex-1 gap-3 rounded-md pl-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+            "ml-1 flex min-h-11 min-w-0 flex-1 gap-2 rounded-md pr-1 pl-3 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset lg:gap-3 lg:pr-0",
             align,
           )}
           aria-label={`${name}, ${open ? "collapse" : "expand"}`}
@@ -256,7 +259,7 @@ function phoneLineParts(episode: EpisodeView, now: Date): ReactNode[] {
     chip.tone === "off" ? null : <StatusChip key="state" status={chip} variant="word" />,
     ...words,
     episode.size_bytes == null ? null : (
-      <span key="size" className="font-mono">
+      <span key="size" className="font-mono whitespace-nowrap">
         {formatBytes(episode.size_bytes)}
       </span>
     ),
@@ -270,11 +273,7 @@ function EpisodeLine({ episode, now, phone }: { episode: EpisodeView; now: Date;
   if (line === null || (Array.isArray(line) && line.length === 0)) {
     return null;
   }
-  return (
-    <span className="block truncate text-small text-muted-foreground @max-[20rem]:whitespace-normal">
-      {line}
-    </span>
-  );
+  return <span className="block text-small text-muted-foreground lg:truncate">{line}</span>;
 }
 
 function EpisodeRow({
@@ -306,7 +305,7 @@ function EpisodeRow({
   const upcoming = episode.state === "upcoming";
   const title = (
     <>
-      <span className="block truncate text-body-m font-medium lg:text-body @max-[20rem]:line-clamp-2 @max-[20rem]:whitespace-normal">
+      <span className="block text-body-m font-medium break-words lg:truncate lg:text-body">
         {episode.title ?? episodeCode(seasonNumber, episode.number)}
       </span>
       <EpisodeLine episode={episode} now={now} phone={phone} />
@@ -316,7 +315,7 @@ function EpisodeRow({
     <li
       id={episodeRowId(episode.id)}
       aria-current={linked ? "true" : undefined}
-      className={cn("group/row @container border-t border-border pr-1 pl-4", linked && "bg-accent")}
+      className={cn("group/row border-t border-border pr-1 pl-4", linked && "bg-accent")}
     >
       <div className={cn(EPISODE_GRID, "min-h-15.75 py-1.5 group-last/row:min-h-16")}>
         <span className="text-small text-muted-foreground tabular-nums lg:text-body">
@@ -328,12 +327,12 @@ function EpisodeRow({
             aria-expanded={filesOpen}
             aria-label={`${filesOpen ? "Hide" : "Show"} the files of ${code}`}
             onClick={() => setFilesOpen((open) => !open)}
-            className="min-h-11 min-w-0 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            className="min-h-11 min-w-0 rounded-sm pr-1 text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none lg:pr-0"
           >
             {title}
           </button>
         ) : (
-          <span className="min-w-0">{title}</span>
+          <span className="min-w-0 pr-1 lg:pr-0">{title}</span>
         )}
         {phone ? null : (
           <>
@@ -427,11 +426,7 @@ export function SeasonSection({
   const [open, setOpen] = useState(defaultOpen);
   const phone = layout === "phone";
   return (
-    <Collapsible
-      open={open}
-      onOpenChange={setOpen}
-      className="overflow-hidden border-y border-border bg-card max-lg:-mx-[16px] lg:rounded-lg lg:border-x lg:shadow-card"
-    >
+    <Collapsible open={open} onOpenChange={setOpen} className={CARD_SURFACE}>
       <SeasonHeader
         seriesId={seriesId}
         season={season}

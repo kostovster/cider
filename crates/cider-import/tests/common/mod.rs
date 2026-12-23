@@ -1,6 +1,7 @@
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use tokio::task::JoinHandle;
 use wiremock::MockServer;
@@ -10,12 +11,22 @@ use cider_common::config::SecretString;
 use cider_core::MediaType;
 use cider_events::{BusConfig, EventBus};
 use cider_http::test_util;
+use cider_import::settle::fingerprint::Program;
 use cider_mediaserver::{LibraryNotifier, PlexClient, PlexConfig, PlexSections};
+use cider_test_support::media_files;
 
 // `pub`: a test binary uses only part of them, and a private module's unused items fail the build as dead code.
 pub mod conflicts;
 pub mod music;
 pub mod track_files;
+
+static LENGTHS: LazyLock<Program> =
+    LazyLock::new(|| Program::new(PathBuf::from(media_files::LENGTH_CHILD)));
+
+// What the pipelines read lengths through, as no test here can run `ciderd`.
+pub fn lengths() -> &'static Program {
+    &LENGTHS
+}
 
 // The dispatcher join handle is kept alive for the test's duration.
 pub fn quiet_bus() -> (EventBus, JoinHandle<()>) {

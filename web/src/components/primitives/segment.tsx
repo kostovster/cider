@@ -38,7 +38,7 @@ export function Segment<V extends string>({
       value={value}
       onValueChange={handleValueChange}
       className={cn(
-        "shrink-0 gap-0.5 rounded-[10px] bg-secondary p-0.75",
+        "max-w-full shrink-0 flex-wrap gap-0.5 rounded-[10px] bg-secondary p-0.75",
         fill ? "flex w-full" : "inline-flex",
       )}
     >

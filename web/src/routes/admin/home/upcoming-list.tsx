@@ -260,7 +260,7 @@ function NothingComing({ lens }: { lens: UpcomingLens }) {
   };
   return (
     <p className="px-4 py-6 text-center text-body text-muted-foreground">
-      {`${what[lens]} in the next 4 weeks.`}
+      {`${what[lens]} coming up`}
     </p>
   );
 }
@@ -364,18 +364,19 @@ export function UpcomingList({
     </QueryBand>
   );
   return (
-    <div className={cn("flex flex-col", layout === "desktop" ? "gap-4" : "gap-2")}>
+    // The phone's margin collapses into its first day's, and keeps an error off the chips.
+    <div className={layout === "desktop" ? "flex flex-col gap-4" : "mt-3 space-y-2"}>
       <QueryBand query={past} fallbackMessage="Could not load the last 7 days.">
         {() => null}
       </QueryBand>
-      <section aria-label="The next 4 weeks" className={cn(layout === "desktop" && CARD_SURFACE)}>
+      <div className={cn(layout === "desktop" && CARD_SURFACE)}>
         {missing.length > 0 ? (
           <div className={cn(layout === "desktop" && "border-b border-border")}>
             <Days days={upcomingDays(missing)} now={windows.now} layout={layout} onPick={setPick} />
           </div>
         ) : null}
         {weeks}
-      </section>
+      </div>
       <ReleasePickerDialog
         target={pick?.target ?? null}
         subject={pick?.subject ?? ""}

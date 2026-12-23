@@ -14,7 +14,6 @@ import type {
   SeriesDetailView,
   SeriesView,
 } from "@/lib/api";
-import { headerActions, PLEX_LISTING, servePlexLink } from "@/test/plex";
 import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
@@ -29,6 +28,7 @@ import {
   makeSeriesView,
 } from "@/test/fixtures";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
+import { layOutText } from "@/test/text-layout";
 import { BrowserBack } from "@/test/where";
 import { SeriesDetail } from "@/routes/admin/SeriesDetail";
 
@@ -280,18 +280,13 @@ describe("Series page", () => {
   );
 
   it.each([
-    { width: "phone", missing: 3, row: ["Search missing", "More actions"], menu: true },
-    { width: "phone", missing: 0, row: ["Find releases", "More actions"], menu: false },
-    {
-      width: "desktop",
-      missing: 3,
-      row: ["Search missing", "Find releases", "More actions"],
-      menu: false,
-    },
-    { width: "desktop", missing: 0, row: ["Find releases", "More actions"], menu: false },
+    { width: "phone", missing: 3, row: ["Search missing", "Find releases"] },
+    { width: "phone", missing: 0, row: ["Find releases"] },
+    { width: "desktop", missing: 3, row: ["Search missing", "Find releases"] },
+    { width: "desktop", missing: 0, row: ["Find releases"] },
   ])(
-    "draws Search missing only while episodes are missing: $width, $missing missing",
-    async ({ width, missing, row, menu }) => {
+    "draws Search missing only while episodes are missing, beside one menu: $width, $missing missing",
+    async ({ width, missing, row }) => {
       if (width === "desktop") {
         stubDesktop();
       }
@@ -307,23 +302,37 @@ describe("Series page", () => {
         header
           .getAllByRole("button")
           .map((button) => button.getAttribute("aria-label") ?? button.textContent),
-      ).toEqual(row);
+      ).toEqual(["More actions", ...row]);
       await userEvent.click(header.getByRole("button", { name: "More actions" }));
       expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
-        ...(menu ? ["Find releases"] : []),
         "Refresh metadata",
         "Release names",
         "Delete series",
       ]);
-      if (menu) {
-        serveOneRelease();
-        await userEvent.click(screen.getByRole("menuitem", { name: "Find releases" }));
-        expect(await screen.findByRole("dialog", { name: "Releases" })).toHaveAccessibleDescription(
-          "MobLand",
-        );
-      }
     },
   );
+
+  it("says what the series is about in its header, More opening a long text", async () => {
+    layOutText(300);
+    const overview = "Two mob families clash in London. ".repeat(10).trim();
+    const { detail } = MOBLAND;
+    serveSeries({ detail: { ...detail, series: { ...detail.series, overview } } });
+    renderAtRoute();
+
+    await screen.findByRole("heading", { level: 1, name: "MobLand" });
+    const about = within(within(screen.getByRole("banner")).getByRole("region", { name: "About" }));
+    expect(about.getByText(overview)).toBeInTheDocument();
+    await userEvent.click(about.getByRole("button", { name: "More" }));
+    expect(about.getByRole("button", { name: "Less" })).toBeInTheDocument();
+  });
+
+  it("draws no description of a series without one", async () => {
+    serveSeries();
+    renderAtRoute();
+
+    await screen.findByRole("heading", { level: 1, name: "MobLand" });
+    expect(screen.queryByRole("region", { name: "About" })).toBeNull();
+  });
 
   it.each([
     {
@@ -695,7 +704,9 @@ describe("Series page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Find releases" }));
 
-    expect(await screen.findByRole("dialog", { name: "Releases" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Releases" })).toHaveAccessibleDescription(
+      /^MobLand · /,
+    );
     await waitFor(() => expect(searched).toBe(true));
   });
 
@@ -921,7 +932,8 @@ describe("Series page", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Search missing" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("The search failed.");
+    const header = within(screen.getByRole("banner"));
+    expect(await header.findByRole("alert")).toHaveTextContent("The search failed.");
     expect(document.querySelector("[data-sonner-toast]")).toBeNull();
   });
 
@@ -1170,44 +1182,5 @@ describe("Series page", () => {
     const one = await screen.findByRole("button", { name: "Season 1, collapse" });
     const specials = screen.getByRole("button", { name: "Specials, expand" });
     expect(one.compareDocumentPosition(specials) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-});
-
-describe("Series page Watch in Plex", () => {
-  it.each([
-    {
-      layout: "desktop",
-      missing: 3,
-      row: ["Search missing", "Watch in Plex", "Find releases", "More actions"],
-    },
-    { layout: "desktop", missing: 0, row: ["Watch in Plex", "Find releases", "More actions"] },
-    { layout: "phone", missing: 3, row: ["Search missing", "Watch in Plex", "More actions"] },
-    { layout: "phone", missing: 0, row: ["Find releases", "Watch in Plex", "More actions"] },
-  ])(
-    "stands before Find releases from lg and beside the menu below it, $layout, $missing missing",
-    async (page) => {
-      if (page.layout === "desktop") {
-        stubDesktop();
-      }
-      const { series } = MOBLAND.detail;
-      serveSeries({
-        detail: { ...MOBLAND.detail, series: { ...series, missing_episodes: page.missing } },
-      });
-      servePlexLink("/api/series/1", PLEX_LISTING);
-      renderAtRoute();
-
-      await screen.findByRole("link", { name: "Watch in Plex" });
-      expect(headerActions()).toEqual(page.row);
-    },
-  );
-
-  it("asks Plex nothing for a series with no episode on disk", async () => {
-    const plex = servePlexLink("/api/series/1", PLEX_LISTING);
-    serveMissing();
-    renderAtRoute();
-
-    await screen.findByRole("heading", { level: 1 });
-    await screen.findByRole("button", { name: "Search missing" });
-    expect(plex.asked).toBe(0);
   });
 });

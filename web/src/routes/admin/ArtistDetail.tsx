@@ -1,4 +1,4 @@
-import { Download, Ellipsis, EyeOff, MicVocal, Search, Trash2 } from "lucide-react";
+import { Download, EyeOff, MicVocal, Search, Trash2 } from "lucide-react";
 
 import { api, type ArtistDetailView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
@@ -6,25 +6,16 @@ import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { isMissing } from "@/lib/status";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
-import { usePlexLink } from "@/hooks/usePlexLink";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
   ActionAlerts,
   DetailRoute,
-  HEADER_ICON,
-  PHONE_HEADER_ICON,
+  HeaderMenu,
   PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
-import { PlexHeaderButton } from "@/components/blocks/plex-button";
 import { ContentContainer } from "@/components/primitives/content-container";
-import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { ArtistHeader } from "@/routes/admin/artist/header";
 import { Releases } from "@/routes/admin/artist/releases";
 import { shelvesOf } from "@/routes/admin/artist/shelves";
@@ -33,7 +24,7 @@ import { useStopWatching } from "@/routes/admin/artist/useStopWatching";
 import { lineEntry } from "@/routes/admin/music/history";
 import { HistoryLines } from "@/routes/admin/music/history-lines";
 
-/** The artist page: its header, the releases on disk first, the biography and its History. */
+/** The artist page: its header with the biography, the releases on disk first, and its History. */
 export function ArtistDetail() {
   return (
     <DetailRoute
@@ -55,47 +46,30 @@ function ArtistPage({ detail }: { detail: ArtistDetailView }) {
   const { artist } = detail;
   const shelves = shelvesOf(detail.albums);
   const actions = useArtistActions(detail);
+  const searchMissing = (phone: boolean) =>
+    detail.albums.some(isMissing) ? (
+      <PrimaryAction
+        phone={phone}
+        icon={Search}
+        label="Search missing"
+        busy={actions.search.isPending}
+        onAct={() => actions.search.mutate()}
+      />
+    ) : null;
   return (
     <ContentContainer>
       <ArtistHeader
         detail={detail}
         held={shelves.library.length}
-        actions={<ArtistActionRow detail={detail} actions={actions} phone={false} />}
-        phoneActions={<ArtistActionRow detail={detail} actions={actions} phone />}
+        menu={<ArtistMenu detail={detail} actions={actions} />}
+        actions={searchMissing(false)}
+        phoneActions={searchMissing(true)}
+        alerts={<ArtistAlerts actions={actions} />}
       />
-      <ArtistAlerts actions={actions} />
       <Releases artistName={artist.name} shelves={shelves} />
-      <About detail={detail} />
       <History detail={detail} />
       {actions.dialogs}
     </ContentContainer>
-  );
-}
-
-function About({ detail }: { detail: ArtistDetailView }) {
-  if (!detail.bio) {
-    return null;
-  }
-  return (
-    <section>
-      <SectionHeading title="About" />
-      <p className="line-clamp-3 max-w-180 text-body-m whitespace-pre-line lg:text-body">
-        {detail.bio}
-      </p>
-      {detail.bio_source_url ? (
-        <p className="mt-1 text-small text-muted-foreground lg:mt-2">
-          <a
-            href={detail.bio_source_url}
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium text-link"
-          >
-            Read more
-          </a>{" "}
-          · From Wikipedia
-        </p>
-      ) : null}
-    </section>
   );
 }
 
@@ -133,14 +107,11 @@ function useDeleteArtist(detail: ArtistDetailView) {
 function useArtistActions(detail: ArtistDetailView) {
   const artist = detail.artist;
   const search = useSearchMissing({ kind: "artist", id: artist.id, title: artist.name });
-  const onDisk = detail.albums.some((album) => album.have_track_count > 0);
-  const plexListing = usePlexLink({ kind: "artist", id: artist.id, onDisk });
   const stopWatching = useStopWatching(artist.id);
   const studioAlbums = useGetStudioAlbums(artist);
   const { handleDelete, dialog } = useDeleteArtist(detail);
   return {
     search,
-    plexListing,
     stopWatching,
     studioAlbums,
     handleDelete,
@@ -155,71 +126,30 @@ function useArtistActions(detail: ArtistDetailView) {
 
 type ArtistActions = ReturnType<typeof useArtistActions>;
 
-interface ActionRowProps {
-  detail: ArtistDetailView;
-  actions: ArtistActions;
-  phone: boolean;
-}
-
-function ArtistMenu({ detail, actions, phone }: ActionRowProps) {
+function ArtistMenu({ detail, actions }: { detail: ArtistDetailView; actions: ArtistActions }) {
   const { stopWatching, studioAlbums, handleDelete } = actions;
   const watched = detail.artist.monitored_album_count;
   const lacking = detail.studio_albums_lacking;
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="icon"
-          className={phone ? PHONE_HEADER_ICON : HEADER_ICON}
-          aria-label="More actions"
-        >
-          <Ellipsis />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {watched > 0 ? (
-          <DropdownMenuItem
-            disabled={stopWatching.isPending}
-            onSelect={() => stopWatching.mutate()}
-          >
-            <EyeOff />
-            Stop watching {albumCountLabel(watched)}
-          </DropdownMenuItem>
-        ) : null}
-        {lacking > 0 ? (
-          <DropdownMenuItem onSelect={() => studioAlbums.getAll.mutate()}>
-            <Download />
-            Get all studio albums ({formatCount(lacking)} more)
-          </DropdownMenuItem>
-        ) : null}
-        {/* handleDelete settles its own failures in the delete dialog. */}
-        <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
-          <Trash2 />
-          Delete artist
+    <HeaderMenu label="More actions">
+      {watched > 0 ? (
+        <DropdownMenuItem disabled={stopWatching.isPending} onSelect={() => stopWatching.mutate()}>
+          <EyeOff />
+          Stop watching {albumCountLabel(watched)}
         </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-function ArtistActionRow(props: ActionRowProps) {
-  const { detail, actions, phone } = props;
-  const { search, plexListing } = actions;
-  return (
-    <>
-      {detail.albums.some(isMissing) ? (
-        <PrimaryAction
-          phone={phone}
-          icon={Search}
-          label="Search missing"
-          busy={search.isPending}
-          onAct={() => search.mutate()}
-        />
       ) : null}
-      <PlexHeaderButton phone={phone} kind="artist" listing={plexListing} />
-      <ArtistMenu {...props} />
-    </>
+      {lacking > 0 ? (
+        <DropdownMenuItem onSelect={() => studioAlbums.getAll.mutate()}>
+          <Download />
+          Get all studio albums ({formatCount(lacking)} more)
+        </DropdownMenuItem>
+      ) : null}
+      {/* handleDelete settles its own failures in the delete dialog. */}
+      <DropdownMenuItem variant="destructive" onSelect={() => void handleDelete()}>
+        <Trash2 />
+        Delete artist
+      </DropdownMenuItem>
+    </HeaderMenu>
   );
 }
 

@@ -1,4 +1,4 @@
-import { Fragment, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ban, ChevronRight, FileVideo, Trash2 } from "lucide-react";
@@ -21,6 +21,7 @@ import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteFile } from "@/hooks/useDeleteFile";
 import { SectionHeading } from "@/components/blocks/detail-header";
 import { QueryBand } from "@/components/blocks/query-band";
+import { ReleaseName } from "@/components/primitives/release-name";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -29,16 +30,6 @@ import { BLOCKLIST_PATH } from "@/routes/admin/settings/sections";
 const CARD = "rounded-lg border border-border bg-card shadow-card";
 const ROW_BUTTON = "h-11 px-4 text-body-m lg:h-9 lg:px-3.5 lg:text-body";
 const ICON_BUTTON = "size-11 lg:size-9";
-
-// A break after each dot or underscore, so a release name wraps between its parts.
-function ReleaseName({ name }: { name: string }) {
-  return name.split(/(?<=[._])/).map((part, i) => (
-    <Fragment key={i}>
-      {i === 0 ? null : <wbr />}
-      {part}
-    </Fragment>
-  ));
-}
 
 function FileRow({
   file,
@@ -382,23 +373,5 @@ export function Details({
         <ExternalLinks movie={movie} />
       </Fact>
     </dl>
-  );
-}
-
-/** The synopsis, three lines until More opens it. */
-export function About({ overview }: { overview: string }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div>
-      <p className={cn("text-body-m lg:text-body", !open && "line-clamp-3")}>{overview}</p>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-        className="-mt-2 inline-flex min-h-11 min-w-11 items-center text-small font-medium text-link lg:mt-1 lg:min-h-0 lg:min-w-0 lg:text-body"
-      >
-        {open ? "Less" : "More"}
-      </button>
-    </div>
   );
 }

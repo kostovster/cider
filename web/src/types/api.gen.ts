@@ -303,26 +303,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/albums/{id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /api/albums/{id}/plex-link` — where an album with a track on disk
-         *     opens in Plex.
-         */
-        get: operations["album_plex_link"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/albums/{id}/refresh": {
         parameters: {
             query?: never;
@@ -541,26 +521,6 @@ export interface paths {
         };
         /** `GET /api/artists/{id}/history` — an artist's track history, newest first. */
         get: operations["artist_history"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/artists/{id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /api/artists/{id}/plex-link` — where an artist with an album on disk
-         *     opens in Plex.
-         */
-        get: operations["artist_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1816,23 +1776,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/movies/{id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** `GET /api/movies/{id}/plex-link` — where a movie on disk opens in Plex. */
-        get: operations["movie_plex_link"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/movies/{id}/refresh": {
         parameters: {
             query?: never;
@@ -2137,26 +2080,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/request/browse/movies/{tmdb_id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /api/request/browse/movies/{tmdb_id}/plex-link` — where a movie on
-         *     disk opens in Plex.
-         */
-        get: operations["browse_movie_plex_link"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/request/browse/series": {
         parameters: {
             query?: never;
@@ -2189,26 +2112,6 @@ export interface paths {
          *     season list.
          */
         get: operations["browse_series_detail"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/request/browse/series/{tvdb_id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /api/request/browse/series/{tvdb_id}/plex-link` — where a series with
-         *     an episode on disk opens in Plex.
-         */
-        get: operations["browse_series_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2715,26 +2618,6 @@ export interface paths {
          *     delete of the series with `delete_files` would remove.
          */
         get: operations["series_owned_files"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/series/{id}/plex-link": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * `GET /api/series/{id}/plex-link` — where a series with an episode on disk
-         *     opens in Plex.
-         */
-        get: operations["series_plex_link"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4810,7 +4693,9 @@ export interface components {
             /**
              * @description Whether cider searches for a copy better than the episode's files: it is
              *     monitored and aired, its best file is below its profile's cutoff under a
-             *     profile with upgrades on, and no open grab or failure backoff holds it.
+             *     profile with upgrades on, none of the files the copy would replace is an
+             *     AVI, WMV, TS, M2TS or MOV, whose length cider cannot read, and no open
+             *     grab or failure backoff holds it.
              */
             seeks_better_copy: boolean;
         };
@@ -6225,24 +6110,6 @@ export interface components {
             kind: "unplaced";
             /** @description Why. */
             reason: components["schemas"]["RefusalReasonView"];
-        };
-        /** @description Where a title opens in Plex. */
-        PlexLinkView: {
-            /** @description The title in the Plex app of an iPhone or iPad. */
-            app_url: string;
-            /** @enum {string} */
-            kind: "listed";
-            /** @description The title in Plex's web app. */
-            web_url: string;
-        } | {
-            /** @enum {string} */
-            kind: "not_listed_yet";
-        } | {
-            /** @enum {string} */
-            kind: "not_listed";
-        } | {
-            /** @enum {string} */
-            kind: "not_connected";
         };
         /**
          * @description The cider library a Plex section's media belongs to — which section field
@@ -9516,43 +9383,6 @@ export interface operations {
             };
         };
     };
-    album_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Album id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description No such album, or no track of it on disk */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     refresh_album: {
         parameters: {
             query?: never;
@@ -10241,43 +10071,6 @@ export interface operations {
             };
             /** @description Music library disabled */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    artist_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Artist id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description No such artist, or nothing by them on disk */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -12988,43 +12781,6 @@ export interface operations {
             };
         };
     };
-    movie_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Movie id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description No such movie, or no file of it */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     refresh_movie: {
         parameters: {
             query?: never;
@@ -13689,57 +13445,6 @@ export interface operations {
             };
         };
     };
-    browse_movie_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description TMDB movie id */
-                tmdb_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description The id is not a TMDB id */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No active request session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Nothing of it on disk */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     browse_series: {
         parameters: {
             query?: {
@@ -13828,57 +13533,6 @@ export interface operations {
             };
             /** @description Browse disabled: no metadata provider configured */
             503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    browse_series_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description TVDB series id */
-                tvdb_id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description The id is not a TVDB id */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No active request session */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No regular episode of it on disk */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -15137,43 +14791,6 @@ export interface operations {
             };
             /** @description No such series */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    series_plex_link: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Series id */
-                id: number;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Where it opens, or why it does not */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PlexLinkView"];
-                };
-            };
-            /** @description No such series, or no regular episode of it on disk */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Plex failure */
-            502: {
                 headers: {
                     [name: string]: unknown;
                 };

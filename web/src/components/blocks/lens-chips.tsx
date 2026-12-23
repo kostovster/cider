@@ -12,8 +12,8 @@ export interface LensChip<V extends string> {
 
 /**
  * A list's lenses as filter chips, each with its count when known; the selected chip is filled
- * with `--foreground`. Chips are 36 px from `lg` and 44 px below it, where the row
- * scrolls sideways to the screen's edge.
+ * with `--foreground`. Chips are 36 px from `lg`, where they wrap, and 44 px below it,
+ * where the row scrolls sideways to the screen's edge.
  */
 export function LensChips<V extends string>({
   label,
@@ -41,7 +41,7 @@ export function LensChips<V extends string>({
       onValueChange={handleValueChange}
       orientation="horizontal"
       className={cn(
-        "-mr-[16px] flex [scrollbar-width:none] gap-2 overflow-x-auto pr-[16px] lg:mr-0 lg:overflow-visible lg:pr-0",
+        "-mr-[16px] flex [scrollbar-width:none] gap-2 overflow-x-auto pr-[16px] lg:mr-0 lg:flex-wrap lg:overflow-visible lg:pr-0",
         className,
       )}
     >

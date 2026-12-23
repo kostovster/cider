@@ -3,12 +3,13 @@ import { useSearchParams } from "react-router";
 import { Search } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 
-import { useBrowseMovies, useBrowseSeries } from "@/hooks/useRequestPortal";
+import { useBrowseMovies, useBrowseSeries, useRequestIdentity } from "@/hooks/useRequestPortal";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { byMatch, inTurn, nameQuery } from "@/lib/names";
 import { isPortalOff, type MovieCardView, type SeriesCardView } from "@/lib/requestApi";
 import { portalChip } from "@/lib/status";
 import { portalTitlePath } from "@/lib/titlePath";
+import { BackLink } from "@/components/primitives/back-link";
 import { Heading } from "@/components/primitives/heading";
 import { PageTitle } from "@/components/primitives/page-title";
 import { Segment } from "@/components/primitives/segment";
@@ -62,9 +63,9 @@ function seriesCard(card: SeriesCardView): Card {
   };
 }
 
-// Two columns where enlarged text leaves three no room for a state's longest word.
+// Fewer columns where enlarged text leaves a state's longest word no room.
 const GRID =
-  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
+  "grid grid-cols-3 gap-x-3 gap-y-4 @max-[16rem]:grid-cols-2 @max-[11rem]:grid-cols-1 sm:grid-cols-4 lg:grid-cols-6 lg:gap-6";
 
 function GridSkeleton() {
   return (
@@ -215,10 +216,19 @@ export function Browse() {
   const movies = useBrowseMovies(term, kind !== "series");
   const series = useBrowseSeries(term, kind !== "movies");
 
+  const { user } = useRequestIdentity();
+
   const title = (
-    <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
-      <PageTitle className="lg:sr-only">Browse</PageTitle>
-    </div>
+    <>
+      {user?.role === "admin" ? (
+        <div className="flex lg:mb-4">
+          <BackLink label="Requests" to="/admin/requests" />
+        </div>
+      ) : null}
+      <div className="mt-1 flex min-h-13 items-center lg:mt-0 lg:min-h-0">
+        <PageTitle className="lg:sr-only">Browse</PageTitle>
+      </div>
+    </>
   );
   if (isPortalOff(movies.error) || isPortalOff(series.error)) {
     return (

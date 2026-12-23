@@ -32,11 +32,10 @@ function historyFilter(raw: string | null): HistoryFilter {
   return raw === "imported" || raw === "failed" ? raw : "all";
 }
 
-function summary(active: readonly QueueItemView[], stuck: number): string {
-  return (
-    dotJoin([...queueParts(active), stuck > 0 ? `${formatCount(stuck)} stuck` : null]) ||
-    NOTHING_DOWNLOADING
-  );
+// How many of the section's count are queued, paused or stuck.
+function standing(active: readonly QueueItemView[], stuck: number): string {
+  const waiting = active.filter(({ state }) => state.kind !== "downloading");
+  return dotJoin([...queueParts(waiting), stuck > 0 ? `${formatCount(stuck)} stuck` : null]);
 }
 
 function Section({
@@ -59,7 +58,7 @@ function Section({
     <section id={id} tabIndex={-1} aria-labelledby={headingId} className="scroll-mt-4 outline-none">
       <div
         className={cn(
-          "flex items-baseline gap-2",
+          "flex flex-wrap items-baseline gap-x-2",
           layout === "desktop" ? "mt-8 mb-3" : "mt-6 mb-2",
         )}
       >
@@ -170,9 +169,15 @@ function Downloading({
   onRemove: (target: RemoveTarget) => void;
 }) {
   const stuck = downloads.data?.stuck ?? [];
-  const count = active !== null && downloads.isSuccess ? active.length + stuck.length : undefined;
+  const read = active !== null && downloads.isSuccess;
   return (
-    <Section id="downloading" title="Downloading" count={count} layout={layout}>
+    <Section
+      id="downloading"
+      title="Downloading"
+      count={read ? active.length + stuck.length : undefined}
+      end={read ? standing(active, stuck.length) : undefined}
+      layout={layout}
+    >
       <div className="flex flex-col gap-4">
         <DownloadingBody
           active={active}
@@ -264,18 +269,10 @@ export function Downloads() {
 
   const stuckIds = new Set(downloads.data?.stuck.map((grab) => grab.queue_id) ?? []);
   const active = items && inListOrder(items.filter((item) => !stuckIds.has(item.id)));
-  const description =
-    active !== null && downloads.isSuccess
-      ? summary(active, downloads.data.stuck.length)
-      : undefined;
 
   return (
     <ContentContainer>
-      <PageHeader
-        title="Downloads"
-        back={{ label: "Home", to: "/admin" }}
-        description={description}
-      />
+      <PageHeader title="Downloads" back={{ label: "Home", to: "/admin" }} />
       <Downloading
         active={active}
         downloads={downloads}

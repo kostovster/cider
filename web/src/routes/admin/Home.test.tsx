@@ -357,13 +357,18 @@ describe("Home's list", () => {
     expect(await within(await nextWeeks()).findByText("Wildwood")).toBeInTheDocument();
   });
 
-  it("says when nothing comes out in the next 4 weeks", async () => {
+  it("says when nothing comes out in the next 4 weeks, and of which kind", async () => {
     stubDesktop();
     serveHome({ calendar: { past: [], next: [], after: [] } });
+    const user = userEvent.setup();
     renderHome();
 
     const region = await nextWeeks();
-    expect(await within(region).findByText("Nothing in the next 4 weeks.")).toBeInTheDocument();
+    expect(await within(region).findByText("Nothing coming up")).toBeInTheDocument();
+    for (const kind of ["Episodes", "Movies", "Albums"]) {
+      await user.click(within(region).getByRole("radio", { name: `${kind} 0` }));
+      expect(within(region).getByText(`No ${kind.toLowerCase()} coming up`)).toBeInTheDocument();
+    }
   });
 
   it("opens the calendar feed from the header's button", async () => {
@@ -390,7 +395,7 @@ describe("Home's list", () => {
     renderHome();
 
     expect(await screen.findByText("Welcome to cider")).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "The next 4 weeks" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Next 4 weeks" })).toBeNull();
     expect(screen.queryByRole("radiogroup", { name: "Show" })).toBeNull();
     expect(await needsYouRows()).toHaveLength(4);
   });
@@ -510,78 +515,103 @@ describe("Arrived this week", () => {
     expect(within(card).queryByRole("list")).toBeNull();
   });
 
-  it("narrows with the chip", async () => {
+  it("stays whole whatever the chips of the coming weeks narrow", async () => {
     stubDesktop();
     serveHome();
     const user = userEvent.setup();
     renderHome();
 
     const card = await arrivedCard();
-    await user.click(screen.getByRole("radio", { name: /Episodes/ }));
-    expect(within(card).getByText("11 episodes")).toBeInTheDocument();
-    expect(tilesOf(card)).toHaveLength(4);
-    await user.click(screen.getByRole("radio", { name: /Albums/ }));
-    expect(within(card).getByText("30 albums")).toBeInTheDocument();
+    const chips = within(await nextWeeks()).getByRole("radiogroup", { name: "Show" });
+    for (const kind of [/Episodes/, /Movies/, /Albums/]) {
+      await user.click(within(chips).getByRole("radio", { name: kind }));
+      expect(within(card).getByText("2 movies · 11 episodes · 30 albums")).toBeInTheDocument();
+      expect(tilesOf(card)).toHaveLength(6);
+    }
   });
 
-  it("is absent when nothing of the chip's kind arrived", async () => {
+  it("stays when nothing of the chip's kind arrived", async () => {
     stubDesktop();
     serveHome({ home: arrivedHome({ albums: 1 }) });
     const user = userEvent.setup();
     renderHome();
 
-    await arrivedCard();
+    const card = await arrivedCard();
     await user.click(screen.getByRole("radio", { name: /Movies/ }));
 
+    expect(within(card).getByText("1 album")).toBeInTheDocument();
+  });
+
+  it("is absent when nothing arrived", async () => {
+    stubDesktop();
+    serveHome({ home: arrivedHome({}) });
+    renderHome();
+
+    expect(await within(await nextWeeks()).findByText("Wildwood")).toBeInTheDocument();
+    expect(await needsYouRows()).toHaveLength(4);
     expect(screen.queryByRole("region", { name: "Arrived this week" })).toBeNull();
   });
 });
 
-describe("Home's title line", () => {
+describe("Home's title", () => {
   const EMPTY = { past: [], next: [], after: [] };
   const failed = () => apiError(500, "internal", "The read failed.");
 
-  async function titleLine(expected: string) {
-    renderHome();
-    expect(await screen.findByText(expected)).toBeInTheDocument();
-  }
-
-  it("leads with what arrived", async () => {
+  it.each([
+    { reads: "answered", served: {}, sees: /^Arrived this week/ },
+    {
+      reads: "answered with nothing",
+      served: { home: arrivedHome({}), calendar: EMPTY },
+      sees: "Nothing coming up",
+    },
+    { reads: "of Home failed", served: { home: failed }, sees: "Couldn't load what needs you" },
+    {
+      reads: "of the calendar failed",
+      served: { calendar: { ...EMPTY, next: failed } },
+      sees: "The read failed.",
+    },
+  ])("has no line under it while its reads $reads", async ({ served, sees }) => {
     stubDesktop();
-    serveHome();
-    await titleLine("43 arrived this week · 30 releases in the next 4 weeks");
-  });
-
-  it("says the coming ones in the phone's short form", async () => {
-    serveHome();
-    await titleLine("43 arrived this week · 30 in the next 4 weeks");
-  });
-
-  it("leaves out an arrived count of none", async () => {
-    stubDesktop();
-    serveHome({ home: arrivedHome({}), calendar: EMPTY });
-    await titleLine("0 releases in the next 4 weeks");
-  });
-
-  it("keeps the count whose read answered", async () => {
-    stubDesktop();
-    serveHome({ home: failed });
-    await titleLine("30 releases in the next 4 weeks");
-  });
-
-  it("keeps the arrived count when the coming ones failed", async () => {
-    stubDesktop();
-    serveHome({ calendar: { ...EMPTY, next: failed } });
-    await titleLine("43 arrived this week");
-  });
-
-  it("is absent when both failed", async () => {
-    stubDesktop();
-    serveHome({ home: failed, calendar: { ...EMPTY, next: failed } });
+    serveHome(served);
     renderHome();
 
-    expect(await screen.findAllByText("The read failed.")).toHaveLength(2);
-    expect(screen.queryByText(/arrived this week$|in the next 4 weeks$/)).toBeNull();
+    expect(await screen.findByText(sees)).toBeInTheDocument();
+    const header = screen.getByRole("heading", { level: 1, name: "Home" }).closest("header");
+    const initial = "O";
+    expect(header).toHaveTextContent(new RegExp(`^Home${initial}Calendar feed$`));
+  });
+});
+
+describe("Home's order", () => {
+  it("leads with what arrived on the computer, then what is coming, beside the rest", async () => {
+    stubDesktop();
+    serveHome();
+    renderHome();
+
+    const inOrder = [
+      await arrivedCard(),
+      await nextWeeks(),
+      await screen.findByRole("region", { name: "Needs you 4" }),
+      await libraryPanel(),
+    ];
+    expect(within(screen.getByRole("main")).getAllByRole("region")).toEqual(inOrder);
+  });
+
+  it("puts what needs the operator first on the phone", async () => {
+    serveHome();
+    renderHome();
+
+    const need = await screen.findByRole("button", { name: "4 need you" });
+    const card = await arrivedCard();
+    const region = await nextWeeks();
+    const inOrder = [card, region, await libraryPanel()];
+    expect(within(screen.getByRole("main")).getAllByRole("region")).toEqual(inOrder);
+    expect(need.compareDocumentPosition(card)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    const chips = within(region).getByRole("radiogroup", { name: "Show" });
+    const [heading, day] = within(region).getAllByRole("heading");
+    expect(heading).toHaveTextContent(/^Next 4 weeks$/);
+    expect(day).toHaveTextContent("TodayWed 11 Nov");
+    expect(day?.compareDocumentPosition(chips)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
   });
 });
 

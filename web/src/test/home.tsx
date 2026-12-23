@@ -93,7 +93,7 @@ export function renderHome(path = "/admin") {
 }
 
 export async function nextWeeks(): Promise<HTMLElement> {
-  return screen.findByRole("region", { name: "The next 4 weeks" });
+  return screen.findByRole("region", { name: "Next 4 weeks" });
 }
 
 export async function needsYouRows(): Promise<HTMLElement[]> {

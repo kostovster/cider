@@ -1,7 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { Link, useParams } from "react-router";
 import { useQuery, type QueryKey } from "@tanstack/react-query";
-import type { LucideIcon } from "lucide-react";
+import { Ellipsis, type LucideIcon } from "lucide-react";
 
 import { errorMessage, isNotFound } from "@/lib/api";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
@@ -9,37 +9,51 @@ import { upperFirst } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useBackTo } from "@/hooks/useBackTo";
 import { useLayout } from "@/hooks/useLayout";
+import { TitleDescription } from "@/components/blocks/title-description";
 import { Artwork, type Thumb } from "@/components/primitives/artwork";
 import { BackLink } from "@/components/primitives/back-link";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { ErrorState } from "@/components/primitives/error-state";
 import { PageTitle } from "@/components/primitives/page-title";
+import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** A header action from `lg`: the drawn 36 px button. */
 export const HEADER_ACTION =
   "h-9 px-3.5 py-0 text-body font-medium has-[>svg]:px-3.5 [&_svg:not([class*='size-'])]:size-4";
-/** An icon-only header action from `lg`: 36 px square. */
-export const HEADER_ICON = "size-9 [&_svg:not([class*='size-'])]:size-4";
-// A header action below `lg`: a 44 px button that takes the row's free width. Its padding is
-// only the least it keeps, so the longest words stand beside three icons on a 375 px screen.
+// A header action below `lg`: a 44 px button that shares the row's width in equal parts. Two
+// stand side by side from 360 px; with larger text each takes a row, then wraps its words.
 const PHONE_HEADER_ACTION =
-  "h-11 flex-1 px-2 text-body-m font-medium has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-5";
-/** An icon-only header action below `lg`: 44 px square. */
-export const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
+  "h-auto min-h-11 flex-[1_1_10rem] px-2 text-body-m font-medium whitespace-normal has-[>svg]:px-2 [&_svg:not([class*='size-'])]:size-5";
+const PHONE_HEADER_ICON = "size-11 [&_svg:not([class*='size-'])]:size-5";
 interface DetailHeaderProps {
   art: Thumb;
   title: string;
   meta: ReactNode;
   /** What holds for the title, from what the server serves; `phone` replaces `sentence` below `lg`. */
   state: { sentence: ReactNode; phone?: ReactNode; detail?: ReactNode };
+  /** The page's `HeaderMenu`. */
+  menu?: ReactNode;
+  /** The row of buttons, which is not there without one; `phoneActions` is the row below `lg`. */
   actions: ReactNode;
   phoneActions: ReactNode;
   /** A muted line under the actions, such as when searching starts. */
   note?: ReactNode;
+  /** The page's own failed actions (`ActionAlerts`), under the buttons that started them. */
+  alerts?: ReactNode;
+  /** What the title is about, last in the header; nothing without a text. */
+  about?: {
+    text: string | null | undefined;
+    source?: ComponentProps<typeof TitleDescription>["source"];
+  };
   back: { label: string; to: string };
   /** The phone title's size: the page title, or the section size for long titles. */
   phoneTitle?: "page" | "section";
@@ -62,25 +76,53 @@ const ART_SHAPE = {
   round: "size-[88px] rounded-full lg:size-[120px]",
 } as const;
 
-/** A rebuilt detail page's header: the way back, the art and title, what holds for the title, its actions. */
+// An artist has one line under the name, or a second that says what is missing: beside the round
+// image they stand at its middle, and longer text starts at its top.
+const TEXT_BESIDE: Readonly<Record<Thumb["shape"], string>> = {
+  poster: "",
+  cover: "",
+  round: "flex min-h-[88px] flex-col justify-center lg:min-h-[120px]",
+};
+
+/**
+ * A detail page's header: the way back with the page's menu, the art and title, what holds for
+ * the title, its buttons and what they failed at, and what the title is about.
+ */
 export function DetailHeader({
   art,
   title,
   meta,
   state,
+  menu,
   actions,
   phoneActions,
   note,
+  alerts,
+  about,
   back,
   phoneTitle = "page",
   spacing = "music",
 }: DetailHeaderProps) {
-  const noteLine = note ? <p className="mt-2 text-small text-muted-foreground">{note}</p> : null;
   const phone = useLayout() === "phone";
+  const sentence = phone ? (state.phone ?? state.sentence) : state.sentence;
+  const buttons = phone ? phoneActions : actions;
+  const below = (
+    <>
+      {buttons ? <div className="mt-4 flex flex-wrap items-center gap-2">{buttons}</div> : null}
+      {note ? <p className="mt-2 text-small text-muted-foreground">{note}</p> : null}
+      {alerts}
+      {about?.text ? (
+        <div className="mt-4">
+          <TitleDescription text={about.text} source={about.source} />
+        </div>
+      ) : null}
+    </>
+  );
   return (
     <header>
-      <div className="flex items-center lg:mb-3">
+      <div className="flex items-center justify-between gap-2 lg:mb-3">
         <BackLink {...back} />
+        {menu}
       </div>
       <div className="mt-1 flex items-start gap-4 lg:mt-0 lg:gap-6">
         <Artwork
@@ -93,16 +135,16 @@ export function DetailHeader({
           )}
           glyphClassName="size-2/5"
         />
-        <div className="min-w-0 flex-1">
+        <div className={cn("min-w-0 flex-1", TEXT_BESIDE[art.shape])}>
           <PageTitle
             className={cn("break-words", phoneTitle === "section" && "max-lg:text-section")}
           >
             {title}
           </PageTitle>
           <div className="mt-1 text-small text-muted-foreground lg:text-body">{meta}</div>
-          <div className={cn("text-small lg:text-body-m", STATE_GAP[spacing])}>
-            {phone ? (state.phone ?? state.sentence) : state.sentence}
-          </div>
+          {sentence ? (
+            <div className={cn("text-small lg:text-body-m", STATE_GAP[spacing])}>{sentence}</div>
+          ) : null}
           {state.detail ? (
             <p
               className={cn(
@@ -113,20 +155,10 @@ export function DetailHeader({
               {state.detail}
             </p>
           ) : null}
-          {phone ? null : (
-            <>
-              <div className="mt-4 flex flex-wrap items-center gap-2">{actions}</div>
-              {noteLine}
-            </>
-          )}
+          {phone ? null : below}
         </div>
       </div>
-      {phone ? (
-        <>
-          <div className="mt-4 flex flex-wrap items-center gap-2">{phoneActions}</div>
-          {noteLine}
-        </>
-      ) : null}
+      {phone ? below : null}
     </header>
   );
 }
@@ -190,19 +222,32 @@ export function PrimaryAction({
 }
 
 /**
- * The header's Find releases. Below `lg` it is drawn only where it `leads` the row, over the
- * free width; beside a primary action the page's menu holds it there.
+ * A title page's seldom used commands, the `DropdownMenuItem`s given, behind one icon named by
+ * `label` at the end of the line with the way back.
  */
-export function FindReleasesButton({
-  phone,
-  leads,
-  onFind,
-}: {
-  phone: boolean;
-  leads: boolean;
-  onFind: () => void;
-}) {
-  return phone && !leads ? null : (
+export function HeaderMenu({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={label}
+        className={cn(
+          PHONE_ICON_BUTTON,
+          // The dots, not the target around them, end on the page's margin.
+          "-mr-[11px] hover:bg-accent data-[state=open]:bg-accent lg:-my-2 lg:-mr-[10px] lg:size-9",
+        )}
+      >
+        <Ellipsis className="size-5.5 lg:size-4" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" alignOffset={10}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The header's Find releases. */
+export function FindReleasesButton({ phone, onFind }: { phone: boolean; onFind: () => void }) {
+  return (
     <Button
       variant="outline"
       className={phone ? PHONE_HEADER_ACTION : HEADER_ACTION}

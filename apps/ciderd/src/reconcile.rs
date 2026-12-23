@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Display;
 
 use cider_common::redact;
-use cider_core::{FailureReason, GrabTargetKind};
+use cider_core::{FailureReason, GrabTargetKind, LengthRefusal};
 use cider_download::{DownloadClientKind, TransferFailures};
 use cider_search::{
     AdapterCache, ErrorCause, QueueItemView, QueueStateView, SearchService, SearchServiceError,
@@ -69,8 +69,8 @@ pub enum FailReason {
     /// removal grace window.
     Removed,
     /// A completed download the movie or TV import loop claimed holds nothing
-    /// the library can use, through the release's own fault. Blocklisted for
-    /// good.
+    /// the library can take. Its release is blocklisted for good, or for a
+    /// while when a held file is at fault.
     Unusable(UnusableContent),
     /// A completed download landed nothing because of cider's own state rather
     /// than the release: the series its grab targeted has left the library, or
@@ -107,13 +107,13 @@ impl FailReason {
     // omission.
 
     // A stall or an error the client reported may pass, so it bars the copy for
-    // a while; the wrong content bars the release for good. A vanished download
+    // a while; the content decides for itself. A vanished download
     // was deleted outside cider and an unwanted one was refused by cider's own
     // library state: neither judged the release.
     const fn blocklist_kind(&self) -> Option<BlocklistKind> {
         match self {
             Self::Stalled | Self::Errored(_) | Self::DeadPost(_) => Some(BlocklistKind::Temporary),
-            Self::Unusable(_) => Some(BlocklistKind::Permanent),
+            Self::Unusable(content) => Some(content.blocklist_kind()),
             Self::Removed | Self::Unwanted => None,
         }
     }
@@ -134,6 +134,9 @@ pub enum UnusableContent {
     NoVideoFile,
     /// Its movie file is too small for the movie's runtime at its resolution.
     TooSmallForRuntime,
+    /// Its movie or episode file was refused for how long it, or the file it
+    /// would replace, is.
+    Length(LengthRefusal),
 }
 
 impl UnusableContent {
@@ -142,6 +145,19 @@ impl UnusableContent {
             Self::NoWantedEpisode => FailureReason::NoWantedEpisode,
             Self::NoVideoFile => FailureReason::NoVideoFile,
             Self::TooSmallForRuntime => FailureReason::TooSmallForRuntime,
+            Self::Length(refusal) => FailureReason::VideoLength(refusal),
+        }
+    }
+
+    // The wrong content stays wrong. A copy refused for the held file has no
+    // fault, so another title, a missing episode or a pick may take it later.
+    const fn blocklist_kind(self) -> BlocklistKind {
+        match self {
+            Self::Length(refusal) if !refusal.blames_the_release() => BlocklistKind::Temporary,
+            Self::NoWantedEpisode
+            | Self::NoVideoFile
+            | Self::TooSmallForRuntime
+            | Self::Length(_) => BlocklistKind::Permanent,
         }
     }
 }
@@ -149,7 +165,7 @@ impl UnusableContent {
 /// Why the movie or TV import loop refused a completed download it claimed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refused {
-    /// It holds nothing the library can use, through the release's own fault.
+    /// It holds nothing the library can take.
     Unusable(UnusableContent),
     /// Its series has left the library, or none of its episodes is monitored or
     /// covered by its grab: cider's own state, not the release, refused it.

@@ -714,7 +714,8 @@ async fn upgrade_replaces_existing_file_in_one_txn() {
     mkv(&media, "better quality");
     let client = FakeDownloadClient::completed("u", "Upgrade Me", media);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "u", &MatchHint::default(), at(100))
@@ -776,7 +777,8 @@ async fn upgrade_deletes_the_superseded_file_from_disk() {
     mkv(&media, "better quality");
     let client = FakeDownloadClient::completed("u", "Upgrade Me", media);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(&client, "u", &MatchHint::default(), at(100))
@@ -878,7 +880,8 @@ async fn a_file_naming_no_tier_takes_its_download_folders_tier() {
         .len();
     let client = FakeDownloadClient::completed("heat", "Heat", release_dir);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     let outcomes = pipeline
         .on_download_complete(
@@ -967,7 +970,8 @@ async fn a_claimed_file_naming_no_tier_takes_its_grabs_release_title_tier() {
     mkv(release_dir.join("a1b2c3d4.mkv"), "the bluray");
     let client = FakeDownloadClient::completed("heat", "a1b2c3d4", release_dir);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     pipeline
         .on_download_complete(
@@ -1617,7 +1621,8 @@ async fn an_upgrade_links_the_replacing_file_to_the_upgrade_grab() {
     mkv(&media, "better quality");
     let client = FakeDownloadClient::completed("hash-1080p", "Upgrade Me", media);
     let (bus, _disp) = common::quiet_bus();
-    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default());
+    let pipeline = ImportPipeline::new(&storage, &bus, &[], AdoptionLock::default())
+        .measured_by(Some(common::lengths()));
 
     pipeline
         .on_download_complete(
@@ -2341,6 +2346,7 @@ impl HeldMovie {
         let client = FakeDownloadClient::completed("heat", release, download.path().to_path_buf());
         let (bus, _disp) = common::quiet_bus();
         ImportPipeline::new(&self.storage, &bus, &[], self.adoptions.clone())
+            .measured_by(Some(common::lengths()))
             .on_download_complete(
                 &client,
                 "heat",

@@ -1800,7 +1800,7 @@ mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
     use std::collections::{BTreeMap, BTreeSet, HashMap};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -1834,6 +1834,7 @@ mod test {
     };
     use cider_test_support::FakeDownloadClient;
     use cider_test_support::file_grab_link::{FileTable, file_grab_links};
+    use cider_test_support::media_files::LengthAnswer;
     use cider_test_support::mocks::{
         EMPTY_FEED, FeedItem, failing_newznab_mock, feed, mount_search, torznab_item,
         tv_newznab_mock,
@@ -5765,6 +5766,107 @@ mod test {
             "the episode below its 4K cutoff is searched, its 4K copy is grabbed over the 1080p \
              one, and the grab covers that episode alone; the episode at its cutoff is not sought",
         );
+    }
+
+    // `number` of the series holding a WEB-DL 1080p file on the disk that answers
+    // `length`.
+    async fn hold_on_disk(
+        storage: &Storage,
+        folder: &Path,
+        (number, episode): (u16, i64),
+        length: LengthAnswer,
+        extension: &str,
+    ) -> PathBuf {
+        let name = format!("Breaking Bad - S03E{number:02} - WEBDL-1080p.{extension}");
+        let path = folder.join(name);
+        std::fs::write(&path, length.file_end()).expect("write the held file");
+        let row = test_util::episode_file(
+            path.display().to_string(),
+            900_000_000,
+            Some(QualityTier::WebDl1080p),
+            None,
+            at(5_000),
+        );
+        let file = storage.episode_files().create(&row).await.expect("the row");
+        storage
+            .episode_files()
+            .attach(file.id, &[episode])
+            .await
+            .expect("the held file backs its episode");
+        path
+    }
+
+    // What the stand-in leaves beside a file it hangs on or cannot read.
+    fn asked_beside(file: &Path) -> Vec<PathBuf> {
+        ["hangs", "asked"]
+            .map(|left| PathBuf::from(format!("{}.{left}", file.display())))
+            .into_iter()
+            .filter(|left| left.exists())
+            .collect()
+    }
+
+    // The search goes by the held file's name, so a disk that does not answer
+    // holds it up neither for a better copy nor for a missing episode.
+    #[tokio::test]
+    async fn the_search_asks_no_held_episode_file() {
+        const DOUBLE: &str = "Breaking.Bad.S03E07E08.2160p.WEB-DL.x265-FLUX";
+        for (extension, answer, grabbed) in [
+            ("mkv", LengthAnswer::Hangs, 1),
+            ("mkv", LengthAnswer::Fails, 1),
+            ("avi", LengthAnswer::Fails, 0),
+        ] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let folder = TempDir::new().expect("the library");
+            let ids = seed_series_in(&storage, 81189, &[7], four_k_profile(), None).await;
+            let held = hold_on_disk(&storage, folder.path(), (7, ids[0]), answer, extension).await;
+            let indexer = ranked_tv_indexer(&[(UHD_EPISODE, UHD_MAGNET)]).await;
+            seed_indexer(&storage, "primary", &indexer).await;
+            let client = FakeDownloadClient::new();
+
+            let tick = tick_at(&storage, &client, no_throttle(), 10_000).await;
+
+            assert_eq!(
+                (grabbed, grabbed, Vec::<PathBuf>::new()),
+                (
+                    tick.considered,
+                    client.enqueued_count(),
+                    asked_beside(&held)
+                ),
+                "a better copy over {extension}, {answer:?}",
+            );
+        }
+        for by_hand in [false, true] {
+            let TestStorage { storage, dir: _dir } = storage().await;
+            let (bus, _disp) = quiet_bus();
+            let folder = TempDir::new().expect("the library");
+            let ids = seed_series_in(&storage, 81189, &[7, 8], four_k_profile(), None).await;
+            let hangs = LengthAnswer::Hangs;
+            let held = hold_on_disk(&storage, folder.path(), (8, ids[1]), hangs, "mkv").await;
+            let indexer = ranked_tv_indexer(&[(DOUBLE, UHD_MAGNET)]).await;
+            seed_indexer(&storage, "primary", &indexer).await;
+            let client = FakeDownloadClient::new();
+
+            if by_hand {
+                let series = storage.series().by_id(1).await.expect("a read");
+                super::search_series_missing_now(
+                    &storage,
+                    &dialling_cache(),
+                    &bus,
+                    Arc::new(ClientList::qbittorrent(1, client.clone())),
+                    &series.expect("the series"),
+                    at(10_000),
+                )
+                .await;
+            } else {
+                tick_at(&storage, &client, no_throttle(), 10_000).await;
+            }
+
+            assert_eq!(
+                (1, Vec::<PathBuf>::new()),
+                (client.enqueued_count(), asked_beside(&held)),
+                "a missing episode whose release names the held one, by hand: {by_hand}",
+            );
+        }
     }
 
     #[tokio::test]

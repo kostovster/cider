@@ -4,6 +4,7 @@ mod acquire;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
+mod child;
 mod cleanup;
 mod config;
 mod credential_probe;
@@ -16,11 +17,11 @@ mod library_loops;
 mod library_publisher;
 mod library_scan;
 mod library_scan_pipeline;
+mod media_length;
 mod movies;
 mod music;
 mod orphan_sweep;
 mod pepper;
-mod plex_links;
 mod queue_poll;
 mod reconcile;
 mod reload;
@@ -48,6 +49,7 @@ use cider_api::{ApiKeyVerifier, EventHub, RouterDeps, TrustConfig};
 use cider_common::config::CookieSecureMode;
 use cider_common::settings_validation::EgressPolicy;
 use cider_common::{config::load_toml, signal::shutdown_signal, tracing as cider_tracing};
+use cider_import::settle::fingerprint::Program;
 use cider_metadata::tmdb::TmdbProvider;
 use cider_storage::Storage;
 
@@ -55,6 +57,7 @@ use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
+use crate::media_length::Request as MediaLengthRequest;
 use crate::movies::MovieCollaborators;
 use crate::tv::TvCollaborators;
 
@@ -119,6 +122,9 @@ enum Command {
     /// Fingerprint one audio file for the server, in a child process of its own.
     #[command(name = cider_import::settle::fingerprint::SUBCOMMAND, hide = true)]
     Fingerprint(FingerprintRequest),
+    /// Read one video file's length for the server, in a child process of its own.
+    #[command(name = cider_import::length::SUBCOMMAND, hide = true)]
+    MediaLength(MediaLengthRequest),
     /// Print what the boot re-judge of recorded album files would do, planned
     /// on a private copy of the database; safe beside a running cider, and
     /// nothing in the data directory or the library is changed.
@@ -129,6 +135,7 @@ fn main() -> Result<()> {
     let mut cli = Cli::parse();
     match cli.command.take() {
         Some(Command::Fingerprint(request)) => request.run(),
+        Some(Command::MediaLength(request)) => request.run(),
         Some(Command::Apikey(command)) => run(&cli, Some(command)),
         Some(Command::RejudgePlan) => print_rejudge_plan(&cli),
         None => run(&cli, None),
@@ -146,8 +153,8 @@ fn print_rejudge_plan(cli: &Cli) -> Result<()> {
         .block_on(music::print_rejudge_plan(cfg))
 }
 
-// The fingerprint child never comes here: it starts no tracing and loads no
-// config, as its standard output carries only its answer.
+// A child asked about one file never comes here: it starts no tracing and loads
+// no config, as its standard output carries only its answer.
 fn run(cli: &Cli, apikey: Option<ApiKeyCommand>) -> Result<()> {
     cider_tracing::init(SERVICE_NAME, cider_tracing::CIDERD_FILTER_DIRECTIVES);
     let (cfg, trust) = cli.load_config()?;
@@ -373,6 +380,18 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     let refile_turns = adoptions.clone();
     let split_turns = adoptions.clone();
 
+    // A file's length and fingerprint are read in a child copy of this binary,
+    // never here.
+    let program = std::env::current_exe()
+        .inspect_err(|err| {
+            tracing::warn!(
+                error = %err,
+                "ciderd's own path did not read, so until a restart every movie or episode download whose length must be known waits, and the library scan and the re-judge of recorded files compare no audio by fingerprint",
+            );
+        })
+        .ok()
+        .map(Program::new);
+
     // Movie-library collaborators (TMDB + Plex + the bus). `None` when TMDB has
     // no key: the movie surface stays unwired and its routes / tools fail closed.
     let collaborators = tmdb
@@ -387,6 +406,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
                 jellyfin.clone(),
                 adoptions.clone(),
             )
+            .measured_by(program.clone())
         })
         .map_or_else(
             || {
@@ -422,7 +442,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         plex.as_ref(),
         jellyfin.as_ref(),
         &adoptions,
-    );
+    )
+    .map(|tv| Arc::new(tv.measured_by(program.clone())));
     // The REST `cider_api::SeriesLibrary` port; the unsize coercion happens at
     // the typed binding (no `as` cast). `None` when no series-metadata provider
     // is configured, leaving the surface failing closed.
@@ -480,11 +501,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     );
     let cleanup_port: Arc<dyn cider_api::CleanupPort> = Arc::new(cleanup_engine.clone());
 
-    let plex_links: Arc<dyn cider_api::PlexLinks> = Arc::new(plex_links::LibraryInPlex::new(
-        storage.clone(),
-        plex.clone(),
-    ));
-
     // Artwork proxy: cache under the data dir (the DB file's parent). The
     // managed cider-http client (never raw reqwest) is built lazily on the first
     // cache miss inside the cache.
@@ -499,19 +515,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // router wires and the background scan engine spawned below (one pipeline, two
     // trait objects).
     let scan_review_decisions = ReviewDecisionLock::default();
-    // Fingerprints decode in a child copy of this binary, never here.
-    let ciderd = std::env::current_exe()
-        .inspect_err(|err| {
-            tracing::warn!(
-                error = %err,
-                "ciderd's own path did not read, so the library scan and the re-judge of recorded files compare no audio by fingerprint",
-            );
-        })
-        .ok();
-    let fingerprints = ciderd
-        .clone()
-        .map(cider_import::settle::fingerprint::Program::new);
-    let rejudge_fingerprints = ciderd.map(cider_import::settle::fingerprint::Program::new);
     let scan_pipeline = Arc::new(library_scan_pipeline::CiderScanPipeline::new(
         storage.clone(),
         Arc::clone(&event_bus),
@@ -520,7 +523,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             movie: collaborators.clone(),
             tv: tv_collaborators.clone(),
             music: music_collaborators.clone(),
-            fingerprints,
+            fingerprints: program.clone(),
         },
         adoptions,
         scan_review_decisions.clone(),
@@ -547,7 +550,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_ops,
         browse: browse_provider,
         probe,
-        plex_links,
         security_status,
         restart: restart.clone(),
     });
@@ -694,7 +696,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             music
                 .rejudge_recorded_files(
                     library.as_ref(),
-                    rejudge_fingerprints.as_ref(),
+                    program.as_ref(),
                     &stopping,
                     Timestamp::now(),
                 )
@@ -822,7 +824,7 @@ fn build_tv_collaborators(
     plex: Option<&Arc<cider_mediaserver::PlexClient>>,
     jellyfin: Option<&Arc<cider_mediaserver::JellyfinClient>>,
     adoptions: &cider_import::AdoptionLock,
-) -> Option<Arc<TvCollaborators>> {
+) -> Option<TvCollaborators> {
     tmdb.map(|tmdb| {
         TvCollaborators::build(
             storage.clone(),
@@ -841,7 +843,7 @@ fn build_tv_collaborators(
         },
         |tv_collaborators| {
             tracing::info!("tv library + import + rss sync configured");
-            Some(Arc::new(tv_collaborators))
+            Some(tv_collaborators)
         },
     )
 }

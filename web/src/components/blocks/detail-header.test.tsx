@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MicVocal, Search } from "lucide-react";
@@ -11,10 +12,12 @@ import {
   DetailHeader,
   DetailRoute,
   FindReleasesButton,
+  HeaderMenu,
   PrimaryAction,
   SectionHeading,
 } from "@/components/blocks/detail-header";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { apiError } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
@@ -57,7 +60,7 @@ describe("DetailHeader", () => {
   });
 
   it.each([
-    { phone: true, sized: ["h-11", "flex-1"] },
+    { phone: true, sized: ["min-h-11"] },
     { phone: false, sized: ["h-9"] },
   ])("draws the primary action, off while busy: phone $phone", ({ phone, sized }) => {
     render(
@@ -69,30 +72,85 @@ describe("DetailHeader", () => {
   });
 
   it.each([
-    { phone: true, leads: true, sized: ["h-11", "flex-1"] },
-    { phone: false, leads: true, sized: ["h-9"] },
-    { phone: false, leads: false, sized: ["h-9"] },
-  ])(
-    "draws Find releases with its word: phone $phone, leading $leads",
-    ({ phone, leads, sized }) => {
-      const onFind = vi.fn();
-      const { container } = render(
-        <FindReleasesButton phone={phone} leads={leads} onFind={onFind} />,
-      );
-      const button = screen.getByRole("button", { name: "Find releases" });
-      fireEvent.click(button);
-      expect(onFind).toHaveBeenCalledOnce();
-      expect(button).toHaveClass(...sized);
-      expect(button).toHaveTextContent("Find releases");
-      expect(container.querySelector("svg.lucide-list-filter")).not.toBeNull();
-    },
-  );
+    { phone: true, sized: ["min-h-11"] },
+    { phone: false, sized: ["h-9"] },
+  ])("draws Find releases with its word: phone $phone", ({ phone, sized }) => {
+    const onFind = vi.fn();
+    const { container } = render(<FindReleasesButton phone={phone} onFind={onFind} />);
+    const button = screen.getByRole("button", { name: "Find releases" });
+    fireEvent.click(button);
+    expect(onFind).toHaveBeenCalledOnce();
+    expect(button).toHaveClass(...sized);
+    expect(button).toHaveTextContent("Find releases");
+    expect(container.querySelector("svg.lucide-list-filter")).not.toBeNull();
+  });
 
-  it("leaves Find releases to the menu on the phone where it does not lead", () => {
-    const { container } = render(
-      <FindReleasesButton phone leads={false} onFind={() => undefined} />,
+  it.each([
+    { width: "phone", action: "Search missing on the phone" },
+    { width: "desktop", action: "Search missing" },
+  ])("stands in one order on the $width, each part under the last", ({ width, action }) => {
+    if (width === "desktop") {
+      stubDesktop();
+    }
+    renderHeader({
+      menu: <HeaderMenu label="More actions">{null}</HeaderMenu>,
+      note: "Searching starts on 3 Dec.",
+      alerts: <p role="alert">No indexer is enabled.</p>,
+      about: { text: "A remix record." },
+    });
+
+    const parts = [
+      screen.getByRole("link", { name: "The 2 Bears" }),
+      screen.getByRole("button", { name: "More actions" }),
+      screen.getByRole("heading", { level: 1 }),
+      screen.getByText("Single · 2012 · The 2 Bears · Monitored"),
+      screen.getByText("4 of 5 tracks · track 1 is missing"),
+      screen.getByRole("button", { name: action }),
+      screen.getByText("Searching starts on 3 Dec."),
+      screen.getByRole("alert"),
+      screen.getByRole("region", { name: "About" }),
+    ];
+    const inDocument = [...parts].sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
     );
-    expect(container).toBeEmptyDOMElement();
+    expect(inDocument).toEqual(parts);
+  });
+
+  it("holds nothing under its title with no button and nothing to tell", () => {
+    renderHeader({
+      state: { sentence: null },
+      actions: null,
+      phoneActions: null,
+      about: { text: null },
+    });
+
+    const header = screen.getByRole("banner");
+    expect(header).toHaveTextContent(
+      /^The 2 BearsTake a Look Around \(Remixes\)Single · 2012 · The 2 Bears · Monitored$/,
+    );
+    const meta = screen.getByText("Single · 2012 · The 2 Bears · Monitored");
+    expect(meta.nextElementSibling).toBeNull();
+    expect(header.lastElementChild).toContainElement(meta);
+  });
+
+  it("opens its menu and gives the focus back to it", async () => {
+    const user = userEvent.setup();
+    const onEdit = vi.fn();
+    renderHeader({
+      menu: (
+        <HeaderMenu label="More actions">
+          <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+        </HeaderMenu>
+      ),
+    });
+
+    const menu = screen.getByRole("button", { name: "More actions" });
+    await user.click(menu);
+    expect(menu).toHaveAttribute("aria-expanded", "true");
+    await user.click(await screen.findByRole("menuitem", { name: "Edit" }));
+
+    expect(onEdit).toHaveBeenCalledOnce();
+    await waitFor(() => expect(menu).toHaveFocus());
   });
 
   it("leads with the back link, then the title, its meta line and its state", () => {

@@ -488,7 +488,6 @@ describe("invalidateLibrary", () => {
     "artist-lookup",
     "album-lookup",
     "my-sessions",
-    "plex-link", // asks Plex, at its own pace
     "plex-settings",
     "queue",
     "reconcile-settings",

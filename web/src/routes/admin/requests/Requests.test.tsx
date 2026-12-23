@@ -1,19 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse, ws } from "msw";
 import { Toaster } from "sonner";
 
 import type { AdminRequestView } from "@/lib/api";
+import { App } from "@/App";
 import { formatDayMonth } from "@/lib/format";
 import { server } from "@/test/server";
 import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";
+import { Location } from "@/test/where";
 import {
   adminRequestsHandler,
   apiError,
   makeAdminRequestView,
   makeEpisodesReady,
+  makeHomeView,
+  makeIdentity,
+  makeMeResponse,
   makeRequestsMockup,
   makeSearchMissingView,
   type RequestListStatus,
@@ -76,7 +81,7 @@ describe("Requests (R2-16)", () => {
     serveRequests();
     renderRequests();
 
-    expect(await screen.findByText("2 waiting for you")).toBeInTheDocument();
+    expect(await screen.findByText("The Altruists")).toBeInTheDocument();
     await screen.findByText("Ali G: Who Iz I?");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "Waiting for approval",
@@ -691,12 +696,93 @@ describe("Requests (R2-16)", () => {
     serveRequests({ pending: [] });
     renderRequests();
 
-    expect(await screen.findByText("6 on the way")).toBeInTheDocument();
+    expect(await screen.findByText("Klara and the Sun")).toBeInTheDocument();
     await screen.findByText("Ali G: Who Iz I?");
     expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual([
       "On the way",
       "Completed",
     ]);
+  });
+
+  const failed = () => apiError(500, "internal", "database is locked");
+
+  it.each([
+    { when: "a request waits", lists: {}, sees: "The Altruists" },
+    { when: "only something is on the way", lists: { pending: [] }, sees: "Klara and the Sun" },
+    { when: "the waiting ones failed", lists: { pending: failed }, sees: "database is locked" },
+    {
+      when: "the approved ones failed",
+      lists: { pending: [], approved: failed },
+      sees: "database is locked",
+    },
+  ])("has no line under its title when $when", async ({ lists, sees }) => {
+    stubDesktop();
+    serveRequests(lists);
+    renderRequests();
+
+    expect(await screen.findByText(sees)).toBeInTheDocument();
+    await screen.findByText("Ali G: Who Iz I?");
+    const header = screen.getByRole("heading", { level: 1 }).closest("header");
+    expect(header).toHaveTextContent(/^RequestsBrowse and request$/);
+  });
+
+  it("has no line under its title while the lists load", async () => {
+    stubDesktop();
+    serveRequests({ pending: [], approved: [] });
+    renderRequests();
+
+    expect(screen.queryByText("Nothing waiting for you")).toBeNull();
+    expect(await screen.findByText("Nothing waiting for you")).toBeInTheDocument();
+  });
+
+  it("offers the household's pages in its header on the computer", async () => {
+    stubDesktop();
+    serveRequests();
+    renderRequests();
+
+    const link = screen.getByRole("link", { name: "Browse and request" });
+    expect(link).toHaveAttribute("href", "/request/browse");
+    expect(link.closest("header")).toContainElement(screen.getByRole("heading", { level: 1 }));
+    await screen.findByText("The Altruists");
+  });
+
+  it("offers the household's pages in its last row on the phone", async () => {
+    serveRequests();
+    renderRequests();
+
+    const declined = await screen.findByRole("button", { name: "2 declined" });
+    const link = screen.getByRole("link", { name: "Browse and request" });
+    expect(link).toHaveAttribute("href", "/request/browse");
+    expect(link).toHaveAccessibleDescription("The pages your household uses");
+    expect(declined.compareDocumentPosition(link)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("is as it was left when gone back to from the household's pages", async () => {
+    serveRequests();
+    server.use(
+      http.get("/api/me", () => HttpResponse.json(makeIdentity({ username: "owner" }))),
+      http.get("/api/home", () => HttpResponse.json(makeHomeView())),
+      http.get("/api/request/me", () => HttpResponse.json(makeMeResponse({ role: "admin" }))),
+      http.get("/api/request/me/requests", () => HttpResponse.json([])),
+      http.get("/api/request/browse/:kind", () => HttpResponse.json([])),
+      ws.link(/\/ws$/).addEventListener("connection", () => undefined),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <App />
+        <Location />
+      </>,
+      ["/admin/requests"],
+    );
+
+    await user.click(await screen.findByRole("button", { name: "2 declined" }));
+    await user.click(screen.getByRole("link", { name: "Browse and request" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Browse" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Requests" }));
+
+    expect(await screen.findByRole("region", { name: "Declined" })).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent("/admin/requests?open=declined");
   });
 
   it("puts a failed list in its own part with Retry, the others still shown", async () => {
@@ -745,15 +831,6 @@ describe("Requests (R2-16)", () => {
     failing = false;
     await userEvent.click(within(section("Completed")).getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "2 declined" })).toBeInTheDocument();
-  });
-
-  it("leaves the count out when the waiting list fails to load", async () => {
-    stubDesktop();
-    serveRequests({ pending: () => apiError(500, "internal", "database is locked") });
-    renderRequests();
-
-    expect(await screen.findByText("database is locked")).toBeInTheDocument();
-    expect(screen.queryByText(/waiting for you/)).not.toBeInTheDocument();
   });
 
   it("says a title that left the library is not in it", async () => {
