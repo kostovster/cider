@@ -6,11 +6,11 @@ import type {
   SkippedSourceView,
   SourceCauseView,
 } from "@/lib/api";
-import { DOWNLOAD_CLIENT_KIND_VALUES } from "@/components/blocks/connection-editor-schema";
 import {
   CLIENT_PROTOCOLS,
   clientFacts,
   clientSince,
+  DOWNLOAD_CLIENT_KIND_VALUES,
   hostOf,
   indexerUsage,
   isSoulseek,

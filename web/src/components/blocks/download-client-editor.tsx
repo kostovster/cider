@@ -2,14 +2,13 @@ import { useId, useRef, useState } from "react";
 import { Controller, useFieldArray, useFormState, type Control } from "react-hook-form";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 
+import { DOWNLOAD_CLIENT_KIND_VALUES, type DownloadClientKind } from "@/lib/connections";
 import { cn } from "@/lib/utils";
 import {
   DOWNLOAD_CLIENT_FORMS,
-  DOWNLOAD_CLIENT_KIND_VALUES,
   leavesStoredAddress,
   secretAgain,
   toDownloadClientKind,
-  type DownloadClientKind,
   type DownloadClientAuthKind,
   type DownloadClientFormValues,
 } from "@/components/blocks/connection-editor-schema";

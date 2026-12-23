@@ -6,10 +6,10 @@ import { http, HttpResponse } from "msw";
 import { useQuery } from "@tanstack/react-query";
 
 import { api, type DownloadClientView } from "@/lib/api";
+import type { DownloadClientKind } from "@/lib/connections";
 import { queryKeys } from "@/lib/queryKeys";
 import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import type { DownloadClientKind } from "@/components/blocks/connection-editor-schema";
 import {
   DownloadClientEditor,
   DownloadClientPane,
