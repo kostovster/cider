@@ -104,9 +104,8 @@ type Phase =
 /** What one confirm goes through, from its question to its answer; it draws nothing. */
 export function useConfirmState() {
   const [phase, setPhase] = useState<Phase | null>(null);
-  const [checkbox, setCheckbox] = useState(false);
-  const [extraCheckbox, setExtraCheckbox] = useState(false);
-  const [takeover, setTakeover] = useState(false);
+  // A number for each question, so what is drawn for one keeps nothing of the one before.
+  const [asked, setAsked] = useState(0);
   // Set together with the phase: a loader or an action can settle before the
   // next render, and must see which confirm is current.
   const pendingRef = useRef<PendingConfirm | null>(null);
@@ -115,9 +114,7 @@ export function useConfirmState() {
 
   const ready = useCallback((options: ConfirmOptions) => {
     setPhase({ kind: "ready", options });
-    setCheckbox(options.checkboxDefault ?? false);
-    setExtraCheckbox(false);
-    setTakeover(false);
+    setAsked((count) => count + 1);
   }, []);
 
   const close = useCallback((focusAfter?: HTMLElement | null) => {
@@ -163,22 +160,17 @@ export function useConfirmState() {
     current.cancelled();
   };
 
-  const accept = async () => {
+  const accept = async (choices: ConfirmResult) => {
     const current = pendingRef.current;
     if (!current || phase?.kind !== "ready") {
       return;
     }
     const { options } = phase;
-    const result = {
-      checkbox: takeover || checkbox,
-      extraCheckbox: takeover || extraCheckbox,
-      takeover,
-    };
     if (options.action) {
       setPhase({ kind: "running", options });
       let next: ConfirmOptions | undefined;
       try {
-        next = (await options.action(result)) ?? undefined;
+        next = (await options.action(choices)) ?? undefined;
       } catch (error) {
         if (pendingRef.current !== current) {
           current.failed(error);
@@ -210,7 +202,7 @@ export function useConfirmState() {
     if (pendingRef.current === current) {
       close(options.returnFocus?.(true));
     }
-    current.confirmed(result);
+    current.confirmed(choices);
   };
 
   const handleCloseAutoFocus = (event: Event) => {
@@ -224,12 +216,7 @@ export function useConfirmState() {
 
   return {
     phase,
-    checkbox,
-    setCheckbox,
-    extraCheckbox,
-    setExtraCheckbox,
-    takeover,
-    setTakeover,
+    asked,
     ask,
     cancel,
     accept,
@@ -237,3 +224,5 @@ export function useConfirmState() {
     handleCloseAutoFocus,
   };
 }
+
+export type ConfirmState = ReturnType<typeof useConfirmState>;
