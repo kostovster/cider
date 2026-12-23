@@ -74,7 +74,6 @@ impl DownloadLocks {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_download::DownloadClientId;
 
     use super::{DownloadKey, DownloadLocks};

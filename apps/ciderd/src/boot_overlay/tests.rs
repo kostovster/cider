@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use super::{
     OverlayError, apply, overlay_jellyfin, overlay_metadata, overlay_plex, overlay_webhooks,
 };

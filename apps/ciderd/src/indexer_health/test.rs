@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::future::{Ready, ready};
 use std::sync::Arc;
 use std::time::Duration;

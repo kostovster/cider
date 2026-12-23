@@ -231,7 +231,6 @@ fn refusal_already_stored(record: &DownloadClientRecord) -> bool {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, Health};
     use cider_download::DownloadClientId;

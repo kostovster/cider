@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{IMDB_MAX_DIGITS, IdError, ImdbId, MbId, TmdbId, TvdbId};
 
 #[test]

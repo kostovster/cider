@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::borrow::Cow;
 use std::fs;
 use std::io;

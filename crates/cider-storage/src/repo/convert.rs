@@ -269,7 +269,6 @@ pub(super) fn str_to_url_opt(
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::panic)]
     use jiff::Timestamp;
 
     use super::{datetime_to_unix, unix_to_datetime};

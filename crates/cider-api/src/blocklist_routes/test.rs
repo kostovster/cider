@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use super::{BlocklistEntryView, delete_blocklist_entry, list_blocklist};
 use axum::Router;
 use axum::body::{Body, to_bytes};

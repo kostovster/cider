@@ -1,10 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "tests may panic to signal failure"
-)]
-
 // The indexer fixtures below are wiremock servers on `127.0.0.1`, which the fail-closed default policy refuses — these tests exercise the search, not the guard, so they carry the operator's opt-in explicitly.
 fn dialling_cache() -> crate::AdapterCache {
     crate::AdapterCache::with_policy(cider_common::settings_validation::EgressPolicy::new(true))

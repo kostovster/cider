@@ -158,7 +158,6 @@ fn api_key(auth: &IndexerAuth) -> Option<String> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::collections::BTreeSet;
 
     use url::Url;

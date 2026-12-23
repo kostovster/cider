@@ -1007,8 +1007,6 @@ mod test;
 
 #[cfg(test)]
 mod boot_clients_test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::sync::Arc;
 
     use cider_common::config::SecretString;

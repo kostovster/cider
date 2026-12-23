@@ -129,7 +129,6 @@ pub fn root_element(body: &[u8]) -> Option<BytesStart<'_>> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{NewznabErrorReply, is_login_wall, looks_like_torrent, newznab_error};
 
     const TORRENT: &[u8] = b"d8:announce3:foo4:infod6:lengthi1e4:name1:xee";

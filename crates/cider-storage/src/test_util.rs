@@ -256,7 +256,6 @@ fn migrated_bytes() -> Vec<u8> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::Role;
     use tempfile::TempDir;
 

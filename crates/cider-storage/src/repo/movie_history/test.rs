@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{ConsecutiveFailures, MovieFailure, NewMovieHistory};
 use crate::repo::movie::NewMovie;
 use crate::storage::Storage;

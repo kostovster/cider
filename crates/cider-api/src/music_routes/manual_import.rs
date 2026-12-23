@@ -407,7 +407,6 @@ async fn publish_artist_changed(storage: &Storage, hub: &EventHub, album_id: i64
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{MAX_MAPPED_FILES, ManualImportFileRequest, ManualImportRequest};
 
     fn request(count: usize, token: &str) -> ManualImportRequest {

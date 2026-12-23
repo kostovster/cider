@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::net::{IpAddr, Ipv4Addr, TcpListener};
 
 use cider_common::settings_validation::EgressPolicy;

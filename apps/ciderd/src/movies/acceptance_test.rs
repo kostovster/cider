@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_core::{ImdbId, TitledWork};
 
 use super::release_is_the_movie;

@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::panic)]
 use super::{
     AuthInput, AuthUpdate, CreateDownloadClientRequest, CreateIndexerRequest, HealthView,
     IndexerStats, IndexerView, ProbeDownloadClientRequest, ProbeIndexerRequest, ProbeStatusView,

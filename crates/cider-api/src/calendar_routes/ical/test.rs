@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, civil};
 

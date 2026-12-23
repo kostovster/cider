@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::os::unix::fs::MetadataExt as _;
 
 use jiff::SignedDuration;

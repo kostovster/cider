@@ -90,7 +90,6 @@ fn parse_with_port(entry: &str) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{extract_client_ip, is_trusted_peer};
     use crate::auth::ratelimit::{LoginRateLimitConfig, LoginRateLimiter, RetryAfter};
     use axum::http::HeaderMap;

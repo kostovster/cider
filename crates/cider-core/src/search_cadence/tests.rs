@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use jiff::{SignedDuration, Timestamp};
 
 use crate::{Movie, TmdbId};

@@ -300,7 +300,6 @@ mod test;
 
 #[cfg(test)]
 mod series_test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::sync::Arc;
 
     use cider_core::{

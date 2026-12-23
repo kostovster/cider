@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{NewSeason, SearchCycle, StorageError};
 use crate::repo::episode::NewEpisode;
 use crate::repo::series::NewSeries;

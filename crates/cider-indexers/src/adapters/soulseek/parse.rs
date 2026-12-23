@@ -156,7 +156,6 @@ fn build_slsk_url(peer: &str, filename: &str) -> Option<Url> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::{build_slsk_url, is_complete, releases};
     use crate::error::ParseErrorKind;
     use cider_core::{AudioAttributes, ReleaseProtocol, SourceSignals};

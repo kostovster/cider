@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     BRAKE_MIN_ROWS, DiskProbe, FileRow, FileTable, RetireTally, SweepSummary, plan_sweep,
     probe_disk, retire_row, retire_rows, root_is_mounted,

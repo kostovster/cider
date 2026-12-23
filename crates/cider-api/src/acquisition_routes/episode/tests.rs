@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
 use cider_core::{

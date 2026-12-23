@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;

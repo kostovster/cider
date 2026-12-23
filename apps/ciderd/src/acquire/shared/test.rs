@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use super::{
     ClaimedGrab, LoopClaim, MediaType, UNMATCHED_SAMPLE_PER_TICK, UnmatchedSampler,
     VIDEO_TRANSPORTS, enabled_download_clients, loop_claim, map_push_error, map_search_error,

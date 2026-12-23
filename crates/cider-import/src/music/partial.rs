@@ -191,8 +191,6 @@ fn counted(stem: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
-
     use std::path::{Path, PathBuf};
 
     use cider_core::MediaType;

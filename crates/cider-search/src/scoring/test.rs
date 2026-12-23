@@ -1,9 +1,3 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    reason = "tests may panic to signal failure"
-)]
 use std::collections::BTreeSet;
 
 use jiff::{SignedDuration, Timestamp};

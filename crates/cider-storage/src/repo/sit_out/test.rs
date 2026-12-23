@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::num::NonZeroU32;
 use std::time::Duration;
 

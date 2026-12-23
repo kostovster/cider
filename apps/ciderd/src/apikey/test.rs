@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::error::Error as _;
 
 use cider_common::auth::api_key::lookup_prefix;

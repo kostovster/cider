@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     HttpError, MAX_RESPONSE_BODY_BYTES, MAX_RETRY_AFTER, MAX_UPSTREAM_BODY_BYTES,
     is_cloudflare_challenge, map_answer, map_response, read_body_capped, retry_after, send,

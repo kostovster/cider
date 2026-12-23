@@ -582,7 +582,6 @@ fn run_serial() -> Result<(), String> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::path::Path;
 
     use super::{DEP_RULES, e2e_targets, e2e_tests, member_coverage_violations, run_script};

@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     MAX_RELEASE_NAME_BYTES, SeriesAlias, SeriesAliasError, SeriesTitleKey, TargetTitles,
     TitledAlbum, TitledSeries, TitledWork, clean_title, is_disc_image_or_3d_for_target,

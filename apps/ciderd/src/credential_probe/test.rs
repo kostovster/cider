@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use std::time::{Duration, Instant};
 
 use cider_api::CredentialProbe;

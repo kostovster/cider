@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     EpisodeCopyChange, EpisodeRefile, EpisodeRelocation, EpisodeUnlink, HeldEpisodeFile,
     NewEpisodeFile, NewEpisodeImport, OnDelete, SettledEpisodeCopy, StorageError,

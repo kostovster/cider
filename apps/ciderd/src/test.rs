@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{Cli, CookieExposure, classify_cookie_exposure};
 use crate::config::CiderdConfig;
 use cider_api::TrustConfig;

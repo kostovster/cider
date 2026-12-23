@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use crate::test_util::{TestStorage, storage};
 
 use crate::error::StorageError;

@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use super::{Storage, TvCollaborators, import_completed_with_client};
 use async_trait::async_trait;
 use cider_common::settings_validation::EgressPolicy;

@@ -116,8 +116,6 @@ const fn ipv4_within_ipv6(addr: Ipv6Addr) -> Option<Ipv4Addr> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used)]
-
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     use url::Url;

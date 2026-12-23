@@ -166,7 +166,6 @@ impl From<MovieListParams> for cider_storage::MovieFilter {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
     use super::{AddMovieRequest, UpdateMovieRequest};
 
     fn request(tmdb_id: i64) -> AddMovieRequest {

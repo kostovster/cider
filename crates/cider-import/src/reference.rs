@@ -155,8 +155,6 @@ async fn root_folder(storage: &Storage, id: i64) -> Result<RootFolder, ImportErr
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::panic)]
-
     use std::fmt::Debug;
     use std::path::PathBuf;
 

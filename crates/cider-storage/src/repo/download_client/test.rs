@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     ClientVerdict, DownloadClientRecord, DownloadClientUpdate, NewDownloadClient, PathMappingPair,
     UnreadRun,

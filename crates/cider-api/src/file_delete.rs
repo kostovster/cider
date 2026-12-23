@@ -450,8 +450,6 @@ impl DeleteFileOutcome {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use axum::extract::Query;
     use axum::http::Uri;
     use cider_common::error::CiderError;

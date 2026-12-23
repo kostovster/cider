@@ -93,7 +93,6 @@ pub async fn update_browse_settings(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use axum::http::StatusCode;
 
     use crate::router::test_harness::{authed_router, json, settings_req};

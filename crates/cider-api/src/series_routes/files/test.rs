@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;

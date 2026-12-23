@@ -176,7 +176,6 @@ where
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use proptest::prelude::*;
 
     use super::{SlskAddress, SlskdApplication};

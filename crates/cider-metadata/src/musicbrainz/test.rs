@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 

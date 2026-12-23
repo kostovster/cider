@@ -1,9 +1,4 @@
-#![allow(
-    clippy::expect_used,
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::too_many_lines
-)]
+#![allow(clippy::too_many_lines)]
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cider_common::error::CiderError;

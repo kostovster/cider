@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     CalendarEpisode, EpisodeUpdate, NewEpisode, NextAiring, SeriesEpisodeCounts,
     SeriesMonitoredCounts, StorageError,

@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{MovieMetadataPatch, MovieUpdate, NewMovie, StorageError};
 use crate::pool::contention::hold_write_lock;
 use crate::storage::Storage;

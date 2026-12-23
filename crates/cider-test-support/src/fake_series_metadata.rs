@@ -174,7 +174,6 @@ impl SeriesMetadataProviderCore for FakeSeriesMetadataProvider {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use cider_core::{
         EpisodeDetail, SeriesCandidate, SeriesDetail, SeriesFull, SeriesStatus, TmdbId, TvdbId,
     };

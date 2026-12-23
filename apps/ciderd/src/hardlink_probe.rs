@@ -126,8 +126,6 @@ async fn check_pair(client: &str, downloads: &Path, root: &RootFolder) -> Hardli
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use jiff::Timestamp;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};

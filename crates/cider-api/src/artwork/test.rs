@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     ALLOWLIST, ArtworkCache, MAX_UPSTREAM_MISSES, NON_PUBLIC_REASON, UPSTREAM_MISS_TTL,
     UpstreamMisses, artwork_block_reason, cache_key, etag_matches, is_forbidden_ip,

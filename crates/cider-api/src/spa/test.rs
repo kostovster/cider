@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 #[cfg(feature = "web-embedded")]
 use std::io::Read as _;
 

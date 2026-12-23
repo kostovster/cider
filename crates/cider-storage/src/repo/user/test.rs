@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{KEY_OWNER_PASSWORD_HASH, Role, UserUpdate, UserUpdateOutcome};
 use crate::pool::contention::{self, run_against_a_held_write_lock};
 use crate::test_util::{TestStorage, storage};

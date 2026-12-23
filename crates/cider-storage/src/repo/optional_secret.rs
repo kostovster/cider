@@ -38,8 +38,6 @@ pub fn decrypt(
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use cider_common::crypto::{CryptoError, Encryptor};
     use tempfile::TempDir;
 

@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use jiff::Timestamp;
 
 fn tv_profile() -> cider_core::QualityProfile {
@@ -205,8 +204,6 @@ mod search_queries {
 }
 
 mod add_by_tmdb {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use super::{dialling_cache, tv_profile};
 
     use std::sync::Arc;
@@ -578,7 +575,6 @@ mod add_by_tmdb {
 }
 
 mod refresh {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::{SignedDuration, Timestamp};
 
     use super::{dialling_cache, tv_profile};
@@ -1296,7 +1292,6 @@ mod refresh {
 
 // End-to-end targeted search over a wiremock indexer that returns results only for the BARE title (`t=search`) and nothing for the season-pack `t=tvsearch` — the shape a text tracker exhibits.
 mod targeted_search {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::Timestamp;
 
     use super::{dialling_cache, tv_profile};
@@ -2877,7 +2872,6 @@ mod targeted_search {
 }
 
 mod title_writes {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use jiff::Timestamp;
 
     use super::{dialling_cache, tv_profile};

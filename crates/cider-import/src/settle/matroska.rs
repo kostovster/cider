@@ -244,7 +244,6 @@ fn float(data: &[u8], size: u64) -> Option<f64> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::io::Cursor;
     use std::time::{Duration, Instant};
 

@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, reason = "tests may panic to signal failure")]
 use std::cmp::{Ordering, Reverse};
 use std::collections::{BTreeMap, BTreeSet};
 

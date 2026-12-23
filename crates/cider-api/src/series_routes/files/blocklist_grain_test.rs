@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_core::{EpisodeHistoryKind, GrabStatus, GrabTargetKind};

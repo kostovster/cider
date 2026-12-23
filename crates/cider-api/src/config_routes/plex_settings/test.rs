@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{Request, StatusCode, header};

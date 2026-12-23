@@ -146,8 +146,6 @@ const fn seconds(secs: u64) -> NonZeroU64 {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use std::time::Duration;
 
     use crate::error::CiderError;

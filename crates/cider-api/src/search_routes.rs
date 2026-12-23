@@ -245,8 +245,6 @@ fn parse_csv(raw: Option<&str>) -> Vec<String> {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use axum::extract::State;
     use cider_common::api::{AppJson, AppQuery};
     use cider_common::settings_validation::EgressPolicy;

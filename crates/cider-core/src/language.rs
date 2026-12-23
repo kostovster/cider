@@ -248,7 +248,6 @@ pub enum LanguageError {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used)]
     use std::collections::BTreeSet;
 
     use super::{Language, LanguageCode, LanguageError, ProfileLanguage, ReleaseLanguages};

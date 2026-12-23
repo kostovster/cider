@@ -86,7 +86,6 @@ fn parse_prefix(entry: &str) -> Option<IpNet> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::TrustConfig;
     use cider_common::config::CookieSecureMode;
 

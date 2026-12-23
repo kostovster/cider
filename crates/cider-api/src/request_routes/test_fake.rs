@@ -1,7 +1,6 @@
 // Faking at the port drives the request / admin / browse handlers without standing up the real TMDB / library adapters.
 
 #![cfg(test)]
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::sync::Mutex;
 

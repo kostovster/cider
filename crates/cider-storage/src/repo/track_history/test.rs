@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_core::TrackHistoryKind;
 use sqlx::Row as _;
 use tempfile::TempDir;

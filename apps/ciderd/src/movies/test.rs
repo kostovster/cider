@@ -1,5 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use cider_storage::test_util::{self, TestStorage, seed_title, storage};
 use cider_storage::{NewSubscriber, Storage};
 use jiff::Timestamp;

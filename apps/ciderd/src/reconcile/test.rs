@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::Sighting::InQueue as Seen;
 use super::dead_post::DeadPosts;
 use super::{

@@ -98,8 +98,6 @@ impl BrowseSettingsRow {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
     use crate::error::StorageError;
     use crate::test_util::{TestStorage, storage};
 

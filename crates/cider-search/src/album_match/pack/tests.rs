@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use cider_download::WantedFiles;
 
 use super::ExpectedAlbum;

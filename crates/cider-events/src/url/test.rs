@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use url::Url;
 
 use super::{SafeWebhookUrl, WebhookUrlError};

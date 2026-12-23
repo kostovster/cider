@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 

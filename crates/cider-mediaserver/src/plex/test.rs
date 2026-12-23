@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_common::settings_validation::{EgressPolicy, PLEX_URL_LABEL};

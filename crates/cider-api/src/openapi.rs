@@ -288,7 +288,6 @@ pub static OPENAPI_JSON: LazyLock<Value> = LazyLock::new(|| {
 
 #[cfg(test)]
 mod test {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use super::OPENAPI_JSON;
 
     #[test]

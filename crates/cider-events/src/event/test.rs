@@ -1,4 +1,3 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 use super::{
     AlbumGrabbed, AlbumImported, AlbumImportedPartial, CleanedEpisode, CleanedMovie,
     EpisodeFilePayload, EpisodeGrabbed, EpisodeImportConflict, EpisodeImported, EpisodeUpgraded,

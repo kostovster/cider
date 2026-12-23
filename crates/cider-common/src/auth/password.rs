@@ -86,7 +86,6 @@ where
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
     use std::cell::Cell;
 
     use argon2::password_hash::{self, PasswordHash, PasswordVerifier};
