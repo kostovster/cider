@@ -16,9 +16,10 @@ use crate::fs::{self, Duplicate, FileOpError, Move};
 use crate::place::Destination;
 use crate::{landing, reference};
 
+use super::super::folder::AlbumFolder;
 use super::super::partial;
 use super::super::settling::{self, Naming, TitlePlacement};
-use super::super::{AlbumFolder, tags};
+use super::super::tags;
 use super::judging::Recorded;
 use super::planning::{Action, Planned};
 

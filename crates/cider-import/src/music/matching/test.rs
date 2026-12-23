@@ -3,22 +3,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cider_core::{
-    Album, Artist, MbId, MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseType,
-    Track, TrackHistoryKind,
-};
+use cider_core::{Album, Artist, MbId, QualityTier, ReleaseType, Track, TrackHistoryKind};
+use cider_storage::NewTrackFile;
 use cider_storage::test_util::{TestStorage, at, storage};
-use cider_storage::{
-    NewAlbum, NewArtist, NewQualityProfile, NewRootFolder, NewTrack, NewTrackFile, Storage,
-};
 
 use super::{
     AlbumClaim, AlbumIdentity, CandidateTrack, Claim, FileSite, FoundBy, MATCHER_VERSION,
     SlotAgreement, SlotMatch, contested_tracks, length_matches, match_rescan_track,
     match_track_in_album,
 };
+use crate::music::album_fixture::seed_track;
 use crate::music::parse::MusicTags;
-use crate::music::{AlbumContext, AlbumHomes, LandingFolder, locate_audio_files, prune_vanished};
+use crate::music::{locate_audio_files, prune_vanished};
 
 const REMIX_SINGLE: &str = "Choo Choo (Alligatorz Remix)";
 const OTHER_RELEASE_GROUP: &str = "f0e1d2c3-b4a5-4968-8776-a5b4c3d2e1f0";
@@ -179,84 +175,6 @@ fn track_file(track_id: i64, path: &str) -> NewTrackFile {
     }
 }
 
-// Seed an artist with one album of one track; return the album and track ids.
-async fn seed_track(storage: &Storage) -> (i64, i64) {
-    let root = storage
-        .root_folders()
-        .create(&NewRootFolder {
-            path: "/music".to_owned(),
-            media_type: MediaType::Music,
-            created_at: at(1),
-        })
-        .await
-        .expect("root");
-    let profile = storage
-        .quality_profiles()
-        .create(&NewQualityProfile {
-            profile: QualityProfile {
-                name: "Lossless".to_owned(),
-                media_type: MediaType::Music,
-                allowed: BTreeSet::from([QualityTier::Flac]),
-                preferred_order: vec![QualityTier::Flac],
-                upgrade_allowed: true,
-                cutoff: QualityTier::Flac,
-                language: ProfileLanguage::Any,
-            },
-            created_at: at(1),
-        })
-        .await
-        .expect("profile");
-    let metadata_profile_id = storage
-        .metadata_profiles()
-        .list()
-        .await
-        .expect("metadata profiles")
-        .first()
-        .expect("a seeded metadata profile")
-        .id;
-    let artist = storage
-        .artists()
-        .create(&NewArtist {
-            mb_id: None,
-            name: "Radiohead".to_owned(),
-            sort_name: "Radiohead".to_owned(),
-            country: None,
-            genres: Vec::new(),
-            metadata_profile_id,
-            quality_profile_id: profile.id,
-            root_folder_id: root.id,
-            path: None,
-            added_at: at(1),
-        })
-        .await
-        .expect("artist");
-    let album = storage
-        .albums()
-        .create(&NewAlbum {
-            artist_id: artist.id,
-            mb_id: None,
-            title: "OK Computer".to_owned(),
-            release_type: ReleaseType::Album,
-            released_at: None,
-            monitored: true,
-        })
-        .await
-        .expect("album");
-    let track = storage
-        .tracks()
-        .create(&NewTrack {
-            album_id: album.id,
-            mb_id: None,
-            disc_number: 1,
-            track_number: 1,
-            title: "Airbag".to_owned(),
-            duration_ms: None,
-        })
-        .await
-        .expect("track");
-    (album.id, track.id)
-}
-
 fn artist(mb: Option<&str>) -> Artist {
     Artist {
         id: 1,
@@ -276,68 +194,6 @@ fn artist(mb: Option<&str>) -> Artist {
         bio: None,
         bio_source_url: None,
     }
-}
-
-fn scheme_of(folder: &LandingFolder) -> Option<PathBuf> {
-    match folder {
-        LandingFolder::Scheme(folder) => Some(folder.clone()),
-        LandingFolder::Home(_) => None,
-    }
-}
-
-#[tokio::test]
-async fn a_pass_keeps_the_folder_it_first_read_for_an_album_with_no_file() {
-    let TestStorage { storage, dir: _db } = storage().await;
-    let (album_id, _track_id) = seed_track(&storage).await;
-    let album = storage
-        .albums()
-        .by_id(album_id)
-        .await
-        .expect("album reads")
-        .expect("album");
-    let context = AlbumContext {
-        artist: storage
-            .artists()
-            .by_id(album.artist_id)
-            .await
-            .expect("artist reads")
-            .expect("artist"),
-        root: PathBuf::from("/music"),
-        release_group_mbid: None,
-    };
-    let mut homes = AlbumHomes::default();
-    let first = scheme_of(homes.of(&storage, &album, &context).await.expect("first"));
-    storage
-        .albums()
-        .create(&NewAlbum {
-            artist_id: album.artist_id,
-            mb_id: None,
-            title: "OK Computer".to_owned(),
-            release_type: ReleaseType::Single,
-            released_at: None,
-            monitored: true,
-        })
-        .await
-        .expect("sibling");
-
-    let later = scheme_of(homes.of(&storage, &album, &context).await.expect("later"));
-    let next_pass = scheme_of(
-        AlbumHomes::default()
-            .of(&storage, &album, &context)
-            .await
-            .expect("next pass"),
-    );
-
-    assert_eq!(
-        (
-            Some(PathBuf::from("/music/Radiohead/OK Computer")),
-            Some(PathBuf::from("/music/Radiohead/OK Computer")),
-            Some(PathBuf::from("/music/Radiohead/OK Computer [Album]")),
-        ),
-        (first, later, next_pass),
-        "a sibling added mid-pass moves no later file of the pass; the next pass reads it",
-    );
-    storage.close().await;
 }
 
 #[tokio::test]

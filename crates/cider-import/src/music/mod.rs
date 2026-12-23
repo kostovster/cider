@@ -4,9 +4,12 @@
 //! emits one event per album, never per file; a track never takes a second
 //! file, and a file that matches no track is reported, never landed.
 
+#[cfg(test)]
+mod album_fixture;
 mod arrival;
 mod duplicates;
 mod edition;
+mod folder;
 // A module, not re-exported items: its path names the boot pass apart from the import (`music::folder_split::run`).
 pub mod folder_split;
 mod item;
@@ -60,13 +63,12 @@ use crate::error::ImportError;
 use crate::fs::{self, FileOpError, Presence};
 use crate::landing::{self, CollisionVerdict, DestinationRecord};
 use crate::music::duplicates::{FileClaim, HeldFile, Kept, TaggedSource, Verdict};
+use crate::music::folder::{AlbumContext, AlbumHomes, LandingFolder};
 use crate::music::matching::{
     AlbumClaim, CandidateTrack, Claim, FileSite, ReadFile, SlotAgreement, SlotMatch,
 };
 use crate::music::parse::{FilePlacement, MusicTags, read_tags};
 use crate::music::settling::TitlePlacement;
-use crate::naming::{self, FolderMark, album_destination_dir};
-use crate::place::{Destination, TitleFolder};
 use crate::reference;
 use crate::settle::fingerprint::{Listener, Program};
 
@@ -1067,7 +1069,7 @@ pub async fn rescan_album(
             .await?;
     }
     let root_path = reference::root_path(storage, artist.root_folder_id).await?;
-    let canonical = scheme_folder(storage, &album, &artist, &root_path).await?;
+    let canonical = folder::scheme_folder(storage, &album, &artist, &root_path).await?;
     let tracks = storage.tracks().by_album(album_id).await?;
     let mut recorded = Vec::new();
     for track in &tracks {
@@ -1829,18 +1831,6 @@ impl Landing<'_> {
     }
 }
 
-struct AlbumContext {
-    artist: Artist,
-    root: PathBuf,
-    release_group_mbid: Option<String>,
-}
-
-impl AlbumContext {
-    fn compilation(&self) -> bool {
-        self.artist.is_various_artists()
-    }
-}
-
 // The per-track tag artist is captured only for a compilation (the dimension that uses it); a single-artist album carries `None`, so the payload never repeats the album artist per track.
 fn landed_track(
     landing: &Landing<'_>,
@@ -1876,107 +1866,6 @@ fn destination_for(
         return Err(landing::too_long(&destination));
     }
     Ok(destination)
-}
-
-async fn scheme_folder(
-    storage: &Storage,
-    album: &Album,
-    artist: &Artist,
-    root: &Path,
-) -> Result<PathBuf, ImportError> {
-    let artist_albums = storage.albums().by_artist(album.artist_id).await?;
-    Ok(album_destination_dir(
-        root,
-        &artist.name,
-        &album.title,
-        album.released_at.map(naming::year_of),
-        artist.is_various_artists(),
-        FolderMark::of(album, &artist_albums).as_ref(),
-    ))
-}
-
-enum LandingFolder {
-    Home(TitleFolder),
-    Scheme(PathBuf),
-}
-
-impl LandingFolder {
-    async fn read(
-        storage: &Storage,
-        album: &Album,
-        artist: &Artist,
-        root: &Path,
-    ) -> Result<Self, ImportError> {
-        Ok(match duplicates::album_folder(storage, album.id).await? {
-            Some(home) => Self::Home(home),
-            None => Self::Scheme(scheme_folder(storage, album, artist, root).await?),
-        })
-    }
-}
-
-struct AlbumFolder {
-    folder: LandingFolder,
-    roots: Vec<PathBuf>,
-}
-
-impl AlbumFolder {
-    async fn read(
-        storage: &Storage,
-        album: &Album,
-        artist: &Artist,
-        root: &Path,
-    ) -> Result<Self, ImportError> {
-        Ok(Self {
-            roots: storage.root_folders().paths_for(MediaType::Music).await?,
-            folder: LandingFolder::read(storage, album, artist, root).await?,
-        })
-    }
-
-    fn destination(
-        &self,
-        placement: &TitlePlacement<'_>,
-        track: &Track,
-        extension: &str,
-        track_artist: Option<&str>,
-    ) -> Result<Destination, ImportError> {
-        let name = placement.track_file_name(extension, track, track_artist);
-        let home = match &self.folder {
-            LandingFolder::Home(home) => home.clone(),
-            LandingFolder::Scheme(folder) => {
-                let scheme = folder.join(&name);
-                TitleFolder::of(MediaType::Music, &scheme, &self.roots).ok_or_else(|| {
-                    ImportError::InvalidReference {
-                        kind: "root_folder",
-                        detail: format!("{} lies under no music root folder", scheme.display()),
-                    }
-                })?
-            }
-        };
-        let path = home.path().join(name);
-        Destination::in_home(home, &path).map_err(|overlong| landing::too_long(&overlong))
-    }
-}
-
-// Each album's folder as a pass first read it, read once per album however
-// many files of the pass land on it.
-#[derive(Default)]
-struct AlbumHomes {
-    by_album: BTreeMap<i64, LandingFolder>,
-}
-
-impl AlbumHomes {
-    async fn of(
-        &mut self,
-        storage: &Storage,
-        album: &Album,
-        context: &AlbumContext,
-    ) -> Result<&LandingFolder, ImportError> {
-        Ok(match self.by_album.entry(album.id) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry
-                .insert(LandingFolder::read(storage, album, &context.artist, &context.root).await?),
-        })
-    }
 }
 
 // What a landing does with a track that holds a file: a better copy replaces
