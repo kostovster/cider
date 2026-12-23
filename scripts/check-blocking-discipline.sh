@@ -41,8 +41,9 @@
 #
 # Line-based, not an AST walk: string literals, `//` comments and `/* … */` spans
 # are blanked out first, then paren/brace depth tracks the allowed contexts.
-# `#[cfg(test)]` items are skipped entirely — a test drives the raw cores on
-# purpose. Permissive on exotic shapes, catches the drift that review misses.
+# `#[cfg(test)]` items are skipped entirely, a module in a file of its own
+# included — a test drives the raw cores on purpose. Permissive on exotic
+# shapes, catches the drift that review misses.
 #
 # What it deliberately does NOT catch, so the docs do not overclaim: a filesystem
 # call reached through a `std::path::Path` inherent method (`p.exists()`,
@@ -70,7 +71,7 @@ mapfile -t files < <(
   {
     git ls-files "$CRATE" | grep '\.rs$' || true
     find "$CRATE" -type f -name '*.rs'
-  } | sort -u
+  } | sort -u | scripts/without-test-files.sh
 )
 
 violations_file="$(mktemp)"
@@ -117,7 +118,8 @@ for f in "${files[@]}"; do
 
       # `#[cfg(test)]` items are skipped whole: a test drives the raw cores on
       # purpose. The attribute arms the skip; the item it decorates opens it, and
-      # the item body closes it on brace depth.
+      # the item body closes it on brace depth. An item that ends in a semicolon
+      # (`mod tests;`) has no body and closes it at once.
       if (in_test) {
         opens = gsub(/\{/, "{", line); closes = gsub(/\}/, "}", line)
         opens_p = gsub(/\(/, "(", line); closes_p = gsub(/\)/, ")", line)
@@ -136,7 +138,7 @@ for f in "${files[@]}"; do
         depth += opens - closes
         paren += opens_p - closes_p
         if (depth > test_brace) { test_entered = 1 }
-        else if (test_entered) { in_test = 0 }
+        else if (test_entered || line ~ /;[ \t]*$/) { in_test = 0 }
         next
       }
 

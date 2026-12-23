@@ -60,9 +60,15 @@ const SERIAL_ARGS_CIDERD: &[&str] = &[
 
 const CHECK_ALLOW_ATTRS_SCRIPT: &str = "scripts/check-allow-attrs.sh";
 const CHECK_BLOCKING_DISCIPLINE_SCRIPT: &str = "scripts/check-blocking-discipline.sh";
+const CHECK_GUARDS_TEST_SCRIPT: &str = "scripts/check-guards.test.sh";
 
-// Each reports every violation it finds before exiting, so one run surfaces the full picture.
-const LINT_GREP_SCRIPTS: &[&str] = &[CHECK_ALLOW_ATTRS_SCRIPT, CHECK_BLOCKING_DISCIPLINE_SCRIPT];
+// The guards' own test first: a guard that sees nothing passes on everything.
+// Each guard reports every violation it finds before exiting, so one run surfaces the full picture.
+const LINT_GREP_SCRIPTS: &[&str] = &[
+    CHECK_GUARDS_TEST_SCRIPT,
+    CHECK_ALLOW_ATTRS_SCRIPT,
+    CHECK_BLOCKING_DISCIPLINE_SCRIPT,
+];
 
 fn main() -> ExitCode {
     let cmd = env::args().nth(1);
