@@ -1,25 +1,13 @@
-/**
- * The status vocabulary: every status the UI shows is a `ChipStatus`, a tone and
- * its word, built here from what the server serves and rendered by `StatusChip`.
- */
-
 import type {
   AdminRequestView,
-  AlbumListItemView,
-  ArtistView,
   DownloadClientView,
-  EpisodeView,
   HardlinkStateView,
-  LibraryState,
-  MovieView,
   RootFolderStateView,
   RootFolderView,
   ScanRootView,
   ScanStatusView,
   SearchResultView,
-  SeriesView,
   SourceCauseView,
-  TrackView,
 } from "@/lib/api";
 import {
   formatAgo,
@@ -34,8 +22,8 @@ import {
   upperFirst,
   wholePercent,
 } from "@/lib/format";
-import { searchResultWord, trackCountLabel } from "@/lib/musicMeta";
-import type { ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
+import { searchResultWord } from "@/lib/musicMeta";
+import { type ProbeResult as NormalizedProbe } from "@/lib/normalizeProbe";
 import type {
   EpisodesReadyView,
   MovieBrowseDetailView,
@@ -43,245 +31,44 @@ import type {
   RequestView,
   SeriesBrowseDetailView,
 } from "@/lib/requestApi";
+import { chip, type ChipStatus, type Entry } from "@/lib/status/chip";
+import {
+  AWAITED_RELEASE,
+  EPISODES,
+  IN_CINEMAS,
+  inCinemasSince,
+  percentSuffix,
+} from "@/lib/status/library";
 import { unreachable } from "@/lib/utils";
 
-/** The six status tones. `off` (not monitored, disabled, not checked) draws a hollow dot. */
-export type StatusTone = "available" | "missing" | "failed" | "downloading" | "upcoming" | "off";
-
-/** How a settings row's reason line reads: a failure in red, or no failure (`off`) muted. */
-export type ReasonTone = Extract<StatusTone, "failed" | "off">;
-
-/** The text colour class of each status tone. */
-export const TONE_TEXT: Readonly<Record<StatusTone, string>> = {
-  available: "text-status-available",
-  missing: "text-status-missing",
-  failed: "text-status-failed",
-  downloading: "text-status-downloading",
-  upcoming: "text-status-upcoming",
-  off: "text-muted-foreground",
-};
-
-declare const minted: unique symbol;
-
-/** A status as its tone and its word. Only this module's mappers build one. */
-export type ChipStatus = {
-  readonly tone: StatusTone;
-  readonly word: string;
-  readonly [minted]: true;
-};
-
-function chip(tone: StatusTone, word: string): ChipStatus {
-  return { tone, word } as ChipStatus;
-}
-
-type Entry = { readonly tone: StatusTone; readonly word: string };
-
-type ServedState = LibraryState | TrackView["state"];
-
-function percentSuffix(progress: number | null | undefined): string {
-  return progress == null ? "" : ` ${wholePercent(progress)}%`;
-}
-
-const SERVED_STATE = {
-  available: { tone: "available", word: "Available" },
-  missing: { tone: "missing", word: "Missing" },
-  downloading: { tone: "downloading", word: "Downloading" },
-  upcoming: { tone: "upcoming", word: "Upcoming" },
-  optional: { tone: "off", word: "Optional" },
-} as const satisfies Record<ServedState, Entry>;
-
-/**
- * The chip of a served library `state`. `word` replaces the state's own word; `progress`
- * (0–1) adds the percent to a downloading state's word.
- */
-export function libraryChip(
-  state: ServedState,
-  { word, progress }: { word?: string; progress?: number | null } = {},
-): ChipStatus {
-  const entry = SERVED_STATE[state];
-  const percent = state === "downloading" ? percentSuffix(progress) : "";
-  return chip(entry.tone, word ?? `${entry.word}${percent}`);
-}
-
-/**
- * Whether cider looks for something of the title: monitored, and served `missing`, a
- * state that by itself says nothing about being monitored. In a list, the chip of an
- * artist, an album or a series is amber only while this holds.
- */
-export function isMissing(item: { state: LibraryState; monitored: boolean }): boolean {
-  return item.monitored && item.state === "missing";
-}
-
-const NOT_MONITORED = "Not monitored";
-
-/** What a list's small line says of a title that is not monitored, else `null`. */
-export function notMonitored({ monitored }: { monitored: boolean }): string | null {
-  return monitored ? null : NOT_MONITORED;
-}
-
-const COMPLETE = { word: "Complete" } as const;
-
-/**
- * The chip of an artist by its albums: its download, "2 incomplete" for its missing ones,
- * else Complete or "17 of 18 complete" of the ones it holds; `null` when it holds none and
- * none is missing or downloading.
- */
-export function artistChip(
-  artist: Pick<
-    ArtistView,
-    "state" | "held_album_count" | "complete_album_count" | "missing_albums"
-  >,
-  { progress }: { progress: number | null },
-): ChipStatus | null {
-  const { held_album_count: held, complete_album_count: complete } = artist;
-  if (artist.state === "downloading") {
-    return libraryChip("downloading", { progress });
-  }
-  if (artist.missing_albums.length > 0) {
-    return libraryChip("missing", {
-      word: `${formatCount(artist.missing_albums.length)} incomplete`,
-    });
-  }
-  if (held === 0) {
-    return null;
-  }
-  return libraryChip(
-    "available",
-    complete === held
-      ? COMPLETE
-      : { word: `${formatCount(complete)} of ${formatCount(held)} complete` },
-  );
-}
-
-type AlbumStatus = Pick<
-  AlbumListItemView,
-  "state" | "monitored" | "have_track_count" | "track_count" | "released_at"
->;
-
-function isHeldInPart(album: AlbumStatus): boolean {
-  return 0 < album.have_track_count && album.have_track_count < album.track_count;
-}
-
-// Of an album held whole, not at all, or downloading.
-function albumEntry(
-  album: AlbumStatus,
-  { progress, nowMs }: { progress: number | null; nowMs: number },
-): ChipStatus {
-  if (album.state === "downloading") {
-    return libraryChip("downloading", { progress });
-  }
-  if (album.have_track_count > 0) {
-    return libraryChip("available", COMPLETE);
-  }
-  if (isMissing(album)) {
-    return libraryChip("missing");
-  }
-  if (album.monitored && album.released_at && Date.parse(album.released_at) > nowMs) {
-    return libraryChip("upcoming");
-  }
-  if (album.monitored && album.track_count === 0) {
-    return libraryChip("upcoming", { word: "No track list yet" });
-  }
-  return chip("off", "Not in library");
-}
-
-/**
- * The chip of an album: its download, what it holds ("Complete", "12 of 13 tracks"), or with
- * nothing on disk Missing, Upcoming before its release, No track list yet, or Not in library
- * when cider seeks none of it.
- */
-export function albumChip(
-  album: AlbumStatus,
-  { progress, nowMs = Date.now() }: { progress: number | null; nowMs?: number },
-): ChipStatus {
-  return album.state !== "downloading" && isHeldInPart(album)
-    ? libraryChip(isMissing(album) ? "missing" : "available", {
-        word: `${formatCount(album.have_track_count)} of ${trackCountLabel(album.track_count)}`,
-      })
-    : albumEntry(album, { progress, nowMs });
-}
-
-/** The one state word of an album's own page: Missing while it is held in part, else its chip's. */
-export function albumStateChip(
-  album: AlbumStatus,
-  { progress, nowMs = Date.now() }: { progress: number | null; nowMs?: number },
-): ChipStatus {
-  return album.state !== "downloading" && isHeldInPart(album)
-    ? libraryChip("missing")
-    : albumEntry(album, { progress, nowMs });
-}
-
-const EPISODES = { one: "episode", many: "episodes" } as const;
-
-/** How many of its episodes a series holds, the specials not counted: "Complete", "1 of 39 episodes". */
-export function seriesHolding(
-  series: Pick<SeriesView, "downloaded_episodes" | "total_episodes">,
-): string {
-  const { downloaded_episodes: held, total_episodes: total } = series;
-  if (total === 0) {
-    return "No episodes yet";
-  }
-  return held === total
-    ? COMPLETE.word
-    : `${formatCount(held)} of ${formatCountOf(total, EPISODES)}`;
-}
-
-/**
- * The chip of a series: its download, Upcoming with only episodes to air, else how many of
- * its episodes it holds, the specials not counted.
- */
-export function seriesChip(
-  series: Pick<SeriesView, "state" | "monitored" | "downloaded_episodes" | "total_episodes">,
-  { progress }: { progress: number | null },
-): ChipStatus {
-  const { downloaded_episodes: held, total_episodes: total } = series;
-  if (series.state === "downloading") {
-    return libraryChip("downloading", { progress });
-  }
-  if (held === 0 && total > 0 && series.monitored && series.state === "upcoming") {
-    return libraryChip("upcoming");
-  }
-  // A missing special alone is served `missing` too, and must not turn a "Complete" amber.
-  if (held < total && isMissing(series)) {
-    return chip("missing", seriesHolding(series));
-  }
-  return chip(held === 0 ? "off" : "available", seriesHolding(series));
-}
-
-type EpisodeStatus = Pick<EpisodeView, "state" | "monitored" | "has_file" | "removal">;
-
-/** Whether an episode's file was deleted and cider is not getting it again. */
-export function isDeleted(episode: EpisodeStatus): boolean {
-  return !episode.monitored && episode.state === "missing" && episode.removal !== null;
-}
-
-/**
- * The chip of an episode's file: for an unmonitored episode with no file and none downloading
- * Deleted once it aired and held one, else Not monitored; for any other its served state.
- */
-export function episodeChip(episode: EpisodeStatus): ChipStatus {
-  if (episode.has_file || episode.monitored || episode.state === "downloading") {
-    return libraryChip(episode.state);
-  }
-  return chip("off", isDeleted(episode) ? "Deleted" : NOT_MONITORED);
-}
-
-const IN_CINEMAS = { tone: "upcoming", word: "In cinemas" } as const satisfies Entry;
-
-/** The chip of a movie: In cinemas while it is out there alone, else its served state's. */
-export function movieChip(
-  movie: Pick<MovieView, "state" | "only_in_cinemas_since">,
-  { progress = null }: { progress?: number | null } = {},
-): ChipStatus {
-  return movie.only_in_cinemas_since === null
-    ? libraryChip(movie.state, { progress })
-    : chip(IN_CINEMAS.tone, IN_CINEMAS.word);
-}
-
-/** Since when a movie is out in cinemas alone: "In cinemas since 18 Dec". */
-export function inCinemasSince(since: string, nowMs: number = Date.now()): string {
-  return `${IN_CINEMAS.word} since ${formatDayMonth(since, nowMs)}`;
-}
+export {
+  type StatusTone,
+  type ReasonTone,
+  TONE_TEXT,
+  type ChipStatus,
+  factChip,
+  BLOCKLISTED,
+  CANT_EDIT,
+  THIS_DEVICE,
+} from "@/lib/status/chip";
+export {
+  libraryChip,
+  isMissing,
+  notMonitored,
+  artistChip,
+  albumChip,
+  albumStateChip,
+  seriesHolding,
+  seriesChip,
+  isDeleted,
+  episodeChip,
+  movieChip,
+  inCinemasSince,
+  releaseDayChip,
+  AWAITED_RELEASE,
+  KEEPS_ITS_FILE,
+  BEST_QUALITY,
+} from "@/lib/status/library";
 
 /** The chip of a movie's portal page while it is out in cinemas alone: "In cinemas since 18 Dec". */
 export function inCinemasChip(since: string, nowMs: number = Date.now()): ChipStatus {
@@ -289,19 +76,22 @@ export function inCinemasChip(since: string, nowMs: number = Date.now()): ChipSt
 }
 
 /**
- * The chip of a movie held for its release: the day searching starts on the
- * upcoming tone, or "No date" while no date is known.
+ * A movie's next release: "Digital release on 19 Jan", or "No release date yet" while none is
+ * known; `null` once every known one is out.
  */
-export function releaseDayChip(
-  gate: NonNullable<MovieView["release_gate"]>,
+export function nextReleaseText(
+  next: MovieBrowseDetailView["next_release"],
   nowMs: number = Date.now(),
-): ChipStatus {
-  return gate.opens_at === null
-    ? chip("off", "No date")
-    : chip("upcoming", formatDayMonth(gate.opens_at, nowMs));
+): string | null {
+  if (next === null) {
+    return null;
+  }
+  return next.release === null || next.on === null
+    ? "No release date yet"
+    : `${upperFirst(AWAITED_RELEASE[next.release])} on ${formatDayMonth(next.on, nowMs)}`;
 }
 
-function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
+export function readyText({ ready, aired }: Pick<EpisodesReadyView, "ready" | "aired">): string {
   const count = ready === aired ? "" : `${formatCount(ready)} of `;
   return `${count}${formatCountOf(aired, EPISODES)} ready`;
 }
@@ -456,11 +246,6 @@ export function connectionChip(
   }
 }
 
-/** A settings fact the page computes from its own reads (a count, a configured part). */
-export function factChip(tone: "available" | "missing" | "failed", word: string): ChipStatus {
-  return chip(tone, word);
-}
-
 /** A resource the operator switched off. */
 export const DISABLED: ChipStatus = chip("off", "Disabled");
 
@@ -495,21 +280,6 @@ const SIT_OUT = {
 export function sitOutChip(cause: SourceCauseView): ChipStatus {
   return chip(SIT_OUT[cause].tone, SIT_OUT[cause].word);
 }
-
-/** A release on the download blocklist. */
-export const BLOCKLISTED: ChipStatus = chip("failed", "Blocklisted");
-
-/** A profile this client cannot edit (a kind or release type it does not know). */
-export const CANT_EDIT: ChipStatus = chip("failed", "Can't edit");
-
-/** A track that already holds a file, which a manual import leaves in place. */
-export const KEEPS_ITS_FILE: ChipStatus = chip("available", "Keeps its file");
-
-/** A scan review candidate an Adopt was refused for. */
-export const REFUSED: ChipStatus = chip("failed", "Refused");
-
-/** The session the operator is using now. */
-export const THIS_DEVICE: ChipStatus = chip("available", "This device");
 
 const HARDLINK = {
   linked: { tone: "available", word: "Hardlinks", short: "Hardlinks" },
@@ -666,11 +436,11 @@ export function scanChip({ state, roots }: ScanEnd): ChipStatus {
     : chip("failed", SKIPPED[phase].chip);
 }
 
+/** A scan review candidate an Adopt was refused for. */
+export const REFUSED: ChipStatus = chip("failed", "Refused");
+
 type RequestProgress =
   NonNullable<AdminRequestView["progress"]> | NonNullable<RequestView["progress"]>;
-type AwaitedRelease = NonNullable<
-  Extract<RequestProgress, { kind: "waiting_for_release" }>["release"]
->;
 
 const SEARCH_END = {
   grabbed: { tone: "downloading", word: "Grabbed" },
@@ -688,30 +458,6 @@ const SEARCH_END = {
   unwanted_mid_search: { tone: "missing", word: "Nothing found" },
   unreached: { tone: "missing", word: "Nothing found" },
 } as const satisfies Record<SearchResultView["reason"], Entry>;
-
-/** An awaited release in a sentence: "digital release". */
-export const AWAITED_RELEASE = {
-  cinema: "cinema release",
-  digital: "digital release",
-  physical: "physical release",
-  digital_and_physical: "digital and physical release",
-} as const satisfies Record<AwaitedRelease, string>;
-
-/**
- * A movie's next release: "Digital release on 19 Jan", or "No release date yet" while none is
- * known; `null` once every known one is out.
- */
-export function nextReleaseText(
-  next: MovieBrowseDetailView["next_release"],
-  nowMs: number = Date.now(),
-): string | null {
-  if (next === null) {
-    return null;
-  }
-  return next.release === null || next.on === null
-    ? "No release date yet"
-    : `${upperFirst(AWAITED_RELEASE[next.release])} on ${formatDayMonth(next.on, nowMs)}`;
-}
 
 /**
  * What a request's status line reports, for the order the queue lists it in:
@@ -1070,6 +816,3 @@ export function requestLine(
   }
   return unservedLine(subject);
 }
-
-/** What a page says of a title, season or album served `best_quality_reached`. */
-export const BEST_QUALITY = "Best quality reached";
