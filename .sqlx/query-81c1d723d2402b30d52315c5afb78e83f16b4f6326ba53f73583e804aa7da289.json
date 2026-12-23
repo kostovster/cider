@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n                   f.id AS \"id!: i64\",\n                   f.track_id AS \"track_id!: i64\",\n                   f.path AS \"path!: String\",\n                   f.size_bytes AS \"size_bytes!: i64\",\n                   f.quality AS \"quality?: String\",\n                   f.parsed AS \"parsed?: String\",\n                   f.imported_at AS \"imported_at!: i64\",\n                   f.grab_id AS \"grab_id?: i64\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               WHERE t.album_id = ?1\n               ORDER BY t.disc_number, t.track_number, t.id, f.imported_at, f.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "track_id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "track_id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "size_bytes!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "size_bytes"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "parsed?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "parsed"
+          }
+        }
+      },
+      {
+        "name": "imported_at!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "imported_at"
+          }
+        }
+      },
+      {
+        "name": "grab_id?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "grab_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true
+    ]
+  },
+  "hash": "81c1d723d2402b30d52315c5afb78e83f16b4f6326ba53f73583e804aa7da289"
+}

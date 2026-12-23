@@ -482,17 +482,25 @@ async fn track_file_a_stored_grab_link_reads_back_through_every_read() {
             .fetch_one(storage.pool().read())
             .await
             .expect("raw read");
+    let album_id = storage
+        .tracks()
+        .by_id(track_id)
+        .await
+        .expect("by_id")
+        .expect("the track")
+        .album_id;
 
     let reads = vec![
         repo.by_id(created.id).await.expect("by_id"),
         repo.by_path(&created.path).await.expect("by_path"),
         repo.by_track(track_id).await.expect("by_track").pop(),
+        repo.by_album(album_id).await.expect("by_album").pop(),
     ];
     assert_eq!(
         (
             (Some(grab_id), 3_000),
             Some(grab_id),
-            vec![Some(created.clone()); 3]
+            vec![Some(created.clone()); 4]
         ),
         (stored, created.grab_id, reads),
         "the insert stores the grab link beside its landing time, returns it, and every \
@@ -602,6 +610,78 @@ async fn track_file_by_track_lists_the_tracks_files() {
         .expect("b");
     let listed = repo.by_track(track_id).await.expect("by_track");
     assert_eq!(2, listed.len());
+}
+
+#[tokio::test]
+async fn track_file_by_album_lists_each_tracks_files_in_slot_order() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_two_albums(&storage).await;
+    let mut tracks = Vec::new();
+    for (album_id, disc, number) in [
+        (albums.first, 2, 1),
+        (albums.first, 1, 2),
+        (albums.first, 1, 1),
+        (albums.first, 1, 3),
+        (albums.second, 1, 1),
+    ] {
+        tracks.push(
+            storage
+                .tracks()
+                .create(&new_track(album_id, None, disc, number, "Airbag"))
+                .await
+                .expect("create track")
+                .id,
+        );
+    }
+    let repo = storage.track_files();
+    for (track, path, imported_secs) in [
+        (0, "/w/2-01.flac", 1),
+        (1, "/w/1-02 late.flac", 9),
+        (1, "/w/1-02 early.flac", 5),
+        (1, "/w/1-02 early too.flac", 5),
+        (3, "/w/1-03.flac", 2),
+        (4, "/o/1-01.flac", 3),
+    ] {
+        repo.insert(&new_track_file_at(
+            tracks[track],
+            path,
+            Some(QualityTier::Flac),
+            41_000_000,
+            imported_secs,
+        ))
+        .await
+        .expect("insert");
+    }
+    let mut track_by_track = Vec::new();
+    for track in storage
+        .tracks()
+        .by_album(albums.first)
+        .await
+        .expect("tracks")
+    {
+        track_by_track.extend(repo.by_track(track.id).await.expect("by_track"));
+    }
+
+    let listed = repo.by_album(albums.first).await.expect("by_album");
+
+    assert_eq!(
+        track_by_track, listed,
+        "the album's files are its tracks' files, track by track",
+    );
+    assert_eq!(
+        vec![
+            "/w/1-02 early.flac",
+            "/w/1-02 early too.flac",
+            "/w/1-02 late.flac",
+            "/w/1-03.flac",
+            "/w/2-01.flac",
+        ],
+        listed
+            .iter()
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>(),
+        "disc by disc and track by track, the oldest first, then by id",
+    );
 }
 
 #[tokio::test]
