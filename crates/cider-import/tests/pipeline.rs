@@ -2346,6 +2346,7 @@ impl HeldMovie {
         let client = FakeDownloadClient::completed("heat", release, download.path().to_path_buf());
         let (bus, _disp) = common::quiet_bus();
         ImportPipeline::new(&self.storage, &bus, &[], self.adoptions.clone())
+            .measured_by(Some(common::lengths()))
             .on_download_complete(
                 &client,
                 "heat",

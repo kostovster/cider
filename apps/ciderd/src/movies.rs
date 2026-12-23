@@ -126,10 +126,17 @@ impl MovieCollaborators {
             events,
             notifiers: Vec::new(),
             adoptions: AdoptionLock::default(),
-            lengths: Some(Program::new(
-                cider_test_support::media_files::LENGTH_CHILD.into(),
-            )),
+            lengths: None,
         }
+        .measured_by_the_stand_in()
+    }
+
+    /// These collaborators with lengths answered by the tests' stand-in.
+    #[cfg(test)]
+    #[must_use]
+    fn measured_by_the_stand_in(self) -> Self {
+        let stand_in = cider_test_support::media_files::LENGTH_CHILD.into();
+        self.measured_by(Some(Program::new(stand_in)))
     }
 
     #[must_use]
@@ -4896,7 +4903,7 @@ mod search_loop_test {
         let live_plex = super::build_plex(plex, super::EgressPolicy::new(true))
             .expect("the boot Plex block builds")
             .map(Arc::new);
-        Arc::new(MovieCollaborators::build(
+        let collaborators = MovieCollaborators::build(
             storage.clone(),
             crate::movies::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
@@ -4907,7 +4914,8 @@ mod search_loop_test {
             live_plex,
             None,
             cider_import::AdoptionLock::default(),
-        ))
+        );
+        Arc::new(collaborators.measured_by_the_stand_in())
     }
 
     // The bundle's Jellyfin client reaches the import, so a landed movie asks
@@ -4924,7 +4932,7 @@ mod search_loop_test {
         config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
             "test-key".to_owned(),
         ));
-        let collaborators = Arc::new(MovieCollaborators::build(
+        let collaborators = MovieCollaborators::build(
             storage.clone(),
             crate::movies::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
@@ -4935,7 +4943,8 @@ mod search_loop_test {
             None,
             live_jellyfin(&server),
             cider_import::AdoptionLock::default(),
-        ));
+        );
+        let collaborators = Arc::new(collaborators.measured_by_the_stand_in());
 
         let (_lib, _dl) = import_one_movie(&storage, &collaborators, "hash-jellyfin").await;
         assert_eq!(

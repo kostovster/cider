@@ -3762,6 +3762,7 @@ impl HeldSeason {
         let client = FakeDownloadClient::completed("bb", release, download.path().to_path_buf());
         let (bus, _disp) = common::quiet_bus();
         TvImportPipeline::new(&self.storage, &bus, &[], self.adoptions.clone())
+            .measured_by(Some(common::lengths()))
             .on_download_complete(
                 &client,
                 "bb",

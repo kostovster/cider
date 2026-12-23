@@ -24,8 +24,8 @@ pub const SHORT_MKV: &[u8] = include_bytes!("../fixtures/video/short.mkv");
 pub const FILM_MP4: &[u8] = include_bytes!("../fixtures/video/film.mp4");
 
 /// A stand-in for the `ciderd` binary asked for a video file's length: it
-/// answers the [`stated_length`] the file ends with, and 100 minutes for any
-/// other file.
+/// answers as the [`LengthAnswer`] the file ends with says, and 100 minutes for
+/// any other file.
 pub const LENGTH_CHILD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/media-length-child.sh"
@@ -102,12 +102,44 @@ pub struct AudioTags<'tags> {
     pub recording: Option<&'tags str>,
 }
 
-/// The end of a file [`LENGTH_CHILD`] answers `length` for, no length for
-/// `None`.
+/// What [`LENGTH_CHILD`] does when it is asked for a file's length.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LengthAnswer {
+    Stated(Duration),
+    /// The file states no length.
+    Unstated,
+    /// The answer is no length.
+    Garbled,
+    /// The reader panics on the file.
+    Panics,
+    /// The file's bytes do not read.
+    Fails,
+    /// No answer comes; the child leaves `<file>.hangs` once it runs.
+    Hangs,
+}
+
+impl LengthAnswer {
+    /// The end of a file that gets this answer.
+    #[must_use]
+    pub fn file_end(self) -> String {
+        let said = match self {
+            Self::Stated(length) => length.as_millis().to_string(),
+            Self::Unstated => String::new(),
+            Self::Garbled => "garbled".to_owned(),
+            Self::Panics => "panic".to_owned(),
+            Self::Fails => "failure".to_owned(),
+            Self::Hangs => "hang".to_owned(),
+        };
+        format!("length={said}")
+    }
+}
+
+/// How [`LENGTH_CHILD`] is told a file's `length`: the file ends with it.
 #[must_use]
 pub fn stated_length(length: Option<Duration>) -> String {
-    let millis = length.map_or_else(String::new, |length| length.as_millis().to_string());
-    format!("length={millis}")
+    length
+        .map_or(LengthAnswer::Unstated, LengthAnswer::Stated)
+        .file_end()
 }
 
 /// An MP4 file whose one track is an audio track `length` long.
