@@ -14,14 +14,19 @@ use crate::ReleaseType;
 use crate::title_agreement;
 
 mod copy_markers;
+mod film_name;
 
 pub use copy_markers::{
     TargetTitles, is_disc_image_or_3d_for_target, is_disc_image_or_3d_past_title,
     is_promo_content_for_target, is_promo_content_past_title,
 };
+pub use film_name::{TitledWork, title_carries_extra_tokens};
 
 // `jaro_winkler` is O(len1·len2), and one caller (`cider-search`'s album gate) feeds it peer-authored filenames that can be arbitrarily long, so an uncapped compare pins a core.
 const MAX_NAME_BYTES: usize = 512;
+
+// Far narrower than `IGNORABLE_TITLE_TOKENS`, which governs the residual *after* the title. The same word is safe in one position and not the other: `Greek`, `Italian` and `Russian` are ordinary trailing language tags and ordinary leading title words.
+const PREFIX_SAFE_TITLE_TOKENS: &[&str] = &["the", "a", "an"];
 
 /// Normalise a title for comparison.
 ///
@@ -90,201 +95,6 @@ pub const fn is_apostrophe(ch: char) -> bool {
     matches!(ch, '\'' | '\u{2019}' | '\u{2018}' | '`' | '\u{02BC}')
 }
 
-// A word landing in this list only ever makes the predicate more permissive, which is the side to err on: a false reject stops a legitimate acquisition, a false accept leaves the pre-existing behaviour.
-// The release-language vocabulary `cider-parser` reads after the title is a
-// separate, narrower table; one shared table would change what this predicate
-// ignores.
-const IGNORABLE_TITLE_TOKENS: &[&str] = &[
-    "extended",
-    "edition",
-    "cut",
-    "director",
-    "directors",
-    "theatrical",
-    "unrated",
-    "uncut",
-    "uncensored",
-    "remastered",
-    "restored",
-    "criterion",
-    "imax",
-    "special",
-    "collectors",
-    "collector",
-    "anniversary",
-    "ultimate",
-    "definitive",
-    "redux",
-    "final",
-    "complete",
-    "open",
-    "matte",
-    "limited",
-    "proper",
-    "repack",
-    "version",
-    "hybrid",
-    "the",
-    "a",
-    "an",
-    "multi",
-    "multi3",
-    "multi6",
-    "dual",
-    "audio",
-    "subbed",
-    "dubbed",
-    "subs",
-    "sub",
-    "dl",
-    "french",
-    "truefrench",
-    "subfrench",
-    "vf",
-    "vff",
-    "vfq",
-    "vfi",
-    "vo",
-    "vost",
-    "vostfr",
-    "german",
-    "italian",
-    "ita",
-    "spanish",
-    "castellano",
-    "latino",
-    "english",
-    "eng",
-    "dutch",
-    "nordic",
-    "swedish",
-    "danish",
-    "norwegian",
-    "finnish",
-    "polish",
-    "russian",
-    "rus",
-    "ukrainian",
-    "czech",
-    "hungarian",
-    "romanian",
-    "greek",
-    "turkish",
-    "hebrew",
-    "arabic",
-    "portuguese",
-    "brazilian",
-    "korean",
-    "japanese",
-    "chinese",
-    "hindi",
-];
-
-// Far narrower than `IGNORABLE_TITLE_TOKENS`, which governs the residual *after* the title. The same word is safe in one position and not the other: `Greek`, `Italian` and `Russian` are ordinary trailing language tags and ordinary leading title words.
-const PREFIX_SAFE_TITLE_TOKENS: &[&str] = &["the", "a", "an"];
-
-// `AKA` is an uploader's claim; these are the words that contradict it outright.
-const SEQUEL_MARKER_TOKENS: &[&str] = &["part", "ii", "iii", "iv", "chapter"];
-
-// How far two years may disagree and still pin the same work — a theatrical release and its rerelease or festival year routinely differ by one.
-const RERELEASE_YEAR_TOLERANCE: u16 = 1;
-
-/// A work as the title matcher compares it: the words, plus the year that pins
-/// which work those words name.
-#[derive(Debug, Clone, Copy)]
-pub struct TitledWork<'work> {
-    /// The title — the library's own, or the run recovered from a release name
-    /// (`cider_parser::title_of`).
-    pub title: &'work str,
-    /// The year, when known.
-    pub year: Option<u16>,
-}
-
-/// Whether `release` names something other than `library` by carrying extra
-/// title words around it.
-///
-/// The rule is **positional**, and position is the whole of its precision.
-///
-/// - the release title must **open with** the library title's token run, or
-///   with a run of `PREFIX_SAFE_TITLE_TOKENS` (articles and a year) followed
-///   by it.
-/// - **a leading language tag is rejected by design.**
-/// - only the **residual** after that prefix may be ignorable.
-/// - a residual that opens `AKA …` is the same feature under its alternate or
-///   original-language title when the years corroborate within
-///   `RERELEASE_YEAR_TOLERANCE`, the run after the marker does not
-///   re-contain the library title, and it carries no `SEQUEL_MARKER_TOKENS`.
-/// - a release sharing no run at all answers `false` — the caller cannot tell an
-///   unrelated title from a localised one, so it must not guess.
-///
-/// Both sides run through [`clean_title`] and lowercase first, so punctuation
-/// and case cannot hide the relationship.
-#[must_use]
-pub fn title_carries_extra_tokens(library: TitledWork<'_>, release: TitledWork<'_>) -> bool {
-    let library_tokens = title_tokens(library.title);
-    let release_tokens = title_tokens(release.title);
-    if library_tokens.is_empty()
-        || release_tokens.is_empty()
-        || release_tokens.len() <= library_tokens.len()
-    {
-        return false;
-    }
-    let Some(start) = window_start(&library_tokens, &release_tokens) else {
-        // No run at all: unplaceable, and guessing costs a legitimate grab.
-        return false;
-    };
-    if !release_tokens[..start]
-        .iter()
-        .all(|token| is_prefix_safe_title_token(token))
-    {
-        return true;
-    }
-    let residual = &release_tokens[start + library_tokens.len()..];
-    !renames_the_same_work(&library_tokens, residual, library.year, release.year)
-        && residual
-            .iter()
-            .any(|token| !is_ignorable_title_token(token))
-}
-
-fn renames_the_same_work(
-    library_tokens: &[String],
-    residual: &[String],
-    library_year: Option<u16>,
-    release_year: Option<u16>,
-) -> bool {
-    alternate_title_run(residual).is_some_and(|alternate| {
-        years_corroborate(library_year, release_year)
-            // A run that spells the library title again is not another name for
-            // it — it is the same title plus a distinguishing tail, which is
-            // exactly how a sequel is written.
-            && window_start(library_tokens, alternate).is_none()
-            && !alternate
-                .iter()
-                .any(|token| SEQUEL_MARKER_TOKENS.contains(&token.as_str()))
-    })
-}
-
-// A missing year on either side fails: an `AKA` residual is an uploader's unverified claim, and the year is the only independent evidence the title matcher has for it.
-fn years_corroborate(library: Option<u16>, release: Option<u16>) -> bool {
-    match (library, release) {
-        (Some(library), Some(release)) => library.abs_diff(release) <= RERELEASE_YEAR_TOLERANCE,
-        _ => false,
-    }
-}
-
-// The marker is written solid (`AKA`) or dotted (`a.k.a.`, which [`clean_title`] splits into three single letters).
-fn alternate_title_run(residual: &[String]) -> Option<&[String]> {
-    match residual {
-        [first, rest @ ..] if first == "aka" => Some(rest),
-        [a, k, second_a, rest @ ..] if a == "a" && k == "k" && second_a == "a" => Some(rest),
-        _ => None,
-    }
-}
-
-fn is_prefix_safe_title_token(token: &str) -> bool {
-    PREFIX_SAFE_TITLE_TOKENS.contains(&token) || is_four_digit_year(token)
-}
-
 /// Lowercased [`clean_title`] tokens, with the hyphen split so a hyphenated
 /// title compares the same as its spaced form.
 ///
@@ -305,10 +115,6 @@ fn window_start(needle: &[String], haystack: &[String]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
-}
-
-fn is_ignorable_title_token(token: &str) -> bool {
-    IGNORABLE_TITLE_TOKENS.contains(&token) || is_four_digit_year(token)
 }
 
 fn is_four_digit_year(token: &str) -> bool {
