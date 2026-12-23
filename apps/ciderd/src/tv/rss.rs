@@ -32,7 +32,7 @@ use crate::acquire;
 use crate::acquire::engine;
 use crate::acquire::query::{self, AcquisitionQuery, SearchCategories};
 use crate::acquire::strategy::{
-    self, Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::acquire::{ClientRouter, StoredClients, VIDEO_TRANSPORTS};
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
@@ -246,7 +246,7 @@ impl HeldEpisodes {
     fn improved_by(self, release: &ReleaseView) -> impl Iterator<Item = Episode> + use<'_> {
         self.better
             .into_iter()
-            .filter(|(_, better)| strategy::is_better_copy(better, release))
+            .filter(|(_, better)| better.admits(release.quality))
             .map(|(episode, _)| episode)
     }
 

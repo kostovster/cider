@@ -107,7 +107,7 @@ impl PlanOutcome {
         let candidates = releases.len();
         let admitted: Vec<ReleaseView> = releases
             .into_iter()
-            .filter(|release| is_better_copy(better, release))
+            .filter(|release| better.admits(release.quality))
             .collect();
         if admitted.is_empty() && 0 < candidates {
             Self::NoneAcceptable { candidates }
@@ -348,11 +348,6 @@ pub trait MediaAcquisition: Send + Sync {
         end: &SearchEnd,
         at: Timestamp,
     ) -> Result<(), cider_import::ImportError>;
-}
-
-/// Whether `better` admits the tier `release` states.
-pub fn is_better_copy(better: &BetterCopy, release: &ReleaseView) -> bool {
-    better.admits(release.quality)
 }
 
 // `n` as a stored count, saturating: no search returns `u32::MAX` releases, nor
