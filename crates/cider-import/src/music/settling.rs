@@ -11,13 +11,15 @@ use cider_core::{Album, AlbumEdition, Artist, MbId, MediaType, Track, TrackFile}
 use cider_storage::{CopySettled, NewTrackFile, Relocation, Replacement, SettledUnit, Storage};
 use jiff::Timestamp;
 
+use super::Landing;
 use super::duplicates::{
     AlbumCopies, Elsewhere, ElsewhereVerdict, HeldFile, HeldFiles, Kept, LeftOver, LibraryCopies,
-    Listening,
+    Listening, Verdict,
 };
+use super::matching::SlotMatch;
 use super::outcome::MusicImportOutcome;
+use super::parse::MusicTags;
 use super::tags::{self, SourceRelease, TitleTags};
-use super::{Adoption, CopyOf, Settled};
 use crate::error::ImportError;
 use crate::fs::{self, Duplicate, FileIdentity, FileOpError, Move, PendingReplacement};
 use crate::landing;
@@ -514,6 +516,135 @@ impl UnitRecord<'_> {
         let before = held_moves.len();
         held_moves.retain(|held| !held.moving().names(path));
         held_moves.len() != before
+    }
+}
+
+pub enum Settled<'file> {
+    Kept,
+    Reported(MusicImportOutcome),
+    Lands(Box<Adoption<'file>>),
+    Copy(Box<CopyOf<'file>>),
+    Replaces {
+        adoption: Box<Adoption<'file>>,
+        held: &'file HeldFile,
+    },
+    TakesFromImage {
+        adoption: Box<Adoption<'file>>,
+        image: &'file HeldFile,
+    },
+}
+
+impl Settled<'_> {
+    pub const fn ends_on_album(&self) -> bool {
+        matches!(
+            self,
+            Self::Kept
+                | Self::Lands(_)
+                | Self::Copy(_)
+                | Self::Replaces { .. }
+                | Self::TakesFromImage { .. }
+        )
+    }
+
+    pub fn landing_track(&self) -> Option<i64> {
+        match self {
+            Self::Lands(adoption) | Self::TakesFromImage { adoption, .. } => {
+                Some(adoption.track.id)
+            }
+            Self::Kept | Self::Reported(_) | Self::Copy(_) | Self::Replaces { .. } => None,
+        }
+    }
+}
+
+pub struct Adoption<'file> {
+    source: &'file Path,
+    track: Track,
+    tags: MusicTags,
+    as_written: bool,
+}
+
+pub struct CopyOf<'file> {
+    source: &'file Path,
+    path: String,
+    track_id: i64,
+    kept: Kept<'file>,
+    duration_ms: Option<i64>,
+}
+
+impl<'file> Adoption<'file> {
+    fn landing<'adoption>(
+        &'adoption self,
+        album: &'adoption Album,
+        now: Timestamp,
+    ) -> Landing<'adoption>
+    where
+        'file: 'adoption,
+    {
+        Landing {
+            album,
+            track: &self.track,
+            tags: &self.tags,
+            source: self.source,
+            grab_id: None,
+            now,
+        }
+    }
+}
+
+pub struct SettledClaim<'file> {
+    pub album_id: i64,
+    pub source: &'file Path,
+    pub path: String,
+    pub tags: MusicTags,
+    pub slot: SlotMatch,
+    pub as_written: bool,
+    pub verdict: Verdict<'file>,
+}
+
+pub fn settled_claim(claim: SettledClaim<'_>) -> Settled<'_> {
+    let SettledClaim {
+        album_id,
+        source,
+        path,
+        tags,
+        slot,
+        as_written,
+        verdict,
+    } = claim;
+    let track_id = slot.track.id;
+    let duration_ms = tags.length_ms();
+    let adoption = move || {
+        Box::new(Adoption {
+            source,
+            track: slot.track,
+            tags,
+            as_written,
+        })
+    };
+    match verdict {
+        Verdict::Lands => Settled::Lands(adoption()),
+        Verdict::Replaces { held } => Settled::Replaces {
+            adoption: adoption(),
+            held,
+        },
+        Verdict::TakesFromImage { image } => Settled::TakesFromImage {
+            adoption: adoption(),
+            image,
+        },
+        Verdict::Copy { kept } => Settled::Copy(Box::new(CopyOf {
+            source,
+            path,
+            track_id,
+            kept,
+            duration_ms,
+        })),
+        Verdict::Yields { held } => Settled::Reported(MusicImportOutcome::ContestedSlot {
+            album_id,
+            track_id,
+            source: path,
+            duration_ms,
+            held,
+        }),
     }
 }
 

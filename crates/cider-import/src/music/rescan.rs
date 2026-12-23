@@ -9,11 +9,11 @@ use cider_storage::Storage;
 use jiff::Timestamp;
 
 use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource, Verdict};
+use super::folder;
 use super::matching::{self, AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use super::outcome::MusicImportOutcome;
 use super::parse::{self, MusicTags};
-use super::settling;
-use super::{Settled, SettledClaim, folder};
+use super::settling::{self, Settled, SettledClaim};
 use crate::error::ImportError;
 use crate::fs::{self, Presence};
 use crate::reference;
@@ -344,7 +344,7 @@ impl RescanFile {
             None => Settled::Reported(MusicImportOutcome::NoTrackMatch {
                 source: self.path.clone(),
             }),
-            Some(slot) => super::settled_claim(SettledClaim {
+            Some(slot) => settling::settled_claim(SettledClaim {
                 album_id,
                 source: &self.source,
                 path: self.path.clone(),
