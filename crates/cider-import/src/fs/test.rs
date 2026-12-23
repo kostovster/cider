@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use super::{
-    EmptiedFolder, FileOpError, MAX_PATH_BYTES, exists, identity, path_within_limit,
-    prune_emptied_folders,
-};
+use super::prune::{EmptiedFolder, prune_emptied_folders};
+use super::{FileOpError, MAX_PATH_BYTES, exists, identity, path_within_limit};
 
 pub fn write(path: &std::path::Path, contents: &[u8]) {
     if let Some(parent) = path.parent() {

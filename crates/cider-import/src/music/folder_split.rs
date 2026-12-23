@@ -11,8 +11,9 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::{CopySettled, Relocation, SettledUnit, Storage};
 use jiff::Timestamp;
 
+use crate::fs;
 use crate::fs::moves::Move;
-use crate::fs::{self, EmptiedFolder};
+use crate::fs::prune::EmptiedFolder;
 use crate::naming::{self, FolderMark};
 use crate::place::TitleFolder;
 use crate::{AdoptionLock, ImportError, landing};
@@ -473,7 +474,7 @@ async fn withdraw(roots: &[PathBuf], each: &Mover) {
         .into_iter()
         .map(|folder| EmptiedFolder::new(folder.to_path_buf(), each.destination.clone()))
         .collect();
-    if let Err(err) = fs::prune_empty_folders(roots.to_vec(), emptied).await {
+    if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), emptied).await {
         tracing::warn!(album_id = each.album_id, folder = %each.destination.display(), error = %err, "album folder split could not remove the marked folder of a refused album");
     }
 }

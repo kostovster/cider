@@ -11,7 +11,8 @@ use jiff::Timestamp;
 
 use crate::error::ImportError;
 use crate::fs::moves::Move;
-use crate::fs::{self, EmptiedFolder, FileOpError};
+use crate::fs::prune::EmptiedFolder;
+use crate::fs::{self, FileOpError};
 use crate::landing;
 use crate::music::tags::TitleTags;
 use crate::settle;
@@ -349,7 +350,7 @@ pub async fn delete_from_library(
 ) -> Result<(), FileOpError> {
     let emptied = emptied_folders(level, &roots, &paths);
     fs::delete::delete_within_roots(roots.clone(), paths).await?;
-    if let Err(err) = fs::prune_empty_folders(roots, emptied).await {
+    if let Err(err) = fs::prune::prune_empty_folders(roots, emptied).await {
         tracing::warn!(error = %err, "a folder the delete emptied stays");
     }
     Ok(())
@@ -469,7 +470,7 @@ async fn finish_library_move(
         .map(|(folder, top)| EmptiedFolder::new(folder.to_path_buf(), top.0));
     match emptied {
         Some(emptied) => {
-            fs::prune_emptied_folders(roots, destination.home.0.clone(), vec![emptied])
+            fs::prune::prune_emptied_folders(roots, destination.home.0.clone(), vec![emptied])
                 .await
                 .map_err(ImportError::from)
         }

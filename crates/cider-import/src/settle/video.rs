@@ -957,7 +957,8 @@ impl Disk {
         };
         let emptied = place::emptied_folders(TitleLevel::of_file(self.media), &self.roots, gone);
         if let Err(err) =
-            fs::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied).await
+            fs::prune::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied)
+                .await
         {
             tracing::warn!(error = %err, "a folder the settle emptied stays");
         }

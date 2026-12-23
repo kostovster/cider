@@ -1041,7 +1041,7 @@ async fn standing_target(
 pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder, gone: &[PathBuf]) {
     let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
     if let Err(err) =
-        fs::prune_emptied_folders(roots.to_vec(), home.path().to_path_buf(), emptied).await
+        fs::prune::prune_emptied_folders(roots.to_vec(), home.path().to_path_buf(), emptied).await
     {
         tracing::warn!(album_id, error = %err, "a folder the settle emptied stays");
     }
@@ -1051,7 +1051,7 @@ pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder,
 // other files never move into another title's folder.
 pub(super) async fn prune_empty(album_id: i64, roots: &[PathBuf], gone: &[PathBuf]) {
     let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
-    if let Err(err) = fs::prune_empty_folders(roots.to_vec(), emptied).await {
+    if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), emptied).await {
         tracing::warn!(album_id, error = %err, "a folder the settle emptied stays");
     }
 }
