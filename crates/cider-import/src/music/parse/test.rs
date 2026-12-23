@@ -121,7 +121,7 @@ async fn a_stream_length_off_the_millisecond_agrees_with_its_track_as_whole_mill
     );
     assert_eq!(
         Some(true),
-        crate::music::length_matches(tags.duration, &track),
+        crate::music::matching::length_matches(tags.duration, &track),
         "2000 ms apart in whole milliseconds, though 2000.907 ms in samples",
     );
 }

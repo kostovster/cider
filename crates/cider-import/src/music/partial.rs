@@ -13,7 +13,7 @@ use cider_storage::{CopySettled, SettledUnit, Storage};
 use crate::error::ImportError;
 use crate::fs::{self, Duplicate};
 
-use super::MusicImportOutcome;
+use super::outcome::MusicImportOutcome;
 use super::settling;
 
 // The copy suffixes a download client or file manager gives a second copy, as

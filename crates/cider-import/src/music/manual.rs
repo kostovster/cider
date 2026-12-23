@@ -7,11 +7,13 @@ use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueSta
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
-use super::{
-    AlbumCandidates, AlbumHomes, AlbumMatchHint, FilePlacement, FoundBy, HeldTrack, Landing,
-    MusicImportOutcome, MusicImportPipeline, RefusalReason, is_importable_blocking, read_tags,
-    track_refusal,
+use super::folder::AlbumHomes;
+use super::import::{
+    self, AlbumCandidates, AlbumMatchHint, HeldTrack, Landing, MusicImportPipeline,
 };
+use super::matching::{self, FoundBy};
+use super::outcome::{MusicImportOutcome, RefusalReason};
+use super::parse::{self, FilePlacement};
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing;
@@ -195,7 +197,7 @@ impl MusicImportPipeline<'_> {
                     .filter(|slot| !filled.contains(&slot.track.id))
             })
             .collect();
-        let proposed = super::first_claims(&open_claims);
+        let proposed = matching::first_claims(&open_claims);
         Ok(files
             .into_iter()
             .zip(resolved)
@@ -204,7 +206,7 @@ impl MusicImportPipeline<'_> {
             .map(|(index, ((file, resolved), proposed))| {
                 let placement =
                     FilePlacement::read(&file.path, &landing::file_stem_lossy(&file.path));
-                let refusal = track_refusal(candidates, true, &placement, &resolved.tags);
+                let refusal = matching::track_refusal(candidates, true, &placement, &resolved.tags);
                 let token = file.token();
                 let placement = match resolved.slot.as_ref().map(|found| &found.slot) {
                     None => Placement::Unplaced(refusal.reason),
@@ -313,7 +315,7 @@ impl MusicImportPipeline<'_> {
                 outcome,
             });
         }
-        if let Err(err) = self.emit_album_events(&landed, now).await {
+        if let Err(err) = self.emit_album_events(&landed).await {
             match &failure {
                 Some(_) => {
                     tracing::warn!(album_id, error = %err, "manual import could not emit the album's event after a landing failed");
@@ -340,7 +342,7 @@ impl MusicImportPipeline<'_> {
         if self.holds_a_file(track.id).await? {
             return Ok(None);
         }
-        let tags = read_tags(source).await?;
+        let tags = parse::read_tags(source).await?;
         self.land_track(
             &Landing {
                 album,
@@ -479,13 +481,13 @@ fn confined_files_blocking(
         ));
     }
     let (base, paths) = if metadata.is_dir() {
-        let paths = fs::importable_leaves_blocking(&canonical, is_importable_blocking)?;
+        let paths = fs::importable_leaves_blocking(&canonical, import::is_importable_blocking)?;
         (canonical, paths)
     } else {
         let base = canonical
             .parent()
             .map_or_else(|| canonical.clone(), Path::to_path_buf);
-        let paths = if is_importable_blocking(&canonical) {
+        let paths = if import::is_importable_blocking(&canonical) {
             vec![canonical]
         } else {
             Vec::new()

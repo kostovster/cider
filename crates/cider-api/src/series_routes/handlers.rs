@@ -28,9 +28,7 @@ use crate::config_routes::time::{self, parse_rfc3339};
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
-use crate::library_state::{
-    self, LibraryStateView, downloading_episode_ids, downloading_targets, in_flight_handles,
-};
+use crate::library_state::{InFlight, LibraryStateView};
 use crate::movie_routes::error::map_import_error;
 use crate::search_missing;
 use crate::series_routes::port::{
@@ -136,34 +134,24 @@ pub async fn list_series(
     let library = require(library)?;
     let filter = cider_storage::SeriesFilter::from(params);
     let series = library.list(&filter).await.map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_targets(&storage, &handles).await?;
-    series_views(
-        &storage,
-        series,
-        &handles,
-        &downloading,
-        time::now_whole_second(),
-    )
-    .await
-    .map(Json)
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    series_views(&storage, series, &in_flight, time::now_whole_second())
+        .await
+        .map(Json)
 }
 
-/// Each of `series` as the series list serves it, in their order; `handles`
-/// holds the downloads in flight and `downloading` the targets they are for.
+/// Each of `series` as the series list serves it, in their order.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
 pub(crate) async fn series_views(
     storage: &Storage,
     series: Vec<SeriesWithCounts>,
-    handles: &HashMap<String, f32>,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<SeriesView>, CiderError> {
     let ids: Vec<i64> = series.iter().map(|row| row.series.id).collect();
-    let downloading_episodes =
-        library_state::downloading_episodes(storage, handles, downloading, &ids).await?;
+    let downloading_episodes = in_flight.episodes_among(storage, &ids).await?;
     let counts = storage
         .episodes()
         .monitored_counts_for_series(&ids, &downloading_episodes, now.as_second())
@@ -171,7 +159,7 @@ pub(crate) async fn series_views(
     Ok(series
         .into_iter()
         .map(|row| {
-            let is_downloading = downloading.contains(&(GrabTargetKind::Series, row.series.id));
+            let is_downloading = in_flight.has(GrabTargetKind::Series, row.series.id);
             let state = series_list_state(counts.get(&row.series.id), is_downloading);
             let missing_episodes = counts
                 .get(&row.series.id)
@@ -260,8 +248,8 @@ pub async fn get_series(
     // Per-episode own-row states → per-season and series-wide rollups (over
     // monitored episodes), with the in-flight-grab overlay per episode.
     let episodes = storage.episodes().by_series_with_file_presence(id).await?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_episode_ids(&storage, &handles, id).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    let downloading = in_flight.episodes_of(&storage, id).await?;
     let now = time::now_whole_second();
     let air_dates = SeasonAirDates::from_episodes(episodes.iter().map(|row| &row.episode));
     let mut season_children: HashMap<i64, Vec<MonitoredChild>> = HashMap::new();
@@ -641,8 +629,8 @@ pub async fn list_episodes(
         .episodes(id)
         .await
         .map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_episode_ids(&storage, &handles, id).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    let downloading = in_flight.episodes_of(&storage, id).await?;
     let unmonitored: Vec<i64> = episodes
         .iter()
         .filter(|row| !row.episode.monitored)

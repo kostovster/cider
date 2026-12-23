@@ -1,6 +1,6 @@
 //! `/api/artists` + `/api/metadata-profiles` — the music-library REST surface.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -21,7 +21,7 @@ use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
-use crate::library_state::{downloading_targets, in_flight_handles};
+use crate::library_state::InFlight;
 use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::{AlbumAddition, ArtistLibrary, TrackWantOutcome};
 use crate::music_routes::shelf::{self, ShelvedAlbum};
@@ -64,45 +64,6 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
 /// configured, naming the setting that enables it.
 pub const MUSIC_DISABLED: &str =
     "music library disabled: set a MusicBrainz contact email in Settings → Media servers";
-
-/// The ids of the albums downloading, and of their artists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DownloadingMusic {
-    pub(crate) artists: HashSet<i64>,
-    pub(crate) albums: HashSet<i64>,
-}
-
-pub(crate) async fn downloading_music(
-    storage: &Storage,
-    hub: &EventHub,
-) -> Result<DownloadingMusic, CiderError> {
-    let handles = in_flight_handles(storage, hub).await?;
-    music_among(storage, &downloading_targets(storage, &handles).await?).await
-}
-
-/// The music among the in-flight grab `targets`.
-///
-/// # Errors
-/// [`CiderError`] on a storage failure.
-pub(crate) async fn music_among(
-    storage: &Storage,
-    targets: &HashSet<(GrabTargetKind, i64)>,
-) -> Result<DownloadingMusic, CiderError> {
-    let albums: HashSet<i64> = targets
-        .iter()
-        .copied()
-        .filter(|(kind, _)| *kind == GrabTargetKind::Album)
-        .map(|(_, id)| id)
-        .collect();
-    let id_slice: Vec<i64> = albums.iter().copied().collect();
-    let artists = storage
-        .albums()
-        .artists_for(&id_slice)
-        .await?
-        .into_values()
-        .collect();
-    Ok(DownloadingMusic { artists, albums })
-}
 
 async fn album_notes(storage: &Storage, albums: &[Album]) -> Result<AlbumNotes, CiderError> {
     let ids: Vec<i64> = albums.iter().map(|album| album.id).collect();
@@ -159,22 +120,19 @@ pub async fn list_artists(
     let library = require(library)?;
     let filter = params.into();
     let artists = library.list(&filter).await.map_err(map_import_error)?;
-    let downloading = downloading_music(&storage, &hub).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     artist_views(
         &storage,
         library.as_ref(),
         artists,
-        &downloading.artists,
-        &downloading.albums,
+        &in_flight,
         time::now_whole_second(),
     )
     .await
     .map(Json)
 }
 
-/// Each of `artists` as the artists list serves it, in their order;
-/// `downloading_artists` and `downloading_albums` hold the ids of those a grab
-/// is bringing.
+/// Each of `artists` as the artists list serves it, in their order.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
@@ -182,10 +140,10 @@ pub(crate) async fn artist_views(
     storage: &Storage,
     library: &dyn ArtistLibrary,
     artists: Vec<Artist>,
-    downloading_artists: &HashSet<i64>,
-    downloading_albums: &HashSet<i64>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<ArtistView>, CiderError> {
+    let downloading = in_flight.artists(storage).await?;
     let ids: Vec<i64> = artists.iter().map(|artist| artist.id).collect();
     let counts = library.album_counts(&ids).await.map_err(map_import_error)?;
     // Portrait enrichment (Wikidata P18) resolves for a minority of artists; the
@@ -196,7 +154,7 @@ pub(crate) async fn artist_views(
         .await
         .map_err(map_import_error)?;
     let mut shelves: HashMap<i64, Vec<ShelvedAlbum>> = HashMap::new();
-    for shelved in shelf::monitored_of(storage, &ids, downloading_albums, now).await? {
+    for shelved in shelf::monitored_of(storage, &ids, in_flight, now).await? {
         shelves
             .entry(shelved.album.artist_id)
             .or_default()
@@ -206,7 +164,7 @@ pub(crate) async fn artist_views(
         .into_iter()
         .map(|artist| {
             let shelf = shelves.remove(&artist.id).unwrap_or_default();
-            let state = if downloading_artists.contains(&artist.id) {
+            let state = if downloading.contains(&artist.id) {
                 LibraryState::Downloading
             } else {
                 cider_core::rollup(shelf.iter().map(|shelved| MonitoredChild {
@@ -333,12 +291,12 @@ pub async fn get_artist(
         .await
         .map_err(map_import_error)?;
     detail.artist = with_cover_fallback(detail.artist, &covers);
-    let downloading = downloading_music(&storage, &hub).await?;
+    let in_flight = InFlight::read(&storage, &hub).await?;
     let notes = album_notes(&storage, &detail.albums).await?;
     let new_release_types = new_release_types(&storage, &detail.artist).await?;
     Ok(Json(ArtistDetailView::assemble(
         detail,
-        &downloading.albums,
+        &in_flight.albums(),
         &notes,
         new_release_types,
         time::now_whole_second(),
@@ -387,8 +345,9 @@ pub async fn get_album(
     else {
         return Err(CiderError::NotFound);
     };
-    let downloading = downloading_music(&storage, &hub).await?;
-    let album_is_downloading = downloading.albums.contains(&id);
+    let album_is_downloading = InFlight::read(&storage, &hub)
+        .await?
+        .has(GrabTargetKind::Album, id);
     let notes = album_notes(&storage, std::slice::from_ref(&detail.album)).await?;
     Ok(Json(AlbumDetailView::assemble(
         detail,
@@ -504,26 +463,20 @@ pub async fn list_albums(
         .into_iter()
         .take(params.limit.unwrap_or(usize::MAX))
         .collect();
-    let downloading = downloading_music(&storage, &hub).await?;
-    album_views(
-        &storage,
-        filtered,
-        &downloading.albums,
-        time::now_whole_second(),
-    )
-    .await
-    .map(Json)
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    album_views(&storage, filtered, &in_flight, time::now_whole_second())
+        .await
+        .map(Json)
 }
 
-/// Each of `albums` as the album list serves it, in their order;
-/// `downloading_albums` holds the ids of those a grab is bringing.
+/// Each of `albums` as the album list serves it, in their order.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
 pub(crate) async fn album_views(
     storage: &Storage,
     albums: Vec<AlbumWithArtist>,
-    downloading_albums: &HashSet<i64>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<AlbumListItemView>, CiderError> {
     let album_ids: Vec<i64> = albums.iter().map(|entry| entry.album.id).collect();
@@ -550,7 +503,7 @@ pub(crate) async fn album_views(
             let state = album_library_state(
                 &entry.album,
                 facet,
-                downloading_albums.contains(&entry.album.id),
+                in_flight.has(GrabTargetKind::Album, entry.album.id),
                 now,
             )
             .into();

@@ -224,6 +224,58 @@ async fn search_runs_initiate_poll_delete_lifecycle() {
 }
 
 #[tokio::test]
+async fn a_search_reads_a_number_out_of_range_as_not_stated() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/v0/searches"))
+        .respond_with(ResponseTemplate::new(201).set_body_string(SEARCH_CREATED))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path_regex(POLL_PATH))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "isComplete": true,
+                "responses": [
+                    {"username": "odd", "uploadSpeed": -1, "queueLength": -1, "files": [
+                        {"filename": r"a\b\01.flac", "size": -1, "bitRate": -1, "sampleRate": -1, "bitDepth": -1}
+                    ]},
+                    {"username": "plain", "files": [{"filename": r"a\b\01.flac", "size": 1000}]}
+                ]
+            })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path_regex(POLL_PATH))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+
+    let found = indexer_for(&server, Duration::from_millis(5), Duration::from_millis(50))
+        .search(search_request())
+        .await
+        .map(|answer| {
+            answer
+                .releases
+                .into_iter()
+                .map(|row| (row.download_url.to_string(), row.size_bytes))
+                .collect::<Vec<_>>()
+        });
+
+    assert!(
+        found.as_ref().is_ok_and(|rows| *rows
+            == [
+                ("slsk://odd/a%5Cb%5C01%2Eflac".to_owned(), 0),
+                ("slsk://plain/a%5Cb%5C01%2Eflac".to_owned(), 1000),
+            ]),
+        "both peers' files are offered, the odd one's with no size: {found:?}",
+    );
+    server.verify().await;
+}
+
+#[tokio::test]
 async fn every_call_joins_under_the_base_urls_sub_path() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

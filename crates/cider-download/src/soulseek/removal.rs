@@ -166,7 +166,7 @@ impl SoulseekClient {
         match completions.written_by(&file.id, destination, batch_ids) {
             Written::File(name) => Some(BatchFile {
                 name: name.to_owned(),
-                size: file.size,
+                size: file.size_or_zero(),
             }),
             Written::Unnamed => {
                 tracing::warn!(

@@ -23,7 +23,7 @@ use crate::config_routes::time;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::library_ref;
-use crate::library_state::{LibraryStateView, downloading_targets, in_flight_handles};
+use crate::library_state::{InFlight, LibraryStateView};
 use crate::movie_routes::error::map_import_error;
 use crate::movie_routes::port::MovieLibrary;
 use crate::search_missing;
@@ -63,16 +63,15 @@ pub struct GrabAck {
 /// The unified library state of one tracked movie, computed as-if
 /// monitored: file → available; else an in-flight grab →
 /// downloading; else the release gate decides missing (out) vs upcoming (not
-/// out yet, unknown dates included). `downloading` holds the
-/// `(kind, target_id)` pairs whose open grab is in flight.
+/// out yet, unknown dates included).
 pub(crate) fn movie_library_state(
     tracked: &TrackedMovie,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> LibraryStateView {
     let movie = &tracked.movie;
     let has_file = tracked.last_imported_at.is_some();
-    let is_downloading = downloading.contains(&(GrabTargetKind::Movie, movie.id));
+    let is_downloading = in_flight.has(GrabTargetKind::Movie, movie.id);
     let gate_satisfied = movie.release_dates().is_open(now);
     cider_core::movie_state(has_file, is_downloading, gate_satisfied).into()
 }
@@ -115,27 +114,25 @@ pub async fn list_movies(
     let params = params.into_inner();
     let filter = cider_storage::MovieFilter::from(params);
     let movies = library.list(&filter).await.map_err(map_import_error)?;
-    let handles = in_flight_handles(&storage, &hub).await?;
-    let downloading = downloading_targets(&storage, &handles).await?;
-    movie_views(&storage, movies, &downloading, time::now_whole_second())
+    let in_flight = InFlight::read(&storage, &hub).await?;
+    movie_views(&storage, movies, &in_flight, time::now_whole_second())
         .await
         .map(Json)
 }
 
-/// Each of `movies` as the movies list serves it, in their order;
-/// `downloading` holds the in-flight grab targets.
+/// Each of `movies` as the movies list serves it, in their order.
 ///
 /// # Errors
 /// [`CiderError`] on a storage failure.
 pub(crate) async fn movie_views(
     storage: &Storage,
     movies: Vec<TrackedMovie>,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<Vec<MovieView>, CiderError> {
     let ids: Vec<i64> = movies.iter().map(|tracked| tracked.movie.id).collect();
     let finished = best_quality_reached(storage, &movies).await?;
-    let mut schedules = acquisition::schedules(storage, &movies, downloading, now).await?;
+    let mut schedules = acquisition::schedules(storage, &movies, in_flight, now).await?;
     let mut outcomes = storage
         .activity_events()
         .search_outcomes(ActivitySubjectKind::Movie, &ids)
@@ -143,7 +140,7 @@ pub(crate) async fn movie_views(
     Ok(movies
         .into_iter()
         .map(|tracked| {
-            let state = movie_library_state(&tracked, downloading, now);
+            let state = movie_library_state(&tracked, in_flight, now);
             let id = tracked.movie.id;
             let searches = Searches {
                 best_quality_reached: finished.contains(&id),
@@ -161,15 +158,14 @@ async fn tracked_view(
     tracked: TrackedMovie,
 ) -> Result<MovieView, CiderError> {
     let now = time::now_whole_second();
-    let handles = in_flight_handles(storage, hub).await?;
-    let downloading = downloading_targets(storage, &handles).await?;
-    let state = movie_library_state(&tracked, &downloading, now);
+    let in_flight = InFlight::read(storage, hub).await?;
+    let state = movie_library_state(&tracked, &in_flight, now);
     let id = tracked.movie.id;
     let searches = Searches {
         best_quality_reached: best_quality_reached(storage, [&tracked])
             .await?
             .contains(&id),
-        schedule: acquisition::schedules(storage, [&tracked], &downloading, now)
+        schedule: acquisition::schedules(storage, [&tracked], &in_flight, now)
             .await?
             .remove(&id)
             .unwrap_or_default(),
