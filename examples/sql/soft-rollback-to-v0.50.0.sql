@@ -10,18 +10,21 @@
 -- 3. Read the newest migration it holds:
 --      sqlite3 data/cider.db "SELECT max(version) FROM _sqlx_migrations"
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
---    newest one is below 135, delete every step above its line and keep BEGIN.
---    When it is above 135, this file does not cover it.
+--    newest one is below 136, delete every step above its line and keep BEGIN.
+--    When it is above 136, this file does not cover it.
 --    To stop at a newer release than v0.50.0, delete as well every step from the
 --    line of the newest migration that release knows down to COMMIT, which stays,
 --    and start that release below: v0.70.0 knows 0131, so for it
 --      sed '/^-- 0131$/,/^COMMIT;$/{/^COMMIT;$/!d;}'
---    leaves the steps of 0135 to 0132.
+--    leaves the steps of 0136 to 0132.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
 -- 5. Start the v0.50.0 image, or the release you stopped at.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- 0136
+DROP INDEX idx_indexer_search_outcome_newest;
+DELETE FROM _sqlx_migrations WHERE version = 136;
 -- 0135
 DROP TABLE request_monitoring;
 CREATE TABLE requests_reusing_ids (id INTEGER PRIMARY KEY, request_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_kind TEXT NOT NULL, target_tmdb_id INTEGER, target_tvdb_id INTEGER, status TEXT NOT NULL, season_partial TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL, decline_reason TEXT, target_title TEXT NOT NULL DEFAULT '', target_year INTEGER, target_poster_url TEXT, turned_on_new_seasons INTEGER NOT NULL DEFAULT 0 CHECK (turned_on_new_seasons IN (0, 1))) STRICT;
