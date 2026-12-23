@@ -3,7 +3,8 @@ import { screen } from "@testing-library/react";
 import { Rss } from "lucide-react";
 
 import { RowTile, SettingsRow } from "@/components/blocks/settings-row";
-import { THIS_DEVICE, sitOutChip } from "@/lib/status";
+import { THIS_DEVICE } from "@/lib/status/chip";
+import { sitOutChip } from "@/lib/status/connections";
 import { renderWithProviders } from "@/test/render";
 
 const BENCHED = sitOutChip("timed_out");

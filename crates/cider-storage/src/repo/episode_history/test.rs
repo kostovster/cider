@@ -3,7 +3,8 @@ use super::{
     NewEpisodeHistory,
 };
 use crate::repo::episode::NewEpisode;
-use crate::repo::grab_history::{GrabTarget, GrabbedBy, NewGrab};
+use crate::repo::grab_history::{GrabbedBy, NewGrab};
+use crate::repo::grab_target::GrabTarget;
 use crate::repo::quality_profile::NewQualityProfile;
 use crate::repo::root_folder::NewRootFolder;
 use crate::repo::season::NewSeason;

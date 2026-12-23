@@ -15,7 +15,7 @@ import {
   type DownloadClientKind,
 } from "@/lib/connections";
 import { queries } from "@/lib/queries";
-import { clientChip } from "@/lib/status";
+import { clientChip } from "@/lib/status/connections";
 import { DOWNLOAD_CLIENT_FORMS } from "@/components/blocks/connection-editor-schema";
 import { useFocusOnClose } from "@/components/blocks/connection-editor";
 import { NewConnectionPane } from "@/components/blocks/connection-pane";

@@ -1,5 +1,5 @@
 import type { AlbumDetailView } from "@/lib/api";
-import { isMissing } from "@/lib/status";
+import { isMissing } from "@/lib/status/library";
 
 export type AlbumMainAction =
   | { readonly kind: "search" }

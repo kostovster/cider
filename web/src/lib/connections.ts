@@ -16,7 +16,7 @@ import {
   lowerFirst,
   upperFirst,
 } from "@/lib/format";
-import type { ReasonTone } from "@/lib/status";
+import type { ReasonTone } from "@/lib/status/chip";
 import { unreachable } from "@/lib/utils";
 
 export const DOWNLOAD_CLIENT_KIND_VALUES = [

@@ -8,7 +8,7 @@ import { RowTile, SettingsRow } from "@/components/blocks/settings-row";
 import { Button } from "@/components/ui/button";
 import { useLayout } from "@/hooks/useLayout";
 import type { SettingsAnchor } from "@/lib/settingsRegistry";
-import type { ChipStatus } from "@/lib/status";
+import type { ChipStatus } from "@/lib/status/chip";
 
 /** A row that is a settings anchor of its own: a `<section id>` named by its title, always mounted. */
 export function RowSection({
