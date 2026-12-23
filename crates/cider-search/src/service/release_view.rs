@@ -7,19 +7,24 @@ use cider_common::hex;
 use cider_core::{
     ImdbId, QualityTier, ReleaseLanguages, ReleaseProtocol, SoulseekMatch, Source, SourceSignals,
 };
-use cider_download::{ReleaseUrl, WantedFiles};
+use cider_download::{FileSelection, ReleaseUrl};
 use cider_indexers::{IndexerId, Release};
 use cider_storage::BlocklistSnapshot;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use sha2::{Digest as _, Sha256};
 use url::Url;
 use utoipa::ToSchema;
+use utoipa::openapi::{ObjectBuilder, Type};
 
 use crate::error::SearchServiceError;
 use crate::orchestrator::RankedRelease;
 use crate::release_fetch;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MatchScore;
+
+const PACK_FLAG_DESCRIPTION: &str = "\
+    Whether the artist pack fallback chose this candidate: a grab of it\n\
+    downloads only the wanted album's files.";
 
 /// The score breakdown, in a wire shape (component name → contribution).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -111,11 +116,6 @@ pub struct ReleaseView {
     /// candidate. Never serialized.
     #[serde(skip)]
     pub soulseek_match: Option<SoulseekMatch>,
-    /// The torrent-relative paths a grab of this pack-fallback candidate
-    /// downloads: the album's files and their folder's non-audio files; `None`
-    /// downloads the whole release. Never serialized.
-    #[serde(skip)]
-    pub pack_files: Option<WantedFiles>,
     /// The audio file a grab of this single-track candidate downloads, as its
     /// release lists it; `None` for every other candidate. Never serialized.
     #[serde(skip)]
@@ -128,10 +128,11 @@ pub struct ReleaseView {
     /// write them; `None` for every other candidate. Never serialized.
     #[serde(skip)]
     pub audio_extensions: Option<BTreeSet<String>>,
-    /// Whether the artist pack fallback chose this candidate: a grab of it
-    /// downloads only the wanted album's files.
-    #[serde(default)]
-    pub pack: bool,
+    /// What a grab of this release downloads. Serialized as the one flag
+    /// `pack`: whether the artist pack fallback chose the release.
+    #[serde(rename = "pack", default, serialize_with = "serialize_pack_flag")]
+    #[schema(schema_with = pack_flag_schema)]
+    pub files: GrabFiles,
     /// Whether this release's `release_id` was on the download blocklist when the
     /// search ran — a snapshot as of that search, not a live verdict, so a
     /// release blocklisted after the search still reads `false` here.
@@ -233,13 +234,10 @@ impl ReleaseView {
             languages: parsed.language,
             expected_audio_count,
             soulseek_match: None,
-            // In-process grab-planning field; a fixture models search output, not a
-            // grab plan, so it is never a pack candidate.
-            pack_files: None,
             track_file: None,
             nzb: None,
             audio_extensions: None,
-            pack: false,
+            files: GrabFiles::Whole,
             blocklisted,
         }
     }
@@ -301,14 +299,24 @@ impl ReleaseView {
             languages: ranked.parsed.language.clone(),
             expected_audio_count: None,
             soulseek_match: None,
-            pack_files: None,
             track_file: None,
             nzb: None,
             audio_extensions: None,
-            pack: false,
+            files: GrabFiles::Whole,
             blocklisted,
         }
     }
+}
+
+/// What a grab of a release downloads, as far as the search that found it knows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrabFiles {
+    /// The whole release; also a release whose file list the search did not
+    /// check.
+    Whole,
+    /// The wanted album's files of an artist pack, with their folder's
+    /// non-audio files.
+    Pack(FileSelection),
 }
 
 #[derive(Clone, Copy)]
@@ -372,6 +380,21 @@ fn release_id(release: &Release) -> String {
 // The one derivation both the search-result stamping and the grab-time expectation lookup key on, so a grab derives its key from the URL it will actually fetch rather than a client-echoed `release_id`.
 pub(super) fn release_id_of_url(download_url: &str) -> String {
     hex::lower(&Sha256::digest(download_url.as_bytes()))
+}
+
+fn serialize_pack_flag<S>(files: &GrabFiles, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    serializer.serialize_bool(matches!(files, GrabFiles::Pack(_)))
+}
+
+// Built by hand because a derived property would publish the field's own doc
+// comment, which says what the server holds, not what is served.
+fn pack_flag_schema() -> ObjectBuilder {
+    ObjectBuilder::new()
+        .schema_type(Type::Boolean)
+        .description(Some(PACK_FLAG_DESCRIPTION))
 }
 
 #[cfg(test)]

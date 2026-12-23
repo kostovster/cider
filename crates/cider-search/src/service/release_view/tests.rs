@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use cider_core::{QualityTier, ReleaseProtocol};
-use cider_download::{ReleaseUrl, WantedFiles};
+use cider_download::{FileSelection, ReleaseUrl, WantedFiles};
 use cider_indexers::{IndexerId, Release};
 use cider_storage::test_util::{TestStorage, storage};
 use jiff::Timestamp;
@@ -192,37 +192,25 @@ async fn a_release_is_served_with_the_word_of_the_tier_it_ranked_on() {
 
 #[test]
 fn only_a_pack_fallback_candidate_is_served_as_a_pack() {
-    let served = |view: super::ReleaseView| {
-        serde_json::to_value(view).expect("the view serialises")["pack"].take()
+    let served = |files: super::GrabFiles| {
+        serde_json::to_value(super::ReleaseView {
+            files,
+            ..album_candidate("one", "magnet:?xt=urn:btih:one")
+        })
+        .expect("the view serialises")["pack"]
+            .take()
     };
-    let candidate = || album_candidate("one", "magnet:?xt=urn:btih:one");
     let wanted = WantedFiles::one("Animals/01 - Track 1.flac".to_owned());
 
     assert_eq!(
-        [false, false, false, true, true].map(serde_json::Value::from),
+        [false, true, true].map(serde_json::Value::from),
         [
-            candidate(),
-            super::ReleaseView {
-                audio_extensions: Some(BTreeSet::from(["flac".to_owned()])),
-                ..candidate()
-            },
-            super::ReleaseView {
-                track_file: Some("02 - Pigs.flac".to_owned()),
-                ..candidate()
-            },
-            super::ReleaseView {
-                pack: true,
-                ..candidate()
-            },
-            super::ReleaseView {
-                pack: true,
-                pack_files: Some(wanted),
-                ..candidate()
-            },
+            super::GrabFiles::Whole,
+            super::GrabFiles::Pack(FileSelection::Whole),
+            super::GrabFiles::Pack(FileSelection::Only(wanted)),
         ]
         .map(served),
-        "a whole release, an album folder and a track copy are no pack; a pack is one \
-         whether it is taken whole or in part",
+        "a whole release is no pack; a pack is one whether it is taken whole or in part",
     );
 }
 

@@ -21,7 +21,7 @@ use crate::fixtures::{
 };
 use crate::orchestrator::SearchTarget;
 use crate::service::fixtures::album_candidate;
-use crate::service::{ReleaseView, ScoreView, SearchService};
+use crate::service::{GrabFiles, ReleaseView, ScoreView, SearchService};
 
 use super::{AlbumRequest, CandidatesFor, JudgedReleases, merge_folders};
 
@@ -221,7 +221,10 @@ async fn animals_found(
         .expect("the album search")
         .kept
         .into_iter()
-        .map(|release| (release.title, release.pack))
+        .map(|release| {
+            let pack = matches!(release.files, GrabFiles::Pack(_));
+            (release.title, pack)
+        })
         .collect()
 }
 
