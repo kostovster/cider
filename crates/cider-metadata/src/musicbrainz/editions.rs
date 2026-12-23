@@ -1,5 +1,4 @@
-//! Which release of a release group is its standard edition, the one an album's
-//! tracks are read from.
+//! The order of a release group's editions, the standard edition first.
 
 use std::collections::HashMap;
 
