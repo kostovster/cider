@@ -16,11 +16,9 @@ import {
   formatBytes,
   formatCount,
   formatCountOf,
-  formatList,
   formatUnixDayAt,
   formatUnixDayTime,
   lowerFirst,
-  wholeDaysSince,
 } from "@/lib/format";
 import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
 import { queryKeys } from "@/lib/queryKeys";
@@ -45,12 +43,18 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-
-const MODE_LABELS = {
-  off: "Off",
-  report: "Report only",
-  delete: "Delete watched",
-} as const satisfies Record<CleanupMode, string>;
+import {
+  MODE_LABELS,
+  cadenceLead,
+  cadenceWord,
+  countsSummary,
+  lastRunFinding,
+  phoneLine,
+  quorumOf,
+  runOutcome,
+  runsHistory,
+  runsSummary,
+} from "@/routes/admin/settings/cleanup/cleanup-words";
 
 const MODES = (["off", "report", "delete"] as const).map((value) => ({
   value,
@@ -92,9 +96,6 @@ const RUN_WORDS = {
 // The full report lists at most this many items; the rest are counted.
 const REPORT_CAP = 50;
 
-// `weekday` is 0 (Monday) through 6 (Sunday).
-const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-
 const LIBRARY_PATH = settingsSection("library").path;
 
 const schema = z.object({
@@ -107,20 +108,6 @@ const schema = z.object({
 
 type FormValues = z.input<typeof schema>;
 
-function cadenceDay({ cadence, weekday }: CleanupSettingsView): string {
-  if (cadence !== "weekly") return "Daily";
-  const day = typeof weekday === "number" ? WEEKDAYS[weekday] : undefined;
-  return day ? `Every ${day}` : "Weekly";
-}
-
-function cadenceLead(settings: CleanupSettingsView): string {
-  return `${cadenceDay(settings)} at`;
-}
-
-function cadenceWord({ cadence }: CleanupSettingsView): string {
-  return cadence === "weekly" ? "every week" : "every day";
-}
-
 // Thrown when the stored mode left Delete watched after the form loaded it.
 class ModeChangedElsewhere extends Error {}
 
@@ -132,80 +119,6 @@ function toValues(settings: CleanupSettingsView): FormValues {
     accountIds: settings.watch_accounts.map((account) => String(account.id)),
     quorumRule: settings.watch_quorum_rule,
   };
-}
-
-function reportSize(run: CleanupRunView): number {
-  return run.report.movies.length + run.report.episodes.length;
-}
-
-function reportBytes(run: CleanupRunView): number {
-  return (
-    run.report.movies.reduce((sum, movie) => sum + movie.bytes, 0) +
-    run.report.episodes.reduce((sum, episode) => sum + episode.bytes, 0)
-  );
-}
-
-function runOutcome(run: CleanupRunView): string {
-  if (run.report.reason) {
-    return `Stopped: ${run.report.reason}`;
-  }
-  const size = reportSize(run);
-  if (size === 0) {
-    return run.mode === "execute" ? "Deleted nothing" : "Found nothing to delete";
-  }
-  const items = `${formatCountOf(size, { one: "item", many: "items" })} · ${formatBytes(reportBytes(run))}`;
-  return run.mode === "execute" ? `Deleted ${items}` : `Would delete ${items}`;
-}
-
-function runsHistory(runs: readonly CleanupRunView[], nowMs: number): string | null {
-  const deleting = runs.find((run) => run.mode === "execute" && reportSize(run) > 0);
-  if (deleting !== undefined) {
-    return `Last deleted something ${lowerFirst(formatUnixDayAt(deleting.ran_at, nowMs))}`;
-  }
-  const oldest = runs.at(-1);
-  if (oldest === undefined) {
-    return null;
-  }
-  // The runs cover the oldest one's day through today.
-  const days = formatCountOf(wholeDaysSince(oldest.ran_at, nowMs) + 1, {
-    one: "day",
-    many: "days",
-  });
-  return `Nothing deleted in the last ${days}`;
-}
-
-function lastRunFinding(runs: readonly CleanupRunView[]): string {
-  const last = runs[0];
-  if (last === undefined) {
-    return "No run has happened yet.";
-  }
-  if (last.report.reason) {
-    return "The last run stopped before it planned anything.";
-  }
-  const size = reportSize(last);
-  if (size === 0) {
-    return "The last run found nothing to delete.";
-  }
-  const items = formatCountOf(size, { one: "item", many: "items" });
-  return last.mode === "execute"
-    ? `The last run deleted ${items}.`
-    : `The last run would have deleted ${items}.`;
-}
-
-function sameIds(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && [...a].sort().join() === [...b].sort().join();
-}
-
-// The server's bar, only while the form holds the accounts and the rule it was derived from.
-function quorumOf(
-  settings: CleanupSettingsView,
-  ticked: readonly string[],
-  rule: QuorumRule,
-): number | null {
-  const saved = settings.watch_accounts.map((account) => String(account.id));
-  return sameIds(saved, ticked) && rule === settings.watch_quorum_rule
-    ? settings.watch_quorum
-    : null;
 }
 
 function QuorumBox({
@@ -966,25 +879,6 @@ function CleanupForm({
   );
 }
 
-const SUMMARY_MODE = {
-  off: "Off",
-  report: "Report only",
-  delete: "Delete watched",
-} as const satisfies Record<CleanupMode, string>;
-
-function runsSummary(settings: CleanupSettingsView): string {
-  return `${cadenceLead(settings)} ${settings.schedule_time} · ${formatCount(settings.margin_hours)} h after the last watch`;
-}
-
-function countsSummary(settings: CleanupSettingsView): string {
-  const names = settings.watch_accounts
-    .map((account) => account.name)
-    .sort((a, b) => a.localeCompare(b));
-  return names.length === 0
-    ? "No account counts yet"
-    : `${formatCount(settings.watch_quorum)} of ${formatList(names)} must have watched`;
-}
-
 function CleanupSummary({ settings }: { settings: CleanupSettingsView }) {
   const mode = cleanupMode(settings);
   return (
@@ -992,12 +886,12 @@ function CleanupSummary({ settings }: { settings: CleanupSettingsView }) {
       <SummaryRow label="Mode">
         {mode === "delete" ? (
           <StatusChip
-            status={factChip("failed", SUMMARY_MODE.delete)}
+            status={factChip("failed", MODE_LABELS.delete)}
             variant="line"
             className="text-body"
           />
         ) : (
-          <span className="text-body">{SUMMARY_MODE[mode]}</span>
+          <span className="text-body">{MODE_LABELS[mode]}</span>
         )}
       </SummaryRow>
       <SummaryRow label="Runs">
@@ -1074,7 +968,7 @@ export function CleanupSummaryRow() {
       <div className={SETTINGS_CARD}>
         <SettingsRow
           leading={<RowTile icon={Eye} />}
-          title={mode === null ? "Watched-media cleanup" : SUMMARY_MODE[mode]}
+          title={mode === null ? "Watched-media cleanup" : MODE_LABELS[mode]}
           detail={
             settings === undefined ? "Deletes what your household watched" : phoneLine(settings)
           }
@@ -1083,14 +977,6 @@ export function CleanupSummaryRow() {
       </div>
     </SettingsGroup>
   );
-}
-
-function phoneLine(settings: CleanupSettingsView): string {
-  const when = `${cadenceDay(settings)} ${settings.schedule_time}`;
-  const accounts = settings.watch_accounts.length;
-  return accounts === 0
-    ? when
-    : `${when} · ${formatCount(settings.watch_quorum)} of ${formatCountOf(accounts, { one: "account", many: "accounts" })}`;
 }
 
 /** The phone's Cleanup page, pushed from Settings › Library; from `lg` the group is on Library. */
