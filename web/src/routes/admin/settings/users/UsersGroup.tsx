@@ -1,24 +1,18 @@
 import { useId, useRef, useState, type RefObject } from "react";
 import { Navigate, useParams } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { toast } from "sonner";
 
-import { api, ApiError, type UserView } from "@/lib/api";
+import type { UserView } from "@/lib/api";
 import { isHousehold } from "@/lib/accounts";
-import { formatRole } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
 import { settingsSection } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
-import { useAutosaveSwitch } from "@/hooks/useAutosaveSwitch";
 import { useLayout } from "@/hooks/useLayout";
 import { useMe } from "@/hooks/useMe";
 import { QueryBand } from "@/components/blocks/query-band";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
-import { SettingsSwitchRow, SwitchSaveStatus } from "@/components/blocks/settings-switch-row";
-import { useConfirmDialog, type ConfirmOptions } from "@/components/primitives/confirm-dialog";
 import { PageHeader } from "@/components/primitives/page-header";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
@@ -27,181 +21,24 @@ import { SectionActions } from "@/routes/admin/settings/SettingsLayout";
 import { UserAvatar } from "@/routes/admin/shell/user-block";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Form } from "@/components/ui/form";
 import { KeyDialog } from "@/routes/admin/settings/users/KeyDialog";
 import { UserFields, UserFormDialog } from "@/routes/admin/settings/users/user-form";
 import { useUserEditor, type UserEditor } from "@/routes/admin/settings/users/useUserEditor";
+import { AutoApproveInline, AutoApproveRow } from "@/routes/admin/settings/users/auto-approve";
+import { useDeleteUser } from "@/routes/admin/settings/users/useDeleteUser";
+import {
+  factsLine,
+  holdsKeys,
+  keysWord,
+  phoneLine,
+  roleWord,
+} from "@/routes/admin/settings/users/user-words";
 
 const ACCESS_PATH = settingsSection("access").path;
 
 function userPagePath(id: number): string {
   return `${ACCESS_PATH}/users/${id}`;
-}
-
-function keysWord(count: number): string {
-  return count === 0 ? "None" : `${count} ${count === 1 ? "key" : "keys"}`;
-}
-
-function apiKeyCount(count: number): string {
-  return `${count} API ${count === 1 ? "key" : "keys"}`;
-}
-
-function roleWord(user: UserView): string {
-  return user.service_account ? "Service account" : formatRole(user.role);
-}
-
-// The server mints API keys for admin accounts only; a service account is one.
-function holdsKeys(user: UserView): boolean {
-  return user.service_account || user.role === "admin";
-}
-
-function factsLine(user: UserView): string {
-  return user.api_key_count > 0
-    ? `${roleWord(user)} · ${apiKeyCount(user.api_key_count)}`
-    : roleWord(user);
-}
-
-function phoneLine(user: UserView, you: boolean): string {
-  const extra = you
-    ? "You"
-    : isHousehold(user)
-      ? user.auto_approve
-        ? "auto-approve"
-        : null
-      : user.api_key_count > 0
-        ? keysWord(user.api_key_count)
-        : null;
-  return extra === null ? roleWord(user) : `${roleWord(user)} · ${extra}`;
-}
-
-function deleteConfirm(username: string, keyCount: number): ConfirmOptions {
-  return keyCount === 0
-    ? {
-        title: `Delete user “${username}”?`,
-        description: "This cannot be undone.",
-        confirmLabel: "Delete user",
-      }
-    : {
-        title: `Delete user “${username}” and revoke ${apiKeyCount(keyCount)}?`,
-        description: "Anything using those keys stops working immediately. This cannot be undone.",
-        confirmLabel: "Delete and revoke keys",
-      };
-}
-
-async function accepted(
-  confirm: (options: ConfirmOptions) => Promise<unknown>,
-  options: ConfirmOptions,
-): Promise<boolean> {
-  try {
-    await confirm(options);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function useDeleteUser(user: UserView) {
-  const queryClient = useQueryClient();
-  const { confirm, dialog } = useConfirmDialog();
-  const [error, setError] = useState<unknown>(null);
-  const remove = useMutation({
-    mutationFn: (revokeKeys: boolean) => api.deleteUser(user.id, revokeKeys),
-  });
-
-  // The listed count can be stale, so the cascade is never sent blind: a 409
-  // carries the server's count, and a count other than the one just confirmed
-  // is named again before anything is revoked.
-  const deleteRevokingKeys = async (confirmedKeys: number, err: unknown): Promise<boolean> => {
-    // A 409 without a key count is some other conflict, never a key block.
-    if (!(err instanceof ApiError && err.status === 409 && err.apiKeyCount !== undefined)) {
-      setError(err);
-      return false;
-    }
-    const ownedKeys = err.apiKeyCount;
-    if (
-      ownedKeys !== confirmedKeys &&
-      !(await accepted(confirm, deleteConfirm(user.username, ownedKeys)))
-    ) {
-      return false;
-    }
-    try {
-      await remove.mutateAsync(true);
-      return true;
-    } catch (retryErr) {
-      setError(retryErr);
-      return false;
-    }
-  };
-
-  const run = async () => {
-    setError(null);
-    const confirmedKeys = user.api_key_count;
-    if (!(await accepted(confirm, deleteConfirm(user.username, confirmedKeys)))) {
-      return;
-    }
-    try {
-      await remove.mutateAsync(false);
-    } catch (err) {
-      if (!(await deleteRevokingKeys(confirmedKeys, err))) {
-        return;
-      }
-    }
-    toast.success(`Deleted ${user.username}`);
-    // Fire-and-forget is safe: a failed refetch surfaces in the list's error state.
-    void queryClient.invalidateQueries({ queryKey: queryKeys.users() });
-  };
-
-  return { run, pending: remove.isPending, error, dialog };
-}
-
-function useAutoApprove(user: UserView) {
-  const id = `user-${user.id}-auto-approve`;
-  const label = `Auto-approve requests from ${user.username}`;
-  const state = useAutosaveSwitch<UserView[]>({
-    id,
-    label,
-    rowKey: queryKeys.users(),
-    // `some`, not `find(...)!`: the cache can drop a deleted account one render
-    // before the list that owns this row unmounts it.
-    read: (users) => users.some((cached) => cached.id === user.id && cached.auto_approve),
-    persist: {
-      kind: "partial",
-      write: (next) => api.updateUser(user.id, { auto_approve: next }),
-    },
-  });
-  return { id, label, state };
-}
-
-function AutoApproveInline({ user }: { user: UserView }) {
-  const { id, label, state } = useAutoApprove(user);
-  return (
-    <div className="flex flex-col items-end gap-0.5">
-      <div className="flex items-center gap-2.5">
-        <label htmlFor={id} aria-hidden className="text-small">
-          Auto-approve
-        </label>
-        <Switch
-          id={id}
-          checked={state.checked ?? false}
-          disabled={state.disabled}
-          onCheckedChange={state.onCheckedChange}
-          aria-label={label}
-        />
-      </div>
-      <SwitchSaveStatus state={state} quiet className="text-small" />
-      {state.confirmDialog}
-    </div>
-  );
-}
-
-function AutoApproveRow({ user, className }: { user: UserView; className?: string }) {
-  const { id, state } = useAutoApprove(user);
-  return (
-    <div className={className}>
-      <SettingsSwitchRow id={id} label="Auto-approve requests" state={state} />
-    </div>
-  );
 }
 
 function InitialTile({ user }: { user: UserView }) {
