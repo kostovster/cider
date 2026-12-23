@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_string_contains, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use cider_common::cadence;
@@ -200,6 +200,7 @@ async fn qbittorrent(downloads: &Path) -> MockServer {
     let adding = Arc::clone(&added);
     Mock::given(method("POST"))
         .and(path("/api/v2/torrents/add"))
+        .and(body_string_contains("name=\"urls\""))
         .respond_with(move |request: &Request| {
             let body = String::from_utf8_lossy(&request.body);
             let offer = [SHORT, WHOLE]
