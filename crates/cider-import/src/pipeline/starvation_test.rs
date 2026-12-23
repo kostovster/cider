@@ -128,7 +128,7 @@ async fn cross_device_copy_does_not_starve_the_runtime() {
     let Measured {
         output: staged,
         run,
-    } = measure(crate::fs::stage_and_commit(vec![(
+    } = measure(crate::fs::staging::stage_and_commit(vec![(
         source.clone(),
         destination.clone(),
     )]))

@@ -588,7 +588,7 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
-        let staged = fs::stage_and_commit(vec![(
+        let staged = fs::staging::stage_and_commit(vec![(
             request.source.to_path_buf(),
             request.destination.to_path_buf(),
         )])

@@ -554,7 +554,9 @@ impl<'a> ImportPipeline<'a> {
         landing: Landing<'_>,
         now: Timestamp,
     ) -> Result<Landed, ImportError> {
-        match fs::stage_and_commit(vec![(source.to_path_buf(), destination.to_path_buf())]).await {
+        match fs::staging::stage_and_commit(vec![(source.to_path_buf(), destination.to_path_buf())])
+            .await
+        {
             Ok(()) => self
                 .record_landed(movie, destination, quality, landing, now)
                 .await
