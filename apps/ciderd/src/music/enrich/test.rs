@@ -10,6 +10,8 @@ use crate::library_publisher::test::RecordingLibrary;
 use crate::music::refresh::test::{mbid, seed_candidates, seed_one_artist};
 use crate::music::test::ARTIST_MBID;
 
+mod added;
+
 const ENRICH_QID: &str = "Q11649";
 
 enum EnrichOutcome {
