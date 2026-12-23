@@ -274,3 +274,37 @@ fn a_length_out_of_range_reads_as_no_length_for_that_file_alone() {
         "every file is kept, and a negative, oversized or non-numeric length reads as none",
     );
 }
+
+#[test]
+fn a_number_out_of_range_reads_as_not_stated() {
+    let rows = |of_peer: &str, of_file: &str| {
+        let body = format!(
+            r#"{{"isComplete":true,"responses":[{{"username":"q",{of_peer}"files":[{{{of_file}"filename":"B\\01 - One.mp3"}}]}},{{"username":"p","files":[{{"filename":"A\\01 - One.mp3","size":1}}]}}]}}"#
+        );
+        releases(&body).map(|rows| {
+            rows.into_iter()
+                .map(|row| (row.title, row.size_bytes, row.source_signals, row.audio))
+                .collect::<Vec<_>>()
+        })
+    };
+    let unstated = rows("", "").expect("a body stating no number parses");
+    assert_eq!(2, unstated.len(), "a file stating no number is offered");
+
+    let differing: Vec<String> = ["-1", "18446744073709551616", r#""many""#]
+        .into_iter()
+        .flat_map(|number| {
+            let of_peer = ["uploadSpeed", "queueLength"]
+                .map(|field| (format!(r#""{field}":{number},"#), String::new()));
+            let of_file = ["size", "bitRate", "sampleRate", "bitDepth"]
+                .map(|field| (String::new(), format!(r#""{field}":{number},"#)));
+            of_peer.into_iter().chain(of_file)
+        })
+        .filter(|(of_peer, of_file)| !rows(of_peer, of_file).is_ok_and(|read| read == unstated))
+        .map(|(of_peer, of_file)| of_peer + &of_file)
+        .collect();
+    assert_eq!(
+        Vec::<String>::new(),
+        differing,
+        "each reads as if the answer did not state it, for its own peer or file alone",
+    );
+}

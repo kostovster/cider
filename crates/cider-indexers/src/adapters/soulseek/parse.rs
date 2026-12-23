@@ -8,10 +8,10 @@
 use std::collections::BTreeSet;
 
 use jiff::Timestamp;
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use url::Url;
 
-use cider_common::slsk::{SlskAddress, SlskdApplication};
+use cider_common::slsk::{self, SlskAddress, SlskdApplication};
 use cider_core::{AudioAttributes, ReleaseProtocol, SourceSignals};
 
 use crate::error::{ParseErrorKind, ParseFailure};
@@ -33,10 +33,10 @@ struct ResponseDto {
     username: String,
     #[serde(default)]
     has_free_upload_slot: bool,
-    #[serde(default)]
-    upload_speed: u32,
-    #[serde(default)]
-    queue_length: u32,
+    #[serde(default, deserialize_with = "slsk::stated_number")]
+    upload_speed: Option<u32>,
+    #[serde(default, deserialize_with = "slsk::stated_number")]
+    queue_length: Option<u32>,
     #[serde(default)]
     files: Vec<FileDto>,
 }
@@ -47,17 +47,16 @@ struct ResponseDto {
 struct FileDto {
     #[serde(default)]
     filename: String,
-    #[serde(default)]
-    size: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "slsk::stated_number")]
+    size: Option<u64>,
+    #[serde(default, deserialize_with = "slsk::stated_number")]
     bit_rate: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "slsk::stated_number")]
     sample_rate: Option<u32>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "slsk::stated_number")]
     bit_depth: Option<u32>,
-    // Seconds, as the peer reported it: one peer's malformed value must not
-    // fail the whole answer, so it reads as no length.
-    #[serde(default, deserialize_with = "lenient_length")]
+    // Seconds.
+    #[serde(default, deserialize_with = "slsk::stated_number")]
     length: Option<u32>,
 }
 
@@ -72,7 +71,8 @@ pub(super) fn is_complete(body: &str) -> bool {
 ///
 /// A file whose peer or filename is empty or holds an ASCII control character,
 /// or whose assembled `slsk://` URI does not parse, is skipped (a single bad
-/// row must not fail the whole response).`seeders` / `leechers` stay empty (non-torrent convention);
+/// row must not fail the whole response). A number out of range reads as not stated.
+/// `seeders` / `leechers` stay empty (non-torrent convention);
 /// `published_at` is stamped with ingest time because slskd reports none.
 ///
 /// # Errors
@@ -88,8 +88,8 @@ pub(super) fn releases(body: &str) -> Result<Vec<Release>, ParseFailure> {
     for response in parsed.responses {
         let signals = SourceSignals {
             free_slot: response.has_free_upload_slot,
-            avg_speed_bps: response.upload_speed,
-            queue_len: response.queue_length,
+            avg_speed_bps: response.upload_speed.unwrap_or_default(),
+            queue_len: response.queue_length.unwrap_or_default(),
         };
         for file in response.files {
             let Some(download_url) = build_slsk_url(&response.username, &file.filename) else {
@@ -107,7 +107,7 @@ pub(super) fn releases(body: &str) -> Result<Vec<Release>, ParseFailure> {
                 title: file.filename,
                 download_url,
                 protocol: ReleaseProtocol::Soulseek,
-                size_bytes: file.size,
+                size_bytes: file.size.unwrap_or_default(),
                 seeders: None,
                 leechers: None,
                 published_at: now,
@@ -131,17 +131,6 @@ pub(super) fn offline_reason(body: &[u8]) -> Result<Option<String>, ParseFailure
             ),
             kind: ParseErrorKind::InvalidValue,
         })
-}
-
-fn lenient_length<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    serde_json::Value::deserialize(deserializer).map(|value| {
-        value
-            .as_u64()
-            .and_then(|seconds| u32::try_from(seconds).ok())
-    })
 }
 
 // The peer's case is load-bearing — Soulseek usernames are case-sensitive — so `Url::parse` must not fold it.

@@ -355,7 +355,7 @@ impl SoulseekClient {
                 .iter()
                 .try_fold(0_u64, |total, file| total.checked_add(bytes(file)))
         };
-        let (state, size_bytes, downloaded_bytes) = sum(|file| file.size)
+        let (state, size_bytes, downloaded_bytes) = sum(SlskdFile::size_or_zero)
             .zip(sum(|file| file.bytes_transferred))
             .map_or_else(
                 || {
@@ -753,7 +753,7 @@ impl SoulseekClient {
         match completions.written_by(&file.id, destination, batch_ids) {
             Written::File(name) => Some(BatchFile {
                 name: name.to_owned(),
-                size: file.size,
+                size: file.size_or_zero(),
             }),
             Written::Unnamed => {
                 tracing::warn!(
@@ -921,7 +921,7 @@ impl DownloadClient for SoulseekClient {
                     })
                     .map(|file| EnqueueFile {
                         filename: file.filename.clone(),
-                        size: file.size,
+                        size: file.size_or_zero(),
                     })
                     .collect(),
             })
@@ -1303,7 +1303,7 @@ impl FolderBatch {
                     (!slsk::has_control_char(&file.filename)).then(|| {
                         Ok(EnqueueFile {
                             filename: join_remote_path(&listing.name, &file.filename),
-                            size: file.size,
+                            size: file.size_or_zero(),
                         })
                     })
                 } else {
@@ -1967,8 +1967,8 @@ struct SlskdFile {
     filename: String,
     #[serde(default)]
     state: String,
-    #[serde(default)]
-    size: u64,
+    #[serde(default, deserialize_with = "slsk::stated_number")]
+    size: Option<u64>,
     #[serde(rename = "bytesTransferred", default)]
     bytes_transferred: u64,
     // slskd reports averageSpeed as a computed float (bytes/sec), not an
@@ -1988,6 +1988,10 @@ struct SlskdFile {
 impl SlskdFile {
     fn succeeded(&self) -> bool {
         map_file_state(&self.state) == FileState::Ended(TransferOutcome::Transferred)
+    }
+
+    fn size_or_zero(&self) -> u64 {
+        self.size.unwrap_or_default()
     }
 
     // A time that reads in neither slskd form is left out and logged at DEBUG:
