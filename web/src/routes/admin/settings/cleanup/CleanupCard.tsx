@@ -17,7 +17,10 @@ import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CleanupForm } from "@/routes/admin/settings/cleanup/cleanup-form";
-import { useCleanupQueries } from "@/routes/admin/settings/cleanup/cleanup-queries";
+import {
+  useCleanupQueries,
+  useCleanupSettings,
+} from "@/routes/admin/settings/cleanup/cleanup-queries";
 import {
   MODE_LABELS,
   countsSummary,
@@ -129,7 +132,7 @@ export function CleanupCard() {
 
 /** Settings › Library's watched-media cleanup below `lg`: one row pushing the cleanup's page. */
 export function CleanupSummaryRow() {
-  const settings = useCleanupQueries().settings.data;
+  const settings = useCleanupSettings().data;
   const mode = settings === undefined ? null : cleanupMode(settings);
   return (
     <SettingsGroup anchor="cleanup" title="Watched-media cleanup" drawn>

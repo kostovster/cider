@@ -3,11 +3,16 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { api, type CleanupRunView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 
-export function useCleanupQueries() {
-  const settings = useQuery({
+export function useCleanupSettings() {
+  return useQuery({
     queryKey: queryKeys.cleanupSettings(),
     queryFn: ({ signal }) => api.getCleanupSettings(signal),
   });
+}
+
+/** The stored policy, the runs and Plex's accounts; the last makes cider ask Plex. */
+export function useCleanupQueries() {
+  const settings = useCleanupSettings();
   const runs = useQuery({
     queryKey: queryKeys.cleanupRuns(),
     queryFn: ({ signal }) => api.listCleanupRuns(signal),
