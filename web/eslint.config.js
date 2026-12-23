@@ -49,6 +49,8 @@ export default [
         ecmaVersion: 2022,
         sourceType: "module",
         ecmaFeatures: { jsx: true },
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
       },
     },
     plugins: {
@@ -57,25 +59,63 @@ export default [
       "react-refresh": reactRefresh,
     },
     rules: {
-      ...tsPlugin.configs.recommended.rules,
+      ...tsPlugin.configs["strict-type-checked"].rules,
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       // TypeScript resolves identifiers itself; core no-undef misfires on
       // type-only references (DOM lib types, React) and global APIs.
       "no-undef": "off",
-      "no-unused-vars": "off",
       "@typescript-eslint/no-unused-vars": [
         "error",
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
+      "@typescript-eslint/consistent-type-assertions": ["error", { assertionStyle: "never" }],
+      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/switch-exhaustiveness-check": "error",
+      // `onClick={() => setOpen(true)}` returns nothing anyone reads.
+      "@typescript-eslint/no-confusing-void-expression": ["error", { ignoreArrowShorthand: true }],
+      // The strict set's own options, but for numbers.
+      "@typescript-eslint/restrict-template-expressions": [
+        "error",
+        {
+          allowAny: false,
+          allowBoolean: false,
+          allowNever: false,
+          allowNullish: false,
+          allowNumber: true,
+          allowRegExp: false,
+        },
+      ],
+      eqeqeq: ["error", "always", { null: "ignore" }],
+      "no-console": ["error", { allow: ["warn", "error"] }],
+      "no-var": "error",
+      "prefer-const": "error",
     },
   },
   {
-    // Generated shadcn primitives: they intentionally co-export variant helpers
-    // (`buttonVariants`, `useFormField`) alongside components.
+    files: ["**/*.test.{ts,tsx}", "src/test/**"],
+    rules: {
+      // A test states what it knows of its own fixture; what it gets wrong fails the test.
+      "@typescript-eslint/consistent-type-assertions": "off",
+      "@typescript-eslint/no-non-null-assertion": "off",
+      // A stand-in for `navigator` or `location` copies what it does not replace.
+      "@typescript-eslint/no-misused-spread": "off",
+      // A stub is async because what it stands for is.
+      "@typescript-eslint/require-await": "off",
+    },
+  },
+  {
+    // Generated shadcn primitives, kept as the CLI writes them: they co-export variant
+    // helpers (`buttonVariants`, `useFormField`) alongside components.
     files: ["src/components/ui/**"],
     rules: {
       "react-refresh/only-export-components": "off",
+      "@typescript-eslint/consistent-type-assertions": "off",
+      "@typescript-eslint/no-unnecessary-condition": "off",
+      "@typescript-eslint/no-unnecessary-template-expression": "off",
+      "@typescript-eslint/no-unnecessary-type-conversion": "off",
+      // Radix declares its callback props as methods; none reads `this`.
+      "@typescript-eslint/unbound-method": "off",
     },
   },
   mayNotImport(["src/components/**", "src/store/**"], [ROUTES]),
