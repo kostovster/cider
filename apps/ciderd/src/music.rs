@@ -172,7 +172,7 @@ pub fn build_collaborators(
     plex: Option<Arc<PlexClient>>,
     jellyfin: Option<Arc<JellyfinClient>>,
 ) -> Result<Option<MusicCollaborators>, String> {
-    let Some(provider) = crate::movies::build_musicbrainz(&config.metadata.music)? else {
+    let Some(provider) = crate::adapters::build_musicbrainz(&config.metadata.music)? else {
         return Ok(None);
     };
     tracing::info!(
@@ -188,7 +188,7 @@ pub fn build_collaborators(
         adapter_cache,
     );
     Ok(Some(
-        match crate::movies::build_wikimedia(&config.metadata.music) {
+        match crate::adapters::build_wikimedia(&config.metadata.music) {
             Ok(Some(client)) => {
                 tracing::info!("wikimedia artist enrichment configured");
                 collaborators.with_enrichment(Box::new(client))

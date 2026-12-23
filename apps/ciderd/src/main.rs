@@ -1,6 +1,7 @@
 //! `ciderd` — the single-binary entry point.
 
 mod acquire;
+mod adapters;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
@@ -317,9 +318,10 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // last bus handle winds it down on shutdown. It takes the live egress cell,
     // so every later rebuild reads the opt-in in force rather than this boot
     // value.
-    let (event_bus, _dispatcher) = movies::build_event_bus(&storage, cfg.webhooks.workers, &egress)
-        .await
-        .context("build webhook event bus")?;
+    let (event_bus, _dispatcher) =
+        adapters::build_event_bus(&storage, cfg.webhooks.workers, &egress)
+            .await
+            .context("build webhook event bus")?;
 
     // App-scoped adapter cache: constructed once here and cloned into
     // every seam that builds a `SearchService` (the router, the
@@ -346,7 +348,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
 
     // The one TMDB provider: the movie and TV bundles share it, its caches and
     // its rate limit. `None` when TMDB has no key.
-    let tmdb = movies::build_tmdb(&cfg.metadata.tmdb)
+    let tmdb = adapters::build_tmdb(&cfg.metadata.tmdb)
         .map_err(|err| anyhow::anyhow!(err).context("build TMDB provider"))?
         .map(Arc::new);
 
@@ -1055,7 +1057,7 @@ mod boot_clients_test {
 
         let movie = MovieCollaborators::build(
             storage.clone(),
-            crate::movies::build_tmdb(&config.metadata.tmdb)
+            crate::adapters::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
                 .map(Arc::new)
                 .expect("a TMDB key builds the provider"),
@@ -1067,7 +1069,7 @@ mod boot_clients_test {
         );
         let tv = TvCollaborators::build(
             storage.clone(),
-            crate::movies::build_tmdb(&config.metadata.tmdb)
+            crate::adapters::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
                 .map(
                     |tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> {

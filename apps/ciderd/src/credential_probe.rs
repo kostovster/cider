@@ -13,6 +13,7 @@ use cider_metadata::{MetadataError, MovieMetadataProviderCore};
 use cider_search::AdapterCache;
 use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
 
+use crate::adapters;
 use crate::config::{CiderdConfig, JellyfinBlock, MetadataConfig, PlexBlock};
 use crate::movies;
 
@@ -69,10 +70,10 @@ impl Prober {
     async fn validate_metadata(&self, cfg: &MetadataConfig) -> Result<(), ProbeError> {
         // `build_*` gate on key presence (they return `None` when unconfigured),
         // so an absent key is simply "nothing to probe" — no separate guard.
-        if let Some(tmdb) = movies::build_tmdb(&cfg.tmdb).map_err(ProbeError::new)? {
+        if let Some(tmdb) = adapters::build_tmdb(&cfg.tmdb).map_err(ProbeError::new)? {
             map_metadata_probe("TMDB", tmdb.search_movie("cider", None).await)?;
         }
-        movies::build_musicbrainz(&cfg.music).map_err(ProbeError::new)?;
+        adapters::build_musicbrainz(&cfg.music).map_err(ProbeError::new)?;
         Ok(())
     }
 

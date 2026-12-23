@@ -7857,7 +7857,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let cache = cider_search::AdapterCache::default();
     let movie = Some(Arc::new(MovieCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
@@ -7869,7 +7869,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     )));
     let tv = Some(Arc::new(TvCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),

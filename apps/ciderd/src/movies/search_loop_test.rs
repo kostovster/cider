@@ -3083,7 +3083,7 @@ fn plex_wired_collaborators(
         .map(Arc::new);
     let collaborators = MovieCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
@@ -3112,7 +3112,7 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_movies_library() {
     ));
     let collaborators = MovieCollaborators::build(
         storage.clone(),
-        crate::movies::build_tmdb(&config.metadata.tmdb)
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
