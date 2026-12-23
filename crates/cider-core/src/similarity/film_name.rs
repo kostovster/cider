@@ -124,8 +124,8 @@ pub struct TitledWork<'work> {
 /// - a release sharing no run at all answers `false` — the caller cannot tell an
 ///   unrelated title from a localised one, so it must not guess.
 ///
-/// Both sides run through [`clean_title`] and lowercase first, so punctuation
-/// and case cannot hide the relationship.
+/// Both sides run through [`clean_title`](super::clean_title) and lowercase
+/// first, so punctuation and case cannot hide the relationship.
 #[must_use]
 pub fn title_carries_extra_tokens(library: TitledWork<'_>, release: TitledWork<'_>) -> bool {
     let library_tokens = super::title_tokens(library.title);
