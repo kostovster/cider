@@ -53,14 +53,7 @@ pub struct AlbumTrackFacets {
     pub missing: u32,
 }
 
-/// The imported files backing an album's tracks, summed up: the file count, the
-/// total size, the most recent import time and the dominant quality tier.
-///
-/// `dominant_quality` is the classified tier carried by the most files; a file
-/// whose `quality` column is NULL casts no vote. A frequency tie is broken
-/// deterministically in favour of the higher-ranked [`QualityTier`] (its derived
-/// `Ord`), so the result never depends on row order. An album whose files are
-/// all unclassified (or that has no files) reports `None`.
+/// The imported files backing an album's tracks, summed up.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AlbumFileAggregate {
     /// Total imported files across the album's tracks.
@@ -69,7 +62,8 @@ pub struct AlbumFileAggregate {
     pub total_size_bytes: u64,
     /// The most recent import time across those files, when any exist.
     pub latest_imported_at: Option<Timestamp>,
-    /// The quality tier carried by the most files, when any file is classified.
+    /// The quality tier carried by the most files, the higher-ranked
+    /// [`QualityTier`] on a tie; `None` when no file is classified.
     pub dominant_quality: Option<QualityTier>,
 }
 
@@ -219,18 +213,9 @@ impl AlbumRepo<'_> {
             .collect()
     }
 
-    /// Track-file aggregates for `album_ids`: the file count, summed size, most
-    /// recent import time, and dominant quality tier over every file backing an
-    /// album's tracks, keyed by `album_id`.
-    ///
-    /// The classified tier carried by the most files wins, a
-    /// frequency tie going to the higher-ranked [`QualityTier`] (its derived
-    /// `Ord`) so the result is order-independent. A file whose `quality` column is
-    /// NULL still counts toward the file count / size / latest-import roll-up but
-    /// casts no dominance vote; an album whose files are all unclassified reports
-    /// `None`. An album with no files (or one not in the database) has no entry in
-    /// the returned map; the caller defaults its aggregate. An empty `album_ids`
-    /// slice returns an empty map without touching the database.
+    /// The summed-up files of each of `album_ids`, keyed by `album_id`; an album
+    /// with no files, or one not in the database, has no entry. A file of no
+    /// known quality counts toward everything but the dominant tier.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on an unrecognised stored quality tier or a
