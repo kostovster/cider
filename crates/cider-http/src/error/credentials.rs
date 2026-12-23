@@ -223,3 +223,6 @@ fn renderings(values: Vec<String>) -> Vec<String> {
     needles.dedup();
     needles
 }
+
+#[cfg(test)]
+mod test;
