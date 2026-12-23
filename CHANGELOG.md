@@ -13,6 +13,22 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## Unreleased
+
+This version runs migration 0136: take the snapshot above first. It adds one index to the record of how your indexers answered each search, changes no data and takes less than a second. Nothing else to do before or after the update, and nothing changes in the API.
+
+**To go back to v0.72.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced or deleted a file since, keep your database instead and take the index out of it:
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-rollback'"
+sqlite3 -bail ./data/cider.db "BEGIN; DROP INDEX idx_indexer_search_outcome_newest; DELETE FROM _sqlx_migrations WHERE version = 136; COMMIT;"
+```
+
+Then start the v0.72.0 image.
+
+- Settings, Sources and Home open faster, the more so the more cider searches. To say whether an indexer keeps failing, cider read the whole record of the last 30 days of searches, four times, and did so again for every indexer. It now looks up the newest searches only. With 95,000 recorded searches and four indexers, the list of indexers now answers in 0.013 seconds instead of 0.23, Home in 0.045 instead of 0.15, and the first-run guide's status at once instead of in 0.05. A search that fails no longer holds up what else cider is storing while it counts the failures.
+
 ## v0.72.0
 
 **Nothing to do** before or after the update, and no migration runs. If you switched "Allow upgrades" off only because v0.71.0 could replace a whole movie with a short file, you can switch it on again after the update: the first change below stops that.
