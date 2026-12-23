@@ -647,7 +647,7 @@ async fn review_adopt_of_a_row_naming_a_nested_root_that_is_unmounted_stays_retr
     .await;
 
     assert_eq!(
-        RefusedAdopt::unread(&anime, super::super::REVIEW_ROOT_UNMOUNTED),
+        RefusedAdopt::unread(&anime, super::super::review::REVIEW_ROOT_UNMOUNTED),
         refused,
         "the mount point reads as an empty folder, which says nothing of its files",
     );

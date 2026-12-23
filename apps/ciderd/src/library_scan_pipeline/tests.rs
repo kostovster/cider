@@ -2391,7 +2391,7 @@ async fn review_adopt_of_a_movie_row_whose_file_is_gone_answers_409_and_adds_no_
                 status: StatusCode::CONFLICT,
                 envelope: serde_json::json!({
                     "code": "conflict",
-                    "message": super::REVIEW_FOLDER_EMPTY,
+                    "message": super::review::REVIEW_FOLDER_EMPTY,
                 }),
             },
             false,
@@ -2427,7 +2427,7 @@ async fn review_adopt_of_a_movie_row_under_an_unmounted_root_answers_500_and_sta
     .await;
 
     assert_eq!(
-        RefusedAdopt::unread(&root, super::REVIEW_ROOT_UNMOUNTED),
+        RefusedAdopt::unread(&root, super::review::REVIEW_ROOT_UNMOUNTED),
         refused,
         "a movie whose disk is unmounted is not gone: the log names the root folder",
     );
@@ -3136,7 +3136,7 @@ async fn review_adopt_of_a_folder_gone_or_outside_every_root_answers_409_naming_
 
     let gone_answer = Err((
         axum::http::StatusCode::CONFLICT,
-        super::REVIEW_FOLDER_EMPTY.to_owned(),
+        super::review::REVIEW_FOLDER_EMPTY.to_owned(),
     ));
     assert_eq!(
         (
@@ -3145,7 +3145,7 @@ async fn review_adopt_of_a_folder_gone_or_outside_every_root_answers_409_naming_
                 gone_answer,
                 Err((
                     axum::http::StatusCode::CONFLICT,
-                    super::REVIEW_FOLDER_OUTSIDE_ROOTS.to_owned(),
+                    super::review::REVIEW_FOLDER_OUTSIDE_ROOTS.to_owned(),
                 )),
             ],
             true,
@@ -3202,7 +3202,7 @@ async fn review_adopt_of_a_folder_holding_only_a_file_of_a_non_utf8_name_answers
     .await;
 
     assert_eq!(
-        RefusedAdopt::unread(&garbled, super::REVIEW_FOLDER_READ_IN_PART),
+        RefusedAdopt::unread(&garbled, super::review::REVIEW_FOLDER_READ_IN_PART),
         refused,
         "a folder that holds a file cider cannot name is not an emptied one",
     );
@@ -3225,7 +3225,7 @@ async fn review_adopt_of_an_album_under_an_unmounted_root_answers_500_and_stays_
     .await;
 
     assert_eq!(
-        RefusedAdopt::unread(&root, super::REVIEW_ROOT_UNMOUNTED),
+        RefusedAdopt::unread(&root, super::review::REVIEW_ROOT_UNMOUNTED),
         refused,
         "an album whose disk is unmounted is not gone: the log names the root folder",
     );
@@ -8447,7 +8447,7 @@ async fn a_music_review_search_of_a_folder_naming_no_artist_is_unsearchable() {
         matches!(
             answer,
             Err(ScanReviewError::Unsearchable(
-                super::REVIEW_SEARCH_NO_ARTIST
+                super::review::REVIEW_SEARCH_NO_ARTIST
             ))
         ),
         "a folder that reads as nothing, whose files name no artist, has none to search \
