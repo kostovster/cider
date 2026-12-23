@@ -38,10 +38,12 @@ const PORTAL_ME = hashKey(requestKeys.me());
 
 // Whose session the answer of either app's identity read is of, `null` for any other read.
 function accountIn(queryHash: string, data: unknown): number | null {
+  /* eslint-disable @typescript-eslint/consistent-type-assertions -- the cache gives an answer untyped; its key says which read's it is */
   if (queryHash === ADMIN_ME) {
     return (data as Identity).user.id;
   }
   return queryHash === PORTAL_ME ? (data as MeResponse).id : null;
+  /* eslint-enable @typescript-eslint/consistent-type-assertions */
 }
 
 function isSignedOut(error: Error): boolean {
@@ -58,7 +60,6 @@ function isSignedOut(error: Error): boolean {
  * refused as signed out has the identity read again, which its guard waits on.
  */
 export function createAppQueryClient(): QueryClient {
-  let queryClient: QueryClient;
   let account: number | null = null;
   const queryCache = new QueryCache({
     onSuccess: (data, { queryHash }) => {
@@ -87,7 +88,7 @@ export function createAppQueryClient(): QueryClient {
       }
     },
   });
-  queryClient = new QueryClient({
+  const queryClient = new QueryClient({
     queryCache,
     defaultOptions: {
       queries: {

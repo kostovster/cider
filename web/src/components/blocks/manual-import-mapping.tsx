@@ -9,9 +9,9 @@ import { Button } from "@/components/ui/button";
 import { DialogFooter } from "@/components/ui/dialog";
 import {
   filesText,
-  groupFiles,
   keptFileCount,
   type FillCard,
+  type groupFiles,
 } from "@/components/blocks/manual-import-schema";
 import {
   FillTrackCard,

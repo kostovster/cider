@@ -84,6 +84,7 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
   const pending = useRef<EditorTarget<T, N> | null>(null);
   const form = useForm<V>({
     resolver: options.resolver,
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- every V is its own DefaultValues, which TypeScript cannot see while V is open
     defaultValues: options.defaults(idle) as DefaultValues<V>,
   });
 
