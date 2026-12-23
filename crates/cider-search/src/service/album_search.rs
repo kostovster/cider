@@ -16,7 +16,8 @@ use crate::release_fetch;
 use crate::release_order::ReleaseOrder;
 
 use super::search_result::{IndexerFailures, TargetedSearch, UnmatchedRelease};
-use super::{ReleaseView, SearchService, SoulseekAlbumSearch, VerifyFor};
+use super::soulseek::SoulseekAlbumSearch;
+use super::{ReleaseView, SearchService, VerifyFor};
 
 /// What one album's candidate search asks for.
 pub struct AlbumRequest<'request> {

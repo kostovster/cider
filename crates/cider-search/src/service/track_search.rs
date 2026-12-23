@@ -14,7 +14,8 @@ use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
 
 use super::search_result::{IndexerFailures, UnmatchedRelease};
-use super::{Barred, Fit, LegViews, ReleaseView, SearchService, SoulseekFind, VerifyFor};
+use super::soulseek::{self, LegViews, SoulseekFind};
+use super::{Barred, Fit, ReleaseView, SearchService, VerifyFor};
 
 /// What one item search asks for.
 pub struct TrackRequest<'request> {
@@ -168,7 +169,7 @@ fn track_view(
         .chars()
         .filter(|ch| !ch.is_control())
         .collect();
-    let mut view = super::soulseek_view(
+    let mut view = soulseek::soulseek_view(
         SoulseekFind {
             title: &title,
             download_url: &candidate.download_url,
