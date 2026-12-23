@@ -687,7 +687,7 @@ async fn serve_socket(mut socket: WebSocket, hub: EventHub, recheck: Recheck) {
             // comes until the downloads change, so it is sent here; the events
             // still kept follow it.
             Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::debug!(skipped, "ws client lagged; resyncing from next event");
+                tracing::debug!(skipped, "ws client lagged; sending the current state");
                 joining_frames(&hub)
             }
             Err(broadcast::error::RecvError::Closed) => return,
