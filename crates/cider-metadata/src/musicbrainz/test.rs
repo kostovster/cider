@@ -3,8 +3,7 @@ use std::time::{Duration, Instant};
 
 use cider_common::base_url::BaseUrl;
 use cider_core::{
-    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, EditionSummary,
-    Editions, MbId, ReleaseType,
+    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, MbId, ReleaseType,
 };
 use cider_http::test_util;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
@@ -18,7 +17,7 @@ pub const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
 pub const RG_MBID_B: &str = "1b022e01-4da6-387b-8658-8678046e4cef";
 const RG_MBID_C: &str = "3c1e5d2a-7b49-4f0e-9a6d-8e2f4b7c1d05";
 pub const RELEASE_MBID: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
-const RELEASE_MBID_B: &str = "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6";
+pub const RELEASE_MBID_B: &str = "c0d8e1a2-3b4c-5d6e-7f80-91a2b3c4d5e6";
 const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
 const UA: &str = "cider/0.1.0 (+https://github.com/kostovster/cider; test@example.com)";
 const ANASSA_RG_MBID: &str = "bdcdf1bc-b979-4489-8aa2-e01200ba358d";
@@ -41,7 +40,7 @@ fn config_for(server: &MockServer) -> MusicBrainzConfig {
         .with_base_url(base)
 }
 
-fn provider_for(server: &MockServer) -> MusicBrainzProvider {
+pub fn provider_for(server: &MockServer) -> MusicBrainzProvider {
     MusicBrainzProvider::create_with_retry(config_for(server), test_util::fast_retry(3))
         .expect("provider builds")
 }
@@ -191,7 +190,7 @@ fn release_group_releases_body() -> serde_json::Value {
     })
 }
 
-fn single_artist_release_body() -> serde_json::Value {
+pub fn single_artist_release_body() -> serde_json::Value {
     serde_json::json!({
         "id": RELEASE_MBID,
         "title": "OK Computer",
@@ -1012,7 +1011,7 @@ async fn mount_album_tracks(server: &MockServer, release_body: serde_json::Value
     mount_release_detail(server, RELEASE_MBID, release_body, 1).await;
 }
 
-async fn mount_browse_page(server: &MockServer, offset: usize, page: serde_json::Value) {
+pub async fn mount_browse_page(server: &MockServer, offset: usize, page: serde_json::Value) {
     Mock::given(method("GET"))
         .and(path("/ws/2/release"))
         .and(query_param("release-group", RG_MBID))
@@ -1025,7 +1024,7 @@ async fn mount_browse_page(server: &MockServer, offset: usize, page: serde_json:
         .await;
 }
 
-async fn mount_release_detail(
+pub async fn mount_release_detail(
     server: &MockServer,
     id: &str,
     release_body: serde_json::Value,
@@ -1040,7 +1039,7 @@ async fn mount_release_detail(
         .await;
 }
 
-fn browse_fixture(name: &str) -> serde_json::Value {
+pub fn browse_fixture(name: &str) -> serde_json::Value {
     let path = format!(
         "{}/tests/fixtures/musicbrainz/{name}.json",
         env!("CARGO_MANIFEST_DIR")
@@ -1049,25 +1048,7 @@ fn browse_fixture(name: &str) -> serde_json::Value {
     serde_json::from_str(&text).expect("fixture parses")
 }
 
-async fn assert_canonical_pick(fixture: &str, page_rows: usize, expected: &str) {
-    let server = MockServer::start().await;
-    let body = browse_fixture(fixture);
-    let releases = body["releases"]
-        .as_array()
-        .expect("a browse fixture lists its releases");
-    for (page, rows) in releases.chunks(page_rows).enumerate() {
-        let page_body = serde_json::json!({
-            "release-count": body["release-count"],
-            "release-offset": page * page_rows,
-            "releases": rows
-        });
-        mount_browse_page(&server, page * page_rows, page_body).await;
-    }
-    mount_release_detail(&server, expected, single_artist_release_body(), 1).await;
-    assert_album_tracks_from(&provider_for(&server), expected).await;
-}
-
-fn browse_page(group_title: &str, rows: &[(&str, &str, &str)]) -> serde_json::Value {
+pub fn browse_page(group_title: &str, rows: &[(&str, &str, &str)]) -> serde_json::Value {
     let releases: Vec<serde_json::Value> = rows
         .iter()
         .map(|(id, title, date)| {
@@ -1089,27 +1070,12 @@ fn browse_page(group_title: &str, rows: &[(&str, &str, &str)]) -> serde_json::Va
     })
 }
 
-async fn assert_album_tracks_from(provider: &MusicBrainzProvider, expected: &str) {
+pub async fn assert_album_tracks_from(provider: &MusicBrainzProvider, expected: &str) {
     let tracks = provider
         .album_tracks(&mbid(RG_MBID))
         .await
         .unwrap_or_else(|err| panic!("album_tracks reads release {expected}, got {err:?}"));
     assert_eq!(2, tracks.len(), "release {expected}'s two tracks");
-}
-
-#[tokio::test]
-async fn canonical_pick_ignores_a_punctuation_only_title_difference() {
-    let server = MockServer::start().await;
-    let page = browse_page(
-        "Classics Vol. 1",
-        &[
-            (RELEASE_MBID_B, "Classics Vol. 1", "2001-01-01"),
-            (RELEASE_MBID, "Classics Vol.1", "2000-01-01"),
-        ],
-    );
-    mount_browse_page(&server, 0, page).await;
-    mount_release_detail(&server, RELEASE_MBID, single_artist_release_body(), 1).await;
-    assert_album_tracks_from(&provider_for(&server), RELEASE_MBID).await;
 }
 
 #[tokio::test]
@@ -1167,103 +1133,6 @@ async fn release_browse_stops_at_the_page_cap() {
 }
 
 #[tokio::test]
-async fn canonical_pick_prefers_a_marked_digital_edition_over_unmarked_vinyl() {
-    let server = MockServer::start().await;
-    let mut page = browse_page(
-        "Late Night Blues",
-        &[
-            (RELEASE_MBID_B, "Late Night Blues", "1999-01-01"),
-            (
-                RELEASE_MBID,
-                "Late Night Blues (Original 12\" Version)",
-                "2000-01-05",
-            ),
-        ],
-    );
-    page["releases"][0]["media"][0]["format"] = serde_json::json!("12\" Vinyl");
-    page["releases"][1]["media"][0]["format"] = serde_json::json!("Digital Media");
-    mount_browse_page(&server, 0, page).await;
-    mount_release_detail(&server, RELEASE_MBID, single_artist_release_body(), 1).await;
-    assert_album_tracks_from(&provider_for(&server), RELEASE_MBID).await;
-}
-
-// Robert Hood — *Minimal Nation*: the 1994 2×12" vinyl (8 tracks) is listed first.
-#[tokio::test]
-async fn canonical_pick_prefers_cd_or_digital_over_vinyl_listed_first() {
-    assert_canonical_pick(
-        "release_browse_vinyl_first",
-        100,
-        "a5d86c3b-3f40-469c-be2a-bfee835c3fb4",
-    )
-    .await;
-}
-
-// The standard edition is the most common 11-track one, earliest dated.
-#[tokio::test]
-async fn canonical_pick_skips_a_deluxe_edition_listed_first() {
-    assert_canonical_pick(
-        "release_browse_deluxe_first",
-        100,
-        "4013fc21-7221-437c-8a66-f1509f5ac84c",
-    )
-    .await;
-}
-
-// The standard edition is the unmarked, mixed 22-track CD.
-#[tokio::test]
-async fn canonical_pick_skips_a_disambiguated_release() {
-    assert_canonical_pick(
-        "release_browse_disambiguated_first",
-        100,
-        "94a75bed-0d21-46d1-81b2-e8ffffb581b7",
-    )
-    .await;
-}
-
-// The standard edition carries the release group's own title.
-#[tokio::test]
-async fn canonical_pick_skips_a_release_titled_beyond_its_group() {
-    assert_canonical_pick(
-        "release_browse_retitled_first",
-        100,
-        "e2349c7f-83cb-4ebc-9d41-e67acbe81aa3",
-    )
-    .await;
-}
-
-// The standard edition is the 13 tracks most of the group carries, earliest dated.
-#[tokio::test]
-async fn canonical_pick_prefers_the_most_common_track_count_over_the_earliest() {
-    assert_canonical_pick(
-        "release_browse_bonus_edition_earliest",
-        100,
-        "9994f7b6-0ef6-42fa-b813-339fdd2c90b8",
-    )
-    .await;
-}
-
-// Fatboy Slim — *You've Come a Long Way, Baby*: 33 releases, past the 25 a release-group lookup lists.
-#[tokio::test]
-async fn canonical_pick_pages_through_every_release() {
-    assert_canonical_pick(
-        "release_browse_over_lookup_cap",
-        20,
-        "bea082e9-f79d-31d6-8497-f280defb6775",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn canonical_pick_falls_back_to_a_non_official_release() {
-    assert_canonical_pick(
-        "release_browse_no_official",
-        100,
-        "148d4ceb-1ec7-4587-b314-b0115846c604",
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn album_tracks_is_empty_when_no_release_lists_a_track() {
     let server = MockServer::start().await;
     mount_browse_page(&server, 0, browse_fixture("release_browse_no_tracks")).await;
@@ -1296,35 +1165,6 @@ async fn album_tracks_of_a_group_without_releases_is_not_found() {
     assert!(
         matches!(err, MetadataError::NotFound),
         "a group without releases is NotFound, got {err:?}"
-    );
-}
-
-#[tokio::test]
-async fn release_group_editions_lists_every_release_and_the_standard_pick() {
-    let server = MockServer::start().await;
-    mount_browse_page(&server, 0, browse_fixture("release_browse_home")).await;
-
-    let editions = provider_for(&server)
-        .release_group_editions(&mbid(RG_MBID))
-        .await
-        .expect("the browse reads");
-
-    let edition = |id: &str, media: &[u32]| EditionSummary {
-        id: mbid(id),
-        media_track_counts: media.to_vec(),
-    };
-    assert_eq!(
-        Editions::new(vec![
-            edition("0f34c5c5-d445-4988-9ac6-5c4d9a3ca807", &[12]),
-            edition("82f07beb-9e17-43b7-95a1-c29c8ffeb92e", &[12]),
-            edition("90196b13-a32c-4d7c-b487-af413a668e91", &[12]),
-            edition("24036e7c-ef22-40db-a688-d30f2b9f4b44", &[12, 6]),
-            edition("a0ac90bb-28ba-40d5-a5c1-cbb7876f1819", &[18]),
-            edition("35b74978-7991-45f4-945f-8c94c2114f05", &[7, 6]),
-        ]),
-        editions,
-        "Home's six releases, the canonical pick 0f34c5c5 first, then the other unmarked \
-             CD and digital ones, the marked ones and the vinyl",
     );
 }
 

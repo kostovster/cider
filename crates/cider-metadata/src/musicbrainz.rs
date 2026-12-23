@@ -19,9 +19,10 @@
 //! A record read by id answers from a bounded cache for 24 h,
 //! sending no request; searches are never cached.
 
+mod editions;
 pub(crate) mod query;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
@@ -114,12 +115,6 @@ const MAX_RELEASE_PAGES: usize = 10;
 const MAX_RELEASE_GROUP_PAGES: usize = 10;
 // The most release groups an artist may list; an artist listing more is refused whole.
 const MAX_RELEASE_GROUPS: usize = 1_000;
-const FORMAT_DIGITAL_MEDIA: &str = "Digital Media";
-// Substring every compact-disc medium format carries (`CD`, `Enhanced CD`, `CD-R`, `SHM-CD`, `Hybrid SACD`).
-const FORMAT_CD: &str = "CD";
-const FULL_DATE_LEN: usize = "YYYY-MM-DD".len();
-// `~` sorts after every digit and `-`.
-const DATE_KEY_PAD: char = '~';
 
 // Far above any real `artist-credit[]` array, which names a handful of
 // artists; a longer one is a hostile response, and its overflow is dropped.
@@ -307,40 +302,6 @@ impl MusicBrainzProvider {
             }
         }
         Ok(releases)
-    }
-
-    // The releases that list a track, the standard edition first: the best tier
-    // by Official status, then all-CD or digital media, then no variant marking
-    // (`MbRelease::is_variant`); within a tier the most common track count, then
-    // the earliest date, then the lowest MBID. A vinyl pressing re-slots a
-    // one-disc album onto sides and a deluxe or box edition adds tracks, so
-    // neither defines the album's tracklist while an unmarked CD or digital
-    // edition exists; a marked CD or digital edition outranks unmarked vinyl.
-    fn rank_editions(releases: &[MbRelease]) -> Vec<&MbRelease> {
-        let mut listed: Vec<&MbRelease> = releases
-            .iter()
-            .filter(|release| 0 < release.track_count())
-            .collect();
-        let mut count_frequency: HashMap<(PickTier, u32), usize> = HashMap::new();
-        for release in &listed {
-            *count_frequency
-                .entry((release.tier(), release.track_count()))
-                .or_default() += 1;
-        }
-        let frequency = |release: &MbRelease| {
-            count_frequency
-                .get(&(release.tier(), release.track_count()))
-                .copied()
-                .unwrap_or_default()
-        };
-        listed.sort_by(|a, b| {
-            a.tier()
-                .cmp(&b.tier())
-                .then_with(|| frequency(b).cmp(&frequency(a)))
-                .then_with(|| a.date_key().cmp(&b.date_key()))
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        listed
     }
 }
 
@@ -1060,60 +1021,6 @@ struct MbRelease {
     media: Vec<MbMediumSummary>,
     #[serde(default, rename = "release-group")]
     release_group: Option<MbReleaseGroup>,
-}
-
-impl MbRelease {
-    fn track_count(&self) -> u32 {
-        self.media
-            .iter()
-            .fold(0, |sum, medium| sum.saturating_add(medium.track_count))
-    }
-
-    fn tier(&self) -> PickTier {
-        let cd_or_digital = !self.media.is_empty()
-            && self.media.iter().all(|medium| {
-                medium.format.as_deref().is_some_and(|format| {
-                    format == FORMAT_DIGITAL_MEDIA || format.contains(FORMAT_CD)
-                })
-            });
-        PickTier {
-            not_official: self.status.as_deref() != Some(RELEASE_STATUS_OFFICIAL),
-            not_cd_or_digital: !cd_or_digital,
-            variant: self.is_variant(),
-        }
-    }
-
-    // The marking itself decides, not a vocabulary of edition words, which would miss the open-ended ones (`Unmixed`, `Streaming version`).
-    fn is_variant(&self) -> bool {
-        let disambiguated = self
-            .disambiguation
-            .as_deref()
-            .is_some_and(|text| !text.trim().is_empty());
-        let retitled = self.release_group.as_ref().is_some_and(|group| {
-            cider_core::clean_title(&self.title).to_lowercase()
-                != cider_core::clean_title(&group.title).to_lowercase()
-        });
-        disambiguated || retitled
-    }
-
-    // A partial date (`1998`, `1998-10`) pads past every full date it covers, and a missing date sorts last, so a dated standard edition is never outranked by a vaguer entry of the same year.
-    fn date_key(&self) -> String {
-        let date = self.date.as_deref().unwrap_or_default();
-        let mut key = date.to_owned();
-        key.extend(std::iter::repeat_n(
-            DATE_KEY_PAD,
-            FULL_DATE_LEN.saturating_sub(date.len()),
-        ));
-        key
-    }
-}
-
-// The least tier is best. Each field is `true` when the release falls short on it, and an earlier field outweighs every later one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-struct PickTier {
-    not_official: bool,
-    not_cd_or_digital: bool,
-    variant: bool,
 }
 
 #[derive(Debug, Deserialize)]
