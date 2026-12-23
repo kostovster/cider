@@ -5,9 +5,7 @@
 
 use std::collections::HashMap;
 
-use cider_core::{
-    Album, AlbumEdition, EditionExtra, GrabTargetKind, MbId, QualityTier, ReleaseType,
-};
+use cider_core::{Album, AlbumEdition, GrabTargetKind, MbId, QualityTier, ReleaseType};
 use jiff::Timestamp;
 use sqlx::{Executor, FromRow, QueryBuilder, Sqlite, SqliteConnection};
 
@@ -1003,21 +1001,20 @@ impl<'a> AlbumRepo<'a> {
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
     pub async fn item_fill_candidates(&self) -> Result<Vec<i64>, StorageError> {
-        sqlx::query_scalar(
+        sqlx::query_scalar(super::with_sql!(concat {
             "SELECT a.id FROM albums a
               WHERE a.monitored = 1
                 AND EXISTS (SELECT 1 FROM tracks t
                              WHERE t.album_id = a.id
-                               AND t.edition_extra IS NOT ?1
+                               AND ", WANTED_TRACK, "
                                AND NOT EXISTS (SELECT 1 FROM track_files f
                                                 WHERE f.track_id = t.id))
                 AND (EXISTS (SELECT 1 FROM tracks t JOIN track_files f ON f.track_id = t.id
                               WHERE t.album_id = a.id)
                      OR (SELECT COUNT(*) FROM tracks t
-                          WHERE t.album_id = a.id AND t.edition_extra IS NOT ?1) = 1)
-              ORDER BY a.id",
-        )
-        .bind(EditionExtra::Optional.as_str())
+                          WHERE t.album_id = a.id AND ", WANTED_TRACK, ") = 1)
+              ORDER BY a.id"
+        }))
         .fetch_all(self.pool.read())
         .await
         .map_err(StorageError::from)
@@ -1029,19 +1026,17 @@ impl<'a> AlbumRepo<'a> {
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
     pub async fn holding_files_missing_wanted(&self) -> Result<Vec<i64>, StorageError> {
-        let optional = EditionExtra::Optional.as_str();
-        Ok(sqlx::query_scalar!(
+        Ok(super::with_sql!(sqlx::query_scalar {
             r#"SELECT a.id AS "id!: i64" FROM albums a
                WHERE EXISTS (SELECT 1 FROM tracks t
                                JOIN track_files f ON f.track_id = t.id
                               WHERE t.album_id = a.id)
                  AND EXISTS (SELECT 1 FROM tracks t
-                              WHERE t.album_id = a.id AND t.edition_extra IS NOT ?1
+                              WHERE t.album_id = a.id AND "# + WANTED_TRACK + r#"
                                 AND NOT EXISTS (SELECT 1 FROM track_files f
                                                  WHERE f.track_id = t.id))
-               ORDER BY a.id"#,
-            optional,
-        )
+               ORDER BY a.id"#
+        })
         .fetch_all(self.pool.read())
         .await?)
     }
@@ -1497,9 +1492,8 @@ fn push_studio_albums_lacking(
 }
 
 fn push_track_facets(builder: &mut QueryBuilder<Sqlite>, scope: &FacetScope<'_>) {
-    let optional = EditionExtra::Optional.as_str();
     // `COUNT(DISTINCT …)` over both legs: a plain `COUNT` would count a track once per file.
-    builder.push(
+    builder.push(super::with_sql!(concat {
         "(SELECT album_id, \
               CASE WHEN standard = 0 THEN every ELSE standard END AS total, \
               CASE WHEN standard = 0 THEN every_held ELSE standard_held END AS have, \
@@ -1507,18 +1501,11 @@ fn push_track_facets(builder: &mut QueryBuilder<Sqlite>, scope: &FacetScope<'_>)
           FROM (SELECT t.album_id AS album_id, \
                     COUNT(DISTINCT t.id) AS every, \
                     COUNT(DISTINCT tf.track_id) AS every_held, \
-                    COUNT(DISTINCT CASE WHEN t.edition_extra IS NOT ",
-    );
-    builder.push_bind(optional);
-    builder.push(
-        " THEN t.id END) AS standard, \
-                    COUNT(DISTINCT CASE WHEN t.edition_extra IS NOT ",
-    );
-    builder.push_bind(optional);
-    builder.push(
-        " THEN tf.track_id END) AS standard_held \
-                FROM tracks t LEFT JOIN track_files tf ON tf.track_id = t.id",
-    );
+                    COUNT(DISTINCT CASE WHEN ", WANTED_TRACK, " THEN t.id END) AS standard, \
+                    COUNT(DISTINCT CASE WHEN ", WANTED_TRACK, " THEN tf.track_id END) \
+                        AS standard_held \
+                FROM tracks t LEFT JOIN track_files tf ON tf.track_id = t.id"
+    }));
     match *scope {
         FacetScope::Library => {}
         FacetScope::Albums(ids) => {
