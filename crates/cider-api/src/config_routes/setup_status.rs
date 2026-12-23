@@ -99,17 +99,12 @@ impl SetupFacts {
             .into_iter()
             .map(|client| client.health)
             .collect();
-        // The enabled ones, read without their stored categories: a bad one must not fail Home.
-        let has_indexer = !storage
-            .indexer_search_outcomes()
-            .streaks()
-            .await?
-            .is_empty();
         Ok(Self {
             root_media,
             missing_settings,
             enabled_clients,
-            has_indexer,
+            // Never the indexers' own list: one with a bad stored category must not fail Home.
+            has_indexer: storage.indexers().any_enabled().await?,
         })
     }
 

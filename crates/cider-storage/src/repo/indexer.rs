@@ -309,6 +309,18 @@ impl<'a> IndexerRepo<'a> {
             .collect()
     }
 
+    /// Whether any indexer is enabled, one whose stored values do not decode
+    /// included.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn any_enabled(&self) -> Result<bool, StorageError> {
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM indexers WHERE enabled = 1)")
+            .fetch_one(self.pool.read())
+            .await
+            .map_err(StorageError::from)
+    }
+
     /// Apply a partial update made at `at` (Unix seconds) and return the stored
     /// row with its secret decrypted, or `None` if no row has `id`.
     ///
@@ -893,6 +905,45 @@ mod test {
                 record(Some(run(SourceCause::Unreachable))).sits_out_default_search(10_000),
             ],
             "a rate limit sits out until its until; a refusal until a probe ends it",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_enabled_indexer_counts_even_with_stored_values_that_do_not_decode() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.indexers();
+        let mut disabled = sample("disabled", IndexerAuth::None);
+        disabled.enabled = false;
+
+        let none = repo.any_enabled().await.expect("any enabled");
+        repo.create(&disabled).await.expect("create");
+        let only_disabled = repo.any_enabled().await.expect("any enabled");
+        let enabled = repo
+            .create(&sample("enabled", IndexerAuth::None))
+            .await
+            .expect("create");
+        sqlx::query(
+            "UPDATE indexers
+                SET sit_out_cause = 'failed', sit_out_since = 1, sit_out_until = 2,
+                    sit_out_strikes = 5000000000, sit_out_detail = 'd', sit_out_judge = 'search'
+              WHERE id = ?1",
+        )
+        .bind(enabled.id)
+        .execute(storage.pool().write())
+        .await
+        .expect("more strikes than a run counts are stored");
+        let unreadable = repo.any_enabled().await.expect("any enabled");
+
+        assert_eq!(
+            (false, false, true, true),
+            (
+                none,
+                only_disabled,
+                unreadable,
+                repo.by_id(enabled.id).await.is_err()
+            ),
+            "none and a disabled one are no enabled indexer; an enabled one is, though its row \
+             does not decode",
         );
     }
 
