@@ -96,6 +96,11 @@ impl InFlight {
         Ok(Self { handles, titles })
     }
 
+    /// Whether title `id` of `kind` is downloading.
+    pub(crate) fn has(&self, kind: GrabTargetKind, id: i64) -> bool {
+        self.titles.contains_key(&(kind, id))
+    }
+
     /// The highest completion fraction, in `0.0..=1.0`, among the downloads of
     /// title `id` of `kind`; `None` when it has none.
     pub(crate) fn progress(&self, kind: GrabTargetKind, id: i64) -> Option<f32> {
@@ -105,6 +110,64 @@ impl InFlight {
     /// The titles downloading, each with its highest completion fraction.
     pub(crate) const fn titles(&self) -> &HashMap<(GrabTargetKind, i64), f32> {
         &self.titles
+    }
+
+    /// The albums downloading.
+    pub(crate) fn albums(&self) -> HashSet<i64> {
+        self.titles
+            .keys()
+            .filter(|(kind, _id)| *kind == GrabTargetKind::Album)
+            .map(|(_kind, id)| *id)
+            .collect()
+    }
+
+    /// The artists an album of which is downloading.
+    ///
+    /// # Errors
+    /// [`CiderError`] on a storage failure.
+    pub(crate) async fn artists(&self, storage: &Storage) -> Result<HashSet<i64>, CiderError> {
+        let albums: Vec<i64> = self.albums().into_iter().collect();
+        Ok(storage
+            .albums()
+            .artists_for(&albums)
+            .await?
+            .into_values()
+            .collect())
+    }
+
+    /// The episodes of `series_id` downloading.
+    ///
+    /// # Errors
+    /// [`CiderError`] on an open-grab-coverage read failure.
+    pub(crate) async fn episodes_of(
+        &self,
+        storage: &Storage,
+        series_id: i64,
+    ) -> Result<HashSet<i64>, CiderError> {
+        Ok(self
+            .covered(storage, series_id)
+            .await?
+            .into_iter()
+            .map(|(covered, _fraction)| covered.episode_id)
+            .collect())
+    }
+
+    /// The episodes of any of `series` downloading.
+    ///
+    /// # Errors
+    /// [`CiderError`] on an open-grab-coverage read failure.
+    pub(crate) async fn episodes_among(
+        &self,
+        storage: &Storage,
+        series: &[i64],
+    ) -> Result<HashSet<i64>, CiderError> {
+        let mut episodes = HashSet::new();
+        for &id in series {
+            if self.has(GrabTargetKind::Series, id) {
+                episodes.extend(self.episodes_of(storage, id).await?);
+            }
+        }
+        Ok(episodes)
     }
 
     /// The seasons of `series_id` an episode of which is downloading, by number,
@@ -337,7 +400,7 @@ async fn wanted_movies(
                 .filter(|tracked| tracked.movie.monitored),
         );
     }
-    let schedules = movie::schedules(storage, &monitored, &HashSet::new(), now).await?;
+    let schedules = movie::schedules(storage, &monitored, &InFlight::default(), now).await?;
     Ok(monitored
         .iter()
         .filter(|tracked| {
