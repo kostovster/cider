@@ -3,7 +3,7 @@
 
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 use super::{self as fs, FileOpError, temp_name};
@@ -26,85 +26,25 @@ pub(super) enum CopyCheck {
     SourceUnchanged,
 }
 
-// Private to this module: the cleanup in its `Drop` is blocking `unlink(2)` work, so the handle must never be visible to async code that could drop it on a tokio worker thread.
-#[derive(Debug)]
-struct StagedRelease {
-    items: Vec<(PathBuf, PathBuf)>,
-    committed: bool,
-}
-
-impl StagedRelease {
-    #[cfg(test)]
-    fn staged_paths(&self) -> &[(PathBuf, PathBuf)] {
-        &self.items
-    }
-
-    // Each `rename` is per-file atomic, but the set is not transactional.
-    fn commit_blocking(mut self) -> Result<(), FileOpError> {
-        self.committed = true;
-        for index in 0..self.items.len() {
-            let (tmp, dst_final) = &self.items[index];
-            if let Err(err) = commit_blocking(tmp, dst_final) {
-                // The current and all later `.tmp` files are still un-renamed;
-                // remove them so the failed commit leaves no orphans behind.
-                for (orphan_tmp, _) in &self.items[index..] {
-                    let _ = std::fs::remove_file(orphan_tmp);
-                }
-                return Err(err);
-            }
-        }
-        Ok(())
-    }
-}
-
-impl Drop for StagedRelease {
-    fn drop(&mut self) {
-        if !self.committed {
-            for (tmp, _) in &self.items {
-                let _ = std::fs::remove_file(tmp);
-            }
-        }
-    }
-}
-
-/// Stage every `(source, final)` pair in a release to its `.tmp` path and, once
-/// all of them are staged, atomically commit each to its final path — the whole
-/// two-phase release landing as ONE blocking task.
-///
-/// It is not split into an async
-/// `stage_release_blocking` + an async `commit` because [`StagedRelease`]'s `Drop` guard
-/// unlinks the `.tmp` files it created: handing that handle back to async code
-/// would let an early return (a `?`, a cancelled future) run the cleanup on a
-/// tokio worker thread.
-///
-/// A [`FileOpError::DestinationExists`] is returned rather than resolved.
+/// Land the file `src` at `dst`, hardlinked or copied, never over another file.
 ///
 /// # Errors
-/// - [`FileOpError::DestinationExists`] when a final path is already occupied.
-/// - the first [`FileOpError`] from staging or committing any file; `.tmp` files
-///   for the un-landed remainder are removed before the error propagates.
-/// - [`FileOpError::Task`] when the blocking task did not complete.
-pub async fn stage_and_commit(items: Vec<(PathBuf, PathBuf)>) -> Result<(), FileOpError> {
-    let context = items
-        .first()
-        .map_or_else(PathBuf::new, |(_src, dst_final)| dst_final.clone());
-    fs::blocking(&context, move || {
-        stage_release_blocking(&items).and_then(StagedRelease::commit_blocking)
+/// [`FileOpError::DestinationExists`] when a file holds `dst`, else the first
+/// step that fails. A failed call leaves `src` as it is and no staged file.
+pub async fn stage_and_commit(src: &Path, dst: &Path) -> Result<(), FileOpError> {
+    let (source, destination) = (src.to_path_buf(), dst.to_path_buf());
+    fs::blocking(dst, move || {
+        land_blocking(&source, &destination, CopyCheck::Unchecked)
     })
     .await
 }
 
-fn stage_release_blocking(items: &[(PathBuf, PathBuf)]) -> Result<StagedRelease, FileOpError> {
-    let mut staged = StagedRelease {
-        items: Vec::with_capacity(items.len()),
-        committed: false,
-    };
-    for (src, dst_final) in items {
-        let dst_tmp = temp_name::temp_path_for(dst_final);
-        hardlink_or_copy_blocking(src, &dst_tmp, CopyCheck::Unchecked)?;
-        staged.items.push((dst_tmp, dst_final.clone()));
-    }
-    Ok(staged)
+// One blocking step from the staged name to the final one: between two, async
+// code could stop and leave the staged file behind.
+pub(super) fn land_blocking(src: &Path, dst: &Path, check: CopyCheck) -> Result<(), FileOpError> {
+    let tmp = temp_name::temp_path_for(dst);
+    hardlink_or_copy_blocking(src, &tmp, check)
+        .and_then(|()| commit_blocking(&tmp, dst).inspect_err(|_err| remove_staged_blocking(&tmp)))
 }
 
 // A cross-device fallback logs a `WARN` (it doubles disk usage and loses hardlink dedup) so the degradation is observable rather than silent.

@@ -34,7 +34,7 @@
 #     async fn — the syscall is one hop away from the async body and still lands
 #     on a worker thread. Every `std::fs::…()` call in production code must
 #     therefore sit inside a `*_blocking` fn, a `blocking(` closure, or a `Drop`
-#     body (destructor unlink work; `StagedRelease` / `ProbeCleanup` are confined
+#     body (destructor unlink work; `StagedMoves` / `ProbeCleanup` are confined
 #     to a pool closure by construction). A sync helper that touches the
 #     filesystem carries the `_blocking` suffix, so rule 1 then guards its call
 #     sites.
@@ -165,8 +165,8 @@ for f in "${files[@]}"; do
 
       # Rule 1: a core reached outside both allowed contexts is on a worker thread.
       calls_core = (line ~ /[A-Za-z0-9_]+_blocking[ \t]*\(/)
-      # `.and_then(StagedRelease::commit_blocking)` — the core handed to a
-      # combinator as a function pointer, never spelled with its own `(`.
+      # `.try_for_each(leftover::settle_leftover_blocking)` — the core handed to
+      # a combinator as a function pointer, never spelled with its own `(`.
       refs_core = (line ~ /::[A-Za-z0-9_]+_blocking[ \t]*[,)]/)
       if (!is_sync_def && !is_async_def && !pool && !sync && (calls_core || refs_core)) {
         printf("%s:%d: `*_blocking` core reached outside a `blocking(` / `spawn_blocking(` closure — this runs a blocking filesystem call on a tokio worker thread (the cider-import blocking-pool discipline)\n", FILENAME, NR) >> out

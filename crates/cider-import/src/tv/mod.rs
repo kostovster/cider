@@ -588,12 +588,7 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
-        let staged = fs::staging::stage_and_commit(vec![(
-            request.source.to_path_buf(),
-            request.destination.to_path_buf(),
-        )])
-        .await;
-        match staged {
+        match fs::staging::stage_and_commit(request.source, request.destination).await {
             Ok(()) => self.record_landed(request).await.map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => {
                 let collision = Collision {

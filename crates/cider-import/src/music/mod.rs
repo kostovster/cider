@@ -885,12 +885,7 @@ impl<'a> MusicImportPipeline<'a> {
         destination: &Path,
         context: &AlbumContext,
     ) -> Result<MusicImportOutcome, ImportError> {
-        let staged = fs::staging::stage_and_commit(vec![(
-            landing.source.to_path_buf(),
-            destination.to_path_buf(),
-        )])
-        .await;
-        match staged {
+        match fs::staging::stage_and_commit(landing.source, destination).await {
             Ok(()) => {
                 self.persist_import(landing, destination, context.compilation())
                     .await

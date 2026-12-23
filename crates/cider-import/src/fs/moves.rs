@@ -74,7 +74,7 @@ impl PendingReplacement {
     }
 }
 
-// Like `StagedRelease`, its `Drop` unlinks, so it never leaves the pool closure.
+// Its `Drop` unlinks, so it never leaves the pool closure.
 #[derive(Debug)]
 struct StagedMoves {
     items: Vec<(PathBuf, PathBuf, Option<FileStamp>)>,

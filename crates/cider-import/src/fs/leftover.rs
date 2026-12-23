@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::staging::{self, CopyCheck};
-use super::{FileOpError, compare, delete, temp_name};
+use super::{FileOpError, compare, delete};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Leftover {
@@ -40,12 +40,7 @@ pub fn settle_leftover_blocking(leftover: &Leftover) -> Result<(), FileOpError> 
         }
         Leftover::MoveInto { from, to } => {
             tracing::info!(from = %from.display(), to = %to.display(), "moving a leftover into its title folder");
-            let tmp = temp_name::temp_path_for(to);
-            staging::hardlink_or_copy_blocking(from, &tmp, CopyCheck::SourceUnchanged)
-                .and_then(|()| {
-                    staging::commit_blocking(&tmp, to)
-                        .inspect_err(|_err| staging::remove_staged_blocking(&tmp))
-                })
+            staging::land_blocking(from, to, CopyCheck::SourceUnchanged)
                 .and_then(|()| delete::delete_blocking(from))
         }
     }
