@@ -126,7 +126,11 @@ function RequestStatus({
       {line === null ? null : line.condition === "gone" ? (
         <StatusChip variant="word" status={line.status} className="text-small font-normal" />
       ) : (
-        <StatusChip variant="line" status={line.status} className="text-body-m lg:text-body" />
+        <StatusChip
+          variant="line"
+          status={line.status}
+          className="text-body-m lg:text-body @max-[16rem]:max-w-full @max-[16rem]:wrap-anywhere"
+        />
       )}
       {detail ? <p className="text-small text-muted-foreground">{detail}</p> : null}
       {line?.download == null ? null : (
@@ -144,7 +148,7 @@ function RequestStatus({
 function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number }) {
   const [failure, setFailure] = useState<string | null>(null);
   return (
-    <li className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 first:rounded-t-lg last:rounded-b-lg has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_auto]">
+    <li className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 first:rounded-t-lg last:rounded-b-lg has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_auto] @max-[16rem]:grid-cols-[48px_minmax(0,1fr)]">
       <Poster
         posterUrl={request.poster_url}
         kind={kindOf(request)}
@@ -162,7 +166,7 @@ function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number })
         </div>
         <RequestStatus request={request} failure={failure} nowMs={nowMs} />
       </div>
-      <div className="flex justify-end lg:w-24">
+      <div className="flex justify-end lg:w-24 @max-[16rem]:col-start-2 @max-[16rem]:mt-2">
         <RowAction request={request} onFailure={setFailure} />
       </div>
     </li>
@@ -190,7 +194,7 @@ function Group({
           {title}
         </Heading>
       </div>
-      <ul className="divide-y divide-border rounded-lg border border-border bg-card shadow-card">
+      <ul className="@container divide-y divide-border rounded-lg border border-border bg-card shadow-card">
         {requests.map((request) => (
           <RequestRow key={request.id} request={request} nowMs={nowMs} />
         ))}
