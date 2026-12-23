@@ -200,7 +200,7 @@ pub(super) struct SlskdCompletedTransfer {
     pub(super) id: String,
 }
 
-pub(super) fn parse_slskd_time(text: &str) -> Result<Timestamp, TimeError> {
+fn parse_slskd_time(text: &str) -> Result<Timestamp, TimeError> {
     text.parse::<Timestamp>().or_else(|_not_rfc3339| {
         DateTime::strptime(SLSKD_UTC_WITHOUT_OFFSET, text)
             .and_then(|at| at.to_zoned(TimeZone::UTC))

@@ -2,7 +2,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::client::{QueueState, TransferFailures, TransferOutcome};
 use crate::soulseek::test::undelivered;
-use crate::soulseek::wire::{SlskdFile, parse_slskd_time};
+use crate::soulseek::wire::SlskdFile;
 
 use super::{FileState, aggregate_state, map_file_state};
 
@@ -265,7 +265,7 @@ fn file(state: &str, size: u64, transferred: u64) -> SlskdFile {
 }
 
 fn now() -> Timestamp {
-    parse_slskd_time("2026-11-11T12:00:00Z").expect("fixture instant")
+    "2026-11-11T12:00:00Z".parse().expect("fixture instant")
 }
 
 fn slskd_time(ago: SignedDuration) -> String {
