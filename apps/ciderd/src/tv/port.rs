@@ -37,6 +37,7 @@ use cider_storage::{
 
 use super::TvCollaborators;
 use super::acquisition::{self, release_matches_scope, tv_search_queries};
+use super::grab;
 use crate::acquire;
 use crate::acquire::query::AcquisitionQuery;
 use crate::acquire::{StoredClients, VIDEO_TRANSPORTS};
@@ -371,10 +372,9 @@ impl SeriesLibrary for TvCollaborators {
             .await?;
         // Coverage is derived from the release title since the manual request
         // carries no scope, and it names the files the grab downloads.
-        let coverage =
-            super::rss::release_coverage(self.storage(), series_id, &release.title).await?;
+        let coverage = grab::release_coverage(self.storage(), series_id, &release.title).await?;
         let router = StoredClients::new(self.storage().clone(), self.adapter_cache().clone());
-        let grab = super::rss::grab_series_release(
+        let grab = grab::grab_series_release(
             self.storage(),
             self.events(),
             self.adapter_cache(),
