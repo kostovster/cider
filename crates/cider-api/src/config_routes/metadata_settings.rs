@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_storage::{MetadataSettings, MetadataSettingsUpdate, Storage};
@@ -22,7 +23,11 @@ use crate::config_routes::render_probe_result;
 use crate::config_routes::settings::{SecretUpdate, merge_secret};
 use crate::config_routes::view::ProbeResult;
 use crate::credential_probe::CredentialProbe;
+use crate::operator_routes::OperatorRoutes;
 use crate::restart::RestartTrigger;
+
+const ROUTE_METADATA_SETTINGS: &str = "/api/metadata-settings";
+const ROUTE_METADATA_SETTINGS_TEST: &str = "/api/metadata-settings/test";
 
 /// The metadata settings as the UI reads them. Secrets are reduced to presence
 /// flags — a provider key value never appears in a response.
@@ -65,6 +70,15 @@ fn to_view(settings: &MetadataSettings) -> MetadataSettingsView {
         musicbrainz_user_agent: settings.musicbrainz_user_agent.clone(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_METADATA_SETTINGS,
+            get(get_metadata_settings).put(update_metadata_settings),
+        )
+        .route(ROUTE_METADATA_SETTINGS_TEST, post(test_metadata_settings))
 }
 
 /// Read the metadata settings. Secrets are exposed as presence flags only.

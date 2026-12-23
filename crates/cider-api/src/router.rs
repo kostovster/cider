@@ -30,28 +30,11 @@ use crate::auth_routes::{
     require_admin_either, require_csrf, require_either, require_session,
 };
 use crate::blocklist_routes;
-use crate::calendar_routes;
-use crate::calendar_routes::ical::calendar_ics;
+use crate::calendar_routes::{self, calendar_ics};
 use crate::config_routes;
-use crate::config_routes::browse_settings::{get_browse_settings, update_browse_settings};
 use crate::config_routes::cleanup::CleanupPort;
-use crate::config_routes::download_settings::{
-    apply_cutoff, get_download_settings, update_download_settings,
-};
-use crate::config_routes::indexer_settings::{get_indexer_settings, update_indexer_settings};
-use crate::config_routes::jellyfin_settings;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
-use crate::config_routes::metadata_settings::{
-    get_metadata_settings, test_metadata_settings, update_metadata_settings,
-};
-use crate::config_routes::plex_settings::{
-    get_plex_settings, list_plex_sections, test_plex_settings, update_plex_settings,
-};
-use crate::config_routes::reconcile_settings::{get_reconcile_settings, update_reconcile_settings};
-use crate::config_routes::security_status::get_security_status;
-use crate::config_routes::setup_status::{complete_setup, get_setup_status};
-use crate::config_routes::webhooks_settings::{get_webhooks_settings, update_webhooks_settings};
 use crate::credential_probe::CredentialProbe;
 use crate::fs_routes;
 use crate::home_routes;
@@ -60,7 +43,7 @@ use crate::me_routes::me;
 use crate::movie_routes::{self, MovieLibrary};
 use crate::music_routes::{self, ArtistLibrary};
 use crate::operator_routes::OperatorRoutes;
-use crate::request_routes::{self, BrowseProvider, RequestOps, admin};
+use crate::request_routes::{self, BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
 use crate::search_routes;
 use crate::series_routes::{self, SeriesLibrary};
@@ -94,22 +77,6 @@ const ROUTE_READY: &str = "/ready";
 const ROUTE_VERSION: &str = "/api/version";
 const ROUTE_OPENAPI_JSON: &str = "/api/openapi.json";
 const ROUTE_WS: &str = "/ws";
-
-const ROUTE_DOWNLOAD_SETTINGS: &str = "/api/download-settings";
-const ROUTE_APPLY_CUTOFF: &str = "/api/download-settings/apply-cutoff";
-const ROUTE_SETUP_STATUS: &str = "/api/setup/status";
-const ROUTE_METADATA_SETTINGS: &str = "/api/metadata-settings";
-const ROUTE_METADATA_SETTINGS_TEST: &str = "/api/metadata-settings/test";
-const ROUTE_PLEX_SETTINGS: &str = "/api/plex-settings";
-const ROUTE_PLEX_SETTINGS_TEST: &str = "/api/plex-settings/test";
-const ROUTE_PLEX_SETTINGS_SECTIONS: &str = "/api/plex-settings/sections";
-const ROUTE_JELLYFIN_SETTINGS: &str = "/api/jellyfin-settings";
-const ROUTE_JELLYFIN_SETTINGS_TEST: &str = "/api/jellyfin-settings/test";
-const ROUTE_WEBHOOKS_SETTINGS: &str = "/api/webhooks-settings";
-const ROUTE_RECONCILE_SETTINGS: &str = "/api/reconcile-settings";
-const ROUTE_INDEXER_SETTINGS: &str = "/api/indexer-settings";
-const ROUTE_BROWSE_SETTINGS: &str = "/api/browse-settings";
-const ROUTE_SECURITY_STATUS: &str = "/api/security-status";
 
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
@@ -347,57 +314,9 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     (router, bootstrap_token)
 }
 
-// allow-reason: one registration per operator route; the list is the function's whole job.
-#[allow(clippy::too_many_lines)]
 fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
         .merge(config_routes::operator_routes())
-        .route(
-            ROUTE_DOWNLOAD_SETTINGS,
-            get(get_download_settings).put(update_download_settings),
-        )
-        .route(ROUTE_APPLY_CUTOFF, post(apply_cutoff))
-        .route(
-            ROUTE_SETUP_STATUS,
-            get(get_setup_status).put(complete_setup),
-        )
-        .route(
-            ROUTE_METADATA_SETTINGS,
-            get(get_metadata_settings).put(update_metadata_settings),
-        )
-        .route(ROUTE_METADATA_SETTINGS_TEST, post(test_metadata_settings))
-        .route(
-            ROUTE_PLEX_SETTINGS,
-            get(get_plex_settings).put(update_plex_settings),
-        )
-        .route(ROUTE_PLEX_SETTINGS_TEST, post(test_plex_settings))
-        .route(ROUTE_PLEX_SETTINGS_SECTIONS, post(list_plex_sections))
-        .route(
-            ROUTE_JELLYFIN_SETTINGS,
-            get(jellyfin_settings::get_jellyfin_settings)
-                .put(jellyfin_settings::update_jellyfin_settings),
-        )
-        .route(
-            ROUTE_JELLYFIN_SETTINGS_TEST,
-            post(jellyfin_settings::test_jellyfin_settings),
-        )
-        .route(ROUTE_SECURITY_STATUS, get(get_security_status))
-        .route(
-            ROUTE_WEBHOOKS_SETTINGS,
-            get(get_webhooks_settings).put(update_webhooks_settings),
-        )
-        .route(
-            ROUTE_RECONCILE_SETTINGS,
-            get(get_reconcile_settings).put(update_reconcile_settings),
-        )
-        .route(
-            ROUTE_INDEXER_SETTINGS,
-            get(get_indexer_settings).put(update_indexer_settings),
-        )
-        .route(
-            ROUTE_BROWSE_SETTINGS,
-            get(get_browse_settings).put(update_browse_settings),
-        )
         .merge(search_routes::operator_routes())
         .merge(movie_routes::operator_routes())
         .merge(fs_routes::operator_routes())
@@ -408,7 +327,7 @@ fn operator_routes() -> OperatorRoutes {
         .merge(series_routes::operator_routes())
         .merge(calendar_routes::operator_routes())
         .merge(music_routes::operator_routes())
-        .merge(admin::operator_routes())
+        .merge(request_routes::admin::operator_routes())
 }
 
 fn time_limited(router: Router, limit: Duration) -> Router {

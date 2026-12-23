@@ -11,6 +11,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_common::settings_validation;
@@ -23,8 +24,12 @@ use crate::config_routes;
 use crate::config_routes::settings::{self, SecretUpdate};
 use crate::config_routes::view::ProbeResult;
 use crate::credential_probe::{CredentialProbe, ProbeError};
+use crate::operator_routes::OperatorRoutes;
 use crate::restart::RestartTrigger;
 use crate::state::WebhookPolicy;
+
+const ROUTE_JELLYFIN_SETTINGS: &str = "/api/jellyfin-settings";
+const ROUTE_JELLYFIN_SETTINGS_TEST: &str = "/api/jellyfin-settings/test";
 
 const ADDRESS_MISSING: &str = "Enter the Jellyfin server address.";
 const API_KEY_MISSING: &str = "Enter the Jellyfin API key.";
@@ -67,6 +72,15 @@ fn to_view(settings: &JellyfinSettings) -> JellyfinSettingsView {
         has_api_key: settings.api_key.is_some(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_JELLYFIN_SETTINGS,
+            get(get_jellyfin_settings).put(update_jellyfin_settings),
+        )
+        .route(ROUTE_JELLYFIN_SETTINGS_TEST, post(test_jellyfin_settings))
 }
 
 /// Read the Jellyfin settings. The API key is exposed as a presence flag only.

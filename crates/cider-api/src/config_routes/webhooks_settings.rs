@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppJson;
 use cider_common::cadence::{self, Cadence};
 use cider_common::error::CiderError;
@@ -18,8 +19,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::settings::{validate_nonzero_cadence, validate_workers};
+use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
 use crate::webhook_bus;
+
+const ROUTE_WEBHOOKS_SETTINGS: &str = "/api/webhooks-settings";
 
 /// The webhook settings as the UI reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -70,6 +74,13 @@ fn to_view(settings: &WebhooksSettings) -> WebhooksSettingsView {
         episode_sync_horizon_secs: settings.episode_sync_horizon_secs,
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(
+        ROUTE_WEBHOOKS_SETTINGS,
+        get(get_webhooks_settings).put(update_webhooks_settings),
+    )
 }
 
 /// Read the webhook settings.
