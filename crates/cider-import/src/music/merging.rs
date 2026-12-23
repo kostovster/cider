@@ -14,7 +14,8 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, Move, PendingReplacement};
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, Duplicate};
 use crate::landing;
 use crate::place::TitleFolder;
 use crate::reference;
@@ -540,7 +541,7 @@ impl Merging<'_> {
                 removed,
             })
             .await?;
-        let renamed_over = match fs::commit_replacements(pending).await {
+        let renamed_over = match fs::moves::commit_replacements(pending).await {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(album_id = self.album.id, error = %err, "a better copy could not take its replaced file's name; its source stays");

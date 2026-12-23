@@ -10,7 +10,8 @@ use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, EmptiedFolder, FileOpError, Move};
+use crate::fs::moves::Move;
+use crate::fs::{self, EmptiedFolder, FileOpError};
 use crate::landing;
 use crate::music::tags::TitleTags;
 use crate::settle;
@@ -309,7 +310,7 @@ pub async fn place_one(
         Some(tags) => staged.retagged(tags),
         None => staged,
     };
-    fs::stage_moves(roots.clone(), vec![staged]).await?;
+    fs::moves::stage_moves(roots.clone(), vec![staged]).await?;
     let size_bytes = landing::file_size(&to).await?;
     match record(storage, &origin, &to, size_bytes, tier, now).await {
         Ok(true) => {

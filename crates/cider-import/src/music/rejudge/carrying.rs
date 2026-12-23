@@ -12,7 +12,8 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileOpError, Move};
+use crate::fs::moves::Move;
+use crate::fs::{self, Duplicate, FileOpError};
 use crate::place::Destination;
 use crate::{landing, reference};
 
@@ -287,7 +288,7 @@ async fn place<'set>(
         placed.asides.push(Aside { recorded, name });
     }
     let staged = landings.iter().filter_map(Landing::staged).collect();
-    let pending = fs::stage_moves(roots.to_vec(), staged)
+    let pending = fs::moves::stage_moves(roots.to_vec(), staged)
         .await
         .map_err(Refusal::Place)?;
     debug_assert!(pending.is_empty(), "invariant: no move replaces a file");
@@ -506,7 +507,7 @@ async fn take_scheme_name(
         .await
         .map_err(Refusal::ReadRow)?
         .ok_or(Refusal::Changed)?;
-    let pending = fs::stage_moves(
+    let pending = fs::moves::stage_moves(
         roots.to_vec(),
         vec![Move::new(landing.at.clone(), landing.scheme.clone())],
     )

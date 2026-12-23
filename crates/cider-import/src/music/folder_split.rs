@@ -11,7 +11,8 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::{CopySettled, Relocation, SettledUnit, Storage};
 use jiff::Timestamp;
 
-use crate::fs::{self, EmptiedFolder, Move};
+use crate::fs::moves::Move;
+use crate::fs::{self, EmptiedFolder};
 use crate::naming::{self, FolderMark};
 use crate::place::TitleFolder;
 use crate::{AdoptionLock, ImportError, landing};
@@ -355,7 +356,7 @@ async fn split(
     at: Timestamp,
 ) -> Result<(), &'static str> {
     let staged = staging(each).await?;
-    let pending = fs::stage_moves(roots.to_vec(), staged)
+    let pending = fs::moves::stage_moves(roots.to_vec(), staged)
         .await
         .map_err(|err| logged(each, &err, "its files could not be placed"))?;
     debug_assert!(pending.is_empty(), "invariant: no move replaces a file");

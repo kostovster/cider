@@ -18,7 +18,8 @@ use super::duplicates::{
 use super::tags::{self, SourceRelease, TitleTags};
 use super::{Adoption, CopyOf, MusicImportOutcome, Settled};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, FileOpError, Move, PendingReplacement};
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, Duplicate, FileIdentity, FileOpError};
 use crate::landing;
 use crate::naming::{self, TrackNameRequest};
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
@@ -330,7 +331,7 @@ impl UnitRecord<'_> {
         held_moves: &[HeldMove],
         pending: Vec<PendingReplacement>,
     ) {
-        let renamed_over = match fs::commit_replacements(pending).await {
+        let renamed_over = match fs::moves::commit_replacements(pending).await {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(album_id = self.album.id, error = %err, "a better copy could not take its replaced file's name; its source stays");
@@ -1122,7 +1123,7 @@ where
     S: Staging,
 {
     loop {
-        match fs::stage_moves(roots.to_vec(), staging.moves()).await {
+        match fs::moves::stage_moves(roots.to_vec(), staging.moves()).await {
             Ok(pending) => return pending,
             Err(
                 FileOpError::Retag { path, .. }
@@ -1147,7 +1148,7 @@ pub(super) async fn undo(
     pending: Vec<PendingReplacement>,
     staged: Vec<Duplicate>,
 ) {
-    if let Err(err) = fs::discard_replacements(pending).await {
+    if let Err(err) = fs::moves::discard_replacements(pending).await {
         tracing::warn!(album_id, error = %err, "a staged copy stays for the orphan sweep");
     }
     for name in staged {

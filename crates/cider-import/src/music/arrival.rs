@@ -8,7 +8,8 @@ use super::settling::{self, Naming, Placing, Target};
 use super::tags;
 use super::{Landing, MusicImportOutcome};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileOpError, PendingReplacement};
+use crate::fs::moves::PendingReplacement;
+use crate::fs::{self, Duplicate, FileOpError};
 use crate::landing;
 use crate::place::TitleFolder;
 
@@ -175,7 +176,7 @@ impl HeldReplacement<'_> {
     }
 
     async fn stage(&self, target: Target) -> Result<Option<MusicImportOutcome>, ImportError> {
-        let staged = fs::stage_moves(
+        let staged = fs::moves::stage_moves(
             self.roots.to_vec(),
             vec![target.move_from(self.landing.source)],
         )
@@ -259,7 +260,7 @@ impl HeldReplacement<'_> {
     async fn undo(&self, placement: Placement<'_>) {
         let undone = match placement {
             Placement::Staged { target, pending } if target.renames_over() => {
-                Some(fs::discard_replacements(pending).await)
+                Some(fs::moves::discard_replacements(pending).await)
             }
             Placement::Staged { target, .. } => Some(
                 fs::delete_within_roots(self.roots.to_vec(), vec![target.path().to_path_buf()])
@@ -280,7 +281,7 @@ impl HeldReplacement<'_> {
     async fn finish(&self, placement: Placement<'_>) {
         match placement {
             Placement::Staged { target, pending } if target.renames_over() => {
-                if let Err(err) = fs::commit_replacements(pending).await {
+                if let Err(err) = fs::moves::commit_replacements(pending).await {
                     tracing::warn!(path = %target.path().display(), error = %err, "a better copy could not take its replaced file's name");
                 }
             }

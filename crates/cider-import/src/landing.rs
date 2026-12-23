@@ -7,7 +7,8 @@ use cider_download::{DownloadClient, QueueItem};
 use cider_storage::Storage;
 
 use crate::error::ImportError;
-use crate::fs::{self, FileOpError, Move};
+use crate::fs::moves::Move;
+use crate::fs::{self, FileOpError};
 use crate::length::Ruler;
 use crate::settle::video::{self, VideoRow};
 use crate::weigh::{Held, Pick, Supersession};
@@ -316,18 +317,18 @@ where
         Some(held) => onto.replacing(held),
         None => onto,
     };
-    let pending = fs::stage_moves(roots, vec![onto]).await?;
+    let pending = fs::moves::stage_moves(roots, vec![onto]).await?;
     let size_bytes = match pending.first() {
         Some(staged) => staged.size_bytes(),
         None => file_size(destination).await?,
     };
     match record(size_bytes).await {
         Ok(recorded) => {
-            fs::commit_replacements(pending).await?;
+            fs::moves::commit_replacements(pending).await?;
             Ok(recorded)
         }
         Err(err) => {
-            if let Err(kept) = fs::discard_replacements(pending).await {
+            if let Err(kept) = fs::moves::discard_replacements(pending).await {
                 tracing::warn!(path = %destination.display(), error = %kept, "a staged copy stays for the orphan sweep");
             }
             Err(err)

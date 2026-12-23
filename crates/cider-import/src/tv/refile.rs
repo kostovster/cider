@@ -11,7 +11,8 @@ use cider_core::{EpisodeFile, EpisodeIndex, MediaType, QualityTier, Series};
 use cider_mediaserver::LibraryNotifier;
 use cider_storage::{EpisodeRefile, GrabbedEpisodeFile, SeriesFilter, Storage};
 
-use crate::fs::{self, FileOpError, Move, PendingReplacement};
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, FileOpError};
 use crate::{AdoptionLock, ImportError, landing, reference};
 
 const REFRESH_SITE: &str = "tv_refile";
@@ -358,7 +359,7 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
             return 0;
         }
     };
-    let pending = match fs::stage_moves(plan.roots.clone(), staging.moves).await {
+    let pending = match fs::moves::stage_moves(plan.roots.clone(), staging.moves).await {
         Ok(pending) => pending,
         Err(err) => {
             tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file refused the series: its files could not be placed");
@@ -390,7 +391,7 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
         withdraw(plan, pending, &staging.placed).await;
         return 0;
     }
-    if let Err(err) = fs::commit_replacements(pending).await {
+    if let Err(err) = fs::moves::commit_replacements(pending).await {
         tracing::error!(
             series_id = plan.series_id,
             error = %err,
@@ -483,7 +484,7 @@ async fn staging(plan: &SeriesPlan) -> Result<Option<Staging>, FileOpError> {
 // A refused record leaves every file where its row says: the staged
 // replacements go, and so does each new name this pass placed.
 async fn withdraw(plan: &SeriesPlan, pending: Vec<PendingReplacement>, placed: &[usize]) {
-    if let Err(err) = fs::discard_replacements(pending).await {
+    if let Err(err) = fs::moves::discard_replacements(pending).await {
         tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file could not discard a staged copy; the orphan sweep reclaims it");
     }
     for &index in placed {

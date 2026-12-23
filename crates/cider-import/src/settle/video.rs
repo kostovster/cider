@@ -20,7 +20,8 @@ use jiff::Timestamp;
 
 use super::{self as settle, Claim, Judgement, SlotCopy};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, Duplicate, FileIdentity};
 use crate::pipeline::ImportOutcome;
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::tv::TvImportOutcome;
@@ -893,7 +894,7 @@ impl Disk {
             Some(replaced) => staged.replacing(replaced),
             None => staged,
         };
-        fs::stage_moves(self.roots.clone(), vec![staged])
+        fs::moves::stage_moves(self.roots.clone(), vec![staged])
             .await
             .inspect_err(|err| {
                 tracing::warn!(path = %from.display(), error = %err, "a kept copy stays where it is: it could not be placed");
@@ -941,7 +942,7 @@ impl Disk {
         let Some(Staged { target, pending }) = staged else {
             return;
         };
-        if let Err(err) = fs::discard_replacements(pending).await {
+        if let Err(err) = fs::moves::discard_replacements(pending).await {
             tracing::warn!(path = %target.path.display(), error = %err, "a staged copy stays for the orphan sweep");
         }
         if target.over.is_none() {
@@ -1173,7 +1174,7 @@ where
                     replaced_gone: self.disk.unlink(replaced, at).await,
                     moved: self.disk.finish_move(file, at).await,
                 }),
-                Some(_) => match fs::commit_replacements(pending).await {
+                Some(_) => match fs::moves::commit_replacements(pending).await {
                     Ok(()) => Some(Finished {
                         replaced_gone: true,
                         moved: self.disk.finish_move(file, at).await,

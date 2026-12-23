@@ -10,13 +10,13 @@ use tempfile::TempDir;
 use crate::audio_fixtures;
 use crate::music::tags::{SourceRelease, TitleTags};
 
+use super::moves::{Move, StagedMoves, commit_replacements, discard_replacements, stage_moves};
 use super::staging::FileStamp;
 use super::temp_name::temp_path_for;
 use super::{
-    Duplicate, EmptiedFolder, FileOpError, MAX_PATH_BYTES, Move, StagedMoves, commit_replacements,
-    delete_copy_within_roots, delete_partial_within_roots, delete_second_name, delete_within_roots,
-    discard_replacements, exists, identity, link_aside, move_subtitles, path_within_limit,
-    prune_emptied_folders, stage_moves,
+    Duplicate, EmptiedFolder, FileOpError, MAX_PATH_BYTES, delete_copy_within_roots,
+    delete_partial_within_roots, delete_second_name, delete_within_roots, exists, identity,
+    link_aside, move_subtitles, path_within_limit, prune_emptied_folders,
 };
 
 pub fn write(path: &std::path::Path, contents: &[u8]) {
