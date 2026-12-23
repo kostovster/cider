@@ -90,6 +90,31 @@ describe("AddRootFolderDialog", () => {
     expect(within(addDialog).getByRole("button", { name: "Add" })).toBeDisabled();
   });
 
+  it("holds Add while the path is blank without a word about it, and sends it trimmed", async () => {
+    const user = userEvent.setup();
+    let body: unknown = null;
+    serveRoots([]);
+    server.use(
+      http.post("/api/root-folders", async ({ request }) => {
+        body = await request.json();
+        return HttpResponse.json(MOVIE_ROOT);
+      }),
+    );
+    renderWithProviders(<RootFoldersGroup />);
+    await user.click(await screen.findByRole("button", { name: "Add root folder" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add root folder" });
+    const add = within(dialog).getByRole("button", { name: "Add" });
+    expect(add).toBeDisabled();
+
+    await user.type(within(dialog).getByLabelText("Path"), "  ");
+    expect(add).toBeDisabled();
+    expect(within(dialog).queryByText(/^Path must/)).toBeNull();
+
+    await user.type(within(dialog).getByLabelText("Path"), "/srv/movies ");
+    await user.click(add);
+    await waitFor(() => expect(body).toEqual({ media_type: "movies", path: "/srv/movies" }));
+  });
+
   async function addRefused(refusal: () => Response) {
     const user = userEvent.setup();
     serveRoots([]);
@@ -228,6 +253,38 @@ describe("AddRootFolderDialog", () => {
       await user.click(screen.getByRole("button", { name: "Add root folder" }));
       const reopened = await screen.findByRole("dialog", { name: "Add root folder" });
       expect(within(reopened).getByLabelText("Path")).toHaveValue("");
+    });
+
+    it("asks before discarding a changed media type, and reopens on Movies", async () => {
+      const { user, dialog } = await openAddDialog();
+      await user.click(within(dialog).getByRole("combobox", { name: "Media type" }));
+      await user.click(await screen.findByRole("option", { name: "Music" }));
+
+      await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      const prompt = await screen.findByRole("dialog", { name: "Discard changes?" });
+      await user.click(within(prompt).getByRole("button", { name: "Discard" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Add root folder" }));
+      const reopened = await screen.findByRole("dialog", { name: "Add root folder" });
+      expect(within(reopened).getByRole("combobox", { name: "Media type" })).toHaveTextContent(
+        "Movies",
+      );
+    });
+
+    it("reopens empty, with nothing to discard, after a folder was added", async () => {
+      server.use(http.post("/api/root-folders", () => HttpResponse.json(MOVIE_ROOT)));
+      const { user, dialog } = await openAddDialog();
+      await user.type(within(dialog).getByLabelText("Path"), "/srv/media");
+      await user.click(within(dialog).getByRole("button", { name: "Add" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "Add root folder" }));
+      const reopened = await screen.findByRole("dialog", { name: "Add root folder" });
+      expect(within(reopened).getByLabelText("Path")).toHaveValue("");
+      await user.click(within(reopened).getByRole("button", { name: "Cancel" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
     it("stays open through Escape while the folder is being added", async () => {
