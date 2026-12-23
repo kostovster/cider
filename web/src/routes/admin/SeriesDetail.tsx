@@ -90,45 +90,21 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
     queryKey: queryKeys.seriesHistory(series.id),
     queryFn: ({ signal }) => api.seriesHistory(series.id, signal),
   });
-  const owned = useQuery({
-    queryKey: queryKeys.seriesOwnedFiles(series.id),
-    queryFn: ({ signal }) => api.seriesOwnedFiles(series.id, signal),
-  });
-  const profiles = useQuery(queries.qualityProfiles());
   useMinuteTick();
-  const items = useQueueContext();
-  const progress = downloadProgressBySeries(items ?? []).get(series.id);
   const [target, setTarget] = useState<ReleaseTarget | null>(null);
   const actions = useSeriesActions(series);
   const list = episodes.data ?? [];
   const linkedEpisodeId = Number(params.get(EPISODE_PARAM)) || null;
   const phone = layout === "phone";
-  const toCome = toComeParts({
-    coming: comingWords(series, now),
-    missing: missingSentence({ series, seasons, episodes: list }),
-    progress,
-  });
   return (
     <ContentContainer>
-      <DetailHeader
-        art={{ shape: "poster", src: series.poster_url ?? null, alt: "", fallback: "tv" }}
-        title={series.title}
-        meta={<SeriesMeta series={series} profiles={profiles} phone={phone} />}
-        state={{
-          sentence: <HeldLine series={series} owned={owned} />,
-          detail: toCome.length > 0 ? toCome : null,
-        }}
-        menu={<SeriesMenu actions={actions} />}
-        actions={
-          <SeriesActionRow series={series} actions={actions} phone={false} onFind={setTarget} />
-        }
-        phoneActions={
-          <SeriesActionRow series={series} actions={actions} phone onFind={setTarget} />
-        }
-        alerts={<SeriesAlerts actions={actions} />}
-        about={{ text: series.overview }}
-        back={{ label: "Series", to: "/admin/series" }}
-        spacing="video"
+      <SeriesHeader
+        detail={detail}
+        episodes={list}
+        phone={phone}
+        now={now}
+        actions={actions}
+        onFind={setTarget}
       />
       {detail.new_seasons ? (
         <NewSeasonsCard seriesId={series.id} newSeasons={detail.new_seasons} />
@@ -154,6 +130,53 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
       />
       {actions.dialog}
     </ContentContainer>
+  );
+}
+
+function SeriesHeader({
+  detail: { series, seasons },
+  episodes,
+  phone,
+  now,
+  actions,
+  onFind,
+}: {
+  detail: SeriesDetailView;
+  episodes: readonly EpisodeView[];
+  phone: boolean;
+  now: Date;
+  actions: SeriesActions;
+  onFind: (target: ReleaseTarget) => void;
+}) {
+  const owned = useQuery({
+    queryKey: queryKeys.seriesOwnedFiles(series.id),
+    queryFn: ({ signal }) => api.seriesOwnedFiles(series.id, signal),
+  });
+  const profiles = useQuery(queries.qualityProfiles());
+  // Read here and not in the page, so a frame leaves the seasons and their rows alone.
+  const items = useQueueContext();
+  const toCome = toComeParts({
+    coming: comingWords(series, now),
+    missing: missingSentence({ series, seasons, episodes }),
+    progress: downloadProgressBySeries(items ?? []).get(series.id),
+  });
+  return (
+    <DetailHeader
+      art={{ shape: "poster", src: series.poster_url ?? null, alt: "", fallback: "tv" }}
+      title={series.title}
+      meta={<SeriesMeta series={series} profiles={profiles} phone={phone} />}
+      state={{
+        sentence: <HeldLine series={series} owned={owned} />,
+        detail: toCome.length > 0 ? toCome : null,
+      }}
+      menu={<SeriesMenu actions={actions} />}
+      actions={<SeriesActionRow series={series} actions={actions} phone={false} onFind={onFind} />}
+      phoneActions={<SeriesActionRow series={series} actions={actions} phone onFind={onFind} />}
+      alerts={<SeriesAlerts actions={actions} />}
+      about={{ text: series.overview }}
+      back={{ label: "Series", to: "/admin/series" }}
+      spacing="video"
+    />
   );
 }
 
