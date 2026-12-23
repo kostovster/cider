@@ -289,34 +289,8 @@ fn a_release_link_reads_as_its_grab_sends_it() {
 
 fn release_view_with_count(expected_audio_count: Option<u32>) -> super::ReleaseView {
     super::ReleaseView {
-        release_id: "rid".to_owned(),
-        title: "Some Artist - Some Album".to_owned(),
-        download_url: "slsk://peer/Album".to_owned(),
-        protocol: ReleaseProtocol::Soulseek,
-        size_bytes: 100,
-        seeders: None,
-        leechers: None,
-        quality: "flac".to_owned(),
-        published_at: 0,
-        categories: Vec::new(),
-        served_by: "slskd".to_owned(),
-        indexers: vec!["slskd".to_owned()],
-        score: super::ScoreView {
-            total: 0,
-            components: std::collections::BTreeMap::new(),
-        },
-        source_signals: None,
-        imdb_id: None,
-        source: None,
-        languages: None,
         expected_audio_count,
-        soulseek_match: None,
-        pack_files: None,
-        track_file: None,
-        nzb: None,
-        audio_extensions: None,
-        pack: false,
-        blocklisted: false,
+        ..album_candidate("rid", "slsk://peer/Album")
     }
 }
 
