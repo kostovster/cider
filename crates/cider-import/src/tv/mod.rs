@@ -1381,10 +1381,8 @@ mod test {
                 quality: QualityTier::WebDl1080p,
                 supersession: &Supersession {
                     superseded: vec![superseded.clone()],
-                    unlinked: Vec::new(),
                     upgraded: BTreeSet::from([episode.id]),
-                    previous_quality: None,
-                    beside: Vec::new(),
+                    ..Supersession::beside(Vec::new())
                 },
                 grab_id: None,
                 monitors_landed: false,

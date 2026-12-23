@@ -1,6 +1,7 @@
 //! How long a video file really is, and the landing a far shorter one is
 //! refused.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -11,9 +12,8 @@ use cider_core::LengthRefusal;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::settle::fingerprint::Program;
-use crate::settle::video::VideoRow;
 use crate::settle::{self, child};
-use crate::weigh::Supersession;
+use crate::weigh::{Supersession, Take};
 
 /// The `ciderd` subcommand that reads a video file's length in a child
 /// process, as `media-length -- <file>`.
@@ -96,8 +96,9 @@ fn from_wire(output: &[u8]) -> Result<Option<Duration>, child::Failure> {
         .ok_or(child::Failure::Malformed)
 }
 
-// What a landing's file is held to: a film's stored runtime, or without one the
-// files the landing replaces. With no program nothing that needs a length lands.
+// What a landing's file is held to: a film's stored runtime, or without one what
+// the landing takes from the held files. With no program nothing that needs a
+// length lands.
 #[derive(Debug, Clone, Copy)]
 pub struct Ruler<'a> {
     pub program: Option<&'a Program>,
@@ -112,19 +113,22 @@ impl Ruler<'_> {
         is_picked: bool,
     ) -> Result<(), ImportError>
     where
-        Row: VideoRow,
+        Row: Sync,
     {
-        let replaced = Replaced::on_disk(supersession).await?;
-        if self.runtime.is_none() && replaced.is_empty() {
+        let takes = on_disk(&supersession.takes).await?;
+        if self.runtime.is_none() && takes.is_empty() {
             return Ok(());
         }
         let measured = Measured {
             file: self.length_of(source).await?,
             held_to: match self.runtime {
                 Some(runtime) => HeldTo::Runtime(runtime),
-                None => HeldTo::Replaced(self.lengths_of(&replaced).await?),
+                None => HeldTo::Leaves {
+                    count: supersession.leaves,
+                    shares: self.shares_of(&takes).await?,
+                },
             },
-            replaces: !replaced.is_empty(),
+            replaces: !takes.is_empty(),
             is_picked,
         };
         measured.refusal().map_or(Ok(()), |refusal| {
@@ -146,82 +150,84 @@ impl Ruler<'_> {
         })
     }
 
-    async fn lengths_of(
-        &self,
-        replaced: &[Replaced<'_>],
-    ) -> Result<Vec<Option<Duration>>, ImportError> {
-        let mut lengths = Vec::with_capacity(replaced.len());
-        for held in replaced {
-            let length = self.length_of(held.path).await?;
-            lengths.push(length.map(|length| held.share(length)));
+    async fn shares_of(&self, takes: &[&Take]) -> Result<Vec<Share>, ImportError> {
+        let mut shares = Vec::with_capacity(takes.len());
+        for take in takes {
+            let length = self.length_of(&take.path).await?;
+            shares.push(Share {
+                leaves: take.leaves.clone(),
+                length: length.and_then(|length| split(length, take.made_for)),
+            });
         }
-        Ok(lengths)
+        Ok(shares)
     }
 }
 
-// A held file the landing takes `taken` of its `backed` leaves from.
-struct Replaced<'a> {
-    path: &'a Path,
-    taken: u32,
-    backed: u32,
+// A file already gone from the disk is no loss, so it holds the landing to
+// nothing.
+async fn on_disk(takes: &[Take]) -> Result<Vec<&Take>, ImportError> {
+    let mut on_disk = Vec::new();
+    for take in takes {
+        if fs::identity(&take.path).await?.is_some() {
+            on_disk.push(take);
+        }
+    }
+    Ok(on_disk)
 }
 
-impl<'a> Replaced<'a> {
-    // A file already gone from the disk is no loss, so it holds the landing to
-    // nothing.
-    async fn on_disk<Row>(supersession: &'a Supersession<Row>) -> Result<Vec<Self>, ImportError>
-    where
-        Row: VideoRow,
-    {
-        let whole = supersession.superseded.iter().map(|row| Self {
-            path: Path::new(row.path()),
-            taken: 1,
-            backed: 1,
-        });
-        let shared = supersession.unlinked.iter().map(|unlinked| Self {
-            path: Path::new(unlinked.row.path()),
-            taken: unlinked.taken(),
-            backed: unlinked.backed(),
-        });
-        let mut on_disk = Vec::new();
-        for held in whole.chain(shared) {
-            if fs::identity(held.path).await?.is_some() {
-                on_disk.push(held);
-            }
-        }
-        Ok(on_disk)
-    }
-
-    // A file of several episodes stands for each of them in equal parts.
-    fn share(&self, length: Duration) -> Duration {
-        length
-            .checked_div(self.backed)
-            .and_then(|part| part.checked_mul(self.taken))
-            .unwrap_or(length)
-    }
+// A held file's length for each of the leaves the landing takes from it, `None`
+// when the file states none.
+#[derive(Debug, Clone)]
+struct Share {
+    leaves: BTreeSet<i64>,
+    length: Option<Duration>,
 }
 
 #[derive(Debug, Clone)]
 enum HeldTo {
     Runtime(Duration),
-    // `None` for a file that states no length.
-    Replaced(Vec<Option<Duration>>),
+    // All `count` leaves of the landing, each as long as the longest share it is
+    // taken from; one with no known share counts as the mean of the others.
+    Leaves { count: usize, shares: Vec<Share> },
 }
 
 impl HeldTo {
     fn expected(&self) -> Option<Duration> {
-        match self {
-            Self::Runtime(runtime) => Some(*runtime),
-            Self::Replaced(lengths) => lengths.iter().flatten().max().copied(),
+        let (count, shares) = match self {
+            Self::Runtime(runtime) => return Some(*runtime),
+            Self::Leaves { count, shares } => (*count, shares),
+        };
+        let mut longest: BTreeMap<i64, Duration> = BTreeMap::new();
+        for (share, length) in shares
+            .iter()
+            .filter_map(|share| share.length.map(|length| (share, length)))
+        {
+            for leaf in &share.leaves {
+                let known = longest.entry(*leaf).or_default();
+                *known = length.max(*known);
+            }
         }
+        longest
+            .values()
+            .try_fold(Duration::ZERO, |sum, length| sum.checked_add(*length))
+            .zip(u32::try_from(count).ok())
+            .and_then(|(sum, count)| sum.checked_mul(count))
+            .and_then(|sum| split(sum, longest.len()))
     }
 
     fn is_known(&self) -> bool {
         match self {
             Self::Runtime(_) => true,
-            Self::Replaced(lengths) => lengths.iter().all(Option::is_some),
+            Self::Leaves { shares, .. } => shares.iter().all(|share| share.length.is_some()),
         }
     }
+}
+
+// `None` for no parts.
+fn split(length: Duration, parts: usize) -> Option<Duration> {
+    u32::try_from(parts)
+        .ok()
+        .and_then(|parts| length.checked_div(parts))
 }
 
 #[derive(Debug, Clone)]
@@ -261,21 +267,35 @@ fn is_far_shorter(file: Duration, expected: Duration) -> bool {
 
 #[cfg(test)]
 mod test {
+    use std::collections::BTreeSet;
     use std::time::Duration;
 
     use cider_core::LengthRefusal;
     use proptest::prelude::*;
 
-    use super::{HeldTo, Measured, from_wire};
+    use super::{HeldTo, Measured, Share, from_wire, split};
 
     const CASES: u32 = 8_192;
     const LONGEST_MS: u64 = 12 * 60 * 60 * 1_000;
+    const MOST_EPISODES: usize = 4;
+    // Every number of episodes a file of a case is made for divides it.
+    const PARTS: u64 = 12;
 
+    // A held file made for `made_for` episodes, of which the copy takes `taken`.
+    #[derive(Debug, Clone)]
+    struct HeldFile {
+        taken: BTreeSet<i64>,
+        made_for: usize,
+        length: Option<u64>,
+    }
+
+    // A copy landing on `episodes` episodes, numbered from 0.
     #[derive(Debug, Clone)]
     struct Case {
         file: Option<u64>,
         runtime: Option<u64>,
-        held: Vec<Option<u64>>,
+        episodes: usize,
+        held: Vec<HeldFile>,
         is_picked: bool,
     }
 
@@ -284,13 +304,19 @@ mod test {
             Measured {
                 file: self.file.map(Duration::from_millis),
                 held_to: self.runtime.map_or_else(
-                    || {
-                        HeldTo::Replaced(
-                            self.held
-                                .iter()
-                                .map(|held| held.map(Duration::from_millis))
-                                .collect(),
-                        )
+                    || HeldTo::Leaves {
+                        count: self.episodes,
+                        shares: self
+                            .held
+                            .iter()
+                            .map(|held| Share {
+                                leaves: held.taken.clone(),
+                                length: held
+                                    .length
+                                    .map(Duration::from_millis)
+                                    .and_then(|length| split(length, held.made_for)),
+                            })
+                            .collect(),
                     },
                     |runtime| HeldTo::Runtime(Duration::from_millis(runtime)),
                 ),
@@ -300,41 +326,81 @@ mod test {
             .refusal()
         }
 
-        fn expected(&self) -> Option<u64> {
-            self.runtime
-                .or_else(|| self.held.iter().copied().flatten().max())
+        // The longest a held file is for `episode`, in twelfths of a millisecond.
+        fn known_length(&self, episode: i64) -> Option<u64> {
+            self.held
+                .iter()
+                .filter(|held| held.taken.contains(&episode))
+                .filter_map(|held| {
+                    let made_for = u64::try_from(held.made_for).ok()?;
+                    held.length.map(|length| length * PARTS / made_for)
+                })
+                .max()
         }
 
+        // Twice the file below the sum over every episode, an unknown one being
+        // the mean of the known ones: both sides times the count of those.
         fn is_too_short(&self) -> bool {
-            matches!(
-                (self.file, self.expected()),
-                (Some(file), Some(expected)) if 2 * file < expected
-            )
+            let known: Vec<u64> = (0..)
+                .take(self.episodes)
+                .filter_map(|episode| self.known_length(episode))
+                .collect();
+            let count = |of: usize| u64::try_from(of).unwrap_or(u64::MAX);
+            match (self.file, self.runtime) {
+                (None, _) => false,
+                (Some(file), Some(runtime)) => 2 * file < runtime,
+                (Some(file), None) => {
+                    2 * file * PARTS * count(known.len())
+                        < known.iter().sum::<u64>() * count(self.episodes)
+                }
+            }
         }
 
         fn unstated(&self) -> Option<LengthRefusal> {
             match (self.file, self.runtime) {
                 (None, _) => Some(LengthRefusal::Unstated),
-                (Some(_), None) if self.held.contains(&None) => Some(LengthRefusal::HeldUnstated),
+                (Some(_), None) if self.held.iter().any(|held| held.length.is_none()) => {
+                    Some(LengthRefusal::HeldUnstated)
+                }
                 (Some(_), _) => None,
             }
         }
     }
 
-    fn cases() -> impl Strategy<Value = Case> {
-        let length = || proptest::option::weighted(0.8, 1..=LONGEST_MS);
+    fn length() -> impl Strategy<Value = Option<u64>> {
+        proptest::option::weighted(0.8, 1..=LONGEST_MS)
+    }
+
+    fn held_file(episodes: usize) -> impl Strategy<Value = HeldFile> {
+        let numbers: Vec<i64> = (0..).take(episodes).collect();
         (
+            proptest::sample::subsequence(numbers, 1..=episodes),
+            1..=MOST_EPISODES,
             length(),
-            proptest::option::of(1..=LONGEST_MS),
-            proptest::collection::vec(length(), 0..4),
-            any::<bool>(),
         )
-            .prop_map(|(file, runtime, held, is_picked)| Case {
-                file,
-                runtime,
-                held,
-                is_picked,
+            .prop_map(|(taken, named, length)| HeldFile {
+                made_for: named.max(taken.len()),
+                taken: taken.into_iter().collect(),
+                length,
             })
+    }
+
+    fn cases() -> impl Strategy<Value = Case> {
+        (1..=MOST_EPISODES).prop_flat_map(|episodes| {
+            (
+                length(),
+                proptest::option::of(1..=LONGEST_MS),
+                proptest::collection::vec(held_file(episodes), 0..4),
+                any::<bool>(),
+            )
+                .prop_map(move |(file, runtime, held, is_picked)| Case {
+                    file,
+                    runtime,
+                    episodes,
+                    held,
+                    is_picked,
+                })
+        })
     }
 
     proptest! {

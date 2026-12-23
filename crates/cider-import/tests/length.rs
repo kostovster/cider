@@ -582,34 +582,98 @@ async fn an_episode_with_nothing_held_lands_at_any_length() {
     }
 }
 
+// Every episode a file lands on counts: with its own held file's length, or with
+// the mean of the known ones where nothing is held.
 #[tokio::test]
-async fn a_file_of_several_episodes_is_held_to_the_longest_single_file_it_would_replace() {
-    let held = [
-        ("first", Stated(Duration::from_mins(20))),
-        ("second", Stated(Duration::from_hours(1))),
-    ];
-    for (length, lands) in [
-        (Duration::from_mins(29), false),
-        (Duration::from_mins(30), true),
+async fn a_file_of_several_episodes_is_held_to_all_of_them_together() {
+    let ten = [45; 10];
+    for (held, numbers, minutes, of_minutes) in [
+        (&[45, 45][..], &[1, 2][..], 25, Some(90)),
+        (&[45, 45], &[1, 2], 45, None),
+        (&[45], &[1, 2], 25, Some(90)),
+        (&[45], &[1, 2], 45, None),
+        (&[60, 30], &[1, 2], 44, Some(90)),
+        (&[60, 30], &[1, 2], 90, None),
+        (&ten, &[1, 10], 23, Some(450)),
+        (&ten, &[1, 10], 225, None),
+        (&[], &[1, 2], 1, None),
     ] {
-        let season = Season::seed(2).await;
-        season.hold(held[0].0, &[1], held[0].1).await;
-        season.hold(held[1].0, &[2], held[1].1).await;
+        for by in CHOICES {
+            let season = Season::seed(10).await;
+            for (number, length) in (1..).zip(held) {
+                let length = Stated(Duration::from_mins(*length));
+                season.hold("held", &[number], length).await;
+            }
+            let copy = Stated(Duration::from_mins(minutes));
 
-        season
-            .import(GrabbedBy::Cider, &[(&[1, 2], Stated(length))])
-            .await;
+            let outcomes = season.import(by, &[(numbers, copy)]).await;
 
-        let expected = if lands {
-            files(&[("Silo - S01E01-E02 WEBDL-480p.mkv", "new")])
-        } else {
-            files(&[
-                ("Silo - S01E01 SDTV.mkv", "first"),
-                ("Silo - S01E02 SDTV.mkv", "second"),
-            ])
-        };
-        assert_eq!(expected, season.files(), "{length:?}");
+            let (refusal, tags) = match of_minutes {
+                Some(of_minutes) => (
+                    Some(LengthRefusal::TooShort {
+                        minutes,
+                        of_minutes,
+                    }),
+                    vec!["held".to_owned(); held.len()],
+                ),
+                None => (None, vec!["new".to_owned()]),
+            };
+            assert_eq!(
+                (vec![refusal], tags),
+                (
+                    refusals(&outcomes),
+                    season.files().into_values().collect::<Vec<_>>()
+                ),
+                "{by:?}: {minutes} minutes of {numbers:?} over {held:?}",
+            );
+        }
     }
+}
+
+// The double file backs one episode once the other's copy landed, and still
+// stands for it with half its length.
+#[tokio::test]
+async fn both_halves_of_a_held_double_file_are_replaced_by_their_own_files() {
+    for by in CHOICES {
+        let season = Season::seed(2).await;
+        let double = Stated(Duration::from_mins(90));
+        season.hold("double", &[1, 2], double).await;
+        let half = Stated(Duration::from_mins(44));
+
+        let outcomes = season.import(by, &[(&[1], half), (&[2], half)]).await;
+
+        assert_eq!(
+            files(&[
+                ("Silo - S01E01 WEBDL-480p.mkv", "new"),
+                ("Silo - S01E02 WEBDL-480p.mkv", "new"),
+            ]),
+            season.files(),
+            "{by:?}: {outcomes:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn what_is_left_of_a_double_file_refuses_a_copy_below_half_its_half() {
+    let season = Season::seed(2).await;
+    season
+        .hold("double", &[1, 2], Stated(Duration::from_mins(90)))
+        .await;
+    season
+        .import(GrabbedBy::Cider, &[(&[1], Stated(Duration::from_mins(44)))])
+        .await;
+
+    let outcomes = season
+        .import(GrabbedBy::Cider, &[(&[2], Stated(Duration::from_mins(22)))])
+        .await;
+
+    assert_eq!(
+        vec![Some(LengthRefusal::TooShort {
+            minutes: 22,
+            of_minutes: 45
+        })],
+        refusals(&outcomes),
+    );
 }
 
 // A held double file stands for one of its episodes with half its length, so an

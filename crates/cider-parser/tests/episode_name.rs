@@ -54,6 +54,22 @@ const GREAT_GREEK_MYTHS: [(u16, u16, &str); 40] = [
 ];
 
 #[test]
+fn a_name_counts_the_episodes_it_numbers() {
+    for (name, count) in [
+        ("Silo - S01E01 SDTV", 1),
+        ("Silo.S01E03.Machines.1080p.WEB-DL.x264-GRP", 1),
+        ("Silo - S01E01-E02 WEBDL-480p", 2),
+        ("Silo.S01E01E02E03.720p.WEB-DL.x264-GRP", 3),
+        ("Silo.S01E01-E10.720p.WEB-DL.x264-GRP", 10),
+    ] {
+        let Some(read) = episode_name_of(name) else {
+            panic!("{name} names an episode");
+        };
+        assert_eq!(count, read.episode_count(), "{name}");
+    }
+}
+
+#[test]
 fn a_release_reads_the_title_between_its_marker_and_its_tags() {
     assert_eq!(
         [

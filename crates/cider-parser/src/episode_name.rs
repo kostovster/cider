@@ -60,6 +60,15 @@ impl EpisodeName {
         }
     }
 
+    /// How many episodes the name numbers; never 0.
+    #[must_use]
+    pub fn episode_count(&self) -> usize {
+        match &self.0 {
+            Reading::Titled { .. } => 1,
+            Reading::Numbered(numbers) => numbers.episodes().len(),
+        }
+    }
+
     /// This name, taking `download`'s title when it reads none itself and both
     /// number the same season and episodes.
     #[must_use]

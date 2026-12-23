@@ -230,6 +230,8 @@ pub trait VideoRow: Clone + Send + Sync {
     fn size_bytes(&self) -> u64;
     fn grab_id(&self) -> Option<i64>;
     fn recorded_at(&self) -> Timestamp;
+    /// How many leaves the file was made for, as its name says.
+    fn leaves_named(&self) -> usize;
 }
 
 impl VideoRow for MovieFile {
@@ -252,6 +254,10 @@ impl VideoRow for MovieFile {
     fn recorded_at(&self) -> Timestamp {
         self.added_at
     }
+
+    fn leaves_named(&self) -> usize {
+        1
+    }
 }
 
 impl VideoRow for EpisodeFile {
@@ -273,6 +279,11 @@ impl VideoRow for EpisodeFile {
 
     fn recorded_at(&self) -> Timestamp {
         self.imported_at
+    }
+
+    fn leaves_named(&self) -> usize {
+        cider_parser::episode_name_of(&landing::file_stem_lossy(Path::new(&self.path)))
+            .map_or(1, |name| name.episode_count())
     }
 }
 

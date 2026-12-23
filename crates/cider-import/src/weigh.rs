@@ -5,7 +5,7 @@
 //! A *leaf* is what a video file backs: an episode, or the movie itself.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cider_core::{QualityProfile, QualityTier};
 use cider_storage::{CopySettled, GrabRecord, GrabbedBy, Storage};
@@ -199,13 +199,23 @@ where
     }
 
     fn supersession(self, lost: Vec<BTreeSet<i64>>, is_upgrade: bool) -> Supersession<Row> {
-        let mut supersession = Supersession::beside(Vec::new());
+        let mut supersession = Supersession {
+            leaves: self.leaves.len(),
+            ..Supersession::beside(Vec::new())
+        };
         let mut upgraded_tiers = Vec::new();
         for (held, lost) in self.held.into_iter().zip(lost) {
             let tier = video::row_tier(&held.row);
             if is_upgrade && !lost.is_empty() && self.profile.ranks(tier) {
                 supersession.upgraded.extend(&lost);
                 upgraded_tiers.push(tier);
+            }
+            if !lost.is_empty() {
+                supersession.takes.push(Take {
+                    path: PathBuf::from(held.row.path()),
+                    leaves: lost.clone(),
+                    made_for: held.row.leaves_named().max(held.leaves.len()),
+                });
             }
             let kept: BTreeSet<i64> = held.leaves.difference(&lost).copied().collect();
             if kept.is_empty() {
@@ -218,7 +228,6 @@ where
                     supersession.unlinked.push(Unlinked {
                         row: held.row,
                         leaves: lost,
-                        kept,
                     });
                 }
             }
@@ -228,29 +237,24 @@ where
     }
 }
 
-// A held file that loses `leaves` to the landing and stays for `kept`.
+// A held file that loses `leaves` to the landing and stays for others.
 #[derive(Debug)]
 pub struct Unlinked<Row> {
     pub row: Row,
     pub leaves: BTreeSet<i64>,
-    kept: BTreeSet<i64>,
 }
 
-impl<Row> Unlinked<Row> {
-    pub fn taken(&self) -> u32 {
-        count(&self.leaves)
-    }
-
-    pub fn backed(&self) -> u32 {
-        count(&self.leaves) + count(&self.kept)
-    }
+// What the landing takes from one held file, superseded or unlinked: `leaves` of
+// the `made_for` it held when it landed itself, which may be more than it still
+// backs.
+#[derive(Debug)]
+pub struct Take {
+    pub path: PathBuf,
+    pub leaves: BTreeSet<i64>,
+    pub made_for: usize,
 }
 
-fn count(leaves: &BTreeSet<i64>) -> u32 {
-    leaves.iter().map(|_leaf| 1).sum()
-}
-
-// `superseded` files leave the disk once the new file lands.
+// `superseded` files leave the disk once the new file lands on its `leaves`.
 #[derive(Debug)]
 pub struct Supersession<Row> {
     pub superseded: Vec<Row>,
@@ -258,6 +262,8 @@ pub struct Supersession<Row> {
     pub upgraded: BTreeSet<i64>,
     pub previous_quality: Option<QualityTier>,
     pub beside: Vec<Row>,
+    pub takes: Vec<Take>,
+    pub leaves: usize,
 }
 
 impl<Row> Supersession<Row> {
@@ -268,6 +274,8 @@ impl<Row> Supersession<Row> {
             upgraded: BTreeSet::new(),
             previous_quality: None,
             beside: held.into_iter().map(|held| held.row).collect(),
+            takes: Vec::new(),
+            leaves: 0,
         }
     }
 }
