@@ -16,13 +16,11 @@ interface ConfirmBase {
   returnFocus?: (confirmed: boolean) => HTMLElement | null | undefined;
 }
 
-// A plain confirm that names an option of a delete would leave it undrawn without a word.
-type NoDeleteOption = Partial<
-  Record<Exclude<keyof DeleteConfirm, keyof ConfirmBase | "action">, never>
->;
+// Each kind of confirm refuses the other's options by name: it would leave one undrawn without a
+// word, and TypeScript alone lets one through that is spread in.
+type No<Options> = Partial<Record<keyof Options, never>>;
 
-/** A question with nothing to choose but Confirm and Cancel. */
-export interface PlainConfirm extends ConfirmBase, NoDeleteOption {
+interface PlainOptions {
   /** Stands in a red badge beside the title, on a wider dialog. */
   icon?: LucideIcon;
   /**
@@ -33,6 +31,25 @@ export interface PlainConfirm extends ConfirmBase, NoDeleteOption {
   cancelLabel?: string;
   /** The rebuilt screens' layout: 44 px buttons below `lg`, the title clear of the close button. */
   drawn?: boolean;
+}
+
+interface DeleteOptions {
+  deleteShape: "title" | "file";
+  /** Leads the confirm button's label. */
+  confirmIcon?: LucideIcon;
+  /** `checked` is how it stands as the dialog opens. */
+  checkbox: { label: React.ReactNode; checked: boolean };
+  /** A second choice of its own, unticked at first. */
+  extraCheckbox?: { label: React.ReactNode; detail: React.ReactNode };
+  /**
+   * A checkbox above the two others that decides for them: ticked, it ticks and
+   * locks both and names the confirm button; unticked, both hold what they held.
+   */
+  takeover?: { label: React.ReactNode; detail: React.ReactNode; confirmLabel: string } | undefined;
+}
+
+/** A question with nothing to choose but Confirm and Cancel. */
+export interface PlainConfirm extends ConfirmBase, PlainOptions, No<DeleteOptions> {
   /**
    * Runs on confirm, with the dialog open and the confirm button pending. It
    * resolving closes the dialog; it resolving to another question asks that one
@@ -51,19 +68,7 @@ export interface DeleteChoices {
 }
 
 /** The delete dialog of a whole title or of one file, a bottom sheet on the phone. */
-export interface DeleteConfirm extends ConfirmBase {
-  deleteShape: "title" | "file";
-  /** Leads the confirm button's label. */
-  confirmIcon?: LucideIcon;
-  /** `checked` is how it stands as the dialog opens. */
-  checkbox: { label: React.ReactNode; checked: boolean };
-  /** A second choice of its own, unticked at first. */
-  extraCheckbox?: { label: React.ReactNode; detail: React.ReactNode };
-  /**
-   * A checkbox above the two others that decides for them: ticked, it ticks and
-   * locks both and names the confirm button; unticked, both hold what they held.
-   */
-  takeover?: { label: React.ReactNode; detail: React.ReactNode; confirmLabel: string } | undefined;
+export interface DeleteConfirm extends ConfirmBase, DeleteOptions, No<PlainOptions> {
   /** Runs, closes and fails as a plain confirm's does, but never asks again. */
   action: (choices: DeleteChoices) => Promise<void>;
 }
@@ -77,7 +82,7 @@ export type ConfirmOptions = PlainConfirm | DeleteConfirm;
  * `confirm()` with the load's error; `returnFocus` applies to both ends.
  */
 export interface ConfirmLoader
-  extends Pick<PlainConfirm, "title" | "tone" | "drawn" | "returnFocus">, NoDeleteOption {
+  extends Pick<PlainConfirm, "title" | "tone" | "drawn" | "returnFocus">, No<DeleteOptions> {
   load: () => Promise<PlainConfirm>;
 }
 

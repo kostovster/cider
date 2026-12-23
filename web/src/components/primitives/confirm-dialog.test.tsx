@@ -109,6 +109,11 @@ describe("useConfirmDialog", () => {
     ask({ deleteShape: "title", title, checkbox, action, icon: ShieldX });
     // @ts-expect-error Nor the drawn layout of a plain confirm.
     ask({ deleteShape: "title", title, checkbox, action, drawn: true });
+    const look = { tone: "primary", drawn: true, cancelLabel: "Keep" } as const;
+    // @ts-expect-error A delete's options, spread into a plain confirm.
+    ask({ title: "Stop?", ...{ checkbox } });
+    // @ts-expect-error A plain confirm's options, spread into a delete.
+    ask({ ...DELETE_TITLE, ...look });
     // @ts-expect-error Its second choice always says what it does.
     ask({ ...DELETE_FILE, extraCheckbox: { label: "Blocklist this release" } });
   });
