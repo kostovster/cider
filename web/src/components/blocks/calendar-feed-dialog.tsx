@@ -7,7 +7,7 @@ import { api, errorMessage, type CalendarTokenView, type CreatedCalendarToken } 
 import { copyToClipboard } from "@/lib/clipboard";
 import { formatCountOf, formatUnixDayMonth, isToday } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
-import { TONE_TEXT } from "@/lib/status";
+import { TONE_TEXT } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 import { revealLockProps } from "@/components/blocks/reveal-once-dialog";
 import { CardRow } from "@/components/primitives/card-row";

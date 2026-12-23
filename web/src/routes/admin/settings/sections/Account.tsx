@@ -27,7 +27,7 @@ import { describeDevice, type DeviceKind } from "@/lib/device";
 import { formatClock, formatUnixDayMonth, isToday } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
-import { THIS_DEVICE } from "@/lib/status";
+import { THIS_DEVICE } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
 import { useLoggedOut, useLogout } from "@/routes/admin/shell/logout";

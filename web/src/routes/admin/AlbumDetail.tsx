@@ -20,7 +20,7 @@ import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
-import { albumStateChip, BEST_QUALITY, notMonitored } from "@/lib/status";
+import { albumStateChip, BEST_QUALITY, notMonitored } from "@/lib/status/library";
 import { titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useGetAlbum } from "@/hooks/useGetAlbum";

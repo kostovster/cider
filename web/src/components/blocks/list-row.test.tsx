@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 import { Search } from "lucide-react";
 
-import { libraryChip } from "@/lib/status";
+import { libraryChip } from "@/lib/status/library";
 import type { ComponentProps } from "react";
 
 import { ListRow, RowLine, RowThumb } from "@/components/blocks/list-row";

@@ -6,7 +6,7 @@ import { StatusChip } from "@/components/primitives/status-chip";
 import { api } from "@/lib/api";
 import type { TrackView } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
-import { libraryChip } from "@/lib/status";
+import { libraryChip } from "@/lib/status/library";
 import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 

@@ -8,7 +8,7 @@ import { DAY_OUTCOMES, dayDetail, dayRoute, daySubject } from "@/lib/activity";
 import { dayKey } from "@/lib/calendarDates";
 import { formatDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
-import { TONE_TEXT } from "@/lib/status";
+import { TONE_TEXT } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";

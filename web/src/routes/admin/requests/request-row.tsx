@@ -8,7 +8,7 @@ import { api, isNotFound, type AdminRequestView } from "@/lib/api";
 import { dotJoin, formatAgo, wholePercent } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { seasonsName } from "@/lib/seasons";
-import type { RequestLine } from "@/lib/status";
+import type { RequestLine } from "@/lib/status/requests";
 import { titlePath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
