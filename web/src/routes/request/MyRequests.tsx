@@ -7,7 +7,7 @@ import { useAskAgain, useCancelRequest, useMyRequests } from "@/hooks/useRequest
 import { useRequestedNotice } from "@/hooks/useRequestedNotice";
 import { cancelFailure, isConflict, requestFailure, type RequestView } from "@/lib/requestApi";
 import { requestPlace, type RequestPlace } from "@/lib/requestPlace";
-import { requestLine } from "@/lib/status";
+import { requestLine } from "@/lib/status/requests";
 import { portalTitlePath } from "@/lib/titlePath";
 import { seasonsName } from "@/lib/seasons";
 import { Heading } from "@/components/primitives/heading";

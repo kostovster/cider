@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { Rss } from "lucide-react";
 
 import { ConnectionRow } from "@/components/blocks/connection-row";
-import { healthChip, sitOutChip } from "@/lib/status";
+import { healthChip, sitOutChip } from "@/lib/status/connections";
 import { stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 
