@@ -23,17 +23,13 @@ use crate::notifier::{LibraryNotifier, RefreshError, RefreshOutcome};
 
 mod albums;
 mod history;
-mod link;
 mod merge;
-#[cfg(test)]
-mod mock;
 
 pub use self::albums::HeldAlbum;
 use self::history::MediaContainer;
 pub use self::history::{
     PlexAccount, PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexWatchKind,
 };
-pub use self::link::{PLEX_LOOKUP_DEADLINE, PlexItemLink, PlexLookup};
 
 const SEGMENT_LIBRARY: &str = "library";
 const SEGMENT_SECTIONS: &str = "sections";

@@ -109,8 +109,7 @@ struct PartRow {
     file: Option<String>,
 }
 
-/// Whether `key` can name an item: it becomes a path segment, and part of an
-/// address a browser opens.
+/// Whether `key` can name an item: it becomes a path segment.
 pub fn is_item_key(key: &str) -> bool {
     !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit())
 }
