@@ -1296,21 +1296,25 @@ impl FolderBatch {
             .files
             .iter()
             .filter(|file| is_audio(&file.filename))
-            .map(|file| {
+            .filter_map(|file| {
                 if is_bare_name(&file.filename) {
-                    Ok(EnqueueFile {
-                        filename: join_remote_path(&listing.name, &file.filename),
-                        size: file.size,
+                    // The search left a file with a control character out of the
+                    // count its match recorded, so it must not count here either.
+                    (!slsk::has_control_char(&file.filename)).then(|| {
+                        Ok(EnqueueFile {
+                            filename: join_remote_path(&listing.name, &file.filename),
+                            size: file.size,
+                        })
                     })
                 } else {
-                    Err(DownloadError::CopyRefused {
+                    Some(Err(DownloadError::CopyRefused {
                         fault: CopyFault::Peer,
                         // The peer-authored filename is kept out of the message so
                         // no attacker-controlled text reaches a log or the UI.
                         reason:
                             "the peer directory listing contained a path-traversal-shaped filename"
                                 .to_owned(),
-                    })
+                    }))
                 }
             })
             .collect::<Result<Vec<_>, DownloadError>>()
@@ -3080,6 +3084,72 @@ mod test {
             })],
             batch_bodies(&server).await,
             "a file the import refuses is never downloaded",
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_leaves_out_a_listed_file_with_a_control_character_in_its_name() {
+        let server = MockServer::start().await;
+        mount_listing(
+            &server,
+            serde_json::json!([{"name": "Album", "files": [
+                {"filename": "01 One.flac", "size": 100},
+                {"filename": "02 Don\u{92}t.flac", "size": 100},
+                {"filename": "03 Bonus\n.flac", "size": 100}
+            ]}]),
+        )
+        .await;
+        Mock::given(method("POST"))
+            .and(path(BATCHES))
+            .respond_with(batch_created(&["t1", "t2"]))
+            .mount(&server)
+            .await;
+
+        client_for(&server)
+            .enqueue(peer_folder("peer", "Album", Some(2)))
+            .await
+            .expect("the folder's two other files are the ones its match counted");
+
+        assert_eq!(
+            vec![serde_json::json!({
+                "username": "peer",
+                "files": [
+                    {"filename": r"Album\01 One.flac", "size": 100},
+                    {"filename": "Album\\02 Don\u{92}t.flac", "size": 100}
+                ],
+                "options": {"destination": "Album"}
+            })],
+            batch_bodies(&server).await,
+            "the file with the control character is not queued, a name in an older 8-bit encoding is",
+        );
+    }
+
+    #[tokio::test]
+    async fn enqueue_refuses_a_traversal_shaped_name_that_holds_a_control_character() {
+        let server = MockServer::start().await;
+        mount_listing(
+            &server,
+            serde_json::json!([{"name": "Album", "files": [
+                {"filename": "01 One.flac", "size": 100},
+                {"filename": "..\\evil\n.flac", "size": 100}
+            ]}]),
+        )
+        .await;
+        forbid_enqueue(&server).await;
+
+        let refused = client_for(&server)
+            .enqueue(peer_folder("peer", "Album", Some(1)))
+            .await;
+
+        assert!(
+            matches!(
+                refused,
+                Err(DownloadError::CopyRefused {
+                    fault: CopyFault::Peer,
+                    ..
+                })
+            ),
+            "the whole copy is refused, not the one file left out: {refused:?}",
         );
     }
 

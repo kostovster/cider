@@ -1,9 +1,51 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
 
+import {
+  ANY_BODY,
+  ANY_BODY_SENT,
+  expectRequest,
+  signal,
+  type ClientRequest,
+} from "@/test/client-requests";
 import { server } from "@/test/server";
 import { RequestApiError, RequestAuthError, requestApi } from "@/lib/requestApi";
 import { apiError } from "@/test/fixtures";
+
+const REQUESTS: Record<keyof typeof requestApi, ClientRequest> = {
+  logout: [() => requestApi.logout(), "POST /api/request/logout"],
+  me: [() => requestApi.me(signal), "GET /api/request/me"],
+  browseMovies: [
+    () => requestApi.browseMovies("a & b", signal),
+    "GET /api/request/browse/movies?q=a+%26+b",
+  ],
+  browseSeries: [
+    () => requestApi.browseSeries("a & b", signal),
+    "GET /api/request/browse/series?q=a+%26+b",
+  ],
+  movieDetail: [() => requestApi.movieDetail(7, signal), "GET /api/request/browse/movies/7"],
+  seriesDetail: [() => requestApi.seriesDetail(7, signal), "GET /api/request/browse/series/7"],
+  createMovieRequest: [
+    () => requestApi.createMovieRequest(ANY_BODY),
+    `POST /api/request/movies ${ANY_BODY_SENT}`,
+  ],
+  createSeriesRequest: [
+    () => requestApi.createSeriesRequest(ANY_BODY),
+    `POST /api/request/series ${ANY_BODY_SENT}`,
+  ],
+  myRequests: [() => requestApi.myRequests(signal), "GET /api/request/me/requests"],
+  cancelRequest: [() => requestApi.cancelRequest(7), "DELETE /api/request/me/requests/7"],
+  changePassword: [
+    () => requestApi.changePassword(ANY_BODY),
+    `POST /api/me/password ${ANY_BODY_SENT}`,
+  ],
+};
+
+describe("the request each method makes", () => {
+  it.each(Object.entries(REQUESTS))("%s", async (_method, request) => {
+    await expectRequest(request);
+  });
+});
 
 // `setCsrfCookie` writes only the new name; the mutation tests assert the token is echoed, and `reads cider_csrf, not the retired cider_request_csrf` pins the rename.
 function setCsrfCookie(value: string): void {
