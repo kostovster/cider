@@ -5,15 +5,14 @@ use std::cmp::Reverse;
 use std::num::NonZeroUsize;
 use std::path::{Component, Path, PathBuf};
 
-use cider_core::{MediaType, QualityTier, RootFolder, TrackFile};
+use cider_core::{EpisodeFile, MediaType, QualityTier, RootFolder, Series, TrackFile};
 use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
 use crate::error::ImportError;
 use crate::fs::{self, EmptiedFolder, FileOpError, Move};
-use crate::landing;
 use crate::music::tags::TitleTags;
-use crate::settle;
+use crate::{held, landing};
 
 // Folders below a root that name a title: a series, then an artist and album.
 const SERIES_TITLE_DEPTH: usize = 1;
@@ -60,7 +59,7 @@ impl TitleLevel {
         // A movie's featurette in an extras folder is stepped over as a disc
         // folder is, so every file of one movie prunes up to the movie's folder.
         let titled = match self {
-            Self::Movie if settle::video::is_extra(path) => path.parent(),
+            Self::Movie if held::is_extra(path) => path.parent(),
             Self::Movie | Self::Series | Self::Album | Self::Artist => Some(path),
         };
         titled
@@ -152,7 +151,7 @@ impl Destination {
         let used: Vec<PathBuf> = siblings
             .iter()
             .map(AsRef::as_ref)
-            .filter(|sibling| !settle::video::is_extra(sibling))
+            .filter(|sibling| !held::is_extra(sibling))
             .filter_map(Path::parent)
             .filter(|folder| folder.parent() == Some(home.path()) || *folder == home.path())
             .map(Path::to_path_buf)
@@ -280,6 +279,75 @@ where
         .filter_map(|kept| TitleFolder::of(media, kept.as_ref(), roots))
         .collect();
     most_held(&folders).cloned()
+}
+
+/// The title folder of `series` among `roots`, the one holding most of its
+/// recorded files.
+///
+/// # Errors
+/// [`ImportError`] when storage fails.
+pub(crate) async fn series_home(
+    storage: &Storage,
+    series: &Series,
+    roots: &[PathBuf],
+) -> Result<Option<TitleFolder>, ImportError> {
+    let episode_ids: Vec<i64> = storage
+        .episodes()
+        .by_series(series.id)
+        .await?
+        .iter()
+        .map(|episode| episode.id)
+        .collect();
+    let mut files: Vec<EpisodeFile> = storage
+        .episode_files()
+        .held_by_episodes(&episode_ids)
+        .await?
+        .into_iter()
+        .map(|held| held.file)
+        .collect();
+    files.sort_by_key(|file| (file.imported_at, file.id));
+    let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    Ok(home_of(MediaType::Tv, &paths, roots))
+}
+
+/// The recorded files of season `season` of the series `series_id`.
+///
+/// # Errors
+/// [`ImportError`] when storage fails.
+pub(crate) async fn season_files(
+    storage: &Storage,
+    series_id: i64,
+    season: u16,
+) -> Result<Vec<PathBuf>, ImportError> {
+    let Some(season) = storage
+        .seasons()
+        .by_series_and_number(series_id, season)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let episode_ids: Vec<i64> = storage
+        .episodes()
+        .by_series(series_id)
+        .await?
+        .iter()
+        .filter(|episode| episode.season_id == season.id)
+        .map(|episode| episode.id)
+        .collect();
+    let held = storage
+        .episode_files()
+        .held_by_episodes(&episode_ids)
+        .await?;
+    // Once per episode a file backs, in episode order, newest first within one:
+    // the season folder the most entries name wins, a tie going to the first.
+    Ok(episode_ids
+        .iter()
+        .flat_map(|episode| {
+            held.iter()
+                .filter(|held| held.episodes.contains(episode))
+                .map(|held| PathBuf::from(&held.file.path))
+        })
+        .collect())
 }
 
 /// Land one placement inside `roots`: stage the file at its destination, record

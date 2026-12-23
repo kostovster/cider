@@ -1,6 +1,7 @@
 //! `ciderd` — the single-binary entry point.
 
 mod acquire;
+mod adapters;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
@@ -317,9 +318,10 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // last bus handle winds it down on shutdown. It takes the live egress cell,
     // so every later rebuild reads the opt-in in force rather than this boot
     // value.
-    let (event_bus, _dispatcher) = movies::build_event_bus(&storage, cfg.webhooks.workers, &egress)
-        .await
-        .context("build webhook event bus")?;
+    let (event_bus, _dispatcher) =
+        adapters::build_event_bus(&storage, cfg.webhooks.workers, &egress)
+            .await
+            .context("build webhook event bus")?;
 
     // App-scoped adapter cache: constructed once here and cloned into
     // every seam that builds a `SearchService` (the router, the
@@ -335,18 +337,18 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
 
     // The one Plex client: every bundle below and the watched-media
     // cleanup are handed it, so the process never holds a second one.
-    let plex = movies::build_plex(&cfg.plex, egress.clone())
+    let plex = adapters::build_plex(&cfg.plex, egress.clone())
         .map_err(|err| anyhow::anyhow!(err).context("build plex client"))?
         .map(Arc::new);
     // The one Jellyfin client, built only from the settings row the boot overlay
     // read and handed to every bundle below.
-    let jellyfin = movies::build_jellyfin(&cfg.jellyfin, egress.clone())
+    let jellyfin = adapters::build_jellyfin(&cfg.jellyfin, egress.clone())
         .map_err(|err| anyhow::anyhow!(err).context("build jellyfin client"))?
         .map(Arc::new);
 
     // The one TMDB provider: the movie and TV bundles share it, its caches and
     // its rate limit. `None` when TMDB has no key.
-    let tmdb = movies::build_tmdb(&cfg.metadata.tmdb)
+    let tmdb = adapters::build_tmdb(&cfg.metadata.tmdb)
         .map_err(|err| anyhow::anyhow!(err).context("build TMDB provider"))?
         .map(Arc::new);
 
@@ -1017,8 +1019,9 @@ mod boot_clients_test {
     use cider_search::AdapterCache;
     use cider_storage::test_util::{TestStorage, storage};
 
+    use crate::adapters;
     use crate::config::{CiderdConfig, JellyfinBlock, PlexBlock};
-    use crate::movies::{self, MovieCollaborators};
+    use crate::movies::MovieCollaborators;
     use crate::tv::TvCollaborators;
 
     // The composition root builds one Plex and one Jellyfin client and hands
@@ -1033,7 +1036,7 @@ mod boot_clients_test {
         let mut config = CiderdConfig::default();
         config.metadata.tmdb.api_key = Some(SecretString::new("key".to_owned()));
         config.metadata.music.user_agent = Some("cider/0.1.0 (you@example.com)".to_owned());
-        let plex = movies::build_plex(
+        let plex = adapters::build_plex(
             &PlexBlock {
                 url: Some("http://127.0.0.1:1".to_owned()),
                 token: Some(SecretString::new("plex-token".to_owned())),
@@ -1043,7 +1046,7 @@ mod boot_clients_test {
         )
         .expect("the Plex block builds")
         .map(Arc::new);
-        let jellyfin = movies::build_jellyfin(
+        let jellyfin = adapters::build_jellyfin(
             &JellyfinBlock {
                 url: Some("http://127.0.0.1:1".to_owned()),
                 api_key: Some(SecretString::new("jellyfin-key".to_owned())),
@@ -1055,7 +1058,7 @@ mod boot_clients_test {
 
         let movie = MovieCollaborators::build(
             storage.clone(),
-            crate::movies::build_tmdb(&config.metadata.tmdb)
+            crate::adapters::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
                 .map(Arc::new)
                 .expect("a TMDB key builds the provider"),
@@ -1067,7 +1070,7 @@ mod boot_clients_test {
         );
         let tv = TvCollaborators::build(
             storage.clone(),
-            crate::movies::build_tmdb(&config.metadata.tmdb)
+            crate::adapters::build_tmdb(&config.metadata.tmdb)
                 .expect("the TMDB block builds")
                 .map(
                     |tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> {

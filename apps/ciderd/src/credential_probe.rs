@@ -13,8 +13,8 @@ use cider_metadata::{MetadataError, MovieMetadataProviderCore};
 use cider_search::AdapterCache;
 use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
 
+use crate::adapters;
 use crate::config::{CiderdConfig, JellyfinBlock, MetadataConfig, PlexBlock};
-use crate::movies;
 
 const PLEX_PROBE_DEADLINE: Duration = Duration::from_secs(20);
 
@@ -69,10 +69,10 @@ impl Prober {
     async fn validate_metadata(&self, cfg: &MetadataConfig) -> Result<(), ProbeError> {
         // `build_*` gate on key presence (they return `None` when unconfigured),
         // so an absent key is simply "nothing to probe" — no separate guard.
-        if let Some(tmdb) = movies::build_tmdb(&cfg.tmdb).map_err(ProbeError::new)? {
+        if let Some(tmdb) = adapters::build_tmdb(&cfg.tmdb).map_err(ProbeError::new)? {
             map_metadata_probe("TMDB", tmdb.search_movie("cider", None).await)?;
         }
-        movies::build_musicbrainz(&cfg.music).map_err(ProbeError::new)?;
+        adapters::build_musicbrainz(&cfg.music).map_err(ProbeError::new)?;
         Ok(())
     }
 
@@ -80,7 +80,7 @@ impl Prober {
     // unreachable at the probe deadline.
     async fn validate_plex(&self, block: &PlexBlock) -> Result<(), ProbeError> {
         let Some(client) =
-            movies::build_plex(block, self.adapter_cache.policy()).map_err(ProbeError::new)?
+            adapters::build_plex(block, self.adapter_cache.policy()).map_err(ProbeError::new)?
         else {
             return Ok(());
         };
@@ -102,7 +102,7 @@ impl Prober {
     }
 
     async fn validate_jellyfin(&self, block: &JellyfinBlock) -> Result<(), ProbeError> {
-        let Some(client) = crate::movies::build_jellyfin(block, self.adapter_cache.policy())
+        let Some(client) = adapters::build_jellyfin(block, self.adapter_cache.policy())
             .map_err(ProbeError::new)?
         else {
             return Ok(());
@@ -254,7 +254,7 @@ impl CredentialProbe for Prober {
         &self,
         settings: &PlexSettingsUpdate,
     ) -> Result<Vec<PlexSectionView>, ProbeError> {
-        let Some(client) = movies::build_plex(
+        let Some(client) = adapters::build_plex(
             &PlexBlock::from(settings.clone()),
             self.adapter_cache.policy(),
         )

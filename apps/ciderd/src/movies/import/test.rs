@@ -1,0 +1,2323 @@
+use std::fs::OpenOptions;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use cider_common::settings_validation::EgressPolicy;
+use cider_core::{GrabStatus, GrabTargetKind, MediaType, MovieHistoryKind, QualityTier, TmdbId};
+use cider_download::{CIDER_CATEGORY, DownloadClientKind, DownloadHandle, ReleaseUrl};
+use cider_events::{BusConfig, EventBus};
+use cider_import::{ImportError, SearchResult};
+use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
+use cider_storage::test_util::{self, Placement, TestStorage, at, seed_title, storage};
+use cider_storage::{
+    BlocklistKind, ConsecutiveFailures, GrabTarget, GrabbedBy, NewDownloadClient, NewGrab,
+    NewMovie, NewMovieFile, Storage,
+};
+use cider_test_support::FakeDownloadClient;
+use cider_test_support::file_grab_link::{FileTable, file_grab_links, forget_file_row};
+use cider_test_support::media_files::LengthAnswer::{self, Stated};
+use cider_test_support::mocks::{
+    self, NzbgetEdit, QBIT_INFO_HASH, SabnzbdDelete, nzbget_capture, nzbget_client_row,
+    nzbget_edits, nzbget_mock_serving, plex_mock, plex_refreshed_section_paths, sabnzbd_capture,
+    sabnzbd_client_row, sabnzbd_deletes, sabnzbd_mock_serving,
+};
+use jiff::Timestamp;
+use tempfile::TempDir;
+use url::Url;
+use wiremock::matchers;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use crate::acquire::shared::test::seed_client;
+use crate::acquire::test_support::dialling_cache;
+use crate::acquire::{ClientList, ClientRouter as _, StoredClients};
+use crate::movies::test_support::{
+    FOUR_K_ORDER, UHD_COPY, hold_file, movie_target, quiet_collaborators, seed_four_k_movie,
+    seed_movie_wanting,
+};
+use crate::movies::{MovieCollaborators, SearchPortAdapter};
+
+// The import pipeline gates a candidate on whether it could hold the movie's known runtime at a plausible bitrate.
+const FIXTURE_MEDIA_BYTES: u64 = 700 * 1024 * 1024;
+
+fn stage_feature_sized_media(path: &std::path::Path) {
+    let file = std::fs::File::create(path).expect("create media fixture");
+    file.set_len(FIXTURE_MEDIA_BYTES)
+        .expect("size media fixture");
+}
+
+// A feature-sized Matroska file whose header states a 100-minute length, so
+// two of them are the same content to an upgrade.
+fn stage_feature_sized_video(path: &Path) {
+    let header =
+        cider_test_support::media_files::mkv(Duration::from_mins(100)).expect("an mkv header");
+    std::fs::write(path, header).expect("write media fixture");
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_len(FIXTURE_MEDIA_BYTES))
+        .expect("size media fixture");
+}
+
+const QBIT_RELEASE: &str = "Test.Movie.2024.1080p.WEB-DL";
+
+struct StoredMovieImport {
+    storage: Storage,
+    downloaded: PathBuf,
+    // The inode of the job's file before the import, which a hardlinked landing keeps once the download's name is gone.
+    downloaded_inode: u64,
+    landed: PathBuf,
+    _dirs: (TempDir, TempDir, TempDir),
+}
+
+impl StoredMovieImport {
+    fn landed_as_a_hard_link(&self) -> bool {
+        std::fs::metadata(&self.landed).is_ok_and(|landed| landed.ino() == self.downloaded_inode)
+    }
+}
+
+// The temp root lets the import pipeline hardlink the fixture file.
+async fn seed_movie_rooted(storage: &Storage, root_path: &str) -> i64 {
+    seed_movie_wanting(storage, root_path, &[QualityTier::WebDl1080p], Some(120)).await
+}
+
+fn removal_collaborators(storage: &Storage) -> Arc<MovieCollaborators> {
+    let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+        .expect("provider");
+    let collaborators =
+        MovieCollaborators::from_parts(storage.clone(), metadata, Arc::new(bus), dialling_cache());
+    Arc::new(collaborators)
+}
+
+// The grab pins the match by id, so a dummy `.mkv` named for no title imports.
+async fn import_movie() -> (
+    cider_test_support::FakeDownloadClient,
+    Storage,
+    (TempDir, TempDir, TempDir),
+) {
+    let (client, storage, dirs) = stage_completed_movie().await;
+    let collaborators = removal_collaborators(&storage);
+    super::import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("import tick");
+    (client, storage, dirs)
+}
+
+async fn removal_grab_status(storage: &Storage, external_id: &str) -> GrabStatus {
+    storage
+        .grab_history()
+        .by_external_id(external_id)
+        .await
+        .expect("grab lookup")
+        .expect("grab row")
+        .status
+}
+
+#[tokio::test]
+async fn a_tick_imports_while_another_import_loop_reads_its_queue() {
+    let (client, storage, _dirs) = stage_completed_movie().await;
+    let other_loop = storage.try_settled_grabs().expect("no grab is registering");
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+    drop(other_loop);
+
+    assert_eq!(
+        GrabStatus::Imported,
+        removal_grab_status(&storage, "hash-movie").await,
+        "the movie loop imports on the tick the TV or music loop is also snapshotting",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_tick_imports_nothing_while_a_grab_is_registering() {
+    let (client, storage, dirs) = stage_completed_movie().await;
+    let registering = storage.grab_registration();
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+    drop(registering);
+
+    assert_eq!(
+        (GrabStatus::Grabbed, 0, 0),
+        (
+            removal_grab_status(&storage, "hash-movie").await,
+            client.removed().len(),
+            std::fs::read_dir(dirs.0.path())
+                .expect("library dir")
+                .count(),
+        ),
+        "a tick that starts while a grab is registering defers: the grab stays open and nothing lands",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_tick_imports_nothing_when_a_grab_registers_during_its_queue_read() {
+    let (client, storage, dirs) = stage_completed_movie().await;
+    client.during_queue({
+        let storage = storage.clone();
+        move || async move { drop(storage.grab_registration()) }
+    });
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+
+    assert_eq!(
+        (GrabStatus::Grabbed, 0, 0),
+        (
+            removal_grab_status(&storage, "hash-movie").await,
+            client.removed().len(),
+            std::fs::read_dir(dirs.0.path())
+                .expect("library dir")
+                .count(),
+        ),
+        "a grab that registers during the queue read voids it: the grab stays open and nothing lands",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_download_goes_to_its_open_grab_once_a_newer_one_was_taken_back() {
+    let (client, storage, _dirs) = stage_completed_movie().await;
+    let other = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: 900,
+    };
+    test_util::seed_title(&storage, other).await;
+    let newer = storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("hash-movie".to_owned()),
+            media_target: Some(other),
+            ..test_util::new_grab("rid-other", "Test Movie 2024", 200)
+        })
+        .await
+        .expect("the newer grab");
+    storage
+        .grab_history()
+        .fail_by_id(newer.id, "its request was taken back", 300)
+        .await
+        .expect("the newer grab ends");
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+
+    let older = storage
+        .grab_history()
+        .list()
+        .await
+        .expect("the grabs")
+        .into_iter()
+        .find(|grab| grab.id != newer.id)
+        .expect("the older grab");
+    assert_eq!(
+        (GrabStatus::Imported, 1),
+        (older.status, client.removed().len()),
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_imported_movie_is_removed_from_its_client_with_its_files() {
+    let (client, storage, _dirs) = import_movie().await;
+    let removed = client.removed();
+    assert_eq!(
+        1,
+        removed.len(),
+        "exactly one removal for the imported movie"
+    );
+    assert_eq!("hash-movie", removed[0].0.external_id);
+    assert!(
+        removed[0].1,
+        "removal must delete the files (delete_files=true)"
+    );
+    assert_eq!(
+        GrabStatus::Imported,
+        removal_grab_status(&storage, "hash-movie").await,
+        "the grab flips to imported",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_whose_flip_fails_stays_on_its_client() {
+    let (client, storage, _dirs) = stage_completed_movie().await;
+    cider_test_support::fault::fail_updates(&storage, "grab_history").await;
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+
+    assert_eq!(
+        (Vec::new(), GrabStatus::Grabbed),
+        (
+            client.removed(),
+            removal_grab_status(&storage, "hash-movie").await
+        ),
+        "a flip that did not commit removes nothing, so the reconciler never reads a \
+             grabbed row whose download is gone",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_grab_over_a_file_other_than_the_librarys_stays_grabbed_and_on_its_client() {
+    // A second typed grab completes after the library's file of the movie
+    // was replaced by other bytes: the pass conflicts, so the loop never
+    // finalizes it.
+    let (_first, storage, (_lib, _db, dl)) = import_movie().await;
+    let movie_id = storage
+        .movies()
+        .by_tmdb_id(TmdbId::try_from(603_u32).expect("tmdb id"))
+        .await
+        .expect("read movie")
+        .expect("movie row")
+        .id;
+    let held = storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("read files")
+        .pop()
+        .expect("the imported file")
+        .path;
+    std::fs::remove_file(&held).expect("unlink the library's hard link");
+    std::fs::write(&held, b"other bytes").expect("the library holds other bytes");
+    record_movie_grab(&storage, Some(movie_id), "hash-again").await;
+    let client = FakeDownloadClient::new();
+    client.add_completed(
+        "hash-again",
+        "Test Movie",
+        dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
+    );
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("second import tick");
+
+    assert_eq!(
+        (Vec::new(), GrabStatus::Grabbed),
+        (
+            client.removed(),
+            removal_grab_status(&storage, "hash-again").await
+        ),
+        "a pass that conflicts with the library's file is not finalized: the download \
+             stays on its client and its grab stays open",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_grab_landing_a_movie_at_its_cutoff_unmonitors_it_once() {
+    // The 1080p WEB-DL lands at the profile's 1080p cutoff, so the import
+    // unmonitors the movie. The operator monitors it again, and the next
+    // tick, which sees the completed download again (as when its removal
+    // failed), leaves that choice alone: the grab is imported, so nothing
+    // lands again.
+    let (client, storage, (_lib, _db, dl)) = import_movie().await;
+    client.add_completed(
+        "hash-movie",
+        "Test Movie",
+        dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
+    );
+    let movie_id = storage
+        .movies()
+        .by_tmdb_id(TmdbId::try_from(603_u32).expect("tmdb id"))
+        .await
+        .expect("read movie")
+        .expect("movie row")
+        .id;
+    let monitored = async |storage: &Storage| {
+        storage
+            .movies()
+            .by_id(movie_id)
+            .await
+            .expect("read movie")
+            .expect("movie row")
+            .movie
+            .monitored
+    };
+    let after_import = monitored(&storage).await;
+    storage
+        .movies()
+        .update(
+            movie_id,
+            &cider_storage::MovieUpdate {
+                monitored: Some(true),
+                ..cider_storage::MovieUpdate::default()
+            },
+        )
+        .await
+        .expect("the operator monitors it again");
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("second import tick");
+
+    assert_eq!(
+        (false, true),
+        (after_import, monitored(&storage).await),
+        "the landing import unmonitors the movie; a later tick does not undo the \
+             operator's monitor",
+    );
+    storage.close().await;
+}
+
+// Distinct `tmdb`/`handle`/`title` per call so two ticks over one storage don't collide.
+async fn import_movie_tick(
+    storage: &Storage,
+    collaborators: &Arc<MovieCollaborators>,
+    root_id: i64,
+    profile_id: i64,
+    tmdb: u32,
+    handle: &str,
+    title: &str,
+) -> (cider_test_support::FakeDownloadClient, TempDir) {
+    let movie_id = storage
+        .movies()
+        .create(&NewMovie {
+            year: Some(2024),
+            runtime_minutes: Some(120),
+            digital_release_at: Some(at(1_000)),
+            added_at: at(2_000),
+            ..test_util::new_movie(
+                tmdb,
+                title,
+                Placement {
+                    root_folder_id: root_id,
+                    quality_profile_id: profile_id,
+                },
+            )
+        })
+        .await
+        .expect("create movie")
+        .id;
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some(handle.to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie_id,
+            }),
+            ..test_util::new_grab(&format!("rid-{handle}"), &format!("{title} 2024"), 100)
+        })
+        .await
+        .expect("grab");
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join(format!("{title}.2024.1080p.WEB-DL"));
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join(format!("{title}.2024.1080p.WEB-DL.mkv")));
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed(handle, title, release);
+    super::import_completed_with_client(collaborators, 1, &client)
+        .await
+        .expect("import tick");
+    (client, dl)
+}
+
+// The live one-file SABnzbd job `history-one-file.json` reports completed.
+const SAB_ONE_FILE_JOB: &str = "c56be3b3-99a4-4e63-8c5d-fe6737978b06";
+// That job's file below SABnzbd's completed-downloads directory, as its `storage` names it.
+const SAB_ONE_FILE: &str = "cider/Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP/\
+                                Cider.Good.Movie.2024.1080p.WEB-DL.x264-GRP.mkv";
+// The handle of the job `history-success.json` reports a post-processing script moved (NZBID 20).
+// An NZBGet handle is the job id and the first 16 hex characters of the
+// SHA-256 of its `NZBFilename`.
+const NZBGET_MOVED_JOB: &str = "20:f79a866b5ed3bf12";
+// That job's file below NZBGet's `DestDir`, in the folder its `FinalDir` names.
+const NZBGET_MOVED_FILE: &str = "cider-moved/Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP/\
+                                     Cider.Moved.Movie.2024.1080p.WEB-DL.x264-GRP.mkv";
+const LANDED_TEST_MOVIE: &str = "Test Movie (2024)/Test Movie (2024) WEBDL-1080p.mkv";
+
+async fn import_usenet_movie(
+    server: &MockServer,
+    row: fn(&MockServer, &Path) -> NewDownloadClient,
+    handle: &str,
+    staged: &str,
+) -> StoredMovieImport {
+    let downloads = TempDir::new().expect("download dir");
+    let nzb = ReleaseUrl::NzbFile {
+        url: Url::parse("https://indexer.example/getnzb/1.nzb").expect("nzb url"),
+        content: None,
+    };
+    import_stored_movie(
+        &row(server, downloads.path()),
+        &nzb,
+        handle,
+        staged,
+        downloads,
+    )
+    .await
+}
+
+async fn import_stored_movie(
+    client: &NewDownloadClient,
+    release: &ReleaseUrl,
+    handle: &str,
+    staged: &str,
+    downloads: TempDir,
+) -> StoredMovieImport {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: db_dir,
+    } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    storage
+        .download_clients()
+        .create(client)
+        .await
+        .expect("store the download client");
+    let routed = StoredClients::new(
+        storage.clone(),
+        cider_search::AdapterCache::with_policy(EgressPolicy::new(true)),
+    )
+    .route(release)
+    .await
+    .expect("the release routes to the stored client");
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            download_client: routed.id,
+            external_id: Some(handle.to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie_id,
+            }),
+            ..test_util::new_grab("rid-stored", "Test Movie 2024", 100)
+        })
+        .await
+        .expect("grab");
+    let downloaded = downloads.path().join(staged);
+    std::fs::create_dir_all(downloaded.parent().expect("a job folder")).expect("mkdir job folder");
+    stage_feature_sized_media(&downloaded);
+    let downloaded_inode = std::fs::metadata(&downloaded)
+        .expect("the job's file is staged")
+        .ino();
+
+    super::import_completed_with_client(
+        &removal_collaborators(&storage),
+        routed.id,
+        routed.client.as_ref(),
+    )
+    .await
+    .expect("import tick");
+    StoredMovieImport {
+        storage,
+        downloaded,
+        downloaded_inode,
+        landed: lib.path().join(LANDED_TEST_MOVIE),
+        _dirs: (lib, db_dir, downloads),
+    }
+}
+
+#[tokio::test]
+async fn a_completed_one_file_sabnzbd_job_imports_its_movie() {
+    // The live one-file job names its file itself as `storage`, in
+    // SABnzbd's container; the stored path mapping finds it on the host.
+    let sab = sabnzbd_mock_serving(
+        sabnzbd_capture("queue-empty.json"),
+        sabnzbd_capture("history-one-file.json"),
+    )
+    .await;
+
+    let import =
+        import_usenet_movie(&sab, sabnzbd_client_row, SAB_ONE_FILE_JOB, SAB_ONE_FILE).await;
+
+    assert_eq!(
+        (GrabStatus::Imported, true),
+        (
+            removal_grab_status(&import.storage, SAB_ONE_FILE_JOB).await,
+            import.landed_as_a_hard_link(),
+        ),
+        "the grab is imported and the movie's file is a hard link of the job's file",
+    );
+    import.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_completed_nzbget_job_imports_its_movie() {
+    // The captured job's post-processing script moved it out of its
+    // `DestDir`; the import reads it where its `FinalDir` says it went.
+    let nzbget = nzbget_mock_serving(
+        nzbget_capture("status-downloading.json"),
+        nzbget_capture("listgroups-downloading.json"),
+        nzbget_capture("history-success.json"),
+    )
+    .await;
+
+    let import = import_usenet_movie(
+        &nzbget,
+        nzbget_client_row,
+        NZBGET_MOVED_JOB,
+        NZBGET_MOVED_FILE,
+    )
+    .await;
+
+    assert_eq!(
+        (GrabStatus::Imported, true),
+        (
+            removal_grab_status(&import.storage, NZBGET_MOVED_JOB).await,
+            import.landed_as_a_hard_link(),
+        ),
+        "the grab is imported and the movie's file is a hard link of the job's file",
+    );
+    import.storage.close().await;
+}
+
+#[tokio::test]
+async fn an_imported_sabnzbd_job_leaves_its_client_with_its_completed_output() {
+    // SABnzbd's history delete with `del_files=1` drops only its record and
+    // the incomplete folder, so cider deletes the completed output itself;
+    // the movie's file is a hard link, so the library keeps its bytes.
+    let sab = sabnzbd_mock_serving(
+        sabnzbd_capture("queue-empty.json"),
+        sabnzbd_capture("history-one-file.json"),
+    )
+    .await;
+
+    let import =
+        import_usenet_movie(&sab, sabnzbd_client_row, SAB_ONE_FILE_JOB, SAB_ONE_FILE).await;
+
+    let delete = |list: &str| SabnzbdDelete {
+        list: list.to_owned(),
+        job: SAB_ONE_FILE_JOB.to_owned(),
+        delete_files: true,
+    };
+    assert_eq!(
+        (vec![delete("queue"), delete("history")], false, true),
+        (
+            sabnzbd_deletes(&sab).await,
+            import.downloaded.exists(),
+            import.landed_as_a_hard_link(),
+        ),
+        "a queue delete that removes nothing, then a history delete of the imported job; \
+             the job's file is gone from the downloads folder and the library's file stays",
+    );
+    import.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_removal_sabnzbd_refuses_leaves_the_movie_imported() {
+    // The mock keeps listing the job after its history delete, as SABnzbd
+    // does for a job it goes on post-processing; the adapter reads both
+    // lists for the job and refuses the removal. The import stands.
+    let sab = sabnzbd_mock_serving(
+        sabnzbd_capture("queue-empty.json"),
+        sabnzbd_capture("history-one-file.json"),
+    )
+    .await;
+
+    let import =
+        import_usenet_movie(&sab, sabnzbd_client_row, SAB_ONE_FILE_JOB, SAB_ONE_FILE).await;
+
+    let delete = |list: &str| SabnzbdDelete {
+        list: list.to_owned(),
+        job: SAB_ONE_FILE_JOB.to_owned(),
+        delete_files: true,
+    };
+    assert_eq!(
+        (
+            vec![delete("queue"), delete("history")],
+            vec!["queue".to_owned(), "history".to_owned()],
+            GrabStatus::Imported,
+            true,
+        ),
+        (
+            sabnzbd_deletes(&sab).await,
+            sabnzbd_reads_of(&sab, SAB_ONE_FILE_JOB).await,
+            removal_grab_status(&import.storage, SAB_ONE_FILE_JOB).await,
+            import.landed_as_a_hard_link(),
+        ),
+        "both deletes are sent, both lists are read for the job and the history \
+             still lists it, and the grab stays imported with the movie's file in place",
+    );
+    import.storage.close().await;
+}
+
+#[tokio::test]
+async fn an_imported_nzbget_job_leaves_its_client_with_its_completed_output() {
+    // NZBGet's `HistoryDelete` keeps a finished job's files, so cider
+    // deletes the folder its script moved the job to; the movie's file is a
+    // hard link, so the library keeps its bytes.
+    let nzbget = nzbget_mock_serving(
+        nzbget_capture("status-downloading.json"),
+        nzbget_capture("listgroups-downloading.json"),
+        nzbget_capture("history-success.json"),
+    )
+    .await;
+
+    let import = import_usenet_movie(
+        &nzbget,
+        nzbget_client_row,
+        NZBGET_MOVED_JOB,
+        NZBGET_MOVED_FILE,
+    )
+    .await;
+
+    assert_eq!(
+        (
+            vec![NzbgetEdit {
+                command: "HistoryDelete".to_owned(),
+                jobs: vec![20],
+            }],
+            GrabStatus::Imported,
+            false,
+            true,
+        ),
+        (
+            nzbget_edits(&nzbget).await,
+            removal_grab_status(&import.storage, NZBGET_MOVED_JOB).await,
+            import.downloaded.exists(),
+            import.landed_as_a_hard_link(),
+        ),
+        "the imported job's history row is deleted with its completed folder, the grab \
+             stays imported and the movie's file stays in the library",
+    );
+    import.storage.close().await;
+}
+
+fn qbittorrent_row(server: &MockServer) -> NewDownloadClient {
+    test_util::new_download_client("qbit", DownloadClientKind::Qbittorrent, &server.uri())
+}
+
+async fn qbit_deletes(server: &MockServer) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .expect("request recording is on for a qBittorrent mock")
+        .iter()
+        .filter(|request| request.url.path() == "/api/v2/torrents/delete")
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_imported_movie_leaves_qbittorrent_with_its_files() {
+    let downloads = TempDir::new().expect("download dir");
+    let qbit = mocks::qbittorrent_mock_preloaded(
+        CIDER_CATEGORY,
+        QBIT_RELEASE,
+        &downloads.path().join(QBIT_RELEASE).to_string_lossy(),
+    )
+    .await;
+    Mock::given(matchers::method("POST"))
+        .and(matchers::path("/api/v2/torrents/delete"))
+        .and(matchers::body_string_contains("hashes="))
+        .and(matchers::body_string_contains("deleteFiles="))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&qbit)
+        .await;
+
+    let import = import_stored_movie(
+        &qbittorrent_row(&qbit),
+        &ReleaseUrl::Magnet(format!("magnet:?xt=urn:btih:{QBIT_INFO_HASH}")),
+        QBIT_INFO_HASH,
+        &format!("{QBIT_RELEASE}/{QBIT_RELEASE}.mkv"),
+        downloads,
+    )
+    .await;
+
+    assert_eq!(
+        (
+            vec![format!("hashes={QBIT_INFO_HASH}&deleteFiles=true")],
+            GrabStatus::Imported,
+            true,
+        ),
+        (
+            qbit_deletes(&qbit).await,
+            removal_grab_status(&import.storage, QBIT_INFO_HASH).await,
+            import.landed.exists(),
+        ),
+        "the imported torrent is deleted from qBittorrent with its files, and the movie \
+             keeps its library file",
+    );
+    import.storage.close().await;
+}
+
+async fn sabnzbd_reads_of(server: &MockServer, nzo_id: &str) -> Vec<String> {
+    server
+        .received_requests()
+        .await
+        .expect("request recording is on for a SABnzbd mock")
+        .iter()
+        .filter(|request| {
+            request
+                .url
+                .query_pairs()
+                .any(|(name, value)| name == "nzo_ids" && value == nzo_id)
+        })
+        .filter_map(|request| {
+            request
+                .url
+                .query_pairs()
+                .find(|(name, _value)| name == "mode")
+                .map(|(_name, mode)| mode.into_owned())
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_movie_download_links_its_file_to_the_landing_grab() {
+    let from = Timestamp::now().as_second();
+    let (_client, storage, _dirs) = import_movie().await;
+    let to = Timestamp::now().as_second();
+    let grab = grab_id_of(&storage, "hash-movie").await;
+
+    assert_eq!(
+        vec![(Some(grab), true)],
+        movie_file_links(&storage, from, to).await,
+        "the imported file's row records the grab it landed from, stamped at the tick",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_upgrade_links_the_new_file_to_the_upgrade_grab() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let movie_id = seed_upgradable_movie(&storage, &lib.path().to_string_lossy()).await;
+    let collaborators = removal_collaborators(&storage);
+    let (_first, _dl_720p) = land_movie_download(
+        &storage,
+        &collaborators,
+        Some(movie_id),
+        "hash-720p",
+        "Test.Movie.2024.720p.WEB-DL",
+    )
+    .await;
+
+    let from = Timestamp::now().as_second();
+    let (_second, _dl_1080p) = land_movie_download(
+        &storage,
+        &collaborators,
+        Some(movie_id),
+        "hash-1080p",
+        "Test.Movie.2024.1080p.WEB-DL",
+    )
+    .await;
+    let to = Timestamp::now().as_second();
+    let upgrade = grab_id_of(&storage, "hash-1080p").await;
+
+    assert_eq!(
+        vec![(Some(upgrade), true)],
+        movie_file_links(&storage, from, to).await,
+        "the upgrade replaces the 720p row with one linked to the grab that landed \
+             the 1080p file",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_download_adopting_an_orphaned_file_links_it_to_that_grab() {
+    // The landed file is still in the library but its row is gone; a second
+    // grab of the same release finds it byte-identical and adopts it.
+    let (_client, storage, (_lib, _db, dl)) = import_movie().await;
+    let movie_id = storage
+        .grab_history()
+        .by_external_id("hash-movie")
+        .await
+        .expect("grab lookup")
+        .and_then(|grab| grab.media_target)
+        .expect("the movie-targeted grab")
+        .id;
+    for link in file_grab_links(&storage, FileTable::Movie).await {
+        forget_file_row(&storage, FileTable::Movie, link.file_id).await;
+    }
+    let collaborators = removal_collaborators(&storage);
+    record_movie_grab(&storage, Some(movie_id), "hash-again").await;
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed(
+        "hash-again",
+        "Test Movie",
+        dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
+    );
+
+    let from = Timestamp::now().as_second();
+    super::import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("adoption tick");
+    let to = Timestamp::now().as_second();
+    let adopting = grab_id_of(&storage, "hash-again").await;
+
+    assert_eq!(
+        vec![(Some(adopting), true)],
+        movie_file_links(&storage, from, to).await,
+        "the adopted orphan's new row records the grab whose download adopted it",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_download_cider_never_grabbed_is_not_removed_after_its_import() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join("Test.Movie.2024.1080p.WEB-DL.mkv"));
+    let client = FakeDownloadClient::new();
+    client.add_completed("hash-external", "Test Movie", release);
+    let collaborators = removal_collaborators(&storage);
+    super::import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("import tick");
+    assert!(
+        storage
+            .grab_history()
+            .by_external_id("hash-external")
+            .await
+            .expect("grab lookup")
+            .is_none(),
+        "no grab row backs this download",
+    );
+    assert!(
+        lib.path().join(LANDED_TEST_MOVIE).exists(),
+        "the untargeted download imported by title match",
+    );
+    assert_eq!(
+        Vec::<(String, bool)>::new(),
+        client
+            .removed()
+            .into_iter()
+            .map(|(handle, delete_files)| (handle.external_id, delete_files))
+            .collect::<Vec<_>>(),
+        "a download no grab was taken for must not be removed from its client",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_untargeted_movie_download_lands_unlinked_and_stays_on_its_client() {
+    // A raw grab with no library target is not linked: the row
+    // lands with no grab id even though a grab row exists for the handle.
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    let collaborators = removal_collaborators(&storage);
+
+    let from = Timestamp::now().as_second();
+    let (client, _dl) = land_movie_download(
+        &storage,
+        &collaborators,
+        None,
+        "hash-raw",
+        "Test.Movie.2024.1080p.WEB-DL",
+    )
+    .await;
+    let to = Timestamp::now().as_second();
+
+    assert_eq!(
+        (vec![(None, true)], Vec::new()),
+        (movie_file_links(&storage, from, to).await, client.removed()),
+        "a file landed from an untargeted grab is stored unlinked, and the download \
+             stays on its client",
+    );
+    storage.close().await;
+}
+
+// Runs one movie import tick after the download client took the release and before the grab returns to record it.
+struct TickAfterEnqueue<'a> {
+    port: SearchPortAdapter<'a>,
+    collaborators: &'a Arc<MovieCollaborators>,
+    client: &'a cider_test_support::FakeDownloadClient,
+    client_id: i64,
+}
+
+#[async_trait]
+impl cider_import::MovieSearchPort for TickAfterEnqueue<'_> {
+    async fn grab(
+        &self,
+        request: &cider_import::GrabRequest,
+        now_unix: i64,
+    ) -> Result<Option<String>, ImportError> {
+        let handle = self.port.grab(request, now_unix).await?;
+        super::import_completed_with_client(self.collaborators, self.client_id, self.client)
+            .await
+            .expect("import tick inside the grab");
+        Ok(handle)
+    }
+}
+
+#[tokio::test]
+async fn a_download_completing_before_its_grab_is_recorded_still_lands_linked_to_it() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    let client_id = storage
+        .download_clients()
+        .create(&test_util::new_download_client(
+            "qbit",
+            DownloadClientKind::Qbittorrent,
+            "http://192.168.1.10:8080",
+        ))
+        .await
+        .expect("seed the enabled download client")
+        .id;
+    // The fake hands its first enqueue the handle `hash-1`.
+    let (client, _dl) = stage_completed_download("hash-1");
+    let collaborators = removal_collaborators(&storage);
+    let adapter_cache = dialling_cache();
+    let router = ClientList::qbittorrent(client_id, client.clone());
+    let port = TickAfterEnqueue {
+        port: SearchPortAdapter::new(&storage, &adapter_cache, &router),
+        collaborators: &collaborators,
+        client: &client,
+        client_id,
+    };
+    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+        .expect("provider");
+    let service = cider_import::MovieService::new(&metadata, &storage, &port);
+    let release = cider_import::SearchResult {
+        release_id: "rid-fast".to_owned(),
+        title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+        download_url: "magnet:?xt=urn:btih:fastfinish".to_owned(),
+        size_bytes: 700 * 1024 * 1024,
+        seeders: Some(10),
+        score_total: 100,
+        quality: "WEBDL-1080p".to_owned(),
+        published_at: 1,
+        tracker: None,
+    };
+
+    service
+        .grab(movie_id, &release, GrabbedBy::Cider, Timestamp::now())
+        .await
+        .expect("grab");
+    super::import_completed_with_client(&collaborators, client_id, &client)
+        .await
+        .expect("the next import tick");
+    let grab = grab_id_of(&storage, "hash-1").await;
+
+    assert_eq!(
+        (vec![Some(grab)], GrabStatus::Imported),
+        (
+            file_grab_links(&storage, FileTable::Movie)
+                .await
+                .into_iter()
+                .map(|link| link.grab_id)
+                .collect::<Vec<_>>(),
+            removal_grab_status(&storage, "hash-1").await,
+        ),
+        "the file lands linked to its grab, and the grab closes as imported",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let movie_id = seed_upgradable_movie(&storage, &lib.path().to_string_lossy()).await;
+    // Plain bytes state no length, so the held file is never the same content.
+    let held = lib
+        .path()
+        .join("Test Movie (2024)/Test Movie (2024) WEBDL-720p.mkv");
+    std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
+    std::fs::write(&held, b"the held 720p copy").expect("write the held file");
+    storage
+        .movie_files()
+        .insert(&NewMovieFile {
+            movie_id,
+            path: held.display().to_string(),
+            size_bytes: 18,
+            quality: QualityTier::WebDl720p,
+            added_at: at(3_000),
+            grab_id: None,
+        })
+        .await
+        .expect("the held row");
+    let client_id = storage
+        .download_clients()
+        .create(&test_util::new_download_client(
+            "qbit",
+            DownloadClientKind::Qbittorrent,
+            "http://192.168.1.10:8080",
+        ))
+        .await
+        .expect("seed the enabled download client")
+        .id;
+    // The fake hands its first enqueue the handle `hash-1`.
+    let (client, _dl) = stage_completed_download("hash-1");
+    let collaborators = removal_collaborators(&storage);
+    let adapter_cache = dialling_cache();
+    let router = ClientList::qbittorrent(client_id, client.clone());
+    let port = SearchPortAdapter::new(&storage, &adapter_cache, &router);
+    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+        .expect("provider");
+    let service = cider_import::MovieService::new(&metadata, &storage, &port);
+    let release = SearchResult {
+        release_id: "rid-picked".to_owned(),
+        title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+        download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
+        size_bytes: 700 * 1024 * 1024,
+        seeders: Some(10),
+        score_total: 100,
+        quality: "WEBDL-1080p".to_owned(),
+        published_at: 1,
+        tracker: None,
+    };
+
+    service
+        .grab(
+            movie_id,
+            &release,
+            GrabbedBy::Operator { episode_id: None },
+            Timestamp::now(),
+        )
+        .await
+        .expect("the operator's pick is grabbed");
+    super::import_completed_with_client(&collaborators, client_id, &client)
+        .await
+        .expect("the import tick");
+    let picked = grab_id_of(&storage, "hash-1").await;
+    let history = storage
+        .movie_history()
+        .by_movie(movie_id)
+        .await
+        .expect("history");
+
+    assert_eq!(
+        (
+            vec![(QualityTier::WebDl1080p, Some(picked))],
+            false,
+            Some(MovieHistoryKind::Upgraded),
+            GrabStatus::Imported,
+        ),
+        (
+            storage
+                .movie_files()
+                .by_movie(movie_id)
+                .await
+                .expect("files")
+                .into_iter()
+                .map(|file| (file.quality, file.grab_id))
+                .collect::<Vec<_>>(),
+            held.exists(),
+            history
+                .iter()
+                .max_by_key(|row| (row.created_at, row.id))
+                .map(|row| row.event),
+            removal_grab_status(&storage, "hash-1").await,
+        ),
+        "a hand-picked better copy replaces the held file it holds other content than, \
+             and the grab closes as imported",
+    );
+    storage.close().await;
+}
+
+async fn held_tiers(storage: &Storage, movie_id: i64) -> Vec<QualityTier> {
+    storage
+        .movie_files()
+        .by_movie(movie_id)
+        .await
+        .expect("files")
+        .into_iter()
+        .map(|file| file.quality)
+        .collect()
+}
+
+fn removed_handles(client: &FakeDownloadClient) -> Vec<(String, bool)> {
+    client
+        .removed()
+        .into_iter()
+        .map(|(handle, delete_files)| (handle.external_id, delete_files))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_claimed_movie_download_no_better_than_its_file_ends_imported_and_leaves_its_client() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+    let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+    record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
+    let (client, _dl) = stage_completed_download("hash-hd");
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("the import tick");
+
+    assert_eq!(
+        (
+            GrabStatus::Imported,
+            vec![("hash-hd".to_owned(), true)],
+            vec![QualityTier::BluRay1080p],
+            true,
+        ),
+        (
+            removal_grab_status(&storage, "hash-hd").await,
+            removed_handles(&client),
+            held_tiers(&storage, movie_id).await,
+            held.exists(),
+        ),
+        "a WEB-DL 1080p download over a held Blu-ray 1080p ends its grab as imported and \
+             leaves its client, the held file and row as they were",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_hand_picked_copy_replaces_a_better_file_at_the_cutoff() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+    let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl2160p).await;
+    let client_id = storage
+        .download_clients()
+        .create(&test_util::new_download_client(
+            "qbit",
+            DownloadClientKind::Qbittorrent,
+            "http://192.168.1.10:8080",
+        ))
+        .await
+        .expect("seed the enabled download client")
+        .id;
+    // The fake hands its first enqueue the handle `hash-1`.
+    let (client, _dl) = stage_completed_download("hash-1");
+    let adapter_cache = dialling_cache();
+    let router = ClientList::qbittorrent(client_id, client.clone());
+    let port = SearchPortAdapter::new(&storage, &adapter_cache, &router);
+    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
+        .expect("provider");
+    let release = SearchResult {
+        release_id: "rid-picked".to_owned(),
+        title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
+        download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
+        size_bytes: 700 * 1024 * 1024,
+        seeders: Some(10),
+        score_total: 100,
+        quality: "WEBDL-1080p".to_owned(),
+        published_at: 1,
+        tracker: None,
+    };
+
+    cider_import::MovieService::new(&metadata, &storage, &port)
+        .grab(
+            movie_id,
+            &release,
+            GrabbedBy::Operator { episode_id: None },
+            Timestamp::now(),
+        )
+        .await
+        .expect("the operator's pick is grabbed");
+    super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)
+        .await
+        .expect("the import tick");
+
+    assert_eq!(
+        (
+            GrabStatus::Imported,
+            vec![("hash-1".to_owned(), true)],
+            vec![QualityTier::WebDl1080p],
+            false,
+        ),
+        (
+            removal_grab_status(&storage, "hash-1").await,
+            removed_handles(&client),
+            held_tiers(&storage, movie_id).await,
+            held.exists(),
+        ),
+        "a hand-picked 1080p copy replaces the movie's 2160p file at its cutoff, its grab \
+             ends as imported and its download leaves the client",
+    );
+    storage.close().await;
+}
+
+fn stage_completed_download(handle: &str) -> (cider_test_support::FakeDownloadClient, TempDir) {
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join("Test.Movie.2024.1080p.WEB-DL.mkv"));
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed(handle, "Test Movie", release);
+    (client, dl)
+}
+
+async fn skip_over_a_deleted_movie() -> (Storage, cider_storage::GrabRecord, TempDir) {
+    let TestStorage {
+        storage,
+        dir: db_dir,
+    } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, "/data/movies-a").await;
+    record_movie_grab(&storage, Some(movie_id), "hash-gone").await;
+    let claimed = crate::acquire::ClaimedGrab {
+        target_id: movie_id,
+        record: storage
+            .grab_history()
+            .by_external_id("hash-gone")
+            .await
+            .expect("grab lookup")
+            .expect("grab row"),
+    };
+    storage
+        .movies()
+        .delete(movie_id)
+        .await
+        .expect("delete movie");
+
+    super::handle_failed_import(
+        &storage,
+        &FakeDownloadClient::new(),
+        Some(&claimed),
+        "hash-gone",
+        cider_import::ImportError::MovieNotFound { id: movie_id },
+        Timestamp::now(),
+    )
+    .await;
+    let grab = storage
+        .grab_history()
+        .by_external_id("hash-gone")
+        .await
+        .expect("grab lookup")
+        .expect("grab row");
+    (storage, grab, db_dir)
+}
+
+#[tokio::test]
+async fn a_claimed_grab_whose_movie_was_deleted_stays_retired_without_blocklisting() {
+    // The claim pins the movie by id; with the movie deleted the import
+    // answers MovieNotFound. The delete already retired the grab, so the
+    // loop leaves it failed, naming no title, with nothing blocklisted.
+    let (storage, grab, _dir) = skip_over_a_deleted_movie().await;
+    let blocklist = storage.blocklist().list().await.expect("blocklist");
+
+    assert_eq!(
+        (GrabStatus::Failed, None, true),
+        (grab.status, grab.media_target, blocklist.is_empty(),),
+        "the grab stays failed and names no title, and nothing is blocklisted",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_deleted_movie_skip_keeps_the_title_delete_reason() {
+    // The loop writes nothing over the delete's retirement.
+    let (storage, grab, _dir) = skip_over_a_deleted_movie().await;
+
+    assert_eq!(
+        Some("its library title was deleted"),
+        grab.failure_reason.as_deref(),
+        "the grab keeps the title delete's reason",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_stale_deleted_movie_claim_writes_nothing_against_the_movie_that_took_the_id() {
+    // The loop's claim was read before the import. A movie delete landing
+    // after that read retires the grab itself, and the next movie added
+    // takes the freed id: nothing the loop does with the stale claim may
+    // land on that newcomer.
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, "/data/movies-a").await;
+    record_movie_grab(&storage, Some(movie_id), "hash-stale").await;
+    let claimed = crate::acquire::ClaimedGrab {
+        target_id: movie_id,
+        record: storage
+            .grab_history()
+            .by_external_id("hash-stale")
+            .await
+            .expect("grab lookup")
+            .expect("grab row"),
+    };
+    storage
+        .movies()
+        .delete(movie_id)
+        .await
+        .expect("delete movie");
+    let newcomer = seed_movie_rooted(&storage, "/data/movies-b").await;
+    assert_eq!(movie_id, newcomer, "the freed id is reused");
+
+    super::handle_failed_import(
+        &storage,
+        &FakeDownloadClient::new(),
+        Some(&claimed),
+        "hash-stale",
+        cider_import::ImportError::MovieNotFound { id: movie_id },
+        Timestamp::now(),
+    )
+    .await;
+
+    assert!(
+        storage
+            .movie_history()
+            .by_movie(newcomer)
+            .await
+            .expect("history")
+            .is_empty(),
+        "the stale claim writes no Failed row against the newcomer",
+    );
+    storage.close().await;
+}
+
+async fn import_with_a_dangling(
+    table: &'static str,
+) -> (
+    Option<&'static str>,
+    GrabStatus,
+    Vec<(DownloadHandle, bool)>,
+) {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    let movie = storage
+        .movies()
+        .by_id(movie_id)
+        .await
+        .expect("movie lookup")
+        .expect("the seeded movie")
+        .movie;
+    let referenced = if table == "quality_profiles" {
+        movie.quality_profile_id
+    } else {
+        movie.root_folder_id
+    };
+    record_movie_grab(&storage, Some(movie_id), "hash-dangling").await;
+    cider_test_support::delete_ignoring_foreign_keys(&storage, table, referenced).await;
+    let (client, _dl) = stage_completed_download("hash-dangling");
+    let collaborators = removal_collaborators(&storage);
+
+    let err = cider_import::pipeline::ImportPipeline::new(
+        &storage,
+        &collaborators.events,
+        &[],
+        collaborators.adoptions.clone(),
+    )
+    .on_download_complete(
+        &client,
+        "hash-dangling",
+        &cider_import::pipeline::MatchHint {
+            movie_id: Some(movie_id),
+            grab_id: None,
+        },
+        Timestamp::now(),
+    )
+    .await
+    .expect_err("an import with a dangling reference fails");
+    let kind = match err {
+        cider_import::ImportError::InvalidReference { kind, .. } => Some(kind),
+        _ => None,
+    };
+    super::import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("import tick");
+    let status = storage
+        .grab_history()
+        .by_external_id("hash-dangling")
+        .await
+        .expect("grab lookup")
+        .expect("grab row")
+        .status;
+    storage.close().await;
+    (kind, status, client.removed())
+}
+
+#[tokio::test]
+async fn a_movie_whose_quality_profile_is_gone_is_an_invalid_reference_left_open() {
+    // MovieNotFound also named a missing quality profile, so "the movie is
+    // gone" could not be read off it. A missing profile is an operator-fixable
+    // reference: the grab stays open until it is fixed.
+    assert_eq!(
+        (Some("quality_profile"), GrabStatus::Grabbed, Vec::new()),
+        import_with_a_dangling("quality_profiles").await,
+        "a movie whose quality profile is gone fails as an invalid quality_profile \
+             reference, its grab stays open and its download stays on the client",
+    );
+}
+
+#[tokio::test]
+async fn a_movie_whose_root_folder_is_gone_is_an_invalid_reference_left_open() {
+    assert_eq!(
+        (Some("root_folder"), GrabStatus::Grabbed, Vec::new()),
+        import_with_a_dangling("root_folders").await,
+        "a movie whose root folder is gone fails as an invalid root_folder reference, its \
+             grab stays open and its download stays on the client",
+    );
+}
+
+// No runtime, so any fixture size is plausible.
+async fn seed_upgradable_movie(storage: &Storage, root_path: &str) -> i64 {
+    let placement = Placement::seed(
+        storage,
+        root_path,
+        test_util::quality_profile(
+            "Upgradable",
+            MediaType::Movies,
+            &[QualityTier::WebDl1080p, QualityTier::WebDl720p],
+            QualityTier::WebDl1080p,
+        ),
+    )
+    .await;
+    storage
+        .movies()
+        .create(&NewMovie {
+            year: Some(2024),
+            digital_release_at: Some(at(1_000)),
+            added_at: at(2_000),
+            ..test_util::new_movie(603, "Test Movie", placement)
+        })
+        .await
+        .expect("create movie")
+        .id
+}
+
+async fn record_movie_grab(storage: &Storage, movie_id: Option<i64>, handle: &str) {
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some(handle.to_owned()),
+            media_target: movie_id.map(|id| GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id,
+            }),
+            ..test_util::new_grab(&format!("rid-{handle}"), "Test Movie 2024", 100)
+        })
+        .await
+        .expect("grab");
+}
+
+async fn land_movie_download(
+    storage: &Storage,
+    collaborators: &Arc<MovieCollaborators>,
+    movie_id: Option<i64>,
+    handle: &str,
+    release: &str,
+) -> (cider_test_support::FakeDownloadClient, TempDir) {
+    record_movie_grab(storage, movie_id, handle).await;
+    let dl = TempDir::new().expect("download dir");
+    let release_dir = dl.path().join(release);
+    std::fs::create_dir_all(&release_dir).expect("mkdir release");
+    stage_feature_sized_video(&release_dir.join(format!("{release}.mkv")));
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed(handle, "Test Movie", release_dir);
+    super::import_completed_with_client(collaborators, 1, &client)
+        .await
+        .expect("import tick");
+    (client, dl)
+}
+
+async fn grab_id_of(storage: &Storage, handle: &str) -> i64 {
+    storage
+        .grab_history()
+        .by_external_id(handle)
+        .await
+        .expect("grab lookup")
+        .expect("grab row")
+        .id
+}
+
+async fn movie_file_links(storage: &Storage, from: i64, to: i64) -> Vec<(Option<i64>, bool)> {
+    file_grab_links(storage, FileTable::Movie)
+        .await
+        .into_iter()
+        .map(|link| (link.grab_id, (from..=to).contains(&link.stamped_at)))
+        .collect()
+}
+
+// The movies section the test Plex client carries.
+const MOVIES_SECTION: &str = "7";
+
+// The bundle refreshes the movies section of the Plex client it was built
+// with, the one boot builds from the settings row.
+#[tokio::test]
+async fn an_import_refreshes_the_movies_section_its_plex_client_carries() {
+    let server = plex_mock().await;
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let collaborators =
+        plex_wired_collaborators(&storage, &plex_block(&server, Some(MOVIES_SECTION)));
+
+    let (_lib, _dl) = import_one_movie(&storage, &collaborators, "hash-plex").await;
+
+    assert_eq!(
+        vec![format!("/library/sections/{MOVIES_SECTION}/refresh")],
+        plex_refreshed_section_paths(&server).await,
+        "the import refreshes the movies section of the bundle's Plex client",
+    );
+    storage.close().await;
+}
+
+fn plex_block(server: &MockServer, movies_section: Option<&str>) -> crate::config::PlexBlock {
+    crate::config::PlexBlock {
+        url: Some(server.uri()),
+        token: Some(cider_common::config::SecretString::new(
+            "boot-token".to_owned(),
+        )),
+        movies_section: movies_section.map(str::to_owned),
+        series_section: None,
+        music_section: None,
+    }
+}
+
+// Movie collaborators built the way the composition root builds them at
+// boot, from a config carrying a TMDB key (never called by an import) and
+// the Plex client of the given Plex block.
+fn plex_wired_collaborators(
+    storage: &Storage,
+    plex: &crate::config::PlexBlock,
+) -> Arc<MovieCollaborators> {
+    let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+    let mut config = crate::config::CiderdConfig::default();
+    config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
+        "test-key".to_owned(),
+    ));
+    let live_plex = crate::adapters::build_plex(plex, EgressPolicy::new(true))
+        .expect("the boot Plex block builds")
+        .map(Arc::new);
+    let collaborators = MovieCollaborators::build(
+        storage.clone(),
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
+            .expect("the TMDB block builds")
+            .map(Arc::new)
+            .expect("a TMDB key builds the provider"),
+        Arc::new(bus),
+        dialling_cache(),
+        live_plex,
+        None,
+        cider_import::AdoptionLock::default(),
+    );
+    Arc::new(collaborators.measured_by_the_stand_in())
+}
+
+// The bundle's Jellyfin client reaches the import, so a landed movie asks
+// Jellyfin to rescan its movies library and nothing else.
+#[tokio::test]
+async fn an_import_with_a_live_jellyfin_client_refreshes_its_movies_library() {
+    let server = cider_test_support::mocks::jellyfin_mock().await;
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
+    let mut config = crate::config::CiderdConfig::default();
+    config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
+        "test-key".to_owned(),
+    ));
+    let collaborators = MovieCollaborators::build(
+        storage.clone(),
+        crate::adapters::build_tmdb(&config.metadata.tmdb)
+            .expect("the TMDB block builds")
+            .map(Arc::new)
+            .expect("a TMDB key builds the provider"),
+        Arc::new(bus),
+        dialling_cache(),
+        None,
+        live_jellyfin(&server),
+        cider_import::AdoptionLock::default(),
+    );
+    let collaborators = Arc::new(collaborators.measured_by_the_stand_in());
+
+    let (_lib, _dl) = import_one_movie(&storage, &collaborators, "hash-jellyfin").await;
+    assert_eq!(
+        GrabStatus::Imported,
+        removal_grab_status(&storage, "hash-jellyfin").await,
+        "precondition: the import landed the movie, so a refresh was due",
+    );
+
+    assert_eq!(
+        vec![format!(
+            "/Items/{}/Refresh",
+            cider_test_support::mocks::JELLYFIN_MOVIES_ITEM_ID
+        )],
+        cider_test_support::mocks::jellyfin_refreshed_item_paths(&server).await,
+        "the import refreshes the Jellyfin movies library once",
+    );
+    storage.close().await;
+}
+
+fn live_jellyfin(server: &MockServer) -> Option<Arc<cider_mediaserver::JellyfinClient>> {
+    crate::adapters::build_jellyfin(
+        &crate::config::JellyfinBlock {
+            url: Some(server.uri()),
+            api_key: Some(cider_common::config::SecretString::new(
+                cider_test_support::mocks::JELLYFIN_API_KEY.to_owned(),
+            )),
+        },
+        EgressPolicy::new(true),
+    )
+    .expect("the Jellyfin block builds")
+    .map(Arc::new)
+}
+
+async fn import_one_movie(
+    storage: &Storage,
+    collaborators: &Arc<MovieCollaborators>,
+    handle: &str,
+) -> (TempDir, TempDir) {
+    let lib = TempDir::new().expect("library dir");
+    let placement = Placement::seed(
+        storage,
+        &lib.path().to_string_lossy(),
+        test_util::quality_profile(
+            "Test",
+            MediaType::Movies,
+            &[QualityTier::WebDl1080p],
+            QualityTier::WebDl1080p,
+        ),
+    )
+    .await;
+    let (_client, dl) = import_movie_tick(
+        storage,
+        collaborators,
+        placement.root_folder_id,
+        placement.quality_profile_id,
+        603,
+        handle,
+        "Relocated",
+    )
+    .await;
+    (lib, dl)
+}
+
+// A minimal subscriber recording each event's level + message, so a test can assert the level an import-loop skip logs at without a tracing-capture dependency.
+#[derive(Clone, Default)]
+struct EventRecorder {
+    events: Arc<std::sync::Mutex<Vec<(tracing::Level, String)>>>,
+}
+
+impl EventRecorder {
+    fn messages_at(&self, level: tracing::Level) -> Vec<String> {
+        self.events
+            .lock()
+            .expect("recorder lock")
+            .iter()
+            .filter(|(lvl, _)| *lvl == level)
+            .map(|(_, msg)| msg.clone())
+            .collect()
+    }
+}
+
+struct MessageVisitor {
+    message: String,
+}
+
+impl tracing::field::Visit for MessageVisitor {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if field.name() == "message" {
+            self.message = format!("{value:?}");
+        }
+    }
+}
+
+impl tracing::Subscriber for EventRecorder {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut visitor = MessageVisitor {
+            message: String::new(),
+        };
+        event.record(&mut visitor);
+        self.events
+            .lock()
+            .expect("recorder lock")
+            .push((*event.metadata().level(), visitor.message));
+    }
+    fn enter(&self, _span: &tracing::span::Id) {}
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+// Serialized via `cargo xtask test:serial`: it installs a thread-local subscriber while tracing caches callsite interest globally.
+#[ignore = "installs a thread-local subscriber: tracing's callsite-interest cache is global, so a sibling test hitting the same import-loop callsite with no subscriber gets it cached as uninteresting and the event is never emitted. Runs serialized via `cargo xtask test:serial`."]
+#[tokio::test]
+async fn untargeted_download_matching_no_movie_logs_a_debug_skip_not_a_warn() {
+    let TestStorage {
+        storage,
+        dir: _db_dir,
+    } = storage().await;
+    let collaborators = removal_collaborators(&storage);
+
+    // No grab-history row means loop_claim yields an untargeted claim, so
+    // the movie loop processes it via its own title match. The download
+    // carries a real video file, so it is not a NoMediaFile skip: the
+    // pipeline finds no matching library movie and returns NoMovieMatch.
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("Breaking.Bad.S03E07.1080p.WEB-DL");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join("Breaking.Bad.S03E07.1080p.WEB-DL.mkv"));
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed("hash-tv", "Breaking Bad S03E07", release);
+
+    let recorder = EventRecorder::default();
+    {
+        let _guard = tracing::subscriber::set_default(recorder.clone());
+        super::import_completed_with_client(&collaborators, 1, &client)
+            .await
+            .expect("import tick");
+    }
+
+    assert!(
+        recorder
+            .messages_at(tracing::Level::WARN)
+            .iter()
+            .all(|msg| !msg.contains("could not import a completed download")),
+        "an expected cross-type skip must not WARN; got warnings: {:?}",
+        recorder.messages_at(tracing::Level::WARN),
+    );
+    assert!(
+        recorder
+            .messages_at(tracing::Level::DEBUG)
+            .iter()
+            .any(|msg| msg.contains("skipped a completed download it does not own")),
+        "the skip must be logged at debug; got debug events: {:?}",
+        recorder.messages_at(tracing::Level::DEBUG),
+    );
+
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn the_movie_import_loop_does_not_poll_a_soulseek_client() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let slskd = MockServer::start().await;
+    seed_client(&storage, DownloadClientKind::Soulseek, &slskd.uri()).await;
+    let collaborators = quiet_collaborators(&storage);
+
+    let mut carry = ();
+    for client in crate::acquire::import_loop::ImportLeg::clients(&collaborators)
+        .await
+        .expect("the enabled clients")
+    {
+        crate::acquire::import_loop::ImportLeg::import_client(
+            &collaborators,
+            client.id,
+            client.client.as_ref(),
+            &mut carry,
+        )
+        .await
+        .expect("import tick");
+    }
+
+    assert_eq!(
+        0,
+        slskd.received_requests().await.unwrap_or_default().len(),
+        "Soulseek carries no movie download, so the movie import tick never asks slskd",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_claimed_movie_download_holding_only_an_archive_retires_its_grab() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    record_movie_grab(&storage, Some(movie_id), "hash-rar").await;
+
+    let _dl = tick_over_one_file(&storage, "hash-rar", "test.movie.2024.1080p.web-dl.rar").await;
+
+    assert_eq!(
+        (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+        grab_verdict(&storage, "hash-rar").await,
+        "a download the import can never use is retired and its release blocklisted, not left open forever",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_claimed_movie_download_too_small_for_its_runtime_retires_its_grab() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    let movie_id = seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    record_movie_grab(&storage, Some(movie_id), "hash-tiny").await;
+
+    let _dl = tick_over_one_file(&storage, "hash-tiny", "Test.Movie.2024.1080p.WEB-DL.mkv").await;
+
+    assert_eq!(
+        (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+        grab_verdict(&storage, "hash-tiny").await,
+        "a 1080p file far below the movie's two hours is not the movie: its grab retires and the release is blocklisted",
+    );
+    storage.close().await;
+}
+
+const COPY_HANDLE: &str = "hash-copy";
+const TWO_HOURS: LengthAnswer = Stated(Duration::from_hours(2));
+
+// A movie holding a 720p file, and the completed download of a
+// 1080p copy that would replace it.
+struct StagedCopy {
+    storage: Storage,
+    movie_id: i64,
+    held: PathBuf,
+    copy: PathBuf,
+    client: FakeDownloadClient,
+    _dirs: [TempDir; 3],
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CopyVerdict {
+    grab: (GrabStatus, Option<BlocklistKind>),
+    reason: Option<String>,
+    holds: Vec<QualityTier>,
+}
+
+impl StagedCopy {
+    async fn stage(
+        runtime_minutes: Option<u16>,
+        held_answers: LengthAnswer,
+        copy_answers: LengthAnswer,
+    ) -> Self {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: db } = storage().await;
+        let root_path = lib.path().to_string_lossy();
+        let tiers = [QualityTier::WebDl1080p, QualityTier::WebDl720p];
+        let movie_id = seed_movie_wanting(&storage, &root_path, &tiers, runtime_minutes).await;
+        let held = hold_file(&storage, lib.path(), movie_id, QualityTier::WebDl720p).await;
+        std::fs::write(&held, held_answers.file_end()).expect("write the held file");
+        record_movie_grab(&storage, Some(movie_id), COPY_HANDLE).await;
+        let (client, dl) = stage_completed_download(COPY_HANDLE);
+        let staged = Self {
+            storage,
+            movie_id,
+            held,
+            copy: dl
+                .path()
+                .join("Test.Movie.2024.1080p.WEB-DL/Test.Movie.2024.1080p.WEB-DL.mkv"),
+            client,
+            _dirs: [lib, db, dl],
+        };
+        staged.copy_answers(copy_answers);
+        staged
+    }
+
+    fn copy_answers(&self, answer: LengthAnswer) {
+        OpenOptions::new()
+            .append(true)
+            .open(&self.copy)
+            .and_then(|mut file| std::io::Write::write_all(&mut file, answer.file_end().as_bytes()))
+            .expect("end the copy with its answer");
+    }
+
+    async fn tick(&self) -> CopyVerdict {
+        super::import_completed_with_client(&removal_collaborators(&self.storage), 1, &self.client)
+            .await
+            .expect("import tick");
+        let holds = held_tiers(&self.storage, self.movie_id).await;
+        assert_eq!(
+            holds.contains(&QualityTier::WebDl720p),
+            self.held.exists(),
+            "the held file is on disk for as long as it is recorded",
+        );
+        let reason = self
+            .storage
+            .grab_history()
+            .by_external_id(COPY_HANDLE)
+            .await
+            .expect("grab lookup")
+            .expect("grab row")
+            .failure_reason;
+        CopyVerdict {
+            grab: grab_verdict(&self.storage, COPY_HANDLE).await,
+            reason,
+            holds,
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_claimed_movie_download_far_shorter_than_its_runtime_retires_its_grab() {
+    let staged = StagedCopy::stage(Some(120), TWO_HOURS, Stated(Duration::from_mins(6))).await;
+
+    let verdict = staged.tick().await;
+
+    assert_eq!(
+        CopyVerdict {
+            grab: (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+            reason: Some("completed download's video is only 6 of 120 minutes long".to_owned()),
+            holds: vec![QualityTier::WebDl720p],
+        },
+        verdict,
+        "the grab retires with its reason, its release is blocklisted, the held file stays",
+    );
+    staged.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_copy_refused_for_the_held_movie_file_blocklists_its_release_for_a_while() {
+    let staged = StagedCopy::stage(None, LengthAnswer::Unstated, TWO_HOURS).await;
+
+    let verdict = staged.tick().await;
+
+    assert_eq!(
+        CopyVerdict {
+            grab: (GrabStatus::Failed, Some(BlocklistKind::Temporary)),
+            reason: Some(
+                "the file in the library states no length cider can read, so it was not \
+                     replaced"
+                    .to_owned()
+            ),
+            holds: vec![QualityTier::WebDl720p],
+        },
+        verdict,
+        "the release is not at fault for a held file of unknown length",
+    );
+    let failures = staged
+        .storage
+        .movie_history()
+        .consecutive_failures(staged.movie_id)
+        .await
+        .expect("the movie's failure streak");
+    assert_ne!(
+        ConsecutiveFailures::none(),
+        failures,
+        "the refusal counts for the backoff, which spaces the next searches",
+    );
+    staged.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_download_cider_could_not_ask_for_its_length_waits_for_the_next_tick() {
+    let staged = StagedCopy::stage(Some(120), TWO_HOURS, LengthAnswer::Fails).await;
+
+    let failed = staged.tick().await;
+    staged.copy_answers(TWO_HOURS);
+    let asked_again = staged.tick().await;
+
+    assert_eq!(
+        [
+            CopyVerdict {
+                grab: (GrabStatus::Grabbed, None),
+                reason: None,
+                holds: vec![QualityTier::WebDl720p],
+            },
+            CopyVerdict {
+                grab: (GrabStatus::Imported, None),
+                reason: None,
+                holds: vec![QualityTier::WebDl1080p],
+            },
+        ],
+        [failed, asked_again],
+        "nothing is decided until the file answers",
+    );
+    staged.storage.close().await;
+}
+
+// A 700 MiB file holds two hours of 1080p but not of 2160p.
+#[tokio::test]
+async fn a_claimed_file_naming_no_tier_is_held_to_its_grab_title_s_runtime_floor() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    let placement = Placement::seed(
+        &storage,
+        &lib.path().to_string_lossy(),
+        test_util::quality_profile(
+            "4K",
+            MediaType::Movies,
+            &FOUR_K_ORDER,
+            QualityTier::WebDl2160p,
+        ),
+    )
+    .await;
+    let movie_id = storage
+        .movies()
+        .create(&NewMovie {
+            year: Some(2024),
+            runtime_minutes: Some(120),
+            digital_release_at: Some(at(1_000)),
+            added_at: at(2_000),
+            ..test_util::new_movie(603, "Test Movie", placement)
+        })
+        .await
+        .expect("create movie")
+        .id;
+    let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("hash-small".to_owned()),
+            media_target: Some(movie_target(movie_id)),
+            ..test_util::new_grab("rid-hash-small", UHD_COPY, 100)
+        })
+        .await
+        .expect("grab");
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("a1b2c3d4");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join("a1b2c3d4.mkv"));
+    let client = FakeDownloadClient::new();
+    client.add_completed("hash-small", "a1b2c3d4", release);
+
+    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        .await
+        .expect("import tick");
+
+    assert_eq!(
+        (
+            (GrabStatus::Failed, Some(BlocklistKind::Permanent)),
+            vec![QualityTier::BluRay1080p],
+            true,
+        ),
+        (
+            grab_verdict(&storage, "hash-small").await,
+            held_tiers(&storage, movie_id).await,
+            held.exists(),
+        ),
+        "a file too small for two hours of the 2160p its grab's title names is no copy of the \
+             movie: its grab retires as unusable and the held Blu-ray stays",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_untargeted_movie_download_holding_only_an_archive_is_left_alone() {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage { storage, dir: _db } = storage().await;
+    seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
+    record_movie_grab(&storage, None, "hash-raw-rar").await;
+
+    let _dl =
+        tick_over_one_file(&storage, "hash-raw-rar", "test.movie.2024.1080p.web-dl.rar").await;
+
+    assert_eq!(
+        (GrabStatus::Grabbed, None),
+        grab_verdict(&storage, "hash-raw-rar").await,
+        "a download no movie grab is behind may belong to another loop, so the movie loop never retires it",
+    );
+    storage.close().await;
+}
+
+async fn tick_over_one_file(storage: &Storage, handle: &str, file_name: &str) -> TempDir {
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    std::fs::write(release.join(file_name), b"a few bytes").expect("download file");
+    let client = FakeDownloadClient::new();
+    client.add_completed(handle, "Test Movie", release);
+    super::import_completed_with_client(&removal_collaborators(storage), 1, &client)
+        .await
+        .expect("import tick");
+    dl
+}
+
+async fn grab_verdict(storage: &Storage, handle: &str) -> (GrabStatus, Option<BlocklistKind>) {
+    let grab = storage
+        .grab_history()
+        .by_external_id(handle)
+        .await
+        .expect("grab lookup")
+        .expect("grab row");
+    let kind = storage
+        .blocklist()
+        .list()
+        .await
+        .expect("blocklist")
+        .into_iter()
+        .find(|entry| entry.release_id == grab.release_id)
+        .map(|entry| entry.kind);
+    (grab.status, kind)
+}
+
+async fn stage_completed_movie() -> (
+    cider_test_support::FakeDownloadClient,
+    Storage,
+    (TempDir, TempDir, TempDir),
+) {
+    let lib = TempDir::new().expect("library dir");
+    let TestStorage {
+        storage,
+        dir: db_dir,
+    } = storage().await;
+    let root_path = lib.path().to_string_lossy().into_owned();
+    let movie_id = seed_movie_rooted(&storage, &root_path).await;
+    storage
+        .grab_history()
+        .insert(&NewGrab {
+            external_id: Some("hash-movie".to_owned()),
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie_id,
+            }),
+            ..test_util::new_grab("rid-movie", "Test Movie 2024", 100)
+        })
+        .await
+        .expect("grab");
+
+    let dl = TempDir::new().expect("download dir");
+    let release = dl.path().join("Test.Movie.2024.1080p.WEB-DL");
+    std::fs::create_dir_all(&release).expect("mkdir release");
+    stage_feature_sized_media(&release.join("Test.Movie.2024.1080p.WEB-DL.mkv"));
+
+    let client = cider_test_support::FakeDownloadClient::new();
+    client.add_completed("hash-movie", "Test Movie", release);
+    (client, storage, (lib, db_dir, dl))
+}
+
+#[tokio::test]
+async fn loop_claim_treats_missing_grab_row_as_untargeted() {
+    use cider_core::MediaType;
+
+    use crate::acquire::{LoopClaim, loop_claim};
+
+    let TestStorage { storage, dir: _dir } = storage().await;
+    // No grab history row for this handle: a genuinely untargeted download is
+    // claimed by every loop for its own title match.
+    assert!(
+        matches!(
+            loop_claim(&storage, 1, "unknown-handle", MediaType::Movies).await,
+            LoopClaim::Untargeted(None)
+        ),
+        "a successful read with no row is untargeted, not skipped",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn loop_claim_skips_on_a_grab_history_read_error() {
+    use cider_core::MediaType;
+
+    use crate::acquire::{LoopClaim, loop_claim};
+
+    let TestStorage { storage, dir: _dir } = storage().await;
+    // Closing the pool turns every subsequent query into an Err — a transient
+    // DB read failure. The loop must skip this download (retry next tick),
+    // not fall through to the untargeted title-match path and cross-process it.
+    storage.close().await;
+    assert!(
+        matches!(
+            loop_claim(&storage, 1, "any-handle", MediaType::Movies).await,
+            LoopClaim::Skip
+        ),
+        "a grab-history read error must skip, not be treated as untargeted",
+    );
+}
+
+#[tokio::test]
+async fn loop_claim_resolves_the_grab_of_the_completing_client_not_a_shared_handle() {
+    use cider_core::{GrabTargetKind, MediaType};
+    use cider_storage::{GrabTarget, NewGrab};
+
+    use crate::acquire::{LoopClaim, loop_claim};
+
+    // Two clients hold the same info-hash, each grabbed for a different
+    // movie. The import loop that completed a download on client 1 must claim
+    // client 1's movie, and client 2's must claim client 2's — resolving by the
+    // handle alone would hand both loops whichever grab was recorded most
+    // recently.
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let insert = |client: i64, release: &str, movie_id: i64, at_secs: i64| {
+        let storage = &storage;
+        let release = release.to_owned();
+        async move {
+            let movie = GrabTarget {
+                kind: GrabTargetKind::Movie,
+                id: movie_id,
+            };
+            seed_title(storage, movie).await;
+            storage
+                .grab_history()
+                .insert(&NewGrab {
+                    download_client: client,
+                    external_id: Some("hash-shared".to_owned()),
+                    media_target: Some(movie),
+                    ..test_util::new_grab(&release, "Shared.Hash.1080p", at_secs)
+                })
+                .await
+                .expect("insert grab");
+        }
+    };
+    // Client 2's grab is the newer one — a handle-only lookup would return it
+    // for both clients.
+    insert(1, "rid-c1", 100, 1_000).await;
+    insert(2, "rid-c2", 200, 2_000).await;
+
+    assert!(
+        matches!(
+            loop_claim(&storage, 1, "hash-shared", MediaType::Movies).await,
+            LoopClaim::Claim(claimed) if claimed.target_id == 100,
+        ),
+        "client 1's completed download claims client 1's movie",
+    );
+    assert!(
+        matches!(
+            loop_claim(&storage, 2, "hash-shared", MediaType::Movies).await,
+            LoopClaim::Claim(claimed) if claimed.target_id == 200,
+        ),
+        "client 2's completed download claims client 2's movie",
+    );
+    storage.close().await;
+}
+
+mod already_held {
+    use cider_core::GrabStatus;
+
+    use super::{
+        FakeDownloadClient, TmdbId, import_movie, record_movie_grab, removal_collaborators,
+        removal_grab_status,
+    };
+
+    #[tokio::test]
+    async fn a_movie_grab_over_the_file_the_library_holds_is_imported_and_leaves_its_client() {
+        let (_first, storage, (_lib, _db, dl)) = import_movie().await;
+        let movie_id = storage
+            .movies()
+            .by_tmdb_id(TmdbId::try_from(603_u32).expect("tmdb id"))
+            .await
+            .expect("read movie")
+            .expect("movie row")
+            .id;
+        record_movie_grab(&storage, Some(movie_id), "hash-again").await;
+        let client = FakeDownloadClient::new();
+        client.add_completed(
+            "hash-again",
+            "Test Movie",
+            dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
+        );
+
+        super::super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+            .await
+            .expect("second import tick");
+
+        let removed: Vec<(String, bool)> = client
+            .removed()
+            .into_iter()
+            .map(|(handle, delete_files)| (handle.external_id, delete_files))
+            .collect();
+        assert_eq!(
+            (vec![("hash-again".to_owned(), true)], GrabStatus::Imported),
+            (removed, removal_grab_status(&storage, "hash-again").await),
+            "a typed grab whose file the library already holds byte for byte is \
+                 finalized as the TV loop does: grab imported, download removed with its files",
+        );
+        storage.close().await;
+    }
+}
