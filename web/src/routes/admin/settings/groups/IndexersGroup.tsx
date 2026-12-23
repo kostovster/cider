@@ -1,10 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router";
-import { toast } from "sonner";
 import { Plus, Power, PowerOff, RadioTower, Rss, Trash2 } from "lucide-react";
 
-import { api } from "@/lib/api";
 import type { IndexerView } from "@/lib/api";
 import {
   hostOf,
@@ -30,14 +28,12 @@ import {
 import { QueryBand } from "@/components/blocks/query-band";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
-import { useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useConnectionsChanged } from "@/hooks/useConnectionsChanged";
 import { useLayout } from "@/hooks/useLayout";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
-import { useConnectionTests } from "./connection-test";
+import { useIndexerActions, type IndexerActions } from "./indexer-actions";
 
 function chipOf(indexer: IndexerView) {
   if (!indexer.enabled) {
@@ -77,6 +73,56 @@ function phoneDetailOf(indexer: IndexerView): string {
     : indexerPhoneUsage(indexer);
 }
 
+function IndexerListRow({
+  indexer,
+  editor,
+  actions,
+}: {
+  indexer: IndexerView;
+  editor: IndexerEditorState;
+  actions: IndexerActions;
+}) {
+  const reason = sitsOut(indexer) ? sitOutReason(indexer.sit_out) : null;
+  const open = editor.isOpen(indexer.id);
+  return (
+    <ConnectionRow
+      icon={isSoulseek(indexer) ? RadioTower : Rss}
+      name={indexer.name}
+      chip={chipOf(indexer)}
+      reason={reason?.text}
+      reasonTone={reason?.tone}
+      detail={detailOf(indexer)}
+      phoneDetail={phoneDetailOf(indexer)}
+      fix={indexerFix(indexer)}
+      // Fire-and-forget is safe: the test shows every outcome itself.
+      onTest={() => void actions.test(indexer)}
+      testPending={actions.isTesting(indexer.id)}
+      open={open}
+      onEdit={open ? editor.requestClose : () => editor.open({ stored: indexer })}
+      pane={<IndexerPane editor={editor} satOut={indexer.sit_out !== null} />}
+      actions={[
+        {
+          id: indexer.enabled ? "disable" : "enable",
+          label: indexer.enabled ? "Disable" : "Enable",
+          icon: indexer.enabled ? PowerOff : Power,
+          // Fire-and-forget is safe: toggleEnabled shows every failure under the row.
+          onSelect: () => void actions.toggleEnabled(indexer),
+        },
+        {
+          id: "delete",
+          label: "Delete",
+          icon: Trash2,
+          destructive: true,
+          // Fire-and-forget is safe: a refused delete stays in its dialog, and one whose
+          // dialog another confirm replaced shows under the row.
+          onSelect: () => void actions.remove(indexer),
+        },
+      ]}
+      note={actions.note(indexer.id)}
+    />
+  );
+}
+
 // The pane opens only once the list has loaded, so a link that lands first still opens it.
 function useOpenSoulseekOnAnchor(
   editor: IndexerEditorState,
@@ -108,11 +154,9 @@ function useOpenSoulseekOnAnchor(
  */
 export function IndexersGroup() {
   const layout = useLayout();
-  const { confirm, dialog } = useConfirmDialog();
   const addButton = useRef<HTMLButtonElement>(null);
 
   const indexers = useQuery(queries.indexers());
-  const refresh = useConnectionsChanged();
   const editor = useIndexerEditor({
     listed: indexers.data,
     guardId: (target) =>
@@ -121,51 +165,7 @@ export function IndexersGroup() {
         : "sources.indexers",
   });
   useOpenSoulseekOnAnchor(editor, indexers.data);
-  const tests = useConnectionTests<IndexerView>({
-    run: (indexer) => api.testIndexer(indexer.id),
-    refresh,
-    passed: (indexer) =>
-      indexer.sit_out === null
-        ? `${indexer.name} answered`
-        : `${indexer.name} answered and is back in searches`,
-  });
-
-  const setEnabled = (
-    indexer: IndexerView,
-    { enabled, undoable }: { enabled: boolean; undoable: boolean },
-  ): Promise<void> =>
-    tests.write(
-      indexer.id,
-      async () => {
-        await api.updateIndexer(indexer.id, { enabled });
-        if (undoable) {
-          toast(`${indexer.name} ${enabled ? "enabled" : "disabled"}`, {
-            action: {
-              label: "Undo",
-              // Fire-and-forget is safe: setEnabled shows every failure under the row.
-              onClick: () => void setEnabled(indexer, { enabled: !enabled, undoable: false }),
-            },
-          });
-        }
-      },
-      `Couldn't ${enabled ? "enable" : "disable"} ${indexer.name}.`,
-    );
-
-  const remove = (indexer: IndexerView) =>
-    tests.write(
-      indexer.id,
-      () =>
-        confirm({
-          title: `Delete ${indexer.name}?`,
-          description: "cider stops searching this indexer. This can't be undone.",
-          confirmLabel: "Delete",
-          action: () => api.deleteIndexer(indexer.id),
-          returnFocus: (deleted) =>
-            deleted ? (addButton.current ?? document.getElementById("indexers")) : null,
-        }),
-      `Couldn't delete ${indexer.name}.`,
-      { clearFirst: false },
-    );
+  const actions = useIndexerActions(addButton);
 
   const handleAdd = () => editor.open({ seed: "new" });
   useFocusOnClose(editor.target?.seed === "new", addButton);
@@ -190,48 +190,9 @@ export function IndexersGroup() {
       </PhoneHeaderAction>
     );
 
-  const row = (indexer: IndexerView) => {
-    const reason = sitsOut(indexer) ? sitOutReason(indexer.sit_out) : null;
-    const open = editor.isOpen(indexer.id);
-    return (
-      <ConnectionRow
-        key={indexer.id}
-        icon={isSoulseek(indexer) ? RadioTower : Rss}
-        name={indexer.name}
-        chip={chipOf(indexer)}
-        reason={reason?.text}
-        reasonTone={reason?.tone}
-        detail={detailOf(indexer)}
-        phoneDetail={phoneDetailOf(indexer)}
-        fix={indexerFix(indexer)}
-        // Fire-and-forget is safe: the test shows every outcome itself.
-        onTest={() => void tests.test(indexer)}
-        testPending={tests.isTesting(indexer.id)}
-        open={open}
-        onEdit={open ? editor.requestClose : () => editor.open({ stored: indexer })}
-        pane={<IndexerPane editor={editor} satOut={indexer.sit_out !== null} />}
-        actions={[
-          {
-            id: indexer.enabled ? "disable" : "enable",
-            label: indexer.enabled ? "Disable" : "Enable",
-            icon: indexer.enabled ? PowerOff : Power,
-            // Fire-and-forget is safe: setEnabled shows every failure under the row.
-            onSelect: () => void setEnabled(indexer, { enabled: !indexer.enabled, undoable: true }),
-          },
-          {
-            id: "delete",
-            label: "Delete",
-            icon: Trash2,
-            destructive: true,
-            // Fire-and-forget is safe: a refused delete stays in its dialog, and one whose
-            // dialog another confirm replaced shows under the row.
-            onSelect: () => void remove(indexer),
-          },
-        ]}
-        note={tests.note(indexer.id)}
-      />
-    );
-  };
+  const row = (indexer: IndexerView) => (
+    <IndexerListRow key={indexer.id} indexer={indexer} editor={editor} actions={actions} />
+  );
 
   return (
     <SettingsGroup
@@ -282,7 +243,7 @@ export function IndexersGroup() {
         </RowSection>
       )}
       {editor.discardDialog}
-      {dialog}
+      {actions.dialog}
     </SettingsGroup>
   );
 }
