@@ -22,6 +22,7 @@ mod outcome;
 mod own_length;
 pub mod parse;
 mod partial;
+pub(crate) mod payload;
 // A module for the same reason as `folder_split`.
 pub mod rejudge;
 mod rescan;

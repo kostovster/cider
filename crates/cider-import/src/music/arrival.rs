@@ -6,8 +6,8 @@ use cider_storage::{CopySettled, Replacement, SettledUnit, Storage};
 use super::duplicates::{HeldFiles, TaggedSource};
 use super::import::Landing;
 use super::outcome::MusicImportOutcome;
+use super::payload;
 use super::settling::{self, Naming, Placing, Target};
-use super::tags;
 use crate::error::ImportError;
 use crate::fs::{self, Duplicate, FileOpError, PendingReplacement};
 use crate::landing;
@@ -168,7 +168,7 @@ impl HeldReplacement<'_> {
                 fs::exists(path).await?
                     && !landing::recorded_anywhere(self.storage, &path.display().to_string())
                         .await?
-                    && tags::carries_audio_of(path, self.landing.source).await?
+                    && payload::carries_audio_of(path, self.landing.source).await?
             }
             None => false,
         };

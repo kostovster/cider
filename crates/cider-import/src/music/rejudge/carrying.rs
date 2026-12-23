@@ -19,7 +19,7 @@ use crate::{landing, reference};
 use super::super::folder::AlbumFolder;
 use super::super::partial;
 use super::super::settling::{self, Naming, TitlePlacement};
-use super::super::tags;
+use super::super::{payload, tags};
 use super::judging::Recorded;
 use super::planning::{Action, Planned};
 
@@ -264,7 +264,7 @@ async fn placed_before(storage: &Storage, name: &Path, source: &Path) -> Result<
         .await
         .map_err(Refusal::ReadName)?;
     let ours = !recorded
-        && tags::carries_audio_of(name, source)
+        && payload::carries_audio_of(name, source)
             .await
             .map_err(|err| Refusal::ReadName(err.into()))?;
     ours.then_some(true)

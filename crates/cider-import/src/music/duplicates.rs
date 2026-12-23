@@ -14,7 +14,7 @@ use cider_storage::Storage;
 
 use super::matching::{self, AS_WRITTEN, CandidateTrack, SlotMatch};
 use super::parse::{self, FilePlacement, MusicTags};
-use super::tags;
+use super::payload;
 use crate::error::ImportError;
 use crate::landing;
 use crate::place::{self, TitleFolder};
@@ -135,7 +135,10 @@ impl HeldFiles {
                     held.copy.length.zip(length).is_some_and(|(held, file)| {
                         held.abs_diff(file) <= settle::AUDIO_LENGTH_BAR
                     });
-                if near && held.path() != source && tags::same_payload(source, held.path()).await? {
+                if near
+                    && held.path() != source
+                    && payload::same_payload(source, held.path()).await?
+                {
                     same.insert(held.path().to_path_buf(), Heard::Payload);
                 }
             }

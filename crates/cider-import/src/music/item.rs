@@ -20,7 +20,7 @@ use super::own_length::{self, Asked, Listings};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
-use super::{arrival, tags};
+use super::{arrival, payload, tags};
 
 // What the naming scheme writes between a track file name's number, its
 // compilation artist and its title.
@@ -371,7 +371,7 @@ impl ItemFile<'_> {
         let at = destination.path();
         let unrecorded =
             !landing::recorded_anywhere(self.pipeline.storage, &at.display().to_string()).await?;
-        if unrecorded && tags::carries_audio_of(at, self.source).await? {
+        if unrecorded && payload::carries_audio_of(at, self.source).await? {
             self.record_placed(landing, at).await
         } else if unrecorded && stream_unreadable(at).await? {
             self.beside_unreadable(landing, naming, destination, roots)
