@@ -17,7 +17,7 @@ import { PlexCleanup } from "@/routes/admin/settings/sections/PlexCleanup";
 import { Quality } from "@/routes/admin/settings/sections/Quality";
 import { Sources } from "@/routes/admin/settings/sections/Sources";
 import { UsersAccess } from "@/routes/admin/settings/sections/UsersAccess";
-import { UserPage } from "@/routes/admin/settings/users/UsersGroup";
+import { UserPage } from "@/routes/admin/settings/users/UserPage";
 
 // Settings paths, kept as deep links into the section and group that replaced them.
 const LEGACY_SETTINGS_REDIRECTS: ReadonlyArray<readonly [string, string]> = [

@@ -10,7 +10,7 @@ import { renderWithProviders } from "@/test/render";
 import { makeApiKeyView, makeUserView } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
 import { serveMe, serveUsers } from "@/test/users";
-import { UserPage } from "@/routes/admin/settings/users/UsersGroup";
+import { UserPage } from "@/routes/admin/settings/users/UserPage";
 
 describe("A user's page", () => {
   beforeEach(() => serveMe());
