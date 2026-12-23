@@ -730,6 +730,28 @@ describe("Series page", () => {
     expect(screen.getByText("1 hour")).toBeInTheDocument();
   });
 
+  it("dates its history anew as time passes, with nothing sent", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
+    const opened = new Date(2026, 11, 1, 12).getTime();
+    vi.setSystemTime(opened);
+    // A day is written with its year once it lies more than 182 days back: here 30 s from now.
+    const at = new Date(opened - 182 * 86_400_000 + 30_000).toISOString();
+    const [row] = MOBLAND.history;
+    if (row === undefined) {
+      throw new Error("a history row expected");
+    }
+    serveSeries({ history: [{ ...row, created_at: at }] });
+    renderAtRoute();
+    await screen.findByText("2 Jun");
+
+    act(() => vi.advanceTimersByTime(60_000));
+
+    expect(screen.getByText("2 Jun 2026")).toBeInTheDocument();
+  });
+
   it("opens a filed episode's files and deletes one", async () => {
     stubDesktop();
     serveSeries();

@@ -1,0 +1,50 @@
+name: Something does not work
+description: cider does something wrong, or stopped doing something
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Is it about security?** Please [report it privately](https://github.com/kostovster/cider/security/advisories/new) instead.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+      description: Name the page or the title it is about. A picture helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can it be repeated?
+      placeholder: |
+        1. Open a movie that ...
+        2. Choose ...
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The image tag, or the first lines of cider's log.
+      placeholder: v0.72.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run cider?
+      options:
+        - Docker
+        - Built from source
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines from that moment
+      description: "With Docker: `docker compose logs cider`. **Look through them first and take out passwords, API keys and addresses you do not want to show.** Everything here is public."
+      render: text
+    validations:
+      required: false

@@ -211,7 +211,6 @@ pub(crate) mod contention {
                 .expect("the unit completes once the writer is released")
         }
 
-        #[cfg(feature = "auth")]
         pub async fn answer_without_the_writer<F>(self, unit: F) -> F::Output
         where
             F: Future,

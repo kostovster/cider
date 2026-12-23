@@ -2181,15 +2181,19 @@ impl<'a> SearchService<'a> {
         kept: &[ReleaseView],
         matched_at: i64,
     ) -> Result<(), SearchServiceError> {
-        for view in kept {
-            if let Some(matched) = &view.soulseek_match {
-                self.storage
-                    .soulseek_expectations()
-                    .upsert(&view.release_id, matched, matched_at)
-                    .await?;
-            }
-        }
-        Ok(())
+        let matches: Vec<(&str, &SoulseekMatch)> = kept
+            .iter()
+            .filter_map(|view| {
+                view.soulseek_match
+                    .as_ref()
+                    .map(|matched| (view.release_id.as_str(), matched))
+            })
+            .collect();
+        self.storage
+            .soulseek_expectations()
+            .record(&matches, matched_at)
+            .await
+            .map_err(SearchServiceError::from)
     }
 
     // Runs under the API clamp; Soulseek, the one leg needing longer, has a path of its own.
@@ -3529,11 +3533,7 @@ pub fn parse_release_url(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
 // `remote_dir` is an opaque slskd argument, never a local filesystem path; `..`, drive letters, and UNC prefixes pass through by design.
 fn parse_peer_folder(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
     SlskAddress::parse(raw)
-        .filter(|address| {
-            [&address.peer, &address.path]
-                .into_iter()
-                .all(|half| !half.is_empty() && !has_control_char(half))
-        })
+        .filter(SlskAddress::is_well_formed)
         .map(|SlskAddress { peer, path }| ReleaseUrl::PeerFolder {
             peer,
             remote_dir: path,
@@ -3544,11 +3544,6 @@ fn parse_peer_folder(raw: &str) -> Result<ReleaseUrl, SearchServiceError> {
                     .to_owned(),
             )
         })
-}
-
-// A legitimate Soulseek peer / folder never carries one, and refusing at the seam kills log/terminal-injection and NUL-in-path hazards instead of pushing the obligation downstream.
-fn has_control_char(s: &str) -> bool {
-    s.bytes().any(|b| b < 0x20 || b == 0x7F)
 }
 
 /// Tell an `.nzb` release from a `.torrent` one by the indexer that serves it.
@@ -10917,9 +10912,11 @@ mod test {
         with_soulseek(&storage, &slskd).await;
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url("slsk://peer/Album"),
-                &folder_match(2, "Album"),
+            .record(
+                &[(
+                    &super::release_id_of_url("slsk://peer/Album"),
+                    &folder_match(2, "Album"),
+                )],
                 100,
             )
             .await
@@ -11050,7 +11047,7 @@ mod test {
         let key = super::release_id_of_url("slsk://peer/Album");
         storage
             .soulseek_expectations()
-            .upsert(&key, &folder_match(2, "Album"), 100)
+            .record(&[(&key, &folder_match(2, "Album"))], 100)
             .await
             .expect("persist the match-time expectation");
 
@@ -11270,6 +11267,67 @@ mod test {
         storage.close().await;
     }
 
+    #[tokio::test]
+    async fn an_album_search_records_every_folder_it_matched() {
+        const PEERS: [&str; 3] = ["anna", "boris", "clara"];
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let answers = PEERS.map(|peer| {
+            serde_json::json!({
+                "username": peer, "hasFreeUploadSlot": true, "uploadSpeed": 1000, "queueLength": 0,
+                "files": [
+                    {"filename": format!(r"{peer}\Some\Album\01 One.flac"), "size": 100},
+                    {"filename": format!(r"{peer}\Some\Album\02 Two.flac"), "size": 100}
+                ]
+            })
+        });
+        let server = slskd_finding(serde_json::json!(answers)).await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+
+        let found = SearchService::new(&storage, dialling_cache())
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .expect("the album leg");
+
+        let mut links: Vec<String> = found
+            .kept
+            .into_iter()
+            .map(|copy| copy.download_url)
+            .collect();
+        links.sort();
+        let mut recorded = Vec::new();
+        for link in &links {
+            recorded.push(
+                storage
+                    .soulseek_expectations()
+                    .get(&super::release_id_of_url(link))
+                    .await
+                    .expect("the expectation reads"),
+            );
+        }
+        assert_eq!(
+            PEERS
+                .map(|peer| Some(folder_match(2, &format!(r"{peer}\Some\Album"))))
+                .to_vec(),
+            recorded,
+            "each offered folder is recorded under its own link: {links:?}",
+        );
+        storage.close().await;
+    }
+
     async fn slskd_batch_bodies(server: &MockServer) -> Vec<serde_json::Value> {
         server
             .received_requests()
@@ -11341,7 +11399,7 @@ mod test {
         let other_key = super::release_id_of_url("slsk://peer/OtherAlbum");
         storage
             .soulseek_expectations()
-            .upsert(&other_key, &folder_match(2, "OtherAlbum"), 100)
+            .record(&[(&other_key, &folder_match(2, "OtherAlbum"))], 100)
             .await
             .expect("persist the other folder's expectation");
 
@@ -14214,6 +14272,137 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn the_other_peers_copies_are_offered_beside_a_peer_with_a_control_character_in_its_path()
+    {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let peer = |username: &str, folder: &str| {
+            serde_json::json!({
+                "username": username, "hasFreeUploadSlot": true, "uploadSpeed": 1000,
+                "queueLength": 0,
+                "files": [
+                    {"filename": format!(r"{folder}\01 One.flac"), "size": 100},
+                    {"filename": format!(r"{folder}\02 Two.flac"), "size": 100}
+                ]
+            })
+        };
+        let server = slskd_finding(serde_json::json!([
+            peer("odd", "\0\\Some\\Album"),
+            peer("plain", r"Some\Album"),
+        ]))
+        .await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+
+        let found = SearchService::new(&storage, dialling_cache())
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .map(|found| {
+                found
+                    .kept
+                    .iter()
+                    .map(|copy| copy.download_url.clone())
+                    .collect::<Vec<_>>()
+            });
+
+        assert!(
+            found
+                .as_ref()
+                .is_ok_and(|links| *links == ["slsk://plain/Some%5CAlbum"]),
+            "the plain peer's folder is the one copy offered: {found:?}",
+        );
+        storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_folder_offered_beside_an_extra_file_with_a_control_character_can_be_grabbed() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let names = ["01 One.flac", "02 Two.flac", "03 Bonus\n.flac"];
+        let files = |folder: &str| {
+            names
+                .map(|name| serde_json::json!({"filename": format!("{folder}{name}"), "size": 100}))
+                .to_vec()
+        };
+        let server = slskd_finding(serde_json::json!([{
+            "username": "peer", "hasFreeUploadSlot": true, "uploadSpeed": 1000,
+            "queueLength": 0, "files": files(r"Some\Album\")
+        }]))
+        .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v0/users/peer/directory"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"name": r"Some\Album", "files": files("")}
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(SLSKD_BATCHES))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "batch": {"id": "6f0d3c8e-5a43-4c1e-9d9b-2f1c0a7b8e11", "username": "peer", "transfers": []},
+                "failures": []
+            })))
+            .mount(&server)
+            .await;
+        seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
+        with_soulseek(&storage, &server).await;
+        let service = SearchService::new(&storage, dialling_cache());
+
+        let offered = service
+            .search_soulseek_albums(
+                &some_album(),
+                &super::ExpectedAlbum {
+                    track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
+                },
+                &someone(),
+                &test_util::quality_profile(
+                    "music",
+                    MediaType::Music,
+                    &[QualityTier::Flac],
+                    QualityTier::Flac,
+                ),
+                &SearchTarget::for_library(["Album".to_owned()]),
+                None,
+            )
+            .await
+            .expect("the search succeeds")
+            .kept
+            .into_iter()
+            .next()
+            .expect("the folder is offered on its two other files");
+        let grabbed = service
+            .grab(
+                &GrabRelease {
+                    release_id: offered.release_id,
+                    title: offered.title,
+                    download_url: offered.download_url,
+                    indexer: None,
+                },
+                None,
+                None,
+                100,
+            )
+            .await;
+
+        assert!(
+            grabbed.is_ok(),
+            "the offered folder can be grabbed: {grabbed:?}",
+        );
+        storage.close().await;
+    }
+
     const SLSKD_WINDOW_SEARCHES: usize = 30;
 
     // slskd search-rate budget (30 searches per 220 s window)
@@ -14455,6 +14644,11 @@ mod test {
 
     // A mocked slskd whose every search settles at once with no results.
     async fn settled_slskd_mock() -> MockServer {
+        slskd_finding(serde_json::json!([])).await
+    }
+
+    // A mocked slskd whose every search settles at once with these peers' answers.
+    async fn slskd_finding(responses: serde_json::Value) -> MockServer {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/v0/searches"))
@@ -14466,7 +14660,7 @@ mod test {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "id": "search",
                 "isComplete": true,
-                "responses": []
+                "responses": responses
             })))
             .mount(&server)
             .await;
@@ -14911,9 +15105,11 @@ mod test {
             .to_owned();
         storage
             .soulseek_expectations()
-            .upsert(
-                &super::release_id_of_url(&link),
-                &SoulseekMatch::one_file(folder),
+            .record(
+                &[(
+                    &super::release_id_of_url(&link),
+                    &SoulseekMatch::one_file(folder),
+                )],
                 100,
             )
             .await

@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use cider_core::SoulseekMatch;
+use sqlx::SqliteConnection;
 
 use crate::error::StorageError;
 use crate::pool::Pool;
@@ -23,50 +24,28 @@ impl<'a> SoulseekExpectationRepo<'a> {
         Self { pool }
     }
 
-    /// Record (or refresh) the match-time expectation for `release_id`,
-    /// replacing its count, folders and timestamp, then prune the rows past the
-    /// retention window; a failed prune is logged, never returned.
+    /// Record the match of each `release_id`, all of them or none, replacing the
+    /// count, folders and timestamp an id had (an id given twice keeps its later
+    /// match), then prune the rows past the retention window; a failed prune is
+    /// logged, never returned. With no match, nothing is written or pruned.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] when the expectation write itself fails.
-    pub async fn upsert(
+    /// Returns [`StorageError::Query`] when a match cannot be written.
+    pub async fn record(
         &self,
-        release_id: &str,
-        matched: &SoulseekMatch,
+        matches: &[(&str, &SoulseekMatch)],
         matched_at: i64,
     ) -> Result<(), StorageError> {
-        let count = i64::from(matched.audio_files());
+        if matches.is_empty() {
+            return Ok(());
+        }
         let mut tx = self.pool.begin_immediate().await?;
-        sqlx::query!(
-            r#"INSERT INTO soulseek_match_expectations (release_id, expected_audio_count, matched_at)
-               VALUES (?1, ?2, ?3)
-               ON CONFLICT(release_id) DO UPDATE SET
-                   expected_audio_count = excluded.expected_audio_count,
-                   matched_at = excluded.matched_at"#,
-            release_id,
-            count,
-            matched_at,
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query!(
-            r#"DELETE FROM soulseek_match_folders WHERE release_id = ?1"#,
-            release_id,
-        )
-        .execute(&mut *tx)
-        .await?;
-        for folder in matched.folders() {
-            sqlx::query!(
-                r#"INSERT INTO soulseek_match_folders (release_id, folder) VALUES (?1, ?2)"#,
-                release_id,
-                folder,
-            )
-            .execute(&mut *tx)
-            .await?;
+        for (release_id, matched) in matches {
+            write(&mut tx, release_id, matched, matched_at).await?;
         }
         tx.commit().await?;
         // Housekeeping outside the write unit: a failed prune must not roll back
-        // the expectation the grab reads, and the next write retries it.
+        // the expectations the grab reads, and the next write retries it.
         let cutoff = matched_at - EXPECTATION_TTL_SECS;
         if let Err(err) = sqlx::query!(
             r#"DELETE FROM soulseek_match_expectations WHERE matched_at < ?1"#,
@@ -106,6 +85,43 @@ impl<'a> SoulseekExpectationRepo<'a> {
     }
 }
 
+async fn write(
+    conn: &mut SqliteConnection,
+    release_id: &str,
+    matched: &SoulseekMatch,
+    matched_at: i64,
+) -> Result<(), StorageError> {
+    let count = i64::from(matched.audio_files());
+    sqlx::query!(
+        r#"INSERT INTO soulseek_match_expectations (release_id, expected_audio_count, matched_at)
+               VALUES (?1, ?2, ?3)
+               ON CONFLICT(release_id) DO UPDATE SET
+                   expected_audio_count = excluded.expected_audio_count,
+                   matched_at = excluded.matched_at"#,
+        release_id,
+        count,
+        matched_at,
+    )
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query!(
+        r#"DELETE FROM soulseek_match_folders WHERE release_id = ?1"#,
+        release_id,
+    )
+    .execute(&mut *conn)
+    .await?;
+    for folder in matched.folders() {
+        sqlx::query!(
+            r#"INSERT INTO soulseek_match_folders (release_id, folder) VALUES (?1, ?2)"#,
+            release_id,
+            folder,
+        )
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod test {
     #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
@@ -115,6 +131,7 @@ mod test {
 
     use crate::Storage;
     use crate::error::StorageError;
+    use crate::pool::contention::hold_write_lock;
     use crate::test_util::{TestStorage, storage};
 
     #[tokio::test]
@@ -146,7 +163,7 @@ mod test {
     }
 
     #[tokio::test]
-    async fn upsert_then_get_round_trips_the_count_and_the_folders() {
+    async fn record_then_get_round_trips_the_count_and_the_folders() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.soulseek_expectations();
         assert_eq!(
@@ -155,18 +172,104 @@ mod test {
             "an unrecorded release has no expectation",
         );
         let matched = matching(12, &[r"A\CD1", r"A\CD2"]);
-        repo.upsert("rid", &matched, 1_000).await.expect("upsert");
+        repo.record(&[("rid", &matched)], 1_000)
+            .await
+            .expect("record");
         assert_eq!(Some(matched), repo.get("rid").await.expect("get"));
+    }
+
+    #[tokio::test]
+    async fn every_match_of_a_search_is_recorded_and_the_later_of_one_release_stays() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        storage
+            .soulseek_expectations()
+            .record(
+                &[
+                    ("twice", &matching(8, &[r"A\CD1", r"A\CD2"])),
+                    ("once", &matching(3, &["B"])),
+                    ("twice", &matching(9, &["A"])),
+                ],
+                1_000,
+            )
+            .await
+            .expect("record");
+
+        let counts: Vec<(String, i64, i64)> = sqlx::query_as(
+            "SELECT release_id, expected_audio_count, matched_at
+             FROM soulseek_match_expectations ORDER BY 1",
+        )
+        .fetch_all(storage.pool().read())
+        .await
+        .expect("the expectation rows read");
+        assert_eq!(
+            (
+                vec![
+                    ("once".to_owned(), 3, 1_000),
+                    ("twice".to_owned(), 9, 1_000)
+                ],
+                vec![
+                    ("once".to_owned(), "B".to_owned()),
+                    ("twice".to_owned(), "A".to_owned())
+                ],
+            ),
+            (counts, folder_rows(&storage).await),
+            "each release has one row, a release given twice the count and folders of its later \
+             match",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_match_that_cannot_be_written_fails_the_search_and_keeps_none() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        sqlx::query(
+            "CREATE TRIGGER refuse_second BEFORE INSERT ON soulseek_match_folders
+             WHEN NEW.release_id = 'second'
+             BEGIN SELECT RAISE(ABORT, 'write refused'); END",
+        )
+        .execute(storage.pool().write())
+        .await
+        .expect("refuse the second match");
+        let repo = storage.soulseek_expectations();
+
+        let recorded = repo
+            .record(
+                &[
+                    ("first", &matching(3, &["A"])),
+                    ("second", &matching(4, &["B"])),
+                ],
+                1_000,
+            )
+            .await;
+
+        assert!(
+            matches!(recorded, Err(StorageError::Query { .. })),
+            "the refused write fails the call: {recorded:?}",
+        );
+        assert_eq!(
+            None,
+            repo.get("first").await.expect("get"),
+            "the match written before the refused one is rolled back",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_search_without_a_match_never_waits_for_the_writer() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        hold_write_lock(storage.pool())
+            .await
+            .answer_without_the_writer(storage.soulseek_expectations().record(&[], 1_000))
+            .await
+            .expect("recording nothing succeeds");
     }
 
     #[tokio::test]
     async fn a_rematch_replaces_the_count_and_the_folders() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.soulseek_expectations();
-        repo.upsert("rid", &matching(8, &[r"A\CD1", r"A\CD2"]), 1_000)
+        repo.record(&[("rid", &matching(8, &[r"A\CD1", r"A\CD2"]))], 1_000)
             .await
             .expect("first");
-        repo.upsert("rid", &matching(9, &["A"]), 2_000)
+        repo.record(&[("rid", &matching(9, &["A"]))], 2_000)
             .await
             .expect("second");
         assert_eq!(
@@ -205,16 +308,16 @@ mod test {
     }
 
     #[tokio::test]
-    async fn upsert_prunes_rows_past_the_retention_window_with_their_folders() {
+    async fn record_prunes_rows_past_the_retention_window_with_their_folders() {
         let TestStorage { storage, dir: _dir } = storage().await;
         let repo = storage.soulseek_expectations();
         // An expectation matched long ago...
-        repo.upsert("stale", &matching(3, &["Old"]), 0)
+        repo.record(&[("stale", &matching(3, &["Old"]))], 0)
             .await
             .expect("stale");
         // ...is pruned once a fresh match advances the write clock past the TTL.
         let fresh_at = super::EXPECTATION_TTL_SECS + 1;
-        repo.upsert("fresh", &matching(4, &["New"]), fresh_at)
+        repo.record(&[("fresh", &matching(4, &["New"]))], fresh_at)
             .await
             .expect("fresh");
         assert_eq!(
@@ -230,6 +333,36 @@ mod test {
             ),
             "a row older than the retention window is pruned on the next write, its folders \
              with it",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_prune_keeps_the_new_expectation() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let repo = storage.soulseek_expectations();
+        repo.record(&[("stale", &matching(3, &["Old"]))], 0)
+            .await
+            .expect("stale");
+        sqlx::query(
+            "CREATE TRIGGER refuse_prune BEFORE DELETE ON soulseek_match_expectations
+             BEGIN SELECT RAISE(ABORT, 'prune refused'); END",
+        )
+        .execute(storage.pool().write())
+        .await
+        .expect("refuse every prune");
+
+        let fresh_at = super::EXPECTATION_TTL_SECS + 1;
+        repo.record(&[("fresh", &matching(4, &["New"]))], fresh_at)
+            .await
+            .expect("the expectation is recorded though the prune fails");
+
+        assert_eq!(
+            (Some(matching(3, &["Old"])), Some(matching(4, &["New"]))),
+            (
+                repo.get("stale").await.expect("get stale"),
+                repo.get("fresh").await.expect("get fresh"),
+            ),
+            "a failed prune leaves both the stale and the fresh expectation",
         );
     }
 

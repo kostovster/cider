@@ -169,33 +169,7 @@ mkdir -p ./data
 
 It then listens on `http://127.0.0.1:8080`. `docker build -t cider .` builds the image with nothing but Docker installed. [`examples/`](examples) holds a config file, a systemd unit, and nginx and Cloudflare Tunnel configurations.
 
-<details>
-<summary>How the code is organized, and how to check a change</summary>
-
-| Part | What it holds |
-|---|---|
-| `crates/cider-core`, `cider-parser` | The domain types and the release-name parser: no I/O |
-| `crates/cider-storage` | The SQLite database, its migrations and every query |
-| `crates/cider-indexers`, `cider-download`, `cider-metadata`, `cider-mediaserver` | One adapter per outside service |
-| `crates/cider-search`, `cider-import`, `cider-requests` | The work itself: search and scoring, importing and the library, the request page |
-| `crates/cider-api` | The REST API, the WebSocket and the embedded web interface |
-| `apps/ciderd` | The program: configuration, wiring and the background loops |
-| `web/` | The web interface: React, TypeScript, Tailwind CSS |
-| `xtask/` | Developer commands, run as `cargo xtask <command>` |
-
-Dependencies point inward: an adapter never knows who calls it, and only `ciderd` sees everything. `cargo xtask deps:check` enforces that. The web interface's types are generated from [`docs/openapi.snapshot.json`](docs/openapi.snapshot.json).
-
-To run the main checks CI runs:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --all-targets
-cargo xtask openapi:check
-(cd web && pnpm typecheck && pnpm format:check && pnpm lint && pnpm test)
-```
-
-</details>
+How the code is organized, how to check a change and what a pull request needs: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 
