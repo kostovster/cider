@@ -211,3 +211,6 @@ pub fn delete_blocking(path: &Path) -> Result<(), FileOpError> {
         Err(err) => Err(FileOpError::from_io(path, err)),
     }
 }
+
+#[cfg(test)]
+mod test;

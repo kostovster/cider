@@ -35,7 +35,6 @@ pub(crate) mod temp_name;
 
 pub use cider_common::path::sanitise_component;
 
-pub(crate) use self::delete::delete_second_name;
 use self::roots::{
     ReachableRoot, destination_within_blocking, reachable_root_blocking, target_within_blocking,
 };

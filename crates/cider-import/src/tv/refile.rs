@@ -508,7 +508,8 @@ async fn delete_old_names(plan: &SeriesPlan) {
 
 async fn remove_second_name(plan: &SeriesPlan, name: &Path, kept: &Path) {
     let removed =
-        fs::delete_second_name(plan.roots.clone(), name.to_path_buf(), kept.to_path_buf()).await;
+        fs::delete::delete_second_name(plan.roots.clone(), name.to_path_buf(), kept.to_path_buf())
+            .await;
     if !matches!(removed, Ok(true)) {
         tracing::warn!(
             series_id = plan.series_id,

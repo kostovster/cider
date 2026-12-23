@@ -413,7 +413,7 @@ async fn split(
     }
     for (file, to) in &each.files {
         let old = PathBuf::from(&file.path);
-        let removed = fs::delete_second_name(roots.to_vec(), old.clone(), to.clone()).await;
+        let removed = fs::delete::delete_second_name(roots.to_vec(), old.clone(), to.clone()).await;
         if !matches!(removed, Ok(true)) {
             tracing::warn!(
                 album_id = each.album_id,
@@ -459,7 +459,8 @@ fn logged(each: &Mover, err: &dyn std::error::Error, reason: &'static str) -> &'
 async fn withdraw(roots: &[PathBuf], each: &Mover) {
     for (file, to) in &each.files {
         if let Err(err) =
-            fs::delete_second_name(roots.to_vec(), to.clone(), PathBuf::from(&file.path)).await
+            fs::delete::delete_second_name(roots.to_vec(), to.clone(), PathBuf::from(&file.path))
+                .await
         {
             tracing::warn!(album_id = each.album_id, name = %to.display(), error = %err, "album folder split could not remove a new name of a refused album");
         }
