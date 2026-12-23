@@ -129,6 +129,7 @@ use crate::openapi::OPENAPI_JSON;
 use crate::plex_links::{self, PlexLinks};
 use crate::ready::ready_handler;
 use crate::spa::spa_handler;
+use crate::title_writes;
 use crate::version::version_handler;
 use crate::ws::{EventHub, ws_handler};
 #[cfg(feature = "test-util")]
@@ -437,6 +438,10 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     // /api/openapi.json, or the SPA fallback.
     let authed = operator_routes()
         .into_router()
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            title_writes::tell,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             require_admin_either,
