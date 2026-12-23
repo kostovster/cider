@@ -9,13 +9,14 @@ use cider_storage::repo::search_outcome::SAMPLE_TITLES;
 use jiff::Timestamp;
 use tokio::time::Instant;
 
+use crate::album_match::{Credit, ExpectedAlbum, SoulseekQuery};
+use crate::orchestrator::SearchTarget;
+use crate::release_order::ReleaseOrder;
+
 use super::{
     IndexerFailures, ReleaseView, SearchService, SearchServiceError, SoulseekAlbumSearch,
     TargetedSearch, UnmatchedRelease, VerifyFor,
 };
-use crate::album_match::{Credit, ExpectedAlbum, SoulseekQuery};
-use crate::orchestrator::SearchTarget;
-use crate::release_order::ReleaseOrder;
 
 /// What one album's candidate search asks for.
 pub struct AlbumRequest<'request> {

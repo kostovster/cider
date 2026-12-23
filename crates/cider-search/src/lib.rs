@@ -12,6 +12,8 @@
 
 pub mod album_match;
 mod client_cache;
+#[cfg(test)]
+mod fixtures;
 mod health;
 mod movie_service;
 mod orchestrator;

@@ -8,8 +8,7 @@
 //!
 //! Search results are ephemeral — there is no server-side cache.
 
-use std::collections::hash_map::DefaultHasher;
-use std::collections::hash_map::Entry;
+use std::collections::hash_map::{DefaultHasher, Entry};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::hash::{Hash as _, Hasher as _};
@@ -17,19 +16,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use cider_http::cache::CacheStatus;
-use cider_http::client::RedirectPolicy;
-use cider_http::egress::EgressGuard;
-use cider_http::error::{HttpError, read_body_capped};
-use futures_util::future;
-use jiff::Timestamp;
-use serde::{Deserialize, Serialize};
-use sha2::{Digest as _, Sha256};
-use tokio::sync::OnceCell;
-use tokio::task::{JoinError, JoinSet};
-use url::{ParseError, Url};
-use utoipa::ToSchema;
-
 use cider_common::config::SecretString;
 use cider_common::hex;
 use cider_common::settings_validation::{
@@ -48,6 +34,10 @@ use cider_download::{
     FileSelection, PathMappings, PeerFile, QueueItem, QueueState, ReleaseUrl, ReleaseUrlKind,
     TransferFailures, WantedFiles, build as build_download,
 };
+use cider_http::cache::CacheStatus;
+use cider_http::client::RedirectPolicy;
+use cider_http::egress::EgressGuard;
+use cider_http::error::{HttpError, read_body_capped};
 use cider_indexers::{
     Grabbable, Indexer, IndexerCategory, IndexerError, IndexerId, Release, SearchRequest, Session,
     TrackerConfig, build as build_tracker, build_grabbable,
@@ -57,6 +47,14 @@ use cider_storage::{
     GrabRegistration, GrabTarget, GrabbedBy, IndexerRecord, IndexerSearchOutcome, NewGrab,
     SearchDial, SearchOutcomeKind, SitOutChange, SourceCause, SourceNames, Storage, StorageError,
 };
+use futures_util::future;
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use tokio::sync::OnceCell;
+use tokio::task::{JoinError, JoinSet};
+use url::{ParseError, Url};
+use utoipa::ToSchema;
 
 use crate::AdapterCache;
 use crate::album_match::{
@@ -74,6 +72,8 @@ use crate::scoring::{
 use crate::torrent_meta::{self, FileListing};
 
 mod album_search;
+#[cfg(test)]
+mod fixtures;
 mod track_search;
 
 pub use album_search::{
@@ -83,9 +83,11 @@ pub use album_search::{
 pub use track_search::{TrackRequest, TrackSearch};
 
 const MAGNET_PREFIX: &str = "magnet:";
+
 // The magnet-URI parameter naming the content by its exact topic, such as `urn:btih:<info-hash>`.
 const MAGNET_EXACT_TOPIC: &str = "xt";
 const LOCATION_HEADER: &str = "location";
+
 // The egress-guard label a refused `.torrent` download URL is reported under, in the wording the indexer and download-client guards use for their URLs.
 const RELEASE_URL_LABEL: &str = "release download url";
 const TORRENT_SCHEMES: [&str; 2] = ["http", "https"];
@@ -170,7 +172,6 @@ const MAX_PACK_CANDIDATES: usize = 20;
 
 // Enough that one slow tracker does not serialise the pass behind it, few enough not to burst credential-bearing fetches at a tracker.
 const VERIFY_CONCURRENCY: usize = 4;
-
 const HTTP_NOT_FOUND: u16 = 404;
 const HTTP_GONE: u16 = 410;
 const NOT_ON_THE_ALBUM: &str = "an item grab names a track that is not on its album";
@@ -245,6 +246,7 @@ pub enum SearchServiceError {
     #[error("an open grab still waits on this download; its files were kept")]
     StillGrabbed,
 }
+
 impl SearchServiceError {
     /// Whether this is one indexer's own unusable row or link, which a search
     /// over several indexers sets aside, rather than a fault every search
@@ -550,7 +552,7 @@ impl IndexerFailures {
         self
     }
 
-    fn of_dials(dialled: &[DialledIndexer], names: &HashMap<IndexerId, String>) -> Self {
+    pub(super) fn of_dials(dialled: &[DialledIndexer], names: &HashMap<IndexerId, String>) -> Self {
         let empty = Self {
             answered: dialled
                 .iter()
@@ -581,7 +583,7 @@ impl IndexerFailures {
         })
     }
 
-    fn of_runs(records: &[IndexerRecord], sitting: &[i64], now: i64) -> Self {
+    pub(super) fn of_runs(records: &[IndexerRecord], sitting: &[i64], now: i64) -> Self {
         records
             .iter()
             .filter(|record| sitting.contains(&record.id))
@@ -809,7 +811,7 @@ pub struct ReleaseView {
     // OpenAPI `description`, and this rationale is internal, not wire contract.
     // Read it via `Self::blocklisted`; serde still (de)serialises the field, so the
     // wire shape is unchanged.
-    blocklisted: bool,
+    pub(super) blocklisted: bool,
 }
 
 impl ReleaseView {
@@ -913,7 +915,7 @@ impl ReleaseView {
         self
     }
 
-    fn from_ranked(
+    pub(super) fn from_ranked(
         ranked: &RankedRelease,
         names: &HashMap<IndexerId, String>,
         blocklist: &BlocklistSnapshot,
@@ -973,7 +975,7 @@ impl ReleaseView {
 }
 
 #[derive(Clone, Copy)]
-enum Barred<'folder> {
+pub(super) enum Barred<'folder> {
     AnyEntry,
     ForATrack { folder: Option<&'folder Url> },
 }
@@ -1051,7 +1053,7 @@ fn rejected_folder_tally(
 
 // What every view of one Soulseek leg shares.
 #[derive(Clone, Copy)]
-struct LegViews<'leg> {
+pub(super) struct LegViews<'leg> {
     names: &'leg HashMap<IndexerId, String>,
     blocklist: &'leg BlocklistSnapshot,
     served_by: IndexerId,
@@ -1059,11 +1061,11 @@ struct LegViews<'leg> {
     now: Timestamp,
 }
 
-struct SoulseekLeg<C> {
-    kept: Vec<ReleaseView>,
+pub(super) struct SoulseekLeg<C> {
+    pub(super) kept: Vec<ReleaseView>,
     candidates: Vec<C>,
-    releases: Vec<Release>,
-    failures: IndexerFailures,
+    pub(super) releases: Vec<Release>,
+    pub(super) failures: IndexerFailures,
 }
 
 // `target`'s titles are the promo cliff's exemption set.
@@ -1100,19 +1102,19 @@ fn album_candidate_view(
 
 // What a Soulseek search found to grab: an album folder or one file.
 #[derive(Clone, Copy)]
-struct SoulseekFind<'find> {
-    title: &'find str,
-    download_url: &'find Url,
-    size_bytes: u64,
-    source_signals: Option<SourceSignals>,
-    tier: QualityTier,
-    matched: &'find SoulseekMatch,
-    barred: Barred<'find>,
+pub(super) struct SoulseekFind<'find> {
+    pub(super) title: &'find str,
+    pub(super) download_url: &'find Url,
+    pub(super) size_bytes: u64,
+    pub(super) source_signals: Option<SourceSignals>,
+    pub(super) tier: QualityTier,
+    pub(super) matched: &'find SoulseekMatch,
+    pub(super) barred: Barred<'find>,
 }
 
 // A Soulseek find ranks on its files' tier, never its name, and its release id
 // is stamped against the blocklist exactly as a torrent's is.
-fn soulseek_view(
+pub(super) fn soulseek_view(
     find: SoulseekFind<'_>,
     profile: &QualityProfile,
     leg: LegViews<'_>,
@@ -2047,7 +2049,7 @@ impl<'a> SearchService<'a> {
             .await
     }
 
-    async fn verify(
+    pub(super) async fn verify(
         &self,
         candidates: Vec<ReleaseView>,
         expected: &ExpectedAlbum,
@@ -2108,7 +2110,7 @@ impl<'a> SearchService<'a> {
 
     // Every enabled Soulseek indexer's answers to `query`, the candidates
     // `matched` takes from them and each one's view.
-    async fn soulseek_leg<C, M, V>(
+    pub(super) async fn soulseek_leg<C, M, V>(
         &self,
         query: &SoulseekQuery,
         deadline: Option<Duration>,
@@ -3311,7 +3313,7 @@ pub fn unserviceable_release_message(release_url: &ReleaseUrl) -> String {
 }
 
 // The sit-out skip is no egress guard: an explicit `indexers=` filter bypasses it by design, and a row with no run, such as a private row never probed, is dialled on the first default fan-out, before the health loop's first tick.
-fn build_indexer(
+pub fn build_indexer(
     record: &IndexerRecord,
     session: Option<Session>,
     policy: &EgressPolicy,
@@ -3333,7 +3335,7 @@ fn adapter_of(
 }
 
 // Built with no session and dropped at once: never cached, so no dial can reach it.
-fn routing_categories(
+pub fn routing_categories(
     record: &IndexerRecord,
     policy: &EgressPolicy,
 ) -> Result<BTreeSet<IndexerCategory>, SearchServiceError> {
@@ -3397,7 +3399,7 @@ impl ExpectedAlbum {
 }
 
 // Only the cookie-authenticated private trackers implement [`Grabbable`]; a torznab / public-tracker record yields [`None`].
-fn build_grabbable_indexer(
+pub fn build_grabbable_indexer(
     record: &IndexerRecord,
     session: Option<Session>,
     policy: &EgressPolicy,
@@ -3465,7 +3467,7 @@ pub fn cached_download_client(
 }
 
 // Health-probe columns are excluded (they mutate on every probe and would spuriously invalidate); there is no `updated_at` column to key on by design.
-fn indexer_config_hash(record: &IndexerRecord, session: Option<&Session>) -> u64 {
+pub fn indexer_config_hash(record: &IndexerRecord, session: Option<&Session>) -> u64 {
     let mut hasher = DefaultHasher::new();
     record.kind.hash(&mut hasher);
     record.url.hash(&mut hasher);
@@ -3638,7 +3640,7 @@ pub async fn resolve_release_content_for_indexer(
 }
 
 // The one place every `.torrent` fetch passes, so the operator's egress `policy` is enforced once for all of them.
-async fn fetch_torrent(
+pub async fn fetch_torrent(
     tracker: Option<&ResolvedGrabbable>,
     url: &url::Url,
     policy: &EgressPolicy,
@@ -3675,7 +3677,7 @@ async fn fetch_torrent(
     }
 }
 
-async fn fetch_nzb_bytes(
+pub async fn fetch_nzb_bytes(
     url: &url::Url,
     policy: &EgressPolicy,
 ) -> Result<Bytes, SearchServiceError> {
@@ -3692,7 +3694,7 @@ async fn fetch_nzb_bytes(
 }
 
 // Enough to judge what a picker may offer; a fetch also judges what the host resolves to ([`fetch_torrent`]).
-fn release_url_block_reason(url: &url::Url, policy: &EgressPolicy) -> Option<String> {
+pub fn release_url_block_reason(url: &url::Url, policy: &EgressPolicy) -> Option<String> {
     policy.block_reason(url.as_str(), RELEASE_URL_LABEL)
 }
 
@@ -3720,7 +3722,7 @@ pub enum VerifyFor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fit {
+pub(super) enum Fit {
     // A magnet has no file list to find the folder in, so it is never one.
     Pack,
     // A magnet has no file list to check, so its name stands.
@@ -4308,7 +4310,7 @@ fn is_fetchable(release: &ReleaseView) -> bool {
 }
 
 // The serialized session that was loaded from storage (or `None` when none was provisioned), so a post-grab refresh can be detected and persisted.
-struct ResolvedGrabbable {
+pub struct ResolvedGrabbable {
     grabbable: Box<dyn Grabbable>,
     indexer_id: i64,
     loaded_session: Option<Vec<u8>>,
@@ -4326,7 +4328,7 @@ async fn grabbable_for_release(
     grabbable_for_record(storage, &record, policy).await
 }
 
-async fn grabbable_for_record(
+pub async fn grabbable_for_record(
     storage: &Storage,
     record: &IndexerRecord,
     policy: &EgressPolicy,
@@ -4346,7 +4348,11 @@ async fn grabbable_for_record(
 }
 
 // Non-fatal: a write-back failure is logged, never propagated — the grab bytes are already in hand.
-async fn persist_refreshed_session(storage: &Storage, resolved: &ResolvedGrabbable, now_unix: i64) {
+pub async fn persist_refreshed_session(
+    storage: &Storage,
+    resolved: &ResolvedGrabbable,
+    now_unix: i64,
+) {
     let Some(current) = resolved.grabbable.current_session().await else {
         return;
     };
@@ -4392,7 +4398,7 @@ async fn matching_indexer(
     }
 }
 
-fn host_match(
+pub fn host_match(
     enabled: &[IndexerRecord],
     url: &url::Url,
 ) -> Result<Option<IndexerRecord>, SearchServiceError> {
@@ -4420,7 +4426,7 @@ fn indexer_host_matches(record: &IndexerRecord, url: &url::Url) -> bool {
         .is_some_and(|host| Some(host) == url.host_str())
 }
 
-async fn load_session_for(
+pub async fn load_session_for(
     storage: &Storage,
     indexer_id: i64,
 ) -> Result<Option<Session>, SearchServiceError> {
@@ -4566,7 +4572,7 @@ trait ReleaseFetch: Sized {
 }
 
 #[derive(Debug)]
-enum Served {
+pub enum Served {
     File(Bytes),
     // A `magnet:` URI naming the content by a non-empty exact-topic (`xt`) parameter, in place of the file.
     Magnet(String),
@@ -4618,7 +4624,7 @@ fn is_magnet_with_exact_topic(uri: &str) -> bool {
         })
 }
 
-fn nzb_origin(url: &url::Url) -> String {
+pub fn nzb_origin(url: &url::Url) -> String {
     // Either the path or the query may carry the indexer's API key.
     cider_common::redact::redact_url_to_origin(url.as_str())
 }
@@ -4699,22 +4705,9 @@ fn release_id(release: &Release) -> String {
 }
 
 // The one derivation both the search-result stamping and the grab-time expectation lookup key on, so a grab derives its key from the URL it will actually fetch rather than a client-echoed `release_id`.
-fn release_id_of_url(download_url: &str) -> String {
+pub(super) fn release_id_of_url(download_url: &str) -> String {
     hex::lower(&Sha256::digest(download_url.as_bytes()))
 }
 
 #[cfg(test)]
 mod test;
-
-#[cfg(test)]
-mod folder_display_name_tests {
-    use super::folder_display_name;
-
-    #[test]
-    fn folder_display_name_is_the_basename_across_separators() {
-        assert_eq!("Album", folder_display_name(r"Music\Artist\Album"));
-        assert_eq!("Album", folder_display_name("Music/Artist/Album/"));
-        assert_eq!("Album", folder_display_name("Album"));
-        assert_eq!("Album", folder_display_name(r"Mixed/Sep\Album\"));
-    }
-}

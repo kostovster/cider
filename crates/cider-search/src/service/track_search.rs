@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 use cider_core::{IndexerCategory, QualityProfile, TrackerKind};
 use jiff::Timestamp;
 
-use super::{
-    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SearchServiceError,
-    SoulseekFind, UnmatchedRelease, VerifyFor,
-};
 use crate::album_match::{self, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack};
 use crate::orchestrator::SearchTarget;
 use crate::release_order::ReleaseOrder;
 use crate::scoring::MarkerScope;
+
+use super::{
+    Barred, Fit, IndexerFailures, LegViews, ReleaseView, SearchService, SearchServiceError,
+    SoulseekFind, UnmatchedRelease, VerifyFor,
+};
 
 /// What one item search asks for.
 pub struct TrackRequest<'request> {

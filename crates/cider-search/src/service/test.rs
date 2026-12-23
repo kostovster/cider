@@ -6,24 +6,26 @@ use std::time::Duration;
 
 use cider_common::error::CiderError;
 use cider_common::path::percent_decode;
+use cider_common::settings_validation::EgressPolicy;
 use cider_core::{
-    ApiKeyCredential, Artist, DownloadClientAuthKind, DownloadClientKind, GrabStatus,
-    GrabTargetKind, IndexerAuth, IndexerCategory, IndexerTimeout, Language, LanguageCode,
-    MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseProtocol, ReleaseType,
-    SoulseekMatch, TitledAlbum, TrackerKind,
+    ApiKeyCredential, DownloadClientAuthKind, DownloadClientKind, GrabStatus, GrabTargetKind,
+    IndexerAuth, IndexerTimeout, Language, LanguageCode, MediaType, ProfileLanguage,
+    QualityProfile, QualityTier, ReleaseProtocol, ReleaseType, SoulseekMatch, TitledAlbum,
+    TrackerKind,
 };
 use cider_download::{
-    ClientEndpoint, CopyFault, DownloadClient, DownloadClientId, DownloadHandle, EnqueueRequest,
-    FileSelection, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl, ReleaseUrlKind,
-    WantedFiles,
+    ClientEndpoint, CopyFault, DownloadClient, DownloadClientId, DownloadError, DownloadHandle,
+    EnqueueRequest, FileSelection, FinishedOutput, NetworkSession, QueueItem, ReleaseUrl,
+    ReleaseUrlKind, WantedFiles,
 };
 use cider_events::{BusConfig, EventBus, SafeWebhookUrl, Subscriber};
-use cider_indexers::{IndexerError, IndexerId, Release, Session, TvSearch};
+use cider_http::egress::EgressGuard;
+use cider_indexers::{IndexerCategory, IndexerError, IndexerId, Release, Session, TvSearch};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
-    DownloadClientUpdate, GrabTarget, GrabbedBy, IndexerRecord, IndexerSearchOutcome,
+    DownloadClientRecord, DownloadClientUpdate, GrabTarget, GrabbedBy, IndexerRecord,
     IndexerUpdate, Judge, NewBlocklistEntry, NewDownloadClient, NewGrab, NewIndexer, ProbeReport,
-    ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, SourceNames, Storage,
+    ProbeVerdict, Prober, SearchOutcomeKind, SourceCause, SourceNames, Storage,
 };
 use cider_test_support::mocks::{self, FeedItem};
 use jiff::Timestamp;
@@ -35,17 +37,28 @@ use wiremock::matchers::{
 };
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
-use crate::{AdapterCache, Credit, SoulseekQuery, WantedTrack};
+use crate::AdapterCache;
+use crate::album_match::{ExpectedAlbum, WantedTrack};
+use crate::fixtures::{
+    INDEXER_KEY, NZB_BYTES, QBIT_HASH, REDIRECT_MAGNET, SLSKD_BATCHES, SLSKD_WINDOW_SEARCHES,
+    TORRENT_BYTES, animals, answer_deletes, client_id_of_kind, create_indexer_in,
+    create_indexer_of_kind, credited, dial_of, dialling_cache, failure, folder_match, grab_the_nzb,
+    grabbed_as, grabbed_on, initiated_searches, mount_counted_nzb, mount_torrent_file,
+    newznab_search_mock, nzb_naming, pack_torrent_bytes, profile, qbit_add_mock,
+    qbit_capturing_add_mock, recorded_outcomes, sabnzbd_accepting, seed_album_two_tracks,
+    seed_soulseek_indexer_with, settled_slskd_mock, slskd_finding, some_album, someone, throttle,
+    usenet_indexer_serving_the_nzb, verified_at, with_qbit, with_sabnzbd, with_soulseek,
+};
+use crate::orchestrator::{DialOutcome, DialledIndexer, RankedRelease, SearchTarget};
+use crate::scoring::{MatchScore, UnmatchedReason};
+use crate::service::fixtures::{album_candidate, usenet_candidate};
 
 use super::{
-    AlbumRequest, CandidatesFor, ClientRouter as _, DialOutcome, DialledIndexer, DownloadError,
-    EgressGuard, EgressPolicy, GrabAck, GrabRelease, IndexerFailureView, IndexerFailures,
-    JudgedReleases, MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView, QueueStateView,
-    ReleaseOrigin, ReleaseSearchView, RoutedClient, SearchService, SearchServiceError,
-    SearchTarget, SourceCauseView, StoredClients, TrackRequest, UnmatchedReason, VerifyFor,
-    resolve_queue_media,
+    AlbumRequest, CandidatesFor, ClientRouter as _, GrabRelease, IndexerFailures, JudgedReleases,
+    MediaTarget, NZB_NEEDS_USENET_CLIENT, QueueItemView, QueueStateView, ReleaseOrigin,
+    ReleaseSearchView, RoutedClient, SearchService, SearchServiceError, SourceCauseView,
+    StoredClients, TrackRequest, VerifyFor, folder_display_name, resolve_queue_media,
 };
-use cider_storage::DownloadClientRecord;
 
 const BASTILLE_ITALIAN: &str =
     "Bastille Day - Il colpo del secolo (2016) WEBRip 1080p x264 EAC3 ITA-Lullozzo";
@@ -57,26 +70,27 @@ const MUSIC_NAMES_WITH_LANGUAGE_WORDS: [&str; 5] = [
     "Orchestral Manoeuvres in the Dark - 1981 - Architecture and Morality {Virgin – CDID12} (1983 German Reissue) [FLAC]",
     "Blu - Album - 2021 - The Original Color Blue Demos",
 ];
-
 const ANIMALS_QUERY: &str = "Pink Floyd Animals";
 const PINK_FLOYD_QUERY: &str = "Pink Floyd";
-const QBIT_HASH: &str = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
 const QBIT_ADD: &str = "/api/v2/torrents/add";
-const SLSKD_BATCHES: &str = "/api/v0/transfers/downloads/batches";
 const QUEUED_HASH: &str = "abc0abc0abc0abc0abc0abc0abc0abc0abc0abc0";
 // The info-hash one qBittorrent of two holds.
 const HELD_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 // The info-hash two qBittorrents report for two downloads.
 const SHARED_HASH: &str = "0123456789abcdef0123456789abcdef01234567";
-// The key a Usenet indexer embeds in its NZB links, which no download client may ever receive.
-const INDEXER_KEY: &str = "indexer-secret-key-0123";
 const BROKEN_NZB: &[u8] =
     b"<nzb><file subject=\"&quot;02 - Track 2.flac&quot;\"><segments></segments>";
-
-// Every fixture points at a wiremock server on `127.0.0.1`, which the fail-closed default policy refuses.
-fn dialling_cache() -> crate::AdapterCache {
-    crate::AdapterCache::with_policy(EgressPolicy::new(true))
-}
+const ERROR_REPLY_REASON: &str =
+    "indexer error: the indexer answered error 100: Incorrect user credentials";
+// The adapter sends exactly this `Cookie` on a grab.
+const RUTRACKER_COOKIE: &str = "bb_session=abc";
+// Link-local: refused whatever the operator's opt-in says.
+const ALWAYS_BLOCKED_CLIENT_URL: &str = "http://169.254.169.254:8080";
+// Refused until the operator turns on local-network addresses.
+const PRIVATE_CLIENT_URL: &str = "http://192.168.1.10:8080";
+// A public host; building its client dials nothing.
+const PUBLIC_CLIENT_URL: &str = "https://qbit.example";
+const ALBUM_COVER_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 
 #[test]
 fn a_partly_transferred_batch_reads_completed_so_the_reconciler_leaves_its_files() {
@@ -410,44 +424,6 @@ fn a_folder_link_keeps_the_release_id_its_blocklist_rows_carry() {
         ],
         ids,
     );
-}
-
-fn some_album() -> SoulseekQuery {
-    SoulseekQuery::of("some", "album")
-}
-
-fn someone() -> Credit {
-    credited("some")
-}
-
-fn credited(name: &str) -> Credit {
-    Credit::of(&Artist {
-        id: 1,
-        mb_id: None,
-        name: name.to_owned(),
-        sort_name: name.to_owned(),
-        country: None,
-        genres: Vec::new(),
-        monitored: true,
-        metadata_profile_id: 1,
-        quality_profile_id: 1,
-        root_folder_id: 1,
-        path: None,
-        added_at: Timestamp::UNIX_EPOCH,
-        last_search_at: None,
-        image_url: None,
-        bio: None,
-        bio_source_url: None,
-    })
-}
-
-fn profile() -> QualityProfile {
-    test_util::quality_profile(
-        "all",
-        MediaType::Movies,
-        &[QualityTier::WebDl1080p, QualityTier::WebDl720p],
-        QualityTier::WebDl1080p,
-    )
 }
 
 // A newznab mock returning a kept HD release alongside an unparseable one, so a diagnosed search can be asserted to keep the good release and report the unparseable one as "seen but unmatched".
@@ -1029,45 +1005,8 @@ async fn search_flags_only_the_blocklisted_release() {
     storage.close().await;
 }
 
-// A newznab search mock that returns one HD-movie release, with a call expectation the caller pins (`Some(n)` → exactly `n`).
-async fn newznab_search_mock(expect: Option<u64>) -> MockServer {
-    let server = MockServer::start().await;
-    let body = mocks::feed(&[FeedItem {
-        length: 1000,
-        seeders: Some(42),
-        ..mocks::torznab_item(
-            "The.Matrix.1999.1080p.WEB-DL-FLUX",
-            "magnet:?xt=urn:btih:deadbeef",
-            2040,
-        )
-    }]);
-    let mut mock = Mock::given(method("GET"))
-        .and(path("/api"))
-        .and(query_param("t", "search"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(body));
-    if let Some(times) = expect {
-        mock = mock.expect(times);
-    }
-    mock.mount(&server).await;
-    server
-}
-
 async fn create_indexer(storage: &Storage, name: &str, url: String) -> i64 {
     create_indexer_in(storage, name, url, 2040).await
-}
-
-async fn create_indexer_in(storage: &Storage, name: &str, url: String, category: u16) -> i64 {
-    storage
-        .indexers()
-        .create(&test_util::new_indexer(
-            name,
-            TrackerKind::Torznab,
-            &url,
-            &[category],
-        ))
-        .await
-        .expect("create indexer")
-        .id
 }
 
 async fn mark_unhealthy(storage: &Storage, id: i64) {
@@ -1086,31 +1025,6 @@ async fn mark_unhealthy(storage: &Storage, id: i64) {
         })
         .await
         .expect("a failed probe");
-}
-
-fn dial_of(indexer_id: i64, kind: SearchOutcomeKind, wait: Option<Duration>) -> SearchDial {
-    SearchDial {
-        outcome: IndexerSearchOutcome {
-            indexer_id,
-            kind,
-            cache: None,
-            duration: Duration::from_secs(28),
-        },
-        reason: format!("indexer said {}", kind.as_str()),
-        retry_after: wait,
-    }
-}
-
-async fn throttle(storage: &Storage, id: i64, since: i64, until: i64) {
-    let wait = Duration::from_secs(u64::try_from(until - since).expect("a wait"));
-    storage
-        .sit_outs()
-        .note_search(
-            since,
-            &[dial_of(id, SearchOutcomeKind::RateLimited, Some(wait))],
-        )
-        .await
-        .expect("throttle");
 }
 
 #[tokio::test]
@@ -1538,16 +1452,6 @@ async fn failures_published(
         .collect()
 }
 
-const ERROR_REPLY_REASON: &str =
-    "indexer error: the indexer answered error 100: Incorrect user credentials";
-
-fn failure(indexer: &str, reason: &str) -> IndexerFailureView {
-    IndexerFailureView {
-        indexer: indexer.to_owned(),
-        reason: reason.to_owned(),
-    }
-}
-
 #[tokio::test]
 async fn a_search_names_the_indexer_that_failed_beside_the_releases_of_the_others() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -1618,16 +1522,6 @@ async fn answering_mock(response: ResponseTemplate) -> MockServer {
         .mount(&server)
         .await;
     server
-}
-
-async fn recorded_outcomes(storage: &Storage) -> Vec<(String, String, Option<String>)> {
-    sqlx::query_as(
-        "SELECT i.name, o.outcome, o.cache FROM indexer_search_outcome o
-               JOIN indexers i ON i.id = o.indexer_id ORDER BY i.name, o.id",
-    )
-    .fetch_all(storage.pool().read())
-    .await
-    .expect("the indexer search outcomes read")
 }
 
 #[tokio::test]
@@ -2104,7 +1998,7 @@ async fn a_sitting_out_slskd_is_missed_by_an_album_search_and_not_by_a_movie_sea
     let now = Timestamp::now().as_second();
     throttle(&storage, slskd, now - 60, now + 600).await;
     let service = SearchService::new(&storage, dialling_cache());
-    let expected = super::ExpectedAlbum {
+    let expected = ExpectedAlbum {
         track_titles: vec!["Track 1".to_owned()],
     };
     let target = SearchTarget::for_library(["Some Album".to_owned()]);
@@ -2501,49 +2395,6 @@ async fn absent_session_loads_as_none() {
     storage.close().await;
 }
 
-async fn qbit_add_mock() -> MockServer {
-    let server = MockServer::start().await;
-    list_under_the_adds_tag(&server).await;
-    Mock::given(method("POST"))
-        .and(path("/api/v2/torrents/add"))
-        .respond_with(ResponseTemplate::new(200).set_body_string("Ok."))
-        .mount(&server)
-        .await;
-    server
-}
-
-async fn list_under_the_adds_tag(server: &MockServer) {
-    Mock::given(method("GET"))
-        .and(path("/api/v2/torrents/info"))
-        .respond_with(|request: &Request| {
-            let tagged = request.url.query_pairs().any(|(name, _)| name == "tag");
-            let listed = if tagged {
-                serde_json::json!([{
-                    "hash": QBIT_HASH, "name": "New", "category": "cider",
-                    "progress": 0.0_f32, "state": "downloading", "size": 1000_u64,
-                    "downloaded": 0_u64, "dlspeed": 0_u64, "eta": -1_i64, "save_path": "/dl", "content_path": "/dl/New"
-                }])
-            } else {
-                serde_json::json!([])
-            };
-            ResponseTemplate::new(200).set_body_json(listed)
-        })
-        .mount(server)
-        .await;
-}
-
-async fn with_qbit(storage: &Storage, server: &MockServer) {
-    storage
-        .download_clients()
-        .create(&test_util::new_download_client(
-            "qbit",
-            DownloadClientKind::Qbittorrent,
-            &server.uri(),
-        ))
-        .await
-        .expect("create client");
-}
-
 #[tokio::test]
 async fn grab_writes_history_row_and_returns_ack() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -2722,85 +2573,6 @@ async fn a_grab_the_connect_time_guard_refuses_is_egress_blocked() {
     storage.close().await;
 }
 
-fn pack_torrent_bytes(name: &str, files: &[(&[&str], u64)]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(b"d4:infod5:filesl");
-    for (path, length) in files {
-        out.extend_from_slice(format!("d6:lengthi{length}e4:pathl").as_bytes());
-        for component in *path {
-            out.extend_from_slice(format!("{}:{component}", component.len()).as_bytes());
-        }
-        out.extend_from_slice(b"ee");
-    }
-    out.push(b'e');
-    out.extend_from_slice(format!("4:name{}:{name}", name.len()).as_bytes());
-    out.extend_from_slice(b"ee");
-    out
-}
-
-async fn seed_album_two_tracks(storage: &Storage) -> i64 {
-    use cider_storage::{NewAlbum, NewArtist, NewTrack};
-
-    let ts = |secs: i64| Timestamp::from_second(secs).expect("timestamp");
-    let placement = Placement::seed(
-        storage,
-        "/music",
-        QualityProfile {
-            upgrade_allowed: false,
-            ..test_util::quality_profile(
-                "Lossless",
-                MediaType::Music,
-                &[QualityTier::Flac],
-                QualityTier::Flac,
-            )
-        },
-    )
-    .await;
-    let metadata = storage
-        .metadata_profiles()
-        .list()
-        .await
-        .expect("metadata profiles")
-        .first()
-        .expect("a seeded metadata profile")
-        .id;
-    let artist = storage
-        .artists()
-        .create(&NewArtist {
-            added_at: ts(2),
-            ..test_util::new_artist("Pink Floyd", placement, metadata)
-        })
-        .await
-        .expect("artist");
-    let album = storage
-        .albums()
-        .create(&NewAlbum {
-            artist_id: artist.id,
-            mb_id: None,
-            title: "Animals".to_owned(),
-            release_type: ReleaseType::Album,
-            released_at: Some(ts(100)),
-            monitored: true,
-        })
-        .await
-        .expect("album");
-    for number in 1..=2 {
-        storage
-            .tracks()
-            .create(&NewTrack {
-                album_id: album.id,
-                mb_id: None,
-                disc_number: 1,
-                track_number: number,
-                title: format!("Track {number}"),
-                duration_ms: Some(200_000),
-            })
-            .await
-            .expect("track");
-    }
-    album.id
-}
-
 // The qBittorrent mock requires exactly one `filePrio` and one `resume`.
 async fn grab_the_discography_pack(storage: &Storage, album_id: i64) -> String {
     grab_pack(
@@ -2962,12 +2734,12 @@ async fn an_albums_wanted_titles_leave_out_its_optional_track() {
         .await
         .expect("the bonus track is marked optional");
 
-    let wanted = super::ExpectedAlbum::wanted(&storage, album_id)
+    let wanted = ExpectedAlbum::wanted(&storage, album_id)
         .await
         .expect("the wanted titles read");
 
     assert_eq!(
-        super::ExpectedAlbum {
+        ExpectedAlbum {
             track_titles: vec!["Track 1".to_owned(), "Track 2".to_owned()],
         },
         wanted,
@@ -4645,8 +4417,8 @@ async fn rank_releases_puts_a_clean_copy_before_a_multi_one_of_equal_score() {
     storage.close().await;
 }
 
-fn usenet_4k(title: &str) -> super::RankedRelease {
-    super::RankedRelease {
+fn usenet_4k(title: &str) -> RankedRelease {
+    RankedRelease {
         release: Release {
             title: title.to_owned(),
             download_url: Url::parse(&format!("https://indexer.invalid/{title}.nzb"))
@@ -4662,7 +4434,7 @@ fn usenet_4k(title: &str) -> super::RankedRelease {
             imdb_id: None,
         },
         parsed: cider_parser::parse(title),
-        score: super::MatchScore {
+        score: MatchScore {
             total: 1040,
             components: std::collections::BTreeMap::from([
                 ("availability", 20),
@@ -4674,62 +4446,6 @@ fn usenet_4k(title: &str) -> super::RankedRelease {
         served_by: IndexerId::new(1),
         indexers: BTreeSet::from([IndexerId::new(1)]),
         unmatched_reason: None,
-    }
-}
-
-fn album_candidate(id: &str, url: &str) -> super::ReleaseView {
-    super::ReleaseView {
-        release_id: id.to_owned(),
-        title: format!("Pink Floyd - Animals {id}"),
-        download_url: url.to_owned(),
-        protocol: ReleaseProtocol::Torrent,
-        size_bytes: 100,
-        seeders: Some(10),
-        leechers: None,
-        quality: "flac".to_owned(),
-        published_at: 0,
-        categories: vec![3040],
-        served_by: "primary".to_owned(),
-        indexers: vec!["primary".to_owned()],
-        score: super::ScoreView {
-            total: 1,
-            components: std::collections::BTreeMap::new(),
-        },
-        source_signals: None,
-        imdb_id: None,
-        source: None,
-        languages: None,
-        expected_audio_count: None,
-        soulseek_match: None,
-        pack_files: None,
-        track_file: None,
-        nzb: None,
-        audio_extensions: None,
-        pack: false,
-        blocklisted: false,
-    }
-}
-
-async fn mount_torrent_file(
-    server: &MockServer,
-    at_path: &str,
-    bytes: Vec<u8>,
-    delay: std::time::Duration,
-) {
-    Mock::given(method("GET"))
-        .and(path(at_path))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_raw(bytes, "application/x-bittorrent")
-                .set_delay(delay),
-        )
-        .mount(server)
-        .await;
-}
-
-fn animals() -> super::ExpectedAlbum {
-    super::ExpectedAlbum {
-        track_titles: vec!["Track 1".to_owned(), "Track 2".to_owned()],
     }
 }
 
@@ -4752,10 +4468,6 @@ async fn mount_counted_torrent(server: &MockServer, at_path: &str, bytes: Vec<u8
         .expect(times)
         .mount(server)
         .await;
-}
-
-fn verified_at() -> Timestamp {
-    Timestamp::from_second(10_000).expect("a fixed timestamp is representable")
 }
 
 // The picker is offered every album-scoped candidate verification did not
@@ -4898,7 +4610,7 @@ async fn the_track_search_keeps_no_torrent_whose_track_file_its_retag_cannot_wri
     mount_counted_torrent(&tracker, "/ogg.torrent", listing("02 - Track 2.ogg"), 1).await;
     mount_counted_torrent(&tracker, "/flac.torrent", listing("02 - Track 2.flac"), 1).await;
     let service = SearchService::new(&storage, dialling_cache());
-    let track = super::ExpectedAlbum {
+    let track = ExpectedAlbum {
         track_titles: vec!["Track 2".to_owned()],
     };
     let track_search = |slug: &str| {
@@ -5664,37 +5376,6 @@ async fn nzb_and_torrent_fetches_share_the_candidate_budget() {
     storage.close().await;
 }
 
-fn usenet_candidate(id: &str, url: &str) -> super::ReleaseView {
-    super::ReleaseView {
-        protocol: ReleaseProtocol::Usenet,
-        seeders: None,
-        ..album_candidate(id, url)
-    }
-}
-
-fn nzb_naming(names: &[&str]) -> Vec<u8> {
-    let files = names
-        .iter()
-        .map(|name| {
-            format!(
-                "<file poster=\"p@example.invalid\" subject=\"[1/1] - &quot;{name}&quot; yEnc (1/1)\">\
-                     <segments><segment bytes=\"1\" number=\"1\">s@news.example.invalid</segment></segments></file>"
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
-    format!("<?xml version=\"1.0\"?><nzb>{files}</nzb>").into_bytes()
-}
-
-async fn mount_counted_nzb(server: &MockServer, at_path: &str, bytes: Vec<u8>, times: u64) {
-    Mock::given(method("GET"))
-        .and(path(at_path))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(bytes, "application/x-nzb"))
-        .expect(times)
-        .mount(server)
-        .await;
-}
-
 // A blocklisted candidate is never grabbed, so a grab's pass does not fetch
 // it; it keeps its place, so a search whose releases are all blocklisted
 // still reads as one.
@@ -6131,35 +5812,6 @@ async fn slskd_mock(audio_files: usize) -> MockServer {
     server
 }
 
-fn folder_match(audio_files: u32, folder: &str) -> SoulseekMatch {
-    SoulseekMatch::of_folders(audio_files, BTreeSet::from([folder.to_owned()]))
-        .expect("a named folder makes a match")
-}
-
-async fn with_soulseek(storage: &Storage, server: &MockServer) {
-    storage
-        .download_clients()
-        .create(&NewDownloadClient {
-            auth_kind: DownloadClientAuthKind::ApiKey,
-            password: Some("k".to_owned()),
-            ..test_util::new_download_client("slskd", DownloadClientKind::Soulseek, &server.uri())
-        })
-        .await
-        .expect("create soulseek client");
-}
-
-async fn client_id_of_kind(storage: &Storage, kind: DownloadClientKind) -> i64 {
-    storage
-        .download_clients()
-        .list()
-        .await
-        .expect("list clients")
-        .into_iter()
-        .find(|record| record.kind == kind)
-        .expect("a client of the requested kind")
-        .id
-}
-
 #[tokio::test]
 async fn manual_grab_of_a_slsk_release_routes_to_the_soulseek_client() {
     // With BOTH a qBittorrent (first-enabled) and a Soulseek client
@@ -6455,7 +6107,7 @@ async fn a_two_disc_soulseek_folder_the_search_found_is_grabbed_disc_by_disc() {
     let found = service
         .search_soulseek_albums(
             &some_album(),
-            &super::ExpectedAlbum {
+            &ExpectedAlbum {
                 track_titles: ["One", "Two", "Three", "Four"].map(str::to_owned).to_vec(),
             },
             &someone(),
@@ -6546,7 +6198,7 @@ async fn an_album_search_records_every_folder_it_matched() {
     let found = SearchService::new(&storage, dialling_cache())
         .search_soulseek_albums(
             &some_album(),
-            &super::ExpectedAlbum {
+            &ExpectedAlbum {
                 track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
             },
             &someone(),
@@ -6782,30 +6434,6 @@ async fn grab_rejects_a_non_torrent_download_url() {
     storage.close().await;
 }
 
-// The grab path must fetch these and hand them to qBittorrent as a multipart file part.
-const TORRENT_BYTES: &[u8] = b"d8:announce4:test4:infod4:name4:Filee";
-
-// The magnet URI Prowlarr's download link for a magnet-only tracker's release redirects to.
-const REDIRECT_MAGNET: &str = "magnet:?xt=urn:btih:c9e15763f722f23e98a29decdfae341b98d53056&dn=The.Matrix.1999.1080p.WEB-DL-FLUX&tr=udp%3A%2F%2Ftracker.example%3A1337%2Fannounce";
-
-async fn qbit_capturing_add_mock(
-    server: &MockServer,
-    captured: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
-) {
-    list_under_the_adds_tag(server).await;
-    Mock::given(method("POST"))
-        .and(path("/api/v2/torrents/add"))
-        .respond_with(move |req: &Request| {
-            captured
-                .lock()
-                .expect("lock add body")
-                .extend_from_slice(&req.body);
-            ResponseTemplate::new(200).set_body_string("Ok.")
-        })
-        .mount(server)
-        .await;
-}
-
 #[tokio::test]
 async fn grab_fetches_torrent_and_sends_bytes_as_file_part() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -7004,10 +6632,7 @@ async fn grab_torrent_fetch_does_not_follow_same_host_port_shift_redirect() {
 }
 
 // Resolve the `.torrent` at `link`, a release of no named indexer, under the private-egress opt-in.
-async fn resolve_torrent(
-    storage: &Storage,
-    link: &str,
-) -> Result<super::ReleaseUrl, SearchServiceError> {
+async fn resolve_torrent(storage: &Storage, link: &str) -> Result<ReleaseUrl, SearchServiceError> {
     super::resolve_release_content_for_indexer(
         storage,
         None,
@@ -7040,7 +6665,7 @@ async fn a_torrent_link_redirecting_to_a_magnet_resolves_to_that_magnet() {
     .await
     .expect("a redirect to a magnet resolves the release");
 
-    let super::ReleaseUrl::Magnet(magnet) = resolved else {
+    let ReleaseUrl::Magnet(magnet) = resolved else {
         panic!("the release resolves to the magnet its link redirects to: {resolved:?}");
     };
     assert_eq!(REDIRECT_MAGNET, magnet);
@@ -7163,11 +6788,8 @@ async fn a_torrent_url_the_egress_policy_refuses_is_never_fetched() {
     storage.close().await;
 }
 
-const NZB_BYTES: &[u8] = br#"<?xml version="1.0" encoding="UTF-8"?>
-<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="p@example.invalid" date="1700000000" subject="Movie [1/1]"><groups><group>alt.binaries.test</group></groups><segments><segment bytes="4400" number="1">a@news.test</segment></segments></file></nzb>"#;
-
-fn nzb_link(raw: &str) -> super::ReleaseUrl {
-    super::ReleaseUrl::NzbFile {
+fn nzb_link(raw: &str) -> ReleaseUrl {
+    ReleaseUrl::NzbFile {
         url: url::Url::parse(raw).expect("the NZB URL parses"),
         content: None,
     }
@@ -7183,10 +6805,7 @@ async fn nzb_indexer(response: ResponseTemplate) -> MockServer {
 }
 
 // Resolve the `.nzb` at `link` under the private-egress opt-in.
-async fn resolve_nzb(
-    storage: &Storage,
-    link: &str,
-) -> Result<super::ReleaseUrl, SearchServiceError> {
+async fn resolve_nzb(storage: &Storage, link: &str) -> Result<ReleaseUrl, SearchServiceError> {
     super::resolve_release_content_for_indexer(
         storage,
         None,
@@ -7197,7 +6816,7 @@ async fn resolve_nzb(
     .await
 }
 
-fn fetch_failure(result: Result<super::ReleaseUrl, SearchServiceError>) -> String {
+fn fetch_failure(result: Result<ReleaseUrl, SearchServiceError>) -> String {
     match result {
         Err(SearchServiceError::Fetch(message)) => message,
         other => panic!("expected the NZB fetch to fail, got {other:?}"),
@@ -7221,7 +6840,7 @@ async fn the_resolver_fetches_an_nzb_and_inlines_its_bytes() {
         .expect("the NZB is fetched");
 
     assert!(
-        matches!(&resolved, super::ReleaseUrl::NzbFile { url, content: Some(bytes) }
+        matches!(&resolved, ReleaseUrl::NzbFile { url, content: Some(bytes) }
             if url.as_str() == link && bytes.as_ref() == NZB_BYTES),
         "the NZB bytes are inlined on the same link: {resolved:?}",
     );
@@ -7596,9 +7215,6 @@ async fn grab_without_client_is_no_download_client() {
     storage.close().await;
 }
 
-// The adapter sends exactly this `Cookie` on a grab.
-const RUTRACKER_COOKIE: &str = "bb_session=abc";
-
 // The indexer is looked up by name / host at grab time.
 async fn seed_rutracker(storage: &Storage, server: &MockServer, name: &str) -> i64 {
     storage
@@ -7808,15 +7424,7 @@ async fn grab_falls_back_to_cookie_blind_fetch_for_torznab() {
     storage.close().await;
 }
 
-async fn create_indexer_of_kind(storage: &Storage, name: &str, kind: TrackerKind, url: String) {
-    storage
-        .indexers()
-        .create(&test_util::new_indexer(name, kind, &url, &[2040]))
-        .await
-        .expect("create indexer");
-}
-
-fn parsed(raw: &str) -> super::ReleaseUrl {
+fn parsed(raw: &str) -> ReleaseUrl {
     super::parse_release_url(raw).expect("the release URL parses")
 }
 
@@ -7827,18 +7435,18 @@ struct Classified {
 }
 
 // `release`'s variant and URL; asserts nothing was fetched.
-fn shape(release: &super::ReleaseUrl) -> Classified {
+fn shape(release: &ReleaseUrl) -> Classified {
     let (variant, url) = match release {
-        super::ReleaseUrl::Magnet(uri) => ("magnet", uri.clone()),
-        super::ReleaseUrl::TorrentFile { url, content } => {
+        ReleaseUrl::Magnet(uri) => ("magnet", uri.clone()),
+        ReleaseUrl::TorrentFile { url, content } => {
             assert!(content.is_none(), "classification fetches nothing");
             ("torrent", url.to_string())
         }
-        super::ReleaseUrl::NzbFile { url, content } => {
+        ReleaseUrl::NzbFile { url, content } => {
             assert!(content.is_none(), "classification fetches nothing");
             ("nzb", url.to_string())
         }
-        super::ReleaseUrl::PeerFolder { peer, remote_dir } => {
+        ReleaseUrl::PeerFolder { peer, remote_dir } => {
             ("peer folder", format!("{peer}/{remote_dir}"))
         }
     };
@@ -8238,13 +7846,6 @@ async fn two_usenet_clients_route_to_the_lowest_id() {
     );
     storage.close().await;
 }
-
-// Link-local: refused whatever the operator's opt-in says.
-const ALWAYS_BLOCKED_CLIENT_URL: &str = "http://169.254.169.254:8080";
-// Refused until the operator turns on local-network addresses.
-const PRIVATE_CLIENT_URL: &str = "http://192.168.1.10:8080";
-// A public host; building its client dials nothing.
-const PUBLIC_CLIENT_URL: &str = "https://qbit.example";
 
 // Password mode with no username or password: permitted, but it does not build.
 fn qbit_without_login() -> NewDownloadClient {
@@ -8763,16 +8364,6 @@ async fn answer_queue_verbs(server: &MockServer) {
     answer_deletes(server).await;
 }
 
-async fn answer_deletes(server: &MockServer) {
-    Mock::given(method("POST"))
-        .and(path("/api/v2/torrents/delete"))
-        .and(body_string_contains("hashes="))
-        .and(body_string_contains("deleteFiles="))
-        .respond_with(ResponseTemplate::new(200))
-        .mount(server)
-        .await;
-}
-
 async fn saw_delete(server: &MockServer) -> bool {
     server
         .received_requests()
@@ -9054,8 +8645,6 @@ async fn resolve_queue_media_maps_grab_targets_and_leaves_unmatched_none() {
     storage.close().await;
 }
 
-const ALBUM_COVER_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
-
 // Seed a root folder, quality + metadata profiles, an artist, and one album carrying [`ALBUM_COVER_MB`] (so a Cover Art Archive URL derives on create).
 async fn seed_music_album(storage: &Storage) -> (i64, i64) {
     use cider_core::{MbId, ReleaseType};
@@ -9282,23 +8871,6 @@ async fn resolve_queue_media_names_each_item_by_its_library_title() {
     storage.close().await;
 }
 
-// `categories` matters: the UI forces empty, but a direct API write can set music categories — the state this exclusion must be safe in.
-async fn seed_soulseek_indexer_with(
-    storage: &Storage,
-    server: &MockServer,
-    categories: Vec<IndexerCategory>,
-) -> i64 {
-    storage
-        .indexers()
-        .create(&NewIndexer {
-            categories,
-            ..test_util::new_indexer("slskd", TrackerKind::Soulseek, &server.uri(), &[])
-        })
-        .await
-        .expect("create soulseek indexer")
-        .id
-}
-
 // The torrent fan-out (`run_search`) MUST NOT query a soulseek-kind
 // indexer — its raw per-file hits only make sense through the album matcher,
 // and here they would outrank the folder candidate with an unenqueueable
@@ -9371,7 +8943,7 @@ async fn soulseek_leg_honors_the_deadline_and_skips_later_indexers() {
     seed_soulseek_indexer_with(&storage, &never, Vec::new()).await;
 
     let service = SearchService::new(&storage, dialling_cache());
-    let expected = super::ExpectedAlbum {
+    let expected = ExpectedAlbum {
         track_titles: vec!["Track 1".to_owned(), "Track 2".to_owned()],
     };
 
@@ -9442,7 +9014,7 @@ async fn soulseek_leg_records(
             service
                 .search_soulseek_albums(
                     &some_album(),
-                    &super::ExpectedAlbum {
+                    &ExpectedAlbum {
                         track_titles: vec!["Track 1".to_owned()],
                     },
                     &someone(),
@@ -9543,7 +9115,7 @@ async fn the_other_peers_copies_are_offered_beside_a_peer_with_a_control_charact
     let found = SearchService::new(&storage, dialling_cache())
         .search_soulseek_albums(
             &some_album(),
-            &super::ExpectedAlbum {
+            &ExpectedAlbum {
                 track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
             },
             &someone(),
@@ -9610,7 +9182,7 @@ async fn a_folder_offered_beside_an_extra_file_with_a_control_character_can_be_g
     let offered = service
         .search_soulseek_albums(
             &some_album(),
-            &super::ExpectedAlbum {
+            &ExpectedAlbum {
                 track_titles: ["One", "Two"].map(str::to_owned).to_vec(),
             },
             &someone(),
@@ -9650,8 +9222,6 @@ async fn a_folder_offered_beside_an_extra_file_with_a_control_character_can_be_g
     storage.close().await;
 }
 
-const SLSKD_WINDOW_SEARCHES: usize = 30;
-
 // slskd search-rate budget (30 searches per 220 s window)
 // must hold across albums, not per call: once a window's searches are spent,
 // the next album's search waits for the window instead of starting afresh.
@@ -9662,7 +9232,7 @@ async fn soulseek_leg_shares_one_search_rate_window_across_albums() {
     let server = settled_slskd_mock().await;
     seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
     let cache = dialling_cache();
-    let expected = super::ExpectedAlbum {
+    let expected = ExpectedAlbum {
         track_titles: vec!["Track 1".to_owned()],
     };
     let target = SearchTarget::for_library(["Some Album".to_owned()]);
@@ -9746,7 +9316,7 @@ async fn searches_started_after_editing_the_indexer(edit: IndexerUpdate) -> usiz
     let server = settled_slskd_mock().await;
     let indexer_id = seed_soulseek_indexer_with(&storage, &server, Vec::new()).await;
     let cache = dialling_cache();
-    let expected = super::ExpectedAlbum {
+    let expected = ExpectedAlbum {
         track_titles: vec!["Track 1".to_owned()],
     };
     let target = SearchTarget::for_library(["Some Album".to_owned()]);
@@ -9887,48 +9457,6 @@ async fn set_downloads_dir(storage: &Storage, client_id: i64, dir: &str) {
         )
         .await
         .expect("set the downloads directory");
-}
-
-// A mocked slskd whose every search settles at once with no results.
-async fn settled_slskd_mock() -> MockServer {
-    slskd_finding(serde_json::json!([])).await
-}
-
-// A mocked slskd whose every search settles at once with these peers' answers.
-async fn slskd_finding(responses: serde_json::Value) -> MockServer {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/api/v0/searches"))
-        .respond_with(ResponseTemplate::new(201))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path_regex(r"^/api/v0/searches/.+$"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": "search",
-            "isComplete": true,
-            "responses": responses
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("DELETE"))
-        .and(path_regex(r"^/api/v0/searches/.+$"))
-        .respond_with(ResponseTemplate::new(204))
-        .mount(&server)
-        .await;
-    server
-}
-
-async fn initiated_searches(server: &MockServer) -> usize {
-    server
-        .received_requests()
-        .await
-        .expect("wiremock records requests")
-        .iter()
-        .filter(|request| {
-            request.method.as_str() == "POST" && request.url.path() == "/api/v0/searches"
-        })
-        .count()
 }
 
 // A slskd mock whose `transfers/downloads` reports one completed batch (the array shape).
@@ -10104,30 +9632,6 @@ async fn a_refused_address_is_the_whole_read_s_error() {
     storage.close().await;
 }
 
-// A SABnzbd that holds the `cider` category and answers each upload with `nzo_id`; `uploads` uploads are expected.
-async fn sabnzbd_accepting(nzo_id: &str, uploads: u64) -> MockServer {
-    let server = MockServer::start().await;
-    // Assembled: SABnzbd's category list and its reply to an upload.
-    Mock::given(method("GET"))
-        .and(query_param("mode", "get_cats"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"categories": ["*", "cider"]})),
-        )
-        .mount(&server)
-        .await;
-    Mock::given(method("POST"))
-        .and(query_param("mode", "addfile"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"status": true, "nzo_ids": [nzo_id]})),
-        )
-        .expect(uploads)
-        .mount(&server)
-        .await;
-    server
-}
-
 // An NZBGet that takes one NZB as job 11 and then lists it.
 async fn nzbget_accepting() -> MockServer {
     let server = MockServer::start().await;
@@ -10177,76 +9681,6 @@ async fn with_nzbget(storage: &Storage, server: &MockServer) -> i64 {
         .await
         .expect("create client")
         .id
-}
-
-async fn with_sabnzbd(storage: &Storage, server: &MockServer) -> i64 {
-    storage
-        .download_clients()
-        .create(&NewDownloadClient {
-            auth_kind: DownloadClientAuthKind::ApiKey,
-            password: Some("sab-key".to_owned()),
-            ..test_util::new_download_client("sab", DownloadClientKind::Sabnzbd, &server.uri())
-        })
-        .await
-        .expect("create client")
-        .id
-}
-
-// A `newznab` indexer named `usenet` that serves [`NZB_BYTES`] once.
-async fn usenet_indexer_serving_the_nzb(storage: &Storage) -> MockServer {
-    let indexer = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/getnzb/1.nzb"))
-        .respond_with(ResponseTemplate::new(200).set_body_raw(NZB_BYTES, "application/x-nzb"))
-        .expect(1)
-        .mount(&indexer)
-        .await;
-    create_indexer_of_kind(
-        storage,
-        "usenet",
-        TrackerKind::Newznab,
-        format!("{}/api", indexer.uri()),
-    )
-    .await;
-    indexer
-}
-
-// Grab the `usenet` indexer's NZB, its link carrying [`INDEXER_KEY`].
-async fn grab_the_nzb(storage: &Storage, indexer: &MockServer) -> GrabAck {
-    SearchService::new(storage, dialling_cache())
-        .grab(
-            &GrabRelease {
-                release_id: "rid".to_owned(),
-                title: "The.Matrix.1999.1080p.WEB-DL-FLUX".to_owned(),
-                download_url: format!("{}/getnzb/1.nzb?apikey={INDEXER_KEY}", indexer.uri()),
-                indexer: Some("usenet".to_owned()),
-            },
-            None,
-            None,
-            100,
-        )
-        .await
-        .expect("the NZB is grabbed")
-}
-
-async fn grabbed_on(storage: &Storage) -> Vec<i64> {
-    storage
-        .grab_history()
-        .list()
-        .await
-        .expect("list")
-        .into_iter()
-        .map(|grab| grab.download_client)
-        .collect()
-}
-
-fn grabbed_as(external_id: &str) -> GrabAck {
-    GrabAck {
-        id: 1,
-        release_id: "rid".to_owned(),
-        status: "grabbed".to_owned(),
-        external_id: Some(external_id.to_owned()),
-    }
 }
 
 struct ItemTorrent {
@@ -10595,4 +10029,12 @@ async fn assert_pack_refused(
         ),
         "a refused pack enqueues nothing and records no grab",
     );
+}
+
+#[test]
+fn folder_display_name_is_the_basename_across_separators() {
+    assert_eq!("Album", folder_display_name(r"Music\Artist\Album"));
+    assert_eq!("Album", folder_display_name("Music/Artist/Album/"));
+    assert_eq!("Album", folder_display_name("Album"));
+    assert_eq!("Album", folder_display_name(r"Mixed/Sep\Album\"));
 }
