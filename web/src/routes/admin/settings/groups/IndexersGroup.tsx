@@ -17,7 +17,7 @@ import {
 } from "@/lib/connections";
 import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
-import { DISABLED, healthChip, sitOutChip } from "@/lib/status";
+import { DISABLED, healthChip, sitOutChip } from "@/lib/status/connections";
 import { useFocusOnClose } from "@/components/blocks/connection-editor";
 import { NewConnectionPane } from "@/components/blocks/connection-pane";
 import { ConnectionRow } from "@/components/blocks/connection-row";
