@@ -308,3 +308,6 @@ struct ItemGrab<'claim> {
     record: &'claim GrabRecord,
     hint: ItemHint,
 }
+
+#[cfg(test)]
+mod test;
