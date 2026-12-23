@@ -51,7 +51,7 @@ function ArtistsBody({
   list: LibraryList<ArtistView, MusicLens>;
   layout: Layout;
 }) {
-  const { items: queue } = useQueueContext();
+  const queue = useQueueContext();
   const progressByArtist = useMemo(() => downloadProgressByArtist(queue ?? []), [queue]);
   const missingLens = list.lens === "missing";
   const artists = useMemo(

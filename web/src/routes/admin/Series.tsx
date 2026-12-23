@@ -36,7 +36,7 @@ export function Series() {
     nameOf: seriesNames,
   });
   const [sort, setSort] = useListSort(SERIES_SORTS);
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = useMemo(() => downloadProgressBySeries(items ?? []), [items]);
   const series = useMemo(() => sortSeries(list.visible, sort), [list.visible, sort]);
   if (isLibraryOff(list.query.error)) {

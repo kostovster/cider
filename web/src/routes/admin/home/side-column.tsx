@@ -107,7 +107,7 @@ function NeedsYouRow({ items }: { items: readonly AttentionItem[] }) {
 }
 
 function DownloadingRow({ layout }: { layout: Layout }) {
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   if (items === null) {
     return (
       <div className="flex min-h-12 items-center px-4">

@@ -17,11 +17,11 @@ export function QueueSocketProvider({
   return <QueueSocketContext.Provider value={items}>{children}</QueueSocketContext.Provider>;
 }
 
-/** The download queue as last sent, `items` `null` until it is known. */
-export function useQueueContext(): { items: QueueItemView[] | null } {
+/** The download queue as last sent, `null` until it is known. */
+export function useQueueContext(): QueueItemView[] | null {
   const items = useContext(QueueSocketContext);
   if (items === undefined) {
     throw new Error("useQueueContext must be used within a QueueSocketProvider");
   }
-  return { items };
+  return items;
 }

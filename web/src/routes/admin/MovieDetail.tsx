@@ -154,7 +154,7 @@ function MovieHeader({
   facts: MovieFactReads;
   actions: MovieActions;
 }) {
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = downloadProgressByMovie(items ?? []).get(movie.id);
   const history = useMovieHistory(movie.id);
   const lostFile = history.data?.some((row) => row.event === "deleted") ?? false;

@@ -108,7 +108,7 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
     queryFn: ({ signal }) => api.seriesOwnedFiles(series.id, signal),
   });
   const profiles = useQuery(queries.qualityProfiles());
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = downloadProgressBySeries(items ?? []).get(series.id);
   const [target, setTarget] = useState<ReleaseTarget | null>(null);
   const actions = useSeriesActions(series);

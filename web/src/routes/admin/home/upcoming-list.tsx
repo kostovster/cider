@@ -125,7 +125,7 @@ function DayHeading({ day, now, layout }: { day: Date; now: Date; layout: Layout
 }
 
 function useRowProgress(): (row: UpcomingRow) => number | null {
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const movies = downloadProgressByMovie(items ?? []);
   const albums = downloadProgressByAlbum(items ?? []);
   return (row) => {

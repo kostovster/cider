@@ -39,7 +39,7 @@ function MoviesBody({
   grouped: boolean;
   zero: ReactNode;
 }) {
-  const { items: queue } = useQueueContext();
+  const queue = useQueueContext();
   const progress = useMemo(() => downloadProgressByMovie(queue ?? []), [queue]);
   const movies = useMemo(() => sortMovies(visible, sort), [visible, sort]);
   if (movies.length === 0) {

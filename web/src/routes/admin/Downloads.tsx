@@ -264,7 +264,7 @@ export function Downloads() {
   useAnchorHighlight();
   const layout = useLayout();
   const downloads = useDownloads();
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const { remove, dialog } = useRemoveDownload();
 
   const stuckIds = new Set(downloads.data?.stuck.map((grab) => grab.queue_id) ?? []);

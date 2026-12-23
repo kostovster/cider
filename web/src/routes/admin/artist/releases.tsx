@@ -50,7 +50,7 @@ export function Releases({ artistName, shelves }: { artistName: string; shelves:
 }
 
 function Covers({ title, albums }: { title: string; albums: readonly AlbumView[] }) {
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   if (albums.length === 0) {
     return null;
   }

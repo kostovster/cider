@@ -76,7 +76,7 @@ function AlbumPage({ detail }: { detail: AlbumDetailView }) {
     queryKey: queryKeys.albumAcquisition(album.id),
     queryFn: ({ signal }) => api.albumAcquisition(album.id, signal),
   });
-  const { items } = useQueueContext();
+  const items = useQueueContext();
   const progress = downloadProgressByAlbum(items ?? []).get(album.id);
   const [picker, setPicker] = useState<ReleaseTarget | null>(null);
   const handleFindReleases = () =>
