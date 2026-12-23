@@ -80,13 +80,14 @@ function rowOf(list: HTMLElement, text: string): HTMLElement {
 }
 
 describe("Downloads", () => {
-  it("counts what downloads and what is stuck under the title, with no Needs a hand section", async () => {
+  it("counts what is stuck beside the section's heading, with no Needs a hand section", async () => {
     serveDownloads();
     renderDownloads();
 
-    expect(await screen.findByText("2 downloading · 3 stuck")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Downloads");
-    expect(await section("Downloading")).toHaveTextContent(/^Downloading5/);
+    expect(await screen.findByText("3 stuck")).toBeInTheDocument();
+    const title = screen.getByRole("heading", { level: 1 });
+    expect(title.closest("header")).toHaveTextContent(/^HomeDownloads$/);
+    expect(await section("Downloading")).toHaveTextContent(/^Downloading53 stuck/);
     expect(await section("History")).toHaveTextContent("Last 30 days: 37 titles got nothing");
     expect(screen.queryByRole("region", { name: /^Needs a hand/ })).toBeNull();
     expect(screen.queryByText(/need a hand/)).toBeNull();
@@ -173,7 +174,7 @@ describe("Downloads", () => {
     });
     renderDownloads();
 
-    expect(await screen.findByText("2 downloading · 1 queued · 3 stuck")).toBeInTheDocument();
+    expect(await screen.findByText("1 queued · 3 stuck")).toBeInTheDocument();
     const list = await screen.findByRole("list", { name: "Downloads" });
     const [first, , third] = within(list).getAllByRole("listitem");
     expect(first).toHaveTextContent(/^Sun Ra · Lanquidity/);
@@ -250,7 +251,8 @@ describe("Downloads", () => {
     });
     renderDownloads();
 
-    await screen.findByText("1 downloading");
+    const downloading = await section("Downloading");
+    await waitFor(() => expect(downloading).toHaveTextContent(/^Downloading1/));
     const history = await section("History");
     if (text === null) {
       expect(history).not.toHaveTextContent("Last 30 days");
@@ -279,8 +281,8 @@ describe("Downloads", () => {
     });
     renderDownloads();
 
-    await waitFor(() => expect(screen.getAllByText("Nothing downloading")).toHaveLength(2));
-    expect(await section("Downloading")).toHaveTextContent("Nothing downloading");
+    expect(await screen.findByText("Nothing downloading")).toBeInTheDocument();
+    expect(await section("Downloading")).toHaveTextContent(/^Downloading0Nothing downloading$/);
     expect(
       await within(await section("History")).findByText("Nothing imported or failed yet"),
     ).toBeInTheDocument();
@@ -316,5 +318,17 @@ describe("Downloads", () => {
     expect(await within(downloading).findByRole("alert")).toHaveTextContent(
       "The grabs could not be read.",
     );
+    expect(downloading).toHaveTextContent(/^DownloadingSun Ra/);
+  });
+
+  it("counts nothing apart while every download moves", async () => {
+    serveDownloads({
+      downloads: { stuck: [], titles_got_nothing: 0 },
+      queue: makeDownloadsQueueMockup().slice(0, 2),
+    });
+    renderDownloads();
+
+    await screen.findByRole("list", { name: "Downloads" });
+    expect(await section("Downloading")).toHaveTextContent(/^Downloading2Sun Ra/);
   });
 });

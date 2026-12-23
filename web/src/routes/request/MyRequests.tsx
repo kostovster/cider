@@ -212,12 +212,11 @@ function RequestGroups({ all }: { all: readonly RequestView[] }) {
     title,
     requests: all.filter((request) => requestPlace(request) === place),
   })).filter((group) => group.requests.length > 0);
-  const onTheWay = all.filter((request) => requestPlace(request) === "on_the_way").length;
   return (
     <>
-      <p className="text-body-m text-muted-foreground lg:mt-1">
-        {onTheWay > 0 ? `${onTheWay} on the way` : "Nothing on the way"}
-      </p>
+      {all.some((request) => requestPlace(request) === "on_the_way") ? null : (
+        <p className="text-body-m text-muted-foreground lg:mt-1">Nothing on the way</p>
+      )}
       {groups.map((group, i) => (
         <Group key={group.title} {...group} nowMs={nowMs} first={i === 0} />
       ))}

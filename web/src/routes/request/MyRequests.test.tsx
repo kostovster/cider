@@ -63,7 +63,7 @@ describe("MyRequests", () => {
     serve(makePortalRequests());
     renderPage();
 
-    expect(await screen.findByText("3 on the way")).toBeInTheDocument();
+    await screen.findByText("Downloading, 62%");
     expect(rowsOf("On the way")).toEqual([
       "WildwoodMovie · 2026Downloading, 62%Cancel",
       "Wild Horse NineMovie · 2026Waiting for digital release on 3 DecCancel",
@@ -117,7 +117,7 @@ describe("MyRequests", () => {
     ]);
     renderPage();
 
-    expect(await screen.findByText("2 on the way")).toBeInTheDocument();
+    await screen.findByText("8 of 9 episodes ready");
     expect(rowsOf("On the way")).toEqual([
       "The Promised LandSeries · 20248 of 9 episodes readyNext one Fri 25 Dec",
       "Harry PotterSeries · 2024Starts Fri 25 DecCancel",
@@ -126,6 +126,21 @@ describe("MyRequests", () => {
       "12 12 12Series · 20241 of 7 episodes readyNext one Thu 24 Dec",
     ]);
     expect(rowsOf("Earlier")).toEqual(["StargateMovie · 1994No longer in the libraryAsk again"]);
+  });
+
+  it("says that nothing is on the way only while no part below says what is", async () => {
+    serve([GONE_STARGATE]);
+    const { unmount } = renderPage();
+    expect(screen.queryByText("Nothing on the way")).toBeNull();
+    expect(await screen.findByText("Nothing on the way")).toBeInTheDocument();
+    unmount();
+
+    serve([GONE_STARGATE, ...makePortalRequests()]);
+    renderPage();
+    const first = await screen.findByRole("region", { name: "On the way" });
+    const title = screen.getByRole("heading", { level: 1, name: "My requests" });
+    expect(screen.queryByText(/nothing on the way|\d on the way/i)).toBeNull();
+    expect(title.compareDocumentPosition(first)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it("opens each request's title from its row", async () => {
@@ -404,9 +419,10 @@ describe("MyRequests", () => {
     renderPage();
 
     const alert = await screen.findByRole("alert");
+    expect(screen.queryByText("Nothing on the way")).toBeNull();
     fail = false;
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("3 on the way")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "On the way" })).toBeInTheDocument();
   });
 
   it.each(["pending", "approved"] as const)(
@@ -415,7 +431,7 @@ describe("MyRequests", () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       const open = serve([makeRequestView({ status, title: "Wildwood", progress: null })]);
       renderPage();
-      await screen.findByText("1 on the way");
+      await screen.findByRole("region", { name: "On the way" });
 
       await act(() => vi.advanceTimersByTimeAsync(5_000));
 
