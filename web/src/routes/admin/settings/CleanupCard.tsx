@@ -1,28 +1,15 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate } from "react-router";
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Controller, useWatch, type Control } from "react-hook-form";
 import { z } from "zod";
-import { ChevronRight, Eye, TriangleAlert } from "lucide-react";
+import { Eye, TriangleAlert } from "lucide-react";
 
 import { api } from "@/lib/api";
-import type {
-  CleanupAccount,
-  CleanupRunView,
-  CleanupSettingsView,
-  ManualCleanupRun,
-} from "@/lib/api";
-import {
-  formatBytes,
-  formatCount,
-  formatCountOf,
-  formatUnixDayAt,
-  formatUnixDayTime,
-  lowerFirst,
-} from "@/lib/format";
+import type { CleanupAccount, CleanupSettingsView } from "@/lib/api";
+import { formatCount, formatCountOf } from "@/lib/format";
 import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
 import { queryKeys } from "@/lib/queryKeys";
-import { episodeCode } from "@/lib/seriesMeta";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { factChip } from "@/lib/status";
 import { cn } from "@/lib/utils";
@@ -39,10 +26,14 @@ import { useEditPane, usePaneToggle } from "@/components/blocks/edit-pane-state"
 import { SaveBar } from "@/components/blocks/save-bar";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  useCleanupQueries,
+  type CleanupQueries,
+  type Runs,
+} from "@/routes/admin/settings/cleanup/cleanup-queries";
 import {
   MODE_LABELS,
   cadenceLead,
@@ -51,10 +42,15 @@ import {
   lastRunFinding,
   phoneLine,
   quorumOf,
-  runOutcome,
-  runsHistory,
   runsSummary,
 } from "@/routes/admin/settings/cleanup/cleanup-words";
+import { PhoneLastRun, SummaryLastRun } from "@/routes/admin/settings/cleanup/last-run";
+import {
+  RunRefusal,
+  RunReportButton,
+  RunStanding,
+} from "@/routes/admin/settings/cleanup/run-report";
+import { useRunReport } from "@/routes/admin/settings/cleanup/useRunReport";
 
 const MODES = (["off", "report", "delete"] as const).map((value) => ({
   value,
@@ -77,24 +73,6 @@ const QUORUM_RULE_CAPTIONS = {
   half: "The bar is half the ticked accounts, rounded up, and never fewer than 2 unless you tick only one.",
   any_two: "Any 2 of the ticked accounts are enough, or the one account when you tick only one.",
 } as const satisfies Record<QuorumRule, string>;
-
-const RUN_POLL_MS = 3_000;
-
-const RUN_WORDS = {
-  report: {
-    running: "A report is running",
-    next: "It shows under Last run once it is done.",
-    ended: "The report has ended. It shows under Last run.",
-  },
-  execute: {
-    running: "A cleanup is running",
-    next: "Its report shows under Last run once it is done.",
-    ended: "The cleanup has ended. Its report shows under Last run.",
-  },
-} as const;
-
-// The full report lists at most this many items; the rest are counted.
-const REPORT_CAP = 50;
 
 const LIBRARY_PATH = settingsSection("library").path;
 
@@ -184,267 +162,6 @@ function SummaryRow({ label, children }: { label: string; children: ReactNode })
     </div>
   );
 }
-
-function Report({ run }: { run: CleanupRunView }) {
-  const { report } = run;
-  const items = [
-    ...report.movies.map((movie) => ({
-      key: `m-${movie.movie_id}`,
-      text: `${movie.title} · ${formatBytes(movie.bytes)}`,
-    })),
-    ...report.episodes.map((episode) => ({
-      key: `e-${episode.series_id}-${episode.season}-${episode.episode}`,
-      text: `${episode.series_title} ${episodeCode(episode.season, episode.episode)}${
-        episode.file_deleted ? "" : " (file kept, shared)"
-      }`,
-    })),
-  ];
-  const hidden = items.length - REPORT_CAP;
-  return items.length === 0 ? (
-    <p className="text-small text-muted-foreground">Nothing was eligible.</p>
-  ) : (
-    <div>
-      <ul className="flex flex-col gap-1 text-small text-muted-foreground">
-        {items.slice(0, REPORT_CAP).map((item) => (
-          <li key={item.key}>{item.text}</li>
-        ))}
-      </ul>
-      {hidden > 0 ? (
-        <p className="mt-1 text-small text-muted-foreground">and {formatCount(hidden)} more</p>
-      ) : null}
-    </div>
-  );
-}
-
-type Runs = UseQueryResult<CleanupRunView[]>;
-
-function shownRun(runs: Runs): CleanupRunView | undefined {
-  return runs.isError ? undefined : runs.data?.[0];
-}
-
-function WithLatestRun({
-  runs,
-  children,
-}: {
-  runs: Runs;
-  children: (list: CleanupRunView[], latest: CleanupRunView) => ReactNode;
-}) {
-  if (runs.isError) {
-    return <RowError error={runs.error} fallback="Couldn't load the last run." />;
-  }
-  const list = runs.data;
-  if (list === undefined) {
-    return <Skeleton aria-hidden className="h-10 w-full" />;
-  }
-  const latest = shownRun(runs);
-  if (latest === undefined) {
-    return <p className="text-body-m text-muted-foreground lg:text-body">No run yet.</p>;
-  }
-  return children(list, latest);
-}
-
-function LastRunLines({ list, latest }: { list: CleanupRunView[]; latest: CleanupRunView }) {
-  const nowMs = Date.now();
-  const history = runsHistory(list, nowMs);
-  const failed = Boolean(latest.report.reason);
-  return (
-    <div className="min-w-0 flex-1 text-left">
-      <p className={cn("text-body-m", failed && "text-status-failed")}>
-        {formatUnixDayAt(latest.ran_at, nowMs)} · {lowerFirst(runOutcome(latest))}
-      </p>
-      {history === null ? null : <p className="text-small text-muted-foreground">{history}</p>}
-    </div>
-  );
-}
-
-function PhoneLastRun({ runs }: { runs: Runs }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <WithLatestRun runs={runs}>
-      {(list, latest) => (
-        <div className="flex flex-col gap-3">
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
-            className="flex min-h-14 w-full items-center gap-3 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <LastRunLines list={list} latest={latest} />
-            <ChevronRight
-              aria-hidden
-              className={cn("size-5 shrink-0 text-muted-foreground", open && "rotate-90")}
-            />
-          </button>
-          {open ? <Report run={latest} /> : null}
-        </div>
-      )}
-    </WithLatestRun>
-  );
-}
-
-function SummaryLastRun({ runs, report }: { runs: Runs; report: RunReport }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <SummaryRow label="Last run">
-      <WithLatestRun runs={runs}>
-        {(_list, run) => (
-          <div className="flex flex-col gap-3">
-            <p
-              className={cn(
-                "flex flex-wrap items-center gap-x-5 text-body",
-                run.report.reason && "text-status-failed",
-              )}
-            >
-              <span>
-                {formatUnixDayTime(run.ran_at)} · {lowerFirst(runOutcome(run))}
-              </span>
-              <Button
-                type="button"
-                variant="link"
-                aria-expanded={open}
-                className="h-auto px-0 py-0 text-body"
-                onClick={() => setOpen(!open)}
-              >
-                {open ? "Hide report" : "View report"}
-              </Button>
-            </p>
-            {open ? <Report run={run} /> : null}
-          </div>
-        )}
-      </WithLatestRun>
-      <RunStanding report={report} runs={runs} />
-    </SummaryRow>
-  );
-}
-
-function useCleanupQueries() {
-  const settings = useQuery({
-    queryKey: queryKeys.cleanupSettings(),
-    queryFn: ({ signal }) => api.getCleanupSettings(signal),
-  });
-  const runs = useQuery({
-    queryKey: queryKeys.cleanupRuns(),
-    queryFn: ({ signal }) => api.listCleanupRuns(signal),
-  });
-  // Live Plex accounts for the picker; a 409 (Plex not connected) is expected, and
-  // the picker then offers the saved and last-run accounts.
-  const accounts = useQuery({
-    queryKey: queryKeys.cleanupAccounts(),
-    queryFn: ({ signal }) => api.listCleanupAccounts(signal),
-    retry: false,
-  });
-  return { settings, runs, accounts };
-}
-
-// The latest run started by hand, followed while it runs; its report is read once it ends.
-function useManualRun() {
-  const queryClient = useQueryClient();
-  return useQuery({
-    queryKey: queryKeys.manualCleanupRun(),
-    queryFn: async ({ signal }) => {
-      const before = queryClient.getQueryData<ManualCleanupRun>(queryKeys.manualCleanupRun());
-      const run = await api.getManualCleanupRun(signal);
-      if (before?.state === "running" && run.state !== "running") {
-        // invalidateQueries never rejects; a failed refetch shows in that query's own error.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupRuns() });
-        void queryClient.invalidateQueries({ queryKey: queryKeys.cleanupAccounts() });
-      }
-      return run;
-    },
-    refetchInterval: (query) => (query.state.data?.state === "running" ? RUN_POLL_MS : false),
-  });
-}
-
-function useRunReport() {
-  const queryClient = useQueryClient();
-  const run = useManualRun();
-  const start = useMutation({
-    mutationFn: () => api.startCleanup("report"),
-    onSuccess: async (started) => {
-      // A read sent before the start would put its older answer over this one.
-      await queryClient.cancelQueries({ queryKey: queryKeys.manualCleanupRun() });
-      queryClient.setQueryData(queryKeys.manualCleanupRun(), started);
-    },
-    onError: () => {
-      // Fire-and-forget is safe: invalidateQueries never rejects.
-      void showRefusingRun();
-    },
-  });
-  // A run started elsewhere shows in place of the refusal it caused.
-  const showRefusingRun = async () => {
-    const queryKey = queryKeys.manualCleanupRun();
-    await queryClient.invalidateQueries({ queryKey });
-    if (queryClient.getQueryData<ManualCleanupRun>(queryKey)?.state === "running") {
-      start.reset();
-    }
-  };
-  return {
-    run,
-    isBusy: run.data?.state === "running" || start.isPending,
-    refusal: start.error,
-    start: () => start.mutate(),
-  };
-}
-
-type RunReport = ReturnType<typeof useRunReport>;
-
-function RunReportButton({ report, className }: { report: RunReport; className: string }) {
-  return (
-    <Button
-      type="button"
-      variant="outline"
-      className={className}
-      disabled={report.isBusy}
-      onClick={report.start}
-    >
-      {report.isBusy ? "Running…" : "Run report now"}
-    </Button>
-  );
-}
-
-function RunRefusal({ report }: { report: RunReport }) {
-  return report.refusal === null ? null : (
-    <RowError error={report.refusal} fallback="The report could not run." />
-  );
-}
-
-type RunningCleanup = Extract<ManualCleanupRun, { state: "running" }>;
-
-function RunStanding({ report, runs }: { report: RunReport; runs: Runs }) {
-  const { data: run, isError, error } = report.run;
-  const nowMs = Date.now();
-  // The run this page last saw going: its end is told to a screen reader once it is recorded.
-  const [followed, setFollowed] = useState<RunningCleanup | null>(null);
-  if (run?.state === "running" && run !== followed) {
-    setFollowed(run);
-  }
-  const latest = shownRun(runs);
-  const hasEnded =
-    run?.state === "idle" &&
-    followed !== null &&
-    latest !== undefined &&
-    followed.since <= latest.ran_at;
-  return (
-    <div>
-      <div role="status">
-        {run?.state === "running" ? (
-          <p className="mt-1 text-small text-muted-foreground">
-            {`${RUN_WORDS[run.mode].running}, started ${lowerFirst(formatUnixDayAt(run.since, nowMs))}. ${RUN_WORDS[run.mode].next}`}
-          </p>
-        ) : null}
-        {hasEnded ? <p className="sr-only">{RUN_WORDS[followed.mode].ended}</p> : null}
-      </div>
-      {run?.state === "unsaved"
-        ? fieldError(`${formatUnixDayAt(run.ended_at, nowMs)} · ${run.message}`)
-        : null}
-      {isError ? (
-        <RowError error={error} fallback="Couldn't check whether a report is running." />
-      ) : null}
-    </div>
-  );
-}
-
-type CleanupQueries = ReturnType<typeof useCleanupQueries>;
 
 function useKnownAccounts({ settings, runs, accounts }: CleanupQueries): CleanupAccount[] {
   const saved = settings.data?.watch_accounts;
@@ -951,7 +668,10 @@ export function CleanupCard() {
           ) : (
             <CleanupSummary settings={settings} />
           )}
-          <SummaryLastRun runs={queries.runs} report={runReport} />
+          <SummaryRow label="Last run">
+            <SummaryLastRun runs={queries.runs} />
+            <RunStanding report={runReport} runs={queries.runs} />
+          </SummaryRow>
         </div>
       )}
       {discardDialog}
