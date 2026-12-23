@@ -44,8 +44,9 @@ pub mod tv;
 mod weigh;
 
 pub use error::{CopyRefusal, ImportError};
+pub use fs::FileOpError;
 pub use fs::orphans::{OrphanSweepReport, cleanup_orphan_tmps};
-pub use fs::{FileOpError, HardlinkProbe, probe_hardlink};
+pub use fs::probe::{HardlinkProbe, probe_hardlink};
 pub use music::{
     AlbumIdentity, AlbumMatchHint, AlbumRescanSummary, LandedTrack, MATCHER_VERSION,
     MusicImportOutcome, MusicImportPipeline, RefusalReason, TrackRefusal, UnitFiles, rescan_album,
