@@ -1,39 +1,17 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 
-import { reloadIfRestarted } from "@/lib/restart";
+import { lazyPart, onceIdle, useLazyPart } from "@/lib/lazyPart";
 import { useUiStore } from "@/store";
 
-const NO_IDLE_CALLBACK_MS = 2000;
-
-const loadPalette = () => import("@/components/blocks/command-palette/palette");
-
-const CommandPalette = lazy(async () => {
-  try {
-    const { CommandPalette } = await loadPalette();
-    return { default: CommandPalette };
-  } catch (error) {
-    // A page opened before an update names a file cider no longer holds.
-    if (await reloadIfRestarted()) {
-      // Stay suspended until the reload replaces the page.
-      return new Promise<never>(() => {});
-    }
-    throw error;
-  }
-});
-
-function onceIdle(run: () => void): () => void {
-  // Safari has no idle callback.
-  if (typeof window.requestIdleCallback !== "function") {
-    const timer = setTimeout(run, NO_IDLE_CALLBACK_MS);
-    return () => clearTimeout(timer);
-  }
-  const handle = window.requestIdleCallback(run);
-  return () => window.cancelIdleCallback(handle);
-}
+const palettePart = lazyPart(
+  async () => (await import("@/components/blocks/command-palette/palette")).CommandPalette,
+);
 
 export function CommandPaletteHost() {
   const open = useUiStore((s) => s.commandPaletteOpen);
+  // Mounted once and for good: an unmount on close would cut the dialog's exit short.
   const [mounted, setMounted] = useState(false);
+  const CommandPalette = useLazyPart(palettePart, mounted);
 
   useEffect(() => {
     if (open) {
@@ -43,26 +21,12 @@ export function CommandPaletteHost() {
 
   useEffect(() => {
     const loadAhead = async () => {
-      try {
-        await loadPalette();
-      } catch {
-        // Nobody asked for the palette yet: its opening loads it again and handles a failure.
-        return;
+      if (await palettePart.loadAhead()) {
+        setMounted(true);
       }
-      setMounted(true);
     };
-    // loadAhead catches its own failure.
     return onceIdle(() => void loadAhead());
   }, []);
 
-  // Mounted once and for good: an unmount on close would cut the dialog's exit short.
-  if (!mounted) {
-    return null;
-  }
-
-  return (
-    <Suspense fallback={null}>
-      <CommandPalette />
-    </Suspense>
-  );
+  return CommandPalette === null ? null : <CommandPalette />;
 }
