@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use cider_core::{EditionSummary, MbId, Track, TrackMetadata};
 
 use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource};
+use super::matching::{self, AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use super::parse::{self, FilePlacement, MusicTags};
-use super::{AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use crate::error::ImportError;
 use crate::landing;
 use crate::settle::fingerprint::{Listener, Program};
@@ -202,7 +202,7 @@ impl UnitFiles {
             .enumerate()
             .filter(|(_, file)| file.source.to_str().is_some())
             .filter_map(|(index, file)| {
-                super::match_rescan_track(
+                matching::match_rescan_track(
                     &file.source,
                     &file.tags,
                     album,

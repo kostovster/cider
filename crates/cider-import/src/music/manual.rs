@@ -7,10 +7,11 @@ use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueSta
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
+use super::matching::{self, FoundBy};
 use super::outcome::{MusicImportOutcome, RefusalReason};
 use super::{
-    AlbumCandidates, AlbumHomes, AlbumMatchHint, FilePlacement, FoundBy, HeldTrack, Landing,
-    MusicImportPipeline, is_importable_blocking, read_tags, track_refusal,
+    AlbumCandidates, AlbumHomes, AlbumMatchHint, FilePlacement, HeldTrack, Landing,
+    MusicImportPipeline, is_importable_blocking, read_tags,
 };
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
@@ -195,7 +196,7 @@ impl MusicImportPipeline<'_> {
                     .filter(|slot| !filled.contains(&slot.track.id))
             })
             .collect();
-        let proposed = super::first_claims(&open_claims);
+        let proposed = matching::first_claims(&open_claims);
         Ok(files
             .into_iter()
             .zip(resolved)
@@ -204,7 +205,7 @@ impl MusicImportPipeline<'_> {
             .map(|(index, ((file, resolved), proposed))| {
                 let placement =
                     FilePlacement::read(&file.path, &landing::file_stem_lossy(&file.path));
-                let refusal = track_refusal(candidates, true, &placement, &resolved.tags);
+                let refusal = matching::track_refusal(candidates, true, &placement, &resolved.tags);
                 let token = file.token();
                 let placement = match resolved.slot.as_ref().map(|found| &found.slot) {
                     None => Placement::Unplaced(refusal.reason),

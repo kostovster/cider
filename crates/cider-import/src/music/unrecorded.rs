@@ -14,10 +14,9 @@ use crate::landing;
 use crate::reference;
 
 use super::duplicates::Verdict;
+use super::matching::{self, CandidateTrack};
 use super::outcome::MusicImportOutcome;
-use super::{
-    CandidateTrack, CopyNames, HeldFiles, NameRule, RescanFile, UnrecordedFiles, folder_split,
-};
+use super::{CopyNames, HeldFiles, NameRule, RescanFile, UnrecordedFiles, folder_split};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordSummary {
@@ -149,7 +148,7 @@ impl AlbumPass<'_> {
         !self.deletes.paths.contains(&file.path)
             && file.claim.as_ref().is_some_and(|slot| {
                 !self.deletes.tracks.contains(&slot.track.id)
-                    && super::length_matches(file.tags.duration, &slot.track) == Some(true)
+                    && matching::length_matches(file.tags.duration, &slot.track) == Some(true)
             })
     }
 
@@ -211,7 +210,7 @@ impl AlbumPass<'_> {
         } else if self.deletes.paths.contains(&file.path) {
             "the file was deleted from the library by hand"
         } else {
-            match super::length_matches(file.tags.duration, track) {
+            match matching::length_matches(file.tags.duration, track) {
                 Some(false) => "its length is not the track's",
                 None => "its length or the track's is not known",
                 Some(true) if claims_it => "another file claims the track too",
