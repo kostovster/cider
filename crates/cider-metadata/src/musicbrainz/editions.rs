@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use super::{MbRelease, MusicBrainzProvider, RELEASE_STATUS_OFFICIAL};
+use super::MusicBrainzProvider;
+use super::wire::{MbRelease, RELEASE_STATUS_OFFICIAL};
 
 const FORMAT_DIGITAL_MEDIA: &str = "Digital Media";
 // Substring every compact-disc medium format carries (`CD`, `Enhanced CD`, `CD-R`, `SHM-CD`, `Hybrid SACD`).

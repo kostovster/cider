@@ -5,16 +5,20 @@ use cider_core::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
     ArtistMetadataSearchResult, CreditedArtist, EditionSummary, MbId, ReleaseType, TrackMetadata,
 };
+use serde::Deserialize;
 
-use super::{
-    MAX_ARTIST_CREDIT_ENTRIES, MbArtist, MbArtistCredit, MbArtistSearchRow, MbCreditedReleaseGroup,
-    MbRelation, MbRelease, MbReleaseDetail, MbReleaseGroup, MbReleaseGroupLookup,
-};
 use crate::util;
 use crate::{MetadataError, ReleaseGroupLookup};
 
+pub const RELEASE_STATUS_OFFICIAL: &str = "Official";
+const RELEASE_STATUS_WITHDRAWN: &str = "Withdrawn";
+
 const RELATION_WIKIDATA: &str = "wikidata";
 const WIKIDATA_ENTITY_PREFIX: &str = "https://www.wikidata.org/wiki/";
+
+// Far above any real `artist-credit[]` array, which names a handful of
+// artists; a longer one is a hostile response, and its overflow is dropped.
+const MAX_ARTIST_CREDIT_ENTRIES: usize = 64;
 
 // A real track length never approaches a day, so this is far above any genuine value while bounding a hostile/garbage response.
 const MAX_DURATION_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -26,6 +30,252 @@ const PRIMARY_SINGLE: &str = "Single";
 const SECONDARY_COMPILATION: &str = "Compilation";
 const SECONDARY_LIVE: &str = "Live";
 const SECONDARY_SOUNDTRACK: &str = "Soundtrack";
+
+// The MBID is decoded as a raw `String` and validated into [`MbId`] at the mapping boundary (`parse_mbid`), so a non-canonical upstream id surfaces as [`MetadataError::Malformed`] rather than requiring cider-core's `serde` feature here.
+#[derive(Debug, Deserialize)]
+struct MbArtistCore {
+    id: String,
+    name: String,
+    #[serde(default, rename = "sort-name")]
+    sort_name: Option<String>,
+    #[serde(default)]
+    disambiguation: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbArtistSearch {
+    #[serde(default)]
+    pub artists: Vec<MbArtistSearchRow>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbArtistSearchRow {
+    #[serde(flatten)]
+    inner: MbArtistCore,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbArtist {
+    id: String,
+    name: String,
+    #[serde(default, rename = "sort-name")]
+    sort_name: Option<String>,
+    #[serde(default)]
+    disambiguation: Option<String>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default)]
+    genres: Vec<MbGenre>,
+    #[serde(default)]
+    relations: Vec<MbRelation>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbGenre {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRelation {
+    #[serde(default, rename = "type")]
+    relation_type: Option<String>,
+    #[serde(default)]
+    url: Option<MbRelationUrl>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRelationUrl {
+    #[serde(default)]
+    resource: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseGroupBrowse {
+    // No serde default: without the count no page shows the list is whole.
+    #[serde(rename = "release-group-count")]
+    pub release_group_count: usize,
+    #[serde(default, rename = "release-groups")]
+    pub release_groups: Vec<MbReleaseGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseGroup {
+    pub id: String,
+    pub title: String,
+    #[serde(default, rename = "primary-type")]
+    primary_type: Option<String>,
+    #[serde(default, rename = "secondary-types")]
+    secondary_types: Vec<String>,
+    #[serde(default, rename = "first-release-date")]
+    first_release_date: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseGroupSearch {
+    #[serde(default, rename = "release-groups")]
+    pub release_groups: Vec<MbCreditedReleaseGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbCreditedReleaseGroup {
+    #[serde(flatten)]
+    group: MbReleaseGroup,
+    #[serde(default, rename = "artist-credit")]
+    artist_credit: Vec<MbArtistCredit>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseGroupLookup {
+    #[serde(flatten)]
+    credited: MbCreditedReleaseGroup,
+    // No serde default: a missing list must not read as a group with no release, which is listed.
+    releases: Vec<MbReleaseStatus>,
+}
+
+impl MbReleaseGroupLookup {
+    pub fn credited_artists(&self) -> Vec<MbId> {
+        self.credited
+            .artist_credit
+            .iter()
+            .take(MAX_ARTIST_CREDIT_ENTRIES)
+            .filter_map(|credit| credit.artist.as_ref())
+            .filter_map(|artist| MbId::try_from(artist.id.clone()).ok())
+            .collect()
+    }
+
+    // The rule of the browse's `website-default`: a group with no release, or with a release of one
+    // of these statuses or of none. It reads a group's first 25 releases alone, all a lookup holds.
+    fn is_on_artist_pages(&self) -> bool {
+        self.releases.is_empty()
+            || self.releases.iter().any(|release| {
+                matches!(
+                    release.status.as_deref(),
+                    None | Some(RELEASE_STATUS_OFFICIAL | RELEASE_STATUS_WITHDRAWN)
+                )
+            })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MbReleaseStatus {
+    #[serde(default)]
+    status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbCreditedArtist {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseBrowse {
+    #[serde(default, rename = "release-count")]
+    pub release_count: usize,
+    #[serde(default)]
+    pub releases: Vec<MbRelease>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbRelease {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub disambiguation: Option<String>,
+    #[serde(default)]
+    pub media: Vec<MbMediumSummary>,
+    #[serde(default, rename = "release-group")]
+    pub release_group: Option<MbReleaseGroup>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbMediumSummary {
+    #[serde(default)]
+    pub format: Option<String>,
+    #[serde(default, rename = "track-count")]
+    pub track_count: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseDetail {
+    #[serde(default)]
+    media: Vec<MbMedium>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbMedium {
+    #[serde(default = "default_disc_position")]
+    position: u16,
+    #[serde(default)]
+    pub tracks: Vec<MbTrack>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbTrack {
+    // Display track number; a string because vinyl uses "A1" etc.
+    #[serde(default)]
+    number: Option<String>,
+    #[serde(default = "default_disc_position")]
+    position: u16,
+    title: String,
+    #[serde(default, rename = "artist-credit")]
+    artist_credit: Vec<MbArtistCredit>,
+    // Track length in milliseconds, when known.
+    #[serde(default)]
+    pub length: Option<i64>,
+    #[serde(default)]
+    recording: Option<MbRecording>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbArtistCredit {
+    name: String,
+    #[serde(default)]
+    joinphrase: String,
+    #[serde(default)]
+    artist: Option<MbCreditedArtist>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MbRecording {
+    #[serde(default)]
+    id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbRecordingLookup {
+    // Milliseconds, when known.
+    #[serde(default)]
+    pub length: Option<i64>,
+    #[serde(default)]
+    pub releases: Vec<MbRecordingRelease>,
+}
+
+// A release of a looked-up recording: each medium lists only the recording's
+// own tracks.
+#[derive(Debug, Deserialize)]
+pub struct MbRecordingRelease {
+    #[serde(default)]
+    pub media: Vec<MbMedium>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MbReleaseListingBrowse {
+    #[serde(default, rename = "release-count")]
+    pub release_count: usize,
+    #[serde(default)]
+    pub releases: Vec<MbReleaseDetail>,
+}
+
+fn default_disc_position() -> u16 {
+    1
+}
 
 // A hostile or buggy upstream must not store a malformed id.
 fn parse_mbid(raw: String, context: &str) -> Result<MbId, MetadataError> {
