@@ -52,6 +52,89 @@ impl From<LibraryState> for LibraryStateView {
     }
 }
 
+/// What was downloading when the download clients were last read, a grab made
+/// since included at `0.0`. Reading it asks no client. The default is nothing
+/// downloading.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct InFlight {
+    // By client-side handle. A title or an episode downloads while the handle of
+    // its open grab is among them.
+    handles: HashMap<String, f32>,
+    titles: HashMap<(GrabTargetKind, i64), f32>,
+}
+
+impl InFlight {
+    /// What is downloading; a client that does not answer counts as downloading
+    /// nothing.
+    ///
+    /// # Errors
+    /// [`CiderError`] on an open-grab read failure.
+    pub(crate) async fn read(storage: &Storage, hub: &EventHub) -> Result<Self, CiderError> {
+        Self::listed(storage, &hub.client_queues()).await
+    }
+
+    /// What is downloading, or `None` while an enabled client does not answer,
+    /// for a reader that must not take its downloads for none.
+    ///
+    /// # Errors
+    /// [`CiderError`] on an open-grab read failure.
+    pub(crate) async fn known(
+        storage: &Storage,
+        hub: &EventHub,
+    ) -> Result<Option<Self>, CiderError> {
+        let queues = hub.client_queues();
+        if queues.misses_a_client() {
+            Ok(None)
+        } else {
+            Self::listed(storage, &queues).await.map(Some)
+        }
+    }
+
+    async fn listed(storage: &Storage, queues: &ClientQueues) -> Result<Self, CiderError> {
+        let handles = in_flight(storage, queues).await?;
+        let titles = downloading_progress(storage, &handles).await?;
+        Ok(Self { handles, titles })
+    }
+
+    /// The highest completion fraction, in `0.0..=1.0`, among the downloads of
+    /// title `id` of `kind`; `None` when it has none.
+    pub(crate) fn progress(&self, kind: GrabTargetKind, id: i64) -> Option<f32> {
+        self.titles.get(&(kind, id)).copied()
+    }
+
+    /// The titles downloading, each with its highest completion fraction.
+    pub(crate) const fn titles(&self) -> &HashMap<(GrabTargetKind, i64), f32> {
+        &self.titles
+    }
+
+    /// The seasons of `series_id` an episode of which is downloading, by number,
+    /// each with the highest fraction among those downloads. A download that
+    /// records no episode is of no season.
+    ///
+    /// # Errors
+    /// [`CiderError`] on an open-grab-coverage read failure.
+    pub(crate) async fn seasons_of(
+        &self,
+        storage: &Storage,
+        series_id: i64,
+    ) -> Result<HashMap<u16, f32>, CiderError> {
+        Ok(furthest(
+            self.covered(storage, series_id)
+                .await?
+                .into_iter()
+                .map(|(covered, fraction)| (covered.season_number, fraction)),
+        ))
+    }
+
+    async fn covered(
+        &self,
+        storage: &Storage,
+        series_id: i64,
+    ) -> Result<Vec<(EpisodeGrabCoverage, f32)>, CiderError> {
+        covered_in_flight(storage, &self.handles, series_id).await
+    }
+}
+
 // Relocating is a byte-complete move about to import: still work to land.
 const fn is_in_flight(state: &QueueStateView) -> bool {
     matches!(
@@ -135,35 +218,6 @@ where
     })
 }
 
-/// The library targets downloading now, each with its furthest completion
-/// fraction; a client that does not answer counts as downloading nothing.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab read failure.
-pub(crate) async fn downloading_now(
-    storage: &Storage,
-    hub: &EventHub,
-) -> Result<HashMap<(GrabTargetKind, i64), f32>, CiderError> {
-    downloading_progress(storage, &in_flight_handles(storage, hub).await?).await
-}
-
-/// The downloads in flight, by client-side handle, each with its completion
-/// fraction; `None` while an enabled client does not answer, for a reader that
-/// must not take its downloads for none.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab read failure.
-pub(crate) async fn known_in_flight_handles(
-    storage: &Storage,
-    hub: &EventHub,
-) -> Result<Option<HashMap<String, f32>>, CiderError> {
-    let queues = hub.client_queues();
-    if queues.misses_a_client() {
-        return Ok(None);
-    }
-    in_flight(storage, &queues).await.map(Some)
-}
-
 /// The library targets downloading now: an open typed grab whose handle is in
 /// `handles`, keyed by `(kind, target_id)`.
 ///
@@ -195,25 +249,6 @@ pub(crate) async fn downloading_episode_ids(
         .into_iter()
         .map(|(covered, _fraction)| covered.episode_id)
         .collect())
-}
-
-/// The seasons of `series_id` an episode of which is downloading, by number,
-/// each with the highest fraction among those downloads. A download that
-/// records no episode is of no season.
-///
-/// # Errors
-/// [`CiderError`] on an open-grab-coverage read failure.
-pub(crate) async fn downloading_seasons(
-    storage: &Storage,
-    handles: &HashMap<String, f32>,
-    series_id: i64,
-) -> Result<HashMap<u16, f32>, CiderError> {
-    Ok(furthest(
-        covered_in_flight(storage, handles, series_id)
-            .await?
-            .into_iter()
-            .map(|(covered, fraction)| (covered.season_number, fraction)),
-    ))
 }
 
 async fn covered_in_flight(
@@ -369,12 +404,13 @@ mod test {
     use crate::client_queues::ClientQueue;
     use crate::ws::EventHub;
 
-    use super::{downloading_now, is_in_flight, known_in_flight_handles};
+    use super::{InFlight, is_in_flight};
 
     async fn downloading(storage: &Storage, hub: &EventHub) -> HashMap<(GrabTargetKind, i64), f32> {
-        downloading_now(storage, hub)
+        InFlight::read(storage, hub)
             .await
             .expect("open grabs read")
+            .titles
     }
 
     async fn store_client(storage: &Storage) -> i64 {
@@ -459,7 +495,7 @@ mod test {
             (HashMap::new(), None),
             (
                 downloading(&storage, &hub).await,
-                known_in_flight_handles(&storage, &hub)
+                InFlight::known(&storage, &hub)
                     .await
                     .expect("open grabs read"),
             ),
