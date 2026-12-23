@@ -18,7 +18,8 @@ import {
   wholePercent,
 } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
-import { factChip, isSkipped, skippedWord } from "@/lib/status";
+import { factChip } from "@/lib/status/chip";
+import { isSkipped, skippedWord } from "@/lib/status/scan";
 import { cn, unreachable } from "@/lib/utils";
 
 const SOURCES = {
