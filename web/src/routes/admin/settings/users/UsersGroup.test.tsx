@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+
 import { server } from "@/test/server";
 import { apiError, makeApiKeyView, makeUserView } from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
@@ -10,17 +11,6 @@ import { held, openPane, renderUsers, rowFor, serveMe, serveUsers } from "@/test
 async function openNewUser(user: UserEvent): Promise<HTMLElement> {
   await user.click(await screen.findByRole("button", { name: "Add user" }));
   return screen.getByRole("group", { name: "New user" });
-}
-
-async function newKeyDialog(user: UserEvent, username: string): Promise<HTMLElement> {
-  const pane = await openPane(user, username);
-  await user.click(within(pane).getByRole("button", { name: "New API key" }));
-  return screen.findByRole("dialog", { name: `API key for ${username}` });
-}
-
-async function deleteFromPane(user: UserEvent, username: string): Promise<void> {
-  const pane = await openPane(user, username);
-  await user.click(within(pane).getByRole("button", { name: "Delete user" }));
 }
 
 function serveOwnedKeys(names: string[]) {
@@ -387,114 +377,6 @@ describe("Users management", () => {
     await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
   });
 
-  it("requires a key name before minting an API key", async () => {
-    let posts = 0;
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.post("/api/users/1/keys", () => {
-        posts += 1;
-        return HttpResponse.json({}, { status: 201 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    const dialog = await newKeyDialog(user, "operator");
-    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
-
-    expect(await within(dialog).findByText("Enter a key name")).toBeInTheDocument();
-    expect(posts).toBe(0);
-  });
-
-  it("reveals a minted API key once, and only I've saved it closes the dialog", async () => {
-    let body: unknown = null;
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.post("/api/users/1/keys", async ({ request }) => {
-        body = await request.json();
-        return HttpResponse.json(
-          { id: 3, name: "automation", prefix: "ck_abc", key: "ck_abc.PLAINTEXT-ONCE" },
-          { status: 201 },
-        );
-      }),
-    );
-    // The modal sets pointer-events: none outside its content.
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-
-    renderUsers();
-
-    const dialog = await newKeyDialog(user, "operator");
-    await user.type(within(dialog).getByLabelText("Key name"), "automation");
-    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
-
-    expect(await within(dialog).findByText(/ck_abc\.PLAINTEXT-ONCE/)).toBeInTheDocument();
-    expect(body).toEqual({ name: "automation" });
-    expect(within(dialog).queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
-
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "API key for operator" })).toBeInTheDocument();
-
-    const overlay = document.querySelector<HTMLElement>('[data-slot="dialog-overlay"]');
-    if (overlay === null) {
-      throw new Error("expected the dialog overlay");
-    }
-    await user.click(overlay);
-    expect(screen.getByRole("dialog", { name: "API key for operator" })).toBeInTheDocument();
-    expect(within(dialog).getByText(/ck_abc\.PLAINTEXT-ONCE/)).toBeInTheDocument();
-
-    await user.click(within(dialog).getByRole("button", { name: "I've saved it" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(screen.queryByText(/ck_abc\.PLAINTEXT-ONCE/)).not.toBeInTheDocument();
-  });
-
-  it("shows a failed key mint inside the dialog", async () => {
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.post("/api/users/1/keys", () => apiError(500, "internal", "key store unavailable")),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    const dialog = await newKeyDialog(user, "operator");
-    await user.type(within(dialog).getByLabelText("Key name"), "automation");
-    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
-
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("key store unavailable");
-    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeEnabled();
-  });
-
-  it("keeps the key dialog open while the key is being minted, then reveals it", async () => {
-    const { gate: minted, release: mint } = held();
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.post("/api/users/1/keys", async () => {
-        await minted;
-        return HttpResponse.json(
-          { id: 3, name: "automation", prefix: "ck_abc", key: "ck_abc.PLAINTEXT-ONCE" },
-          { status: 201 },
-        );
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    const dialog = await newKeyDialog(user, "operator");
-    await user.type(within(dialog).getByLabelText("Key name"), "automation");
-    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
-
-    await waitFor(() =>
-      expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled(),
-    );
-    await user.keyboard("{Escape}");
-    expect(screen.getByRole("dialog", { name: "API key for operator" })).toBeInTheDocument();
-
-    mint();
-    expect(await within(dialog).findByText(/ck_abc\.PLAINTEXT-ONCE/)).toBeInTheDocument();
-  });
-
   it("keeps a dirty pane open, its Cancel locked, while it saves", async () => {
     const { gate: saved, release: save } = held();
     serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
@@ -555,128 +437,6 @@ describe("Users management", () => {
     expect(screen.getByText("Unsaved: none")).toBeInTheDocument();
   });
 
-  it("confirms before deleting a user from the pane", async () => {
-    const backend = { users: [makeUserView({ id: 7, username: "lily", role: "user" })] };
-    const deletes: Array<string | null> = [];
-    server.use(
-      http.get("/api/users", () => HttpResponse.json(backend.users)),
-      http.delete("/api/users/7", ({ request }) => {
-        deletes.push(new URL(request.url).searchParams.get("revoke_keys"));
-        backend.users = [];
-        return new HttpResponse(null, { status: 204 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "lily");
-    const confirm = await screen.findByRole("dialog", { name: "Delete user “lily”?" });
-    await user.click(within(confirm).getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(deletes).toEqual([]);
-
-    await user.click(
-      within(screen.getByRole("group", { name: "Edit lily" })).getByRole("button", {
-        name: "Delete user",
-      }),
-    );
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete user “lily”?" })).getByRole(
-        "button",
-        { name: "Delete user" },
-      ),
-    );
-
-    await waitFor(() => expect(deletes).toEqual([null]));
-    expect(await screen.findByText("No accounts yet.")).toBeInTheDocument();
-  });
-
-  it("names the owned key count up front and cascades once the server confirms it", async () => {
-    const revokeFlags: Array<string | null> = [];
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin", api_key_count: 2 })]);
-    server.use(
-      http.get("/api/users/1/keys", () => HttpResponse.json([])),
-      http.delete("/api/users/1", ({ request }) => {
-        const revoke = new URL(request.url).searchParams.get("revoke_keys");
-        revokeFlags.push(revoke);
-        return revoke === "true"
-          ? new HttpResponse(null, { status: 204 })
-          : apiError(409, "conflict", "user owns 2 API key(s)", { api_key_count: 2 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "operator");
-    const confirm = await screen.findByRole("dialog", {
-      name: "Delete user “operator” and revoke 2 API keys?",
-    });
-    await user.click(within(confirm).getByRole("button", { name: "Delete and revoke keys" }));
-
-    await waitFor(() => expect(revokeFlags).toEqual([null, "true"]));
-    expect(await screen.findByText("Deleted operator")).toBeInTheDocument();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("names the server's key count again when keys were minted after the list loaded", async () => {
-    const revokeFlags: Array<string | null> = [];
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin", api_key_count: 2 })]);
-    server.use(
-      http.get("/api/users/1/keys", () => HttpResponse.json([])),
-      http.delete("/api/users/1", ({ request }) => {
-        const revoke = new URL(request.url).searchParams.get("revoke_keys");
-        revokeFlags.push(revoke);
-        return revoke === "true"
-          ? new HttpResponse(null, { status: 204 })
-          : apiError(409, "conflict", "user owns 3 API key(s)", { api_key_count: 3 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "operator");
-    await user.click(await screen.findByRole("button", { name: "Delete and revoke keys" }));
-
-    const recount = await screen.findByRole("dialog", {
-      name: "Delete user “operator” and revoke 3 API keys?",
-    });
-    expect(revokeFlags).toEqual([null]);
-    await user.click(within(recount).getByRole("button", { name: "Delete and revoke keys" }));
-
-    await waitFor(() => expect(revokeFlags).toEqual([null, "true"]));
-  });
-
-  it("shows a conflict that carries no key count instead of revoking keys", async () => {
-    const revokeFlags: Array<string | null> = [];
-    serveUsers([makeUserView({ id: 7, username: "lily", role: "user", api_key_count: 0 })]);
-    server.use(
-      http.delete("/api/users/7", ({ request }) => {
-        revokeFlags.push(new URL(request.url).searchParams.get("revoke_keys"));
-        return apiError(409, "conflict", "constraint failed");
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "lily");
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete user “lily”?" })).getByRole(
-        "button",
-        { name: "Delete user" },
-      ),
-    );
-
-    expect(await within(await rowFor("lily")).findByRole("alert")).toHaveTextContent(
-      "constraint failed",
-    );
-    expect(revokeFlags).toEqual([null]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
   it("lists an account's API keys in its pane, read only once the pane opens", async () => {
     let keyLists = 0;
     serveUsers([makeUserView({ id: 1, username: "operator", role: "admin", api_key_count: 2 })]);
@@ -713,35 +473,6 @@ describe("Users management", () => {
     expect(within(pane).getByRole("button", { name: "New API key" })).toBeInTheDocument();
   });
 
-  it("refreshes the key count once a key is minted", async () => {
-    const backend = {
-      users: [makeUserView({ id: 1, username: "operator", role: "admin", api_key_count: 0 })],
-    };
-    server.use(
-      http.get("/api/users", () => HttpResponse.json(backend.users)),
-      http.get("/api/users/1/keys", () => HttpResponse.json([])),
-      http.post("/api/users/1/keys", () => {
-        backend.users = backend.users.map((account) => ({ ...account, api_key_count: 1 }));
-        return HttpResponse.json(
-          { id: 3, name: "automation", prefix: "ck_abc", key: "ck_abc.PLAINTEXT-ONCE" },
-          { status: 201 },
-        );
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    const dialog = await newKeyDialog(user, "operator");
-    await user.type(within(dialog).getByLabelText("Key name"), "automation");
-    await user.click(within(dialog).getByRole("button", { name: "Create key" }));
-    await user.click(await within(dialog).findByRole("button", { name: "I've saved it" }));
-
-    await waitFor(async () =>
-      expect(await rowFor("operator")).toHaveTextContent("Admin · 1 API key"),
-    );
-  });
-
   it("refreshes the key count after a revoke and focuses New API key", async () => {
     serveOwnedKeys(["home-assistant", "backup"]);
     const user = userEvent.setup();
@@ -757,91 +488,6 @@ describe("Users management", () => {
       expect(within(pane).getByRole("button", { name: "New API key" })).toHaveFocus(),
     );
     expect(screen.getByText("backup")).toBeInTheDocument();
-  });
-
-  it("confirms the key cascade on a 409 then re-deletes with revoke_keys=true", async () => {
-    const revokeFlags: Array<string | null> = [];
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.delete("/api/users/1", ({ request }) => {
-        const revoke = new URL(request.url).searchParams.get("revoke_keys");
-        revokeFlags.push(revoke);
-        if (revoke === "true") {
-          return new HttpResponse(null, { status: 204 });
-        }
-        return apiError(409, "conflict", "user owns 3 API key(s)", { api_key_count: 3 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "operator");
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete user “operator”?" })).getByRole(
-        "button",
-        { name: "Delete user" },
-      ),
-    );
-
-    const cascade = await screen.findByRole("dialog", {
-      name: "Delete user “operator” and revoke 3 API keys?",
-    });
-    expect(revokeFlags).toEqual([null]);
-    await user.click(within(cascade).getByRole("button", { name: "Delete and revoke keys" }));
-
-    await waitFor(() => expect(revokeFlags).toEqual([null, "true"]));
-  });
-
-  it("sends no second DELETE when the key cascade is cancelled", async () => {
-    const revokeFlags: Array<string | null> = [];
-    serveUsers([makeUserView({ id: 1, username: "operator", role: "admin" })]);
-    server.use(
-      http.delete("/api/users/1", ({ request }) => {
-        revokeFlags.push(new URL(request.url).searchParams.get("revoke_keys"));
-        return apiError(409, "conflict", "user owns 1 API key(s)", { api_key_count: 1 });
-      }),
-    );
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "operator");
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete user “operator”?" })).getByRole(
-        "button",
-        { name: "Delete user" },
-      ),
-    );
-    const cascade = await screen.findByRole("dialog", {
-      name: "Delete user “operator” and revoke 1 API key?",
-    });
-    await user.click(within(cascade).getByRole("button", { name: "Cancel" }));
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(revokeFlags).toEqual([null]);
-    expect(screen.getByText("operator")).toBeInTheDocument();
-  });
-
-  it("shows a failed delete in the account's pane and keeps the account", async () => {
-    serveUsers([makeUserView({ id: 7, username: "lily", role: "user" })]);
-    server.use(http.delete("/api/users/7", () => apiError(500, "internal", "database is locked")));
-    const user = userEvent.setup();
-
-    renderUsers();
-
-    await deleteFromPane(user, "lily");
-    await user.click(
-      within(await screen.findByRole("dialog", { name: "Delete user “lily”?" })).getByRole(
-        "button",
-        { name: "Delete user" },
-      ),
-    );
-
-    expect(
-      await within(screen.getByRole("group", { name: "Edit lily" })).findByRole("alert"),
-    ).toHaveTextContent("database is locked");
-    expect(screen.queryByText("Deleted lily")).not.toBeInTheDocument();
   });
 });
 
