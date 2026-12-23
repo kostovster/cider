@@ -13,13 +13,14 @@ use crate::place::{self, Destination, Origin, Placed, Placement};
 use crate::reference;
 
 use super::folder::{AlbumContext, AlbumFolder};
+use super::import::{Landing, MusicImportPipeline};
 use super::matching::{self, AS_WRITTEN, LENGTH_TOLERANCE};
 use super::outcome::MusicImportOutcome;
-use super::own_length::{self, Asked};
+use super::own_length::{self, Asked, Listings};
 use super::parse::{self, MusicTags};
 use super::partial::{self, TookTrack};
 use super::settling::{Naming, TitlePlacement};
-use super::{Landing, Listings, MusicImportPipeline, arrival, tags};
+use super::{arrival, tags};
 
 // What the naming scheme writes between a track file name's number, its
 // compilation artist and its title.

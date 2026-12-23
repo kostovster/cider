@@ -1,6 +1,6 @@
 use jiff::Timestamp;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use cider_core::{Album, Artist, MbId, ReleaseType, Track};
@@ -10,7 +10,6 @@ use super::{
     SlotAgreement, SlotMatch, contested_tracks, length_matches, match_rescan_track,
     match_track_in_album,
 };
-use crate::music::locate_audio_files;
 use crate::music::parse::MusicTags;
 
 const REMIX_SINGLE: &str = "Choo Choo (Alligatorz Remix)";
@@ -40,86 +39,6 @@ fn artist(mb: Option<&str>) -> Artist {
         bio: None,
         bio_source_url: None,
     }
-}
-
-#[tokio::test]
-async fn locate_audio_files_filters_to_audio_extensions_sorted() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let album = dir.path().join("Album");
-    std::fs::create_dir_all(&album).expect("mkdir");
-    std::fs::write(album.join("01 - A.flac"), b"a").expect("a");
-    std::fs::write(album.join("02 - B.mp3"), b"b").expect("b");
-    std::fs::write(album.join("cover.jpg"), b"img").expect("jpg");
-    std::fs::write(album.join("album.log"), b"log").expect("log");
-
-    let found = locate_audio_files(&album).await.expect("scan");
-    assert_eq!(
-        vec![album.join("01 - A.flac"), album.join("02 - B.mp3")],
-        found,
-        "only the audio files, sorted; cover/log excluded",
-    );
-}
-
-#[tokio::test]
-async fn locate_audio_files_walks_every_subfolder_and_lists_no_symlink() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let album = dir.path().join("Album");
-    let scans = album.join("CD2").join("Scans");
-    let outside = dir.path().join("Outside");
-    for folder in [&scans, &outside] {
-        std::fs::create_dir_all(folder).expect("mkdir");
-    }
-    for file in [
-        album.join("01 - A.flac"),
-        album.join("CD2").join("01 - B.mp3"),
-        scans.join("cover.jpg"),
-        scans.join("02 - C.flac"),
-        outside.join("03 - D.flac"),
-    ] {
-        std::fs::write(&file, b"audio").expect("write");
-    }
-    std::os::unix::fs::symlink(&outside, album.join("Linked")).expect("link folder");
-    let linked_file = album.join("04 - E.flac");
-    std::os::unix::fs::symlink(outside.join("03 - D.flac"), &linked_file).expect("link file");
-
-    let found = (
-        locate_audio_files(&album).await.expect("scan dir"),
-        locate_audio_files(&album.join("01 - A.flac"))
-            .await
-            .expect("scan file"),
-        locate_audio_files(&linked_file)
-            .await
-            .expect("scan linked file"),
-    );
-
-    assert_eq!(
-        (
-            vec![
-                album.join("01 - A.flac"),
-                album.join("CD2").join("01 - B.mp3"),
-                scans.join("02 - C.flac"),
-            ],
-            vec![album.join("01 - A.flac")],
-            Vec::<PathBuf>::new(),
-        ),
-        found,
-        "every nested audio file, sorted; an audio content path is itself; a symlinked \
-             folder is not entered and a symlinked file is never listed",
-    );
-}
-
-#[tokio::test]
-async fn an_audio_content_path_that_is_gone_is_the_source_missing() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-
-    let err = locate_audio_files(&dir.path().join("Gone"))
-        .await
-        .expect_err("a gone content path cannot be scanned");
-
-    assert!(
-        err.is_source_missing(),
-        "a gone content path reads as the download gone: {err:?}"
-    );
 }
 
 fn standing(claims: &[&SlotMatch]) -> Vec<bool> {

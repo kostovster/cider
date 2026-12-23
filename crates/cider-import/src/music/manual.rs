@@ -8,12 +8,12 @@ use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
 use super::folder::AlbumHomes;
+use super::import::{
+    self, AlbumCandidates, AlbumMatchHint, HeldTrack, Landing, MusicImportPipeline,
+};
 use super::matching::{self, FoundBy};
 use super::outcome::{MusicImportOutcome, RefusalReason};
-use super::{
-    AlbumCandidates, AlbumMatchHint, FilePlacement, HeldTrack, Landing, MusicImportPipeline,
-    is_importable_blocking, read_tags,
-};
+use super::parse::{self, FilePlacement};
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::landing;
@@ -342,7 +342,7 @@ impl MusicImportPipeline<'_> {
         if self.holds_a_file(track.id).await? {
             return Ok(None);
         }
-        let tags = read_tags(source).await?;
+        let tags = parse::read_tags(source).await?;
         self.land_track(
             &Landing {
                 album,
@@ -481,13 +481,13 @@ fn confined_files_blocking(
         ));
     }
     let (base, paths) = if metadata.is_dir() {
-        let paths = fs::importable_leaves_blocking(&canonical, is_importable_blocking)?;
+        let paths = fs::importable_leaves_blocking(&canonical, import::is_importable_blocking)?;
         (canonical, paths)
     } else {
         let base = canonical
             .parent()
             .map_or_else(|| canonical.clone(), Path::to_path_buf);
-        let paths = if is_importable_blocking(&canonical) {
+        let paths = if import::is_importable_blocking(&canonical) {
             vec![canonical]
         } else {
             Vec::new()

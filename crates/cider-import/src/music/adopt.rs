@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use cider_core::{Album, Artist};
 use jiff::Timestamp;
 
-use super::MusicImportPipeline;
 use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource, Verdict};
+use super::import::MusicImportPipeline;
 use super::matching::{self, AlbumClaim, AlbumIdentity, CandidateTrack, FileSite};
 use super::outcome::MusicImportOutcome;
 use super::parse::{self, MusicTags};

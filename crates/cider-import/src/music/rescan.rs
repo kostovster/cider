@@ -9,11 +9,11 @@ use cider_storage::Storage;
 use jiff::Timestamp;
 
 use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource, Verdict};
-use super::folder;
 use super::matching::{self, AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use super::outcome::MusicImportOutcome;
 use super::parse::{self, MusicTags};
 use super::settling::{self, Settled, SettledClaim};
+use super::{folder, import};
 use crate::error::ImportError;
 use crate::fs::{self, Presence};
 use crate::reference;
@@ -248,7 +248,7 @@ pub async fn unrecorded_files(
 ) -> Result<Vec<RescanFile>, ImportError> {
     let mut sources = BTreeSet::new();
     for folder in folders {
-        sources.extend(super::locate_audio_files(folder).await?);
+        sources.extend(import::locate_audio_files(folder).await?);
     }
     let mut unrecorded = Vec::new();
     let mut unread = Vec::new();
