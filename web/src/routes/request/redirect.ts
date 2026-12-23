@@ -9,11 +9,7 @@
  * surface.
  */
 
-/** The portal's landing route when no specific destination was requested. */
-export const PORTAL_HOME = "/request/browse";
-
-// The portal's own login route; restoring it would bounce the user back.
-const PORTAL_LOGIN = "/request";
+import { PORTAL_HOME, PORTAL_ROOT } from "@/lib/pages";
 
 /**
  * The safe destination for `from`, falling back to {@link PORTAL_HOME} whenever
@@ -23,7 +19,8 @@ export function portalRedirectTo(from: unknown): string {
   if (typeof from !== "string") {
     return PORTAL_HOME;
   }
-  if (!from.startsWith(`${PORTAL_LOGIN}/`)) {
+  // The root itself is the sign-in, which would bounce the visitor back.
+  if (!from.startsWith(`${PORTAL_ROOT}/`)) {
     return PORTAL_HOME;
   }
   return from;

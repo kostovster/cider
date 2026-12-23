@@ -4,7 +4,7 @@ import { screen, within } from "@testing-library/react";
 import { renderWithProviders } from "@/test/render";
 import { makeReviewItem, makeScanReviewMockup } from "@/test/fixtures";
 import { ReviewQueue } from "@/routes/admin/library/review-queue";
-import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
+import { SCAN_REVIEW_PATH } from "@/lib/pages";
 
 const MOCKUP = makeScanReviewMockup(Date.now());
 

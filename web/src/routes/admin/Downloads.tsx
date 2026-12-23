@@ -6,17 +6,14 @@ import { toast } from "sonner";
 import { api, errorMessage, type DownloadsView, type QueueItemView } from "@/lib/api";
 import { gotNothingText } from "@/lib/attention";
 import { dotJoin, formatCount } from "@/lib/format";
+import { ADMIN_HOME, HISTORY_PARAM, type DownloadsPart, type HistoryFilter } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 import { inListOrder, NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
 import { cn } from "@/lib/utils";
 import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useMinuteTick } from "@/hooks/useMinuteTick";
-import {
-  ActivityHistory,
-  HistorySegment,
-  type HistoryFilter,
-} from "@/components/blocks/activity-feed";
+import { ActivityHistory, HistorySegment } from "@/components/blocks/activity-feed";
 import { QueueRow, StuckGrabRow, type RemoveTarget } from "@/components/blocks/queue-row";
 import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { useConfirmDialog, ConfirmCancelledError } from "@/components/primitives/confirm-dialog";
@@ -26,7 +23,6 @@ import { PageHeader } from "@/components/primitives/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQueueContext } from "@/routes/admin/queueSocket";
 
-const HISTORY_PARAM = "history";
 const SKELETON_ROWS = 3;
 
 function historyFilter(raw: string | null): HistoryFilter {
@@ -47,7 +43,7 @@ function Section({
   layout,
   children,
 }: {
-  id: string;
+  id: DownloadsPart;
   title: string;
   count?: number | undefined;
   end?: ReactNode;
@@ -274,7 +270,7 @@ export function Downloads() {
 
   return (
     <ContentContainer>
-      <PageHeader title="Downloads" back={{ label: "Home", to: "/admin" }} />
+      <PageHeader title="Downloads" back={{ label: "Home", to: ADMIN_HOME }} />
       <Downloading
         active={active}
         downloads={downloads}

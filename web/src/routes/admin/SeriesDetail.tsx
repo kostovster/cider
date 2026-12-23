@@ -21,7 +21,7 @@ import { queryKeys } from "@/lib/queryKeys";
 import { broadcastWord, episodeRowId, episodesLabel, missingSentence } from "@/lib/seriesMeta";
 import { TONE_TEXT } from "@/lib/status/chip";
 import { notMonitored, seriesHolding } from "@/lib/status/library";
-import { EPISODE_PARAM } from "@/lib/titlePath";
+import { EPISODE_PARAM, listPath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { useLayout, type Layout } from "@/hooks/useLayout";
@@ -71,7 +71,7 @@ export function SeriesDetail() {
       shape="poster"
       noun="series"
       icon={Tv}
-      back={{ label: "Back to series", to: "/admin/series" }}
+      back={{ label: "Back to series", to: listPath("series") }}
     >
       {(detail, id) => <SeriesPage key={id} detail={detail} />}
     </DetailRoute>
@@ -175,7 +175,7 @@ function SeriesHeader({
       phoneActions={<SeriesActionRow series={series} actions={actions} phone onFind={onFind} />}
       alerts={<SeriesAlerts actions={actions} />}
       about={{ text: series.overview }}
-      back={{ label: "Series", to: "/admin/series" }}
+      back={{ label: "Series", to: listPath("series") }}
       spacing="video"
     />
   );
@@ -403,7 +403,7 @@ function useSeriesActions(series: SeriesView) {
       id: series.id,
       leaving: `${series.title}, its ${episodesLabel(total)} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteSeries(series.id, deleteFiles),
-      leaveFor: "/admin/series",
+      leaveFor: listPath("series"),
     });
   };
   return {

@@ -7,6 +7,7 @@ import type { DayOutcomeView, DayShow, TitleDayView } from "@/lib/api";
 import { DAY_OUTCOMES, dayDetail, dayRoute, daySubject } from "@/lib/activity";
 import { dayKey } from "@/lib/calendarDates";
 import { formatDayMonth } from "@/lib/format";
+import type { HistoryFilter } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 import { TONE_TEXT } from "@/lib/status/chip";
 import { cn } from "@/lib/utils";
@@ -15,9 +16,6 @@ import { CARD_SURFACE } from "@/components/primitives/card-surface";
 import { ErrorState } from "@/components/primitives/error-state";
 import { Segment } from "@/components/primitives/segment";
 import { Skeleton } from "@/components/ui/skeleton";
-
-/** Which outcomes the history lists. */
-export type HistoryFilter = "all" | "imported" | "failed";
 
 const FILTERS: Readonly<Record<HistoryFilter, { label: string; show: DayShow; empty: string }>> = {
   all: { label: "All", show: undefined, empty: "Nothing imported or failed yet" },
