@@ -21,7 +21,9 @@ use super::outcome::MusicImportOutcome;
 use super::parse::MusicTags;
 use super::tags::{self, SourceRelease, TitleTags};
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, FileOpError, Move, PendingReplacement};
+use crate::fs::delete::Duplicate;
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, FileIdentity, FileOpError};
 use crate::landing;
 use crate::naming::{self, TrackNameRequest};
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
@@ -215,7 +217,8 @@ impl UnitRecord<'_> {
             copy: copy.source.to_path_buf(),
             kept,
         };
-        let deleted = fs::delete_copy_within_roots(self.held.roots().to_vec(), duplicate).await;
+        let deleted =
+            fs::delete::delete_copy_within_roots(self.held.roots().to_vec(), duplicate).await;
         Ok(deleted.unwrap_or_else(|err| {
             tracing::warn!(copy = %copy.path, error = %err, "a copy stays: it could not be deleted");
             false
@@ -333,7 +336,7 @@ impl UnitRecord<'_> {
         held_moves: &[HeldMove],
         pending: Vec<PendingReplacement>,
     ) {
-        let renamed_over = match fs::commit_replacements(pending).await {
+        let renamed_over = match fs::moves::commit_replacements(pending).await {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(album_id = self.album.id, error = %err, "a better copy could not take its replaced file's name; its source stays");
@@ -1170,7 +1173,7 @@ async fn standing_target(
 pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder, gone: &[PathBuf]) {
     let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
     if let Err(err) =
-        fs::prune_emptied_folders(roots.to_vec(), home.path().to_path_buf(), emptied).await
+        fs::prune::prune_emptied_folders(roots.to_vec(), home.path().to_path_buf(), emptied).await
     {
         tracing::warn!(album_id, error = %err, "a folder the settle emptied stays");
     }
@@ -1180,7 +1183,7 @@ pub async fn prune_emptied(album_id: i64, roots: &[PathBuf], home: &TitleFolder,
 // other files never move into another title's folder.
 pub(super) async fn prune_empty(album_id: i64, roots: &[PathBuf], gone: &[PathBuf]) {
     let emptied = place::emptied_folders(TitleLevel::Album, roots, gone);
-    if let Err(err) = fs::prune_empty_folders(roots.to_vec(), emptied).await {
+    if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), emptied).await {
         tracing::warn!(album_id, error = %err, "a folder the settle emptied stays");
     }
 }
@@ -1254,7 +1257,7 @@ where
     S: Staging,
 {
     loop {
-        match fs::stage_moves(roots.to_vec(), staging.moves()).await {
+        match fs::moves::stage_moves(roots.to_vec(), staging.moves()).await {
             Ok(pending) => return pending,
             Err(
                 FileOpError::Retag { path, .. }
@@ -1279,7 +1282,7 @@ pub(super) async fn undo(
     pending: Vec<PendingReplacement>,
     staged: Vec<Duplicate>,
 ) {
-    if let Err(err) = fs::discard_replacements(pending).await {
+    if let Err(err) = fs::moves::discard_replacements(pending).await {
         tracing::warn!(album_id, error = %err, "a staged copy stays for the orphan sweep");
     }
     for name in staged {
@@ -1289,7 +1292,7 @@ pub(super) async fn undo(
 
 pub(super) async fn unlink(roots: &[PathBuf], old: Duplicate) -> bool {
     let path = old.copy.display().to_string();
-    fs::delete_copy_within_roots(roots.to_vec(), old)
+    fs::delete::delete_copy_within_roots(roots.to_vec(), old)
         .await
         .unwrap_or_else(|err| {
             tracing::warn!(path = %path, error = %err, "a settled file's old name stays");

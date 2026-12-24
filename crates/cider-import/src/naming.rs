@@ -20,7 +20,8 @@ use cider_core::{Album, QualityTier, ReleaseType};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use crate::fs::{STAGING_SUFFIX_MAX_BYTES, sanitise_component};
+use crate::fs::sanitise_component;
+use crate::fs::temp_name::STAGING_SUFFIX_MAX_BYTES;
 
 const EXTENSION_SEPARATOR: &str = ".";
 const QUALITY_SEPARATOR: char = ' ';

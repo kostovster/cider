@@ -11,7 +11,9 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::{CopySettled, Relocation, SettledUnit, Storage};
 use jiff::Timestamp;
 
-use crate::fs::{self, EmptiedFolder, Move};
+use crate::fs;
+use crate::fs::moves::Move;
+use crate::fs::prune::EmptiedFolder;
 use crate::naming::{self, FolderMark};
 use crate::place::TitleFolder;
 use crate::{AdoptionLock, ImportError, landing};
@@ -344,7 +346,7 @@ async fn split(
     at: Timestamp,
 ) -> Result<(), &'static str> {
     let staged = staging(each).await?;
-    let pending = fs::stage_moves(roots.to_vec(), staged)
+    let pending = fs::moves::stage_moves(roots.to_vec(), staged)
         .await
         .map_err(|err| logged(each, &err, "its files could not be placed"))?;
     debug_assert!(pending.is_empty(), "invariant: no move replaces a file");
@@ -404,7 +406,7 @@ async fn split(
     }
     for (file, to) in &each.files {
         let old = PathBuf::from(&file.path);
-        let removed = fs::delete_second_name(roots.to_vec(), old.clone(), to.clone()).await;
+        let removed = fs::delete::delete_second_name(roots.to_vec(), old.clone(), to.clone()).await;
         if !matches!(removed, Ok(true)) {
             tracing::warn!(
                 album_id = each.album_id,
@@ -450,7 +452,8 @@ fn logged(each: &Mover, err: &dyn std::error::Error, reason: &'static str) -> &'
 async fn withdraw(roots: &[PathBuf], each: &Mover) {
     for (file, to) in &each.files {
         if let Err(err) =
-            fs::delete_second_name(roots.to_vec(), to.clone(), PathBuf::from(&file.path)).await
+            fs::delete::delete_second_name(roots.to_vec(), to.clone(), PathBuf::from(&file.path))
+                .await
         {
             tracing::warn!(album_id = each.album_id, name = %to.display(), error = %err, "album folder split could not remove a new name of a refused album");
         }
@@ -463,7 +466,7 @@ async fn withdraw(roots: &[PathBuf], each: &Mover) {
         .into_iter()
         .map(|folder| EmptiedFolder::new(folder.to_path_buf(), each.destination.clone()))
         .collect();
-    if let Err(err) = fs::prune_empty_folders(roots.to_vec(), emptied).await {
+    if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), emptied).await {
         tracing::warn!(album_id = each.album_id, folder = %each.destination.display(), error = %err, "album folder split could not remove the marked folder of a refused album");
     }
 }

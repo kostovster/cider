@@ -337,7 +337,7 @@ async fn heal(storage: &Storage, roots: &[PathBuf]) -> usize {
                 continue;
             }
         }
-        let removed = fs::delete_second_name(
+        let removed = fs::delete::delete_second_name(
             roots.to_vec(),
             PathBuf::from(&aside.from),
             PathBuf::from(&aside.to),
