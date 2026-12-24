@@ -31,11 +31,11 @@ use cider_events::{
 use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, SeriesMetadataProviderCore};
-use cider_storage::repo::{
-    NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewStatus, ScanEnd, ScanReviewItem,
-};
 use cider_storage::test_util::{TestStorage, storage};
-use cider_storage::{NewRootFolder, NewTrack, Storage};
+use cider_storage::{
+    NewRootFolder, NewScanReviewItem, NewTrack, ParsedGuess, ReviewMedia, ReviewStatus, ScanEnd,
+    ScanReviewItem, Storage,
+};
 use cider_test_support::fake_music_metadata::MusicCall;
 use cider_test_support::fake_series_metadata::{FakeSeriesMetadataProvider, SeriesCall};
 use cider_test_support::media_files::{self, AudioTags};
@@ -287,11 +287,7 @@ fn flag_map(flags: &[(&str, bool)]) -> BTreeMap<String, bool> {
         .collect()
 }
 
-async fn series_review_row(
-    storage: &Storage,
-    unit: &ScanUnit,
-    tvdb_ids: &[i64],
-) -> cider_storage::repo::ScanReviewItem {
+async fn series_review_row(storage: &Storage, unit: &ScanUnit, tvdb_ids: &[i64]) -> ScanReviewItem {
     let ids: Vec<String> = tvdb_ids.iter().map(|id| format!("tvdb:{id}")).collect();
     review_row(
         storage,

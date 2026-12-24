@@ -11,8 +11,7 @@ use cider_import::reference;
 use cider_import::{AlbumIdentity, ImportError, UnitFiles};
 use cider_metadata::matcher::{self, Candidate, MatchVerdict, MusicNames};
 use cider_parser::LibraryName;
-use cider_storage::StorageError;
-use cider_storage::repo::ScanReviewItem;
+use cider_storage::{ScanReviewItem, StorageError};
 
 use crate::library_scan::walk::ScanUnit;
 use crate::library_scan::{Deferral, ScanError, Unanswered, UnitVerdict};

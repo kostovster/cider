@@ -33,8 +33,9 @@ use cider_mediaserver::DEFAULT_REFRESH_TIMEOUT;
 use cider_metadata::MetadataError;
 use cider_metadata::matcher::{self, Candidate, MatchVerdict};
 use cider_parser::LibraryName;
-use cider_storage::repo::{NewScanReviewItem, ParsedGuess, ReviewStatus, ScanReviewItem};
-use cider_storage::{Storage, StorageError};
+use cider_storage::{
+    NewScanReviewItem, ParsedGuess, ReviewStatus, ScanReviewItem, Storage, StorageError,
+};
 
 use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
 use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
