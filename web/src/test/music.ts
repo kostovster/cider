@@ -8,7 +8,8 @@ import type { ArtistView } from "@/lib/api";
 import { App } from "@/App";
 import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { makeHomeView, makeIdentity, makeMusicMockup, makeSetupStatus } from "@/test/fixtures";
+import { makeHomeView, makeIdentity, makeSetupStatus } from "@/test/fixtures";
+import { makeMusicMockup } from "@/test/mockups/artists";
 import { Artists } from "@/routes/admin/Artists";
 import { Where } from "@/test/where";
 
