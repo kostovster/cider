@@ -81,6 +81,19 @@ const ROUTE_WS: &str = "/ws";
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
 
+const ROUTE_LOGIN: &str = "/api/login";
+const ROUTE_BOOTSTRAP_STATUS: &str = "/api/bootstrap/status";
+const ROUTE_BOOTSTRAP: &str = "/api/bootstrap";
+const ROUTE_LOGOUT: &str = "/api/logout";
+const ROUTE_ME_PASSWORD: &str = "/api/me/password";
+const ROUTE_ME_SESSIONS: &str = "/api/me/sessions";
+const ROUTE_ME_SESSIONS_SIGN_OUT_OTHERS: &str = "/api/me/sessions/sign-out-others";
+const ROUTE_ME_SESSION_BY_HANDLE: &str = "/api/me/sessions/{handle}";
+const ROUTE_USERS: &str = "/api/users";
+const ROUTE_USER_BY_ID: &str = "/api/users/{id}";
+const ROUTE_USER_KEYS: &str = "/api/users/{id}/keys";
+const ROUTE_USER_KEY_BY_ID: &str = "/api/users/{id}/keys/{key_id}";
+
 const ROUTE_ME: &str = "/api/me";
 // Reachable by BOTH the operator admin SPA and the public request portal via `require_either` (any authenticated session OR api key); a GET, so CSRF-exempt.
 const ROUTE_ARTWORK: &str = "/api/artwork";
@@ -241,20 +254,20 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     // The `/api/users` CRUD + per-user key minting sit behind session auth then an
     // admin-role guard.
     let login_public = Router::new()
-        .route("/api/login", post(login))
-        .route("/api/bootstrap/status", get(bootstrap_status))
-        .route("/api/bootstrap", post(bootstrap));
+        .route(ROUTE_LOGIN, post(login))
+        .route(ROUTE_BOOTSTRAP_STATUS, get(bootstrap_status))
+        .route(ROUTE_BOOTSTRAP, post(bootstrap));
 
     let session_guarded = Router::new()
-        .route("/api/logout", post(logout))
-        .route("/api/me/password", post(change_my_password))
-        .route("/api/me/sessions", get(auth_routes::list_my_sessions))
+        .route(ROUTE_LOGOUT, post(logout))
+        .route(ROUTE_ME_PASSWORD, post(change_my_password))
+        .route(ROUTE_ME_SESSIONS, get(auth_routes::list_my_sessions))
         .route(
-            "/api/me/sessions/sign-out-others",
+            ROUTE_ME_SESSIONS_SIGN_OUT_OTHERS,
             post(auth_routes::sign_out_my_other_sessions),
         )
         .route(
-            "/api/me/sessions/{handle}",
+            ROUTE_ME_SESSION_BY_HANDLE,
             axum::routing::delete(auth_routes::sign_out_my_session),
         )
         .layer(middleware::from_fn_with_state(state.clone(), require_csrf))
@@ -264,16 +277,10 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
         ));
 
     let users_admin = Router::new()
-        .route("/api/users", get(list_users).post(create_user))
-        .route("/api/users/{id}", patch(update_user).delete(delete_user))
-        .route(
-            "/api/users/{id}/keys",
-            get(list_user_keys).post(create_user_key),
-        )
-        .route(
-            "/api/users/{id}/keys/{key_id}",
-            axum::routing::delete(revoke_user_key),
-        )
+        .route(ROUTE_USERS, get(list_users).post(create_user))
+        .route(ROUTE_USER_BY_ID, patch(update_user).delete(delete_user))
+        .route(ROUTE_USER_KEYS, get(list_user_keys).post(create_user_key))
+        .route(ROUTE_USER_KEY_BY_ID, axum::routing::delete(revoke_user_key))
         .layer(middleware::from_fn_with_state(state.clone(), require_csrf))
         .layer(middleware::from_fn_with_state(state.clone(), require_admin))
         .layer(middleware::from_fn_with_state(
