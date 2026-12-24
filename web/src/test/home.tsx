@@ -11,8 +11,8 @@ import {
   makeHomeMockup,
   makeIdentity,
   makeSetupStatus,
-  makeUpcomingMockup,
 } from "@/test/fixtures";
+import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { Location } from "@/test/where";

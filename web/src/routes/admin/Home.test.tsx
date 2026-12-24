@@ -17,7 +17,6 @@ import {
   makeQueueItem,
   makeReleaseSearch,
   makeSeriesView,
-  makeUpcomingMockup,
 } from "@/test/fixtures";
 import {
   homeToday,
@@ -27,6 +26,7 @@ import {
   renderHome,
   serveHome,
 } from "@/test/home";
+import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 

@@ -21,8 +21,8 @@ import {
   makeEpisodeView,
   makeMovie,
   makeSeriesView,
-  makeUpcomingMockup,
 } from "@/test/fixtures";
+import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 
 // The drawn today, Wed 11 Nov 2026, mid-morning.
 const NOW = new Date(2026, 10, 11, 10, 0);
