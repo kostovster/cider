@@ -13,9 +13,9 @@ use axum::http::StatusCode;
 use cider_api::config_routes::library_scan::ReviewQuery;
 use cider_api::test_util::{self, bearer, cookie, csrf, now};
 use cider_api::{
-    AdoptionOutcome, AlbumAdoption, EventHub, FileTagsView, FolderView, NullScanReviewExecutor,
+    AdoptionOutcome, AlbumAdoption, FileTagsView, FolderView, NullScanReviewExecutor,
     ReviewCandidate, ReviewFileView, ReviewFilesView, ReviewSearch, RouterDeps, ScanDeferral,
-    ScanReviewError, ScanReviewExecutor, UnrecordedCause, UnrecordedFile, build_router,
+    ScanLive, ScanReviewError, ScanReviewExecutor, UnrecordedCause, UnrecordedFile, build_router,
 };
 use cider_core::{CandidateRef, Role};
 use cider_storage::Storage;
@@ -514,8 +514,8 @@ impl HeldAdoptExecutor {
 struct Harness {
     router: axum::Router,
     storage: Storage,
-    // The same hub the router reads live scan state from — the scan engine writes to this handle in production.
-    events: EventHub,
+    // The same live state the router reads — the scan engine writes to this handle in production.
+    scan_live: ScanLive,
     _dir: TempDir,
 }
 
@@ -525,16 +525,16 @@ async fn harness() -> Harness {
 
 async fn harness_with(executor: Arc<dyn ScanReviewExecutor>) -> Harness {
     let TestStorage { storage, dir } = storage().await;
-    let events = EventHub::new();
+    let scan_live = ScanLive::default();
     let (router, _token) = build_router(RouterDeps {
-        events: events.clone(),
+        scan_live: scan_live.clone(),
         scan_review_executor: executor,
         ..RouterDeps::for_tests(storage.clone())
     });
     Harness {
         router,
         storage,
-        events,
+        scan_live,
         _dir: dir,
     }
 }
@@ -750,7 +750,7 @@ async fn scan_status_reports_the_live_deferral_the_engine_published() {
     // route must do is carry that value through unchanged — no re-expansion, no
     // escaping, no second truncation.
     let bounded = "series metadata provider: metadata provider unreachable: upstream 502:                    FORGED level=INFO msg=owned AAAA…";
-    h.events.set_scan_deferral(ScanDeferral {
+    h.scan_live.set_deferral(ScanDeferral {
         deferred: 4,
         waiting_on: Some(bounded.to_owned()),
     });

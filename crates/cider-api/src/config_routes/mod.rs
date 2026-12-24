@@ -34,9 +34,9 @@ use futures_util::FutureExt as _;
 
 use crate::config_routes::view::{ProbeResult, ProbeStatusView};
 use crate::credential_probe::ProbeError;
-use crate::operator_routes::OperatorRoutes;
 #[cfg(test)]
-use crate::ws::EventHub;
+use crate::hardlinks::Hardlinks;
+use crate::operator_routes::OperatorRoutes;
 
 pub(crate) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
@@ -108,8 +108,8 @@ fn render_client_probe(probe: &ClientProbe) -> Json<ProbeResult> {
 // A request stores a permit, so the wait resolves on its first poll; with none
 // stored it stays pending. No clock is involved either way.
 #[cfg(test)]
-fn hardlink_check_requested(hub: &EventHub) -> bool {
-    hub.hardlink_probe_requested().now_or_never().is_some()
+fn hardlink_check_requested(hardlinks: &Hardlinks) -> bool {
+    hardlinks.check_requested().now_or_never().is_some()
 }
 
 // The wait resolves on its first poll once a restart was asked for.

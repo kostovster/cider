@@ -20,9 +20,9 @@ use cider_storage::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::library_media::LibraryMediaView;
 use crate::operator_routes::OperatorRoutes;
 use crate::time;
-use crate::ws::LibraryMediaView;
 
 const ROUTE_QUALITY_PROFILES: &str = "/api/quality-profiles";
 const ROUTE_QUALITY_PROFILE_BY_ID: &str = "/api/quality-profiles/{id}";

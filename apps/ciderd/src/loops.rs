@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use cider_api::EventHub;
+use cider_api::folder::FolderJudge;
+use cider_api::{EventHub, Hardlinks, ScanLive};
 use cider_core::GrabTargetKind;
 use cider_events::LibraryPublisher;
 
@@ -23,21 +24,20 @@ use crate::{
 /// Start the loops that belong to no one library, whatever is configured: the
 /// hard-link check, the queue poll, the failed-download reconciler, the orphan
 /// sweep, the file reconcile, the removed-request reconcile, the indexer
-/// re-probe, the Soulseek reconnect, the cleanup, the library scan and its
-/// review pass.
+/// re-probe, the Soulseek reconnect and the cleanup.
 pub fn start_shared(
     shared: &SharedParts,
     hub: &EventHub,
+    hardlinks: Hardlinks,
     library: &Arc<dyn LibraryPublisher>,
     wakes: &SearchWakes,
     requests: Arc<RequestCollaborators>,
     cleanup: CleanupEngine,
-    scan: Arc<CiderScanPipeline>,
 ) {
     tokio::spawn(hardlink_probe::run(
         shared.storage.clone(),
         shared.adapter_cache.clone(),
-        hub.clone(),
+        hardlinks,
     ));
     tokio::spawn(queue_poll::run(
         shared.storage.clone(),
@@ -64,9 +64,20 @@ pub fn start_shared(
         shared.adapter_cache.clone(),
     ));
     tokio::spawn(cleanup::run_cleanup_loop(cleanup));
+}
+
+/// Start the library scan, whatever is configured, and its review pass. The
+/// scan says in `live` where it stands and sends its progress through `hub`.
+pub fn start_scan(
+    shared: &SharedParts,
+    hub: &EventHub,
+    live: ScanLive,
+    judge: FolderJudge,
+    scan: Arc<CiderScanPipeline>,
+) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
     tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
-        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), scan_seam),
+        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live, judge, scan_seam),
     )));
     tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
 }

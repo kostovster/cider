@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::ws::ScanRootView;
+use crate::scan_live::ScanRootView;
 
 /// The most files [`ReviewFilesView`] lists.
 pub const REVIEW_FILES_LISTED: usize = 100;

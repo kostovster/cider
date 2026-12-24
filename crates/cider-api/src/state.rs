@@ -18,12 +18,15 @@ use crate::config_routes::cleanup::CleanupPort;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
+use crate::folder::FolderJudge;
+use crate::hardlinks::Hardlinks;
 use crate::movie_routes::MovieLibrary;
 use crate::music_routes::ArtistLibrary;
 use crate::ready::BootId;
 use crate::request_routes::{BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
 use crate::router::RouterDeps;
+use crate::scan_live::ScanLive;
 use crate::series_routes::SeriesLibrary;
 use crate::trust::TrustConfig;
 use crate::ws::EventHub;
@@ -166,6 +169,15 @@ pub struct ApiState {
     pub verifier: ApiKeyVerifier,
     /// Live-event broadcast hub the `/ws` handler subscribes to.
     pub events: EventHub,
+    /// The last round of hard-link checks, which the root-folder routes and Home
+    /// read and a change of a download client or root folder asks to repeat.
+    pub hardlinks: Hardlinks,
+    /// What the running library scan waits for and how far it got in each root
+    /// folder, which the scan status and Home show.
+    pub scan_live: ScanLive,
+    /// The judge of the library folders, which the root-folder routes, Home and
+    /// the scan engine share.
+    pub folder_judge: FolderJudge,
     /// Movie-library orchestrator port the `/api/movies` routes drive. Unwired
     /// when no TMDB key is configured (the routes then fail closed with a `503`).
     pub movies: Option<Arc<dyn MovieLibrary>>,
@@ -242,6 +254,9 @@ impl ApiState {
             service_name: _,
             version: _,
             events,
+            hardlinks,
+            scan_live,
+            folder_judge,
             adapter_cache,
             movies,
             cleanup,
@@ -264,6 +279,9 @@ impl ApiState {
             adapter_cache,
             verifier,
             events,
+            hardlinks,
+            scan_live,
+            folder_judge,
             movies,
             cleanup,
             scan_review_executor,

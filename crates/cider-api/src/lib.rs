@@ -17,8 +17,10 @@ pub mod file_delete;
 pub mod folder;
 pub mod fs_routes;
 pub mod grab;
+mod hardlinks;
 mod home_routes;
 mod import_error;
+mod library_media;
 mod library_ref;
 mod library_search_routes;
 pub mod library_state;
@@ -31,6 +33,7 @@ pub mod ready;
 pub mod request_routes;
 pub mod restart;
 pub mod router;
+mod scan_live;
 pub mod search_missing;
 pub mod search_routes;
 pub mod series_routes;
@@ -73,6 +76,8 @@ pub use config_routes::security_status::{PepperStatusView, SecurityStatusView};
 pub use config_routes::setup_status::SetupStatusView;
 pub use config_routes::webhooks_settings::{UpdateWebhooksSettingsRequest, WebhooksSettingsView};
 pub use credential_probe::{CredentialProbe, NoopProbe, ProbeError};
+pub use hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
+pub use library_media::{LibraryMediaView, MissingSetting};
 pub use library_state::LibraryStateView;
 pub use movie_routes::MovieLibrary;
 pub use music_routes::ArtistLibrary;
@@ -81,6 +86,7 @@ pub use openapi::ApiDoc;
 pub use request_routes::{BrowseError, BrowseProvider, RequestOps};
 pub use restart::RestartTrigger;
 pub use router::{RouterDeps, build_router};
+pub use scan_live::{RootWalk, ScanDeferral, ScanLive, ScanRootProgress, ScanRootView};
 pub use search_missing::{SearchMissingSummary, SearchMissingView};
 pub use series_routes::{
     AddSeries, SeasonMonitor, SeriesDetail, SeriesLibrary, SeriesPatch, SeriesSource,
@@ -89,7 +95,4 @@ pub use spa::spa_embedded;
 pub use state::{ApiKeyVerifier, ApiState, SecurityStatus};
 pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
-pub use ws::{
-    EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView, ServerEvent,
-};
+pub use ws::{EventHub, ScanProgressPayload, ServerEvent};

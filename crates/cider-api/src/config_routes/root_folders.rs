@@ -20,9 +20,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::folder::{self, FolderAccess, FolderJudge};
+use crate::hardlinks::{HardlinkCheck, HardlinkRound, HardlinkVerdict, Hardlinks};
+use crate::library_media::LibraryMediaView;
 use crate::operator_routes::OperatorRoutes;
 use crate::time;
-use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict, LibraryMediaView};
 
 const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
 const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
@@ -261,11 +262,10 @@ impl ReadFolder {
 /// Read every root folder from the library and the disk, in root-folder order.
 pub(crate) async fn read_all(
     storage: &Storage,
-    hub: &EventHub,
+    judge: FolderJudge,
 ) -> Result<Vec<ReadFolder>, CiderError> {
     let folders = storage.root_folders().list().await?;
     let stats = storage.root_folders().stats().await?;
-    let judge = hub.folders().clone();
     on_blocking_pool(move || {
         folders
             .into_iter()
@@ -280,14 +280,14 @@ pub(crate) async fn read_all(
 
 async fn view(
     storage: &Storage,
-    hub: &EventHub,
+    judge: FolderJudge,
+    hardlinks: &Hardlinks,
     folder: RootFolder,
 ) -> Result<RootFolderView, CiderError> {
     let stats = storage.root_folders().stats().await?;
     let held = stats.get(&folder.id).copied().unwrap_or_default();
-    let judge = hub.folders().clone();
     let read = on_blocking_pool(move || ReadFolder::read(&judge, folder, held)).await?;
-    Ok(RootFolderView::new(read, &hub.hardlink_round()))
+    Ok(RootFolderView::new(read, &hardlinks.round()))
 }
 
 // Disk reads run on the blocking pool: a hung network mount must not hold a
@@ -333,10 +333,11 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 )]
 pub async fn list_root_folders(
     State(storage): State<Storage>,
-    State(hub): State<EventHub>,
+    State(judge): State<FolderJudge>,
+    State(hardlinks): State<Hardlinks>,
 ) -> Result<Json<Vec<RootFolderView>>, CiderError> {
-    let round = hub.hardlink_round();
-    let views = read_all(&storage, &hub)
+    let round = hardlinks.round();
+    let views = read_all(&storage, judge)
         .await?
         .into_iter()
         .map(|read| RootFolderView::new(read, &round))
@@ -358,7 +359,8 @@ pub async fn list_root_folders(
 )]
 pub async fn get_root_folder(
     State(storage): State<Storage>,
-    State(hub): State<EventHub>,
+    State(judge): State<FolderJudge>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
 ) -> Result<Json<RootFolderView>, CiderError> {
     let folder = storage
@@ -366,7 +368,7 @@ pub async fn get_root_folder(
         .by_id(id)
         .await?
         .ok_or(CiderError::NotFound)?;
-    Ok(Json(view(&storage, &hub, folder).await?))
+    Ok(Json(view(&storage, judge, &hardlinks, folder).await?))
 }
 
 /// `POST /api/root-folders` — register a root folder cider can list and write
@@ -385,15 +387,16 @@ pub async fn get_root_folder(
 )]
 pub async fn create_root_folder(
     State(storage): State<Storage>,
-    State(hub): State<EventHub>,
+    State(judge): State<FolderJudge>,
+    State(hardlinks): State<Hardlinks>,
     body: AppJson<CreateRootFolderRequest>,
 ) -> Result<(StatusCode, Json<RootFolderView>), CiderError> {
     let request = body.into_inner();
     validate_root_folder_path(&request.path)?;
     let path = root_folder::normalise_path(&request.path);
     let stored = storage.root_folders().list().await?;
-    let (judge, added) = (hub.folders().clone(), path.clone());
-    on_blocking_pool(move || may_be_added(&judge, &added, &stored)).await??;
+    let (judge_of_new, added) = (judge.clone(), path.clone());
+    on_blocking_pool(move || may_be_added(&judge_of_new, &added, &stored)).await??;
     let folder = storage
         .root_folders()
         .create(&NewRootFolder {
@@ -402,10 +405,10 @@ pub async fn create_root_folder(
             created_at: time::now_whole_second(),
         })
         .await?;
-    hub.request_hardlink_probe();
+    hardlinks.request_check();
     Ok((
         StatusCode::CREATED,
-        Json(view(&storage, &hub, folder).await?),
+        Json(view(&storage, judge, &hardlinks, folder).await?),
     ))
 }
 
@@ -425,7 +428,8 @@ pub async fn create_root_folder(
 )]
 pub async fn accept_copies(
     State(storage): State<Storage>,
-    State(hub): State<EventHub>,
+    State(judge): State<FolderJudge>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
 ) -> Result<Json<RootFolderView>, CiderError> {
     let folder = storage
@@ -433,7 +437,7 @@ pub async fn accept_copies(
         .accept_copies(id, Timestamp::now())
         .await?
         .ok_or(CiderError::NotFound)?;
-    Ok(Json(view(&storage, &hub, folder).await?))
+    Ok(Json(view(&storage, judge, &hardlinks, folder).await?))
 }
 
 /// `DELETE /api/root-folders/{id}` — delete a root folder no title uses.
@@ -454,7 +458,7 @@ pub async fn accept_copies(
 )]
 pub async fn delete_root_folder(
     State(storage): State<Storage>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
     let folder = storage
@@ -464,7 +468,7 @@ pub async fn delete_root_folder(
         .ok_or(CiderError::NotFound)?;
     match storage.root_folders().delete_unused(id).await? {
         RootFolderDeletion::Deleted => {
-            hub.request_hardlink_probe();
+            hardlinks.request_check();
             Ok(StatusCode::NO_CONTENT)
         }
         RootFolderDeletion::InUse(usage) => {
@@ -523,7 +527,9 @@ mod test {
     use tempfile::TempDir;
 
     use crate::config_routes::hardlink_check_requested;
-    use crate::ws::{EventHub, LibraryMediaView};
+    use crate::folder::FolderJudge;
+    use crate::hardlinks::Hardlinks;
+    use crate::library_media::LibraryMediaView;
 
     use super::{
         CreateRootFolderRequest, create_root_folder, delete_root_folder, free_bytes,
@@ -541,7 +547,8 @@ mod test {
         let add = |path: String| {
             create_root_folder(
                 State(storage.clone()),
-                State(EventHub::new()),
+                State(FolderJudge::default()),
+                State(Hardlinks::default()),
                 AppJson::new(CreateRootFolderRequest {
                     path,
                     media_type: LibraryMediaView::Movies,
@@ -586,7 +593,8 @@ mod test {
                 .expect("another user's folder");
             let answer = create_root_folder(
                 State(storage.clone()),
-                State(EventHub::new()),
+                State(FolderJudge::default()),
+                State(Hardlinks::default()),
                 AppJson::new(CreateRootFolderRequest {
                     path: library.path().to_string_lossy().into_owned(),
                     media_type: LibraryMediaView::Movies,
@@ -617,11 +625,12 @@ mod test {
     #[tokio::test]
     async fn each_root_folder_write_asks_for_the_hardlink_check_again() {
         let TestStorage { storage, dir } = storage().await;
-        let hub = EventHub::new();
+        let hardlinks = Hardlinks::default();
 
         let (_status, Json(created)) = create_root_folder(
             State(storage.clone()),
-            State(hub.clone()),
+            State(FolderJudge::default()),
+            State(hardlinks.clone()),
             AppJson::new(CreateRootFolderRequest {
                 path: dir.path().to_string_lossy().into_owned(),
                 media_type: LibraryMediaView::Movies,
@@ -629,14 +638,18 @@ mod test {
         )
         .await
         .expect("create");
-        let after_create = hardlink_check_requested(&hub);
-        delete_root_folder(State(storage.clone()), State(hub.clone()), Path(created.id))
-            .await
-            .expect("delete");
-        let after_delete = hardlink_check_requested(&hub);
-        let refused =
-            delete_root_folder(State(storage.clone()), State(hub.clone()), Path(created.id)).await;
-        let after_refused = hardlink_check_requested(&hub);
+        let delete = || {
+            delete_root_folder(
+                State(storage.clone()),
+                State(hardlinks.clone()),
+                Path(created.id),
+            )
+        };
+        let after_create = hardlink_check_requested(&hardlinks);
+        delete().await.expect("delete");
+        let after_delete = hardlink_check_requested(&hardlinks);
+        let refused = delete().await;
+        let after_refused = hardlink_check_requested(&hardlinks);
 
         assert_eq!(
             (true, true, true, false),

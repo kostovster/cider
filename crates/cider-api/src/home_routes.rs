@@ -28,14 +28,15 @@ use utoipa::ToSchema;
 use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
+use crate::folder::FolderJudge;
+use crate::hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
+use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::operator_routes::OperatorRoutes;
+use crate::scan_live::{RootWalk, ScanLive, ScanRootView};
 use crate::time;
-use crate::ws::{
-    EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanRootView,
-};
+use crate::ws::EventHub;
 
 const ROUTE_HOME: &str = "/api/home";
 const ROUTE_DOWNLOADS: &str = "/api/downloads";
@@ -442,6 +443,9 @@ pub fn operator_routes() -> OperatorRoutes {
 pub async fn home(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
+    State(scan_live): State<ScanLive>,
+    State(judge): State<FolderJudge>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
     let in_flight = InFlight::read(&storage, &hub).await?;
@@ -452,8 +456,8 @@ pub async fn home(
         failing_clients: failing_clients(&download_clients),
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
-    let root_folders = root_folders::read_all(&storage, &hub).await?;
-    let scan_waiting = scan_waiting(&storage, &hub).await?;
+    let root_folders = root_folders::read_all(&storage, judge).await?;
+    let scan_waiting = scan_waiting(&storage, &scan_live).await?;
     let attention = AttentionView {
         clients_not_answering: clients_not_answering(&download_clients),
         root_folders_unusable: root_folders_unusable(&root_folders),
@@ -464,7 +468,7 @@ pub async fn home(
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
         titles_got_nothing: NonZeroU32::new(titles_got_nothing(&storage, now).await?)
             .map(|count| TitlesGotNothingView { count }),
-        hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
+        hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hardlinks.checks()),
         movies_missing: movies_missing(&movies, &in_flight, now),
         albums_missing: albums_missing(&storage, &in_flight, now).await?,
     };
@@ -625,13 +629,13 @@ fn review_label(row: &ScanReviewItem) -> String {
 
 async fn scan_waiting(
     storage: &Storage,
-    hub: &EventHub,
+    scan_live: &ScanLive,
 ) -> Result<Option<ScanWaitingView>, CiderError> {
     let run = storage.scan_run().get().await?;
     if run.state != ScanPhase::Running {
         return Ok(None);
     }
-    let roots = hub.scan_roots(run.started_at, &storage.root_folders().list().await?);
+    let roots = scan_live.roots(run.started_at, &storage.root_folders().list().await?);
     let waiting_for = first_seen(roots.iter().filter_map(|root| {
         if let RootWalk::Waiting {
             waiting_for: Some(setting),

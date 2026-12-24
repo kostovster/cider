@@ -36,7 +36,9 @@ use crate::config_routes::cleanup::CleanupPort;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
+use crate::folder::FolderJudge;
 use crate::fs_routes;
+use crate::hardlinks::Hardlinks;
 use crate::home_routes;
 use crate::library_search_routes;
 use crate::me_routes::me;
@@ -45,6 +47,7 @@ use crate::music_routes::{self, ArtistLibrary};
 use crate::operator_routes::OperatorRoutes;
 use crate::request_routes::{self, BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
+use crate::scan_live::ScanLive;
 use crate::search_routes;
 use crate::series_routes::{self, SeriesLibrary};
 use crate::state::{ApiKeyVerifier, ApiState, SecurityStatus};
@@ -59,7 +62,8 @@ use crate::ready::ready_handler;
 use crate::spa::{self, spa_handler};
 use crate::title_writes;
 use crate::version::version_handler;
-use crate::ws::{EventHub, ws_handler};
+use crate::ws::EventHub;
+use crate::ws::socket::ws_handler;
 #[cfg(feature = "test-util")]
 use crate::{
     config_routes::cleanup::NullCleanup, config_routes::library_scan::port::NullScanReviewExecutor,
@@ -98,6 +102,16 @@ pub struct RouterDeps {
     pub version: &'static str,
     /// Live-event hub the routes publish to and `/ws` streams from.
     pub events: EventHub,
+    /// The hard-link checks the checker records, which the root-folder routes
+    /// and Home serve; a route that changes a client or root folder asks for
+    /// another round.
+    pub hardlinks: Hardlinks,
+    /// The live state the scan engine records into, which the scan status and
+    /// Home serve.
+    pub scan_live: ScanLive,
+    /// The judge of the library folders the root-folder routes and Home ask,
+    /// shared with the scan engine.
+    pub folder_judge: FolderJudge,
     /// Shared cache of indexer and download-client adapters.
     pub adapter_cache: AdapterCache,
     /// Port the `/api/movies` routes other than the file routes drive; `None`
@@ -159,6 +173,9 @@ impl RouterDeps {
             service_name: "cider-test",
             version: "0.0.0",
             events: EventHub::new(),
+            hardlinks: Hardlinks::default(),
+            scan_live: ScanLive::default(),
+            folder_judge: FolderJudge::default(),
             adapter_cache: AdapterCache::default(),
             movies: Some(Arc::new(FakeMovieLibrary::default())),
             cleanup: Arc::new(NullCleanup),

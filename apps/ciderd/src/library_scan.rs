@@ -9,8 +9,8 @@ use std::sync::atomic::{self, AtomicI64};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cider_api::folder::FolderAccess;
-use cider_api::{EventHub, ScanDeferral, ScanProgressPayload, ScanRootView};
+use cider_api::folder::{FolderAccess, FolderJudge};
+use cider_api::{EventHub, ScanDeferral, ScanLive, ScanProgressPayload, ScanRootView};
 use cider_core::{MediaType, RootFolder};
 use cider_import::fs::FileOpError;
 use cider_metadata::MetadataError;
@@ -236,20 +236,32 @@ pub enum ScanError {
 pub struct LibraryScanEngine {
     storage: Storage,
     hub: EventHub,
+    live: ScanLive,
+    judge: FolderJudge,
     pipeline: Arc<dyn ScanPipeline>,
     waits: Arc<Waits>,
     waiting_probe_at: Arc<AtomicI64>,
 }
 
 impl LibraryScanEngine {
-    /// Bind the engine to its storage, its event hub and the per-unit pipeline
-    /// the composition root wires (real collaborators) or a test substitutes.
+    /// Bind the engine to its storage, the event hub its progress frames go to,
+    /// the live state the API serves, the judge of the library folders and the
+    /// per-unit pipeline the composition root wires (real collaborators) or a
+    /// test substitutes.
     #[must_use]
-    pub fn new(storage: Storage, hub: EventHub, pipeline: Arc<dyn ScanPipeline>) -> Self {
+    pub fn new(
+        storage: Storage,
+        hub: EventHub,
+        live: ScanLive,
+        judge: FolderJudge,
+        pipeline: Arc<dyn ScanPipeline>,
+    ) -> Self {
         Self {
             storage,
-            waits: Arc::new(Waits::new(hub.clone())),
             hub,
+            waits: Arc::new(Waits::new(live.clone())),
+            live,
+            judge,
             pipeline,
             waiting_probe_at: Arc::new(AtomicI64::new(i64::MIN)),
         }
@@ -381,8 +393,8 @@ impl LibraryScanEngine {
             warn_non_utf8(&non_utf8);
         }
 
-        self.hub
-            .set_scan_roots(run.started_at, position.progress(&roots));
+        self.live
+            .set_roots(run.started_at, position.progress(&roots));
         outcome.more_remaining = position.owes_units();
         if probe_waiting {
             self.mark_waiting_probe(now);
@@ -411,7 +423,7 @@ impl LibraryScanEngine {
             // A wired provider that went silent takes the status slot when both
             // waits are live: it is the one that can still fail the run, and
             // `note_unanswered` has already published it.
-            self.hub.set_scan_deferral(waiting);
+            self.live.set_deferral(waiting);
         }
         self.storage
             .scan_run()
@@ -498,13 +510,13 @@ impl LibraryScanEngine {
         self.waiting_probe_at.store(now, atomic::Ordering::Release);
     }
 
-    // The hub forgets with the process; a run that ended is never ticked again, so its result is read back once. A running one's next tick publishes its own.
+    // The live state goes with the process; a run that ended is never ticked again, so its result is read back once. A running one's next tick publishes its own.
     async fn recall(&self) -> Result<(), ScanError> {
         let run = self.storage.scan_run().get().await?;
         if run.state != ScanPhase::Running {
             let roots = self.storage.root_folders().list().await?;
-            self.hub
-                .set_scan_roots(run.started_at, ScanPosition::result(&run, &roots));
+            self.live
+                .set_roots(run.started_at, ScanPosition::result(&run, &roots));
         }
         Ok(())
     }
@@ -517,7 +529,7 @@ impl LibraryScanEngine {
         roots: &[RootFolder],
         at: &RootPosition,
     ) -> Result<RootRead, ScanError> {
-        let judge = self.hub.folders().clone();
+        let judge = self.judge.clone();
         // A root the run saw units in is gone once it is empty, though none of them was recorded.
         let holds_files = 0 < held.file_bytes || at.held_units();
         let after = at.after().to_path_buf();
@@ -544,7 +556,7 @@ impl LibraryScanEngine {
         current_unit: Option<String>,
     ) {
         if let Ok(run) = self.storage.scan_run().get().await {
-            let deferral = self.hub.scan_deferral();
+            let deferral = self.live.deferral();
             self.hub.publish_scan_progress(ScanProgressPayload {
                 state: run.state.as_str().to_owned(),
                 total_seen: run.total_seen,

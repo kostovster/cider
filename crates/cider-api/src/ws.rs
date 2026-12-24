@@ -1,64 +1,23 @@
-//! `/ws` live-event WebSocket channel.
+//! The live events of `/ws`, and the hub they are published on.
 //!
 //! qBittorrent has no push API, so the queue surface is poll-backed.
-//!
-//! ## Auth
-//!
-//! Browsers cannot set an `Authorization` header on a `WebSocket`, and a query
-//! parameter would leak the key into access logs, browser history, and the
-//! `Referer` header. A browser rides its `cider_session` cookie; an api key is
-//! instead carried in the `Sec-WebSocket-Protocol` request header: a client
-//! connects as `new WebSocket(url, ["cider.v1", "<api-key>"])`, which sends
-//! `Sec-WebSocket-Protocol: cider.v1, <api-key>`. On success the server
-//! negotiates ONLY the `cider.v1` marker back (the key is never echoed). A
-//! handshake whose cookie and key both name no live account fails closed with
-//! `401`. The key never appears in a URL.
-//!
-//! An open socket re-checks its credential every `CREDENTIAL_RECHECK_INTERVAL`
-//! through the same lookups, and closes with `1008` (policy) once it no longer
-//! admits an admin, or `1011` (internal error) when the recheck itself fails.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
 
-use axum::extract::State;
-use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
-use axum::http::HeaderMap;
-use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
-use axum::response::{IntoResponse, Response};
-use bytes::Bytes;
-use cider_core::{MediaType, RootFolder, RootFolderKey};
+use cider_core::MediaType;
 use cider_search::QueueItemView;
-use cider_storage::Storage;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
-use utoipa::ToSchema;
 
-use cider_common::error::CiderError;
-
-use crate::auth::{self, Credential, Resolved};
 use crate::client_queues::{ClientQueue, ClientQueues};
-use crate::folder::FolderJudge;
+use crate::scan_live::ScanRootView;
 use crate::search_missing::MissingSearchProgress;
-use crate::state::ApiKeyVerifier;
 
-// The server negotiates this back so the handshake completes; the key, the other offered subprotocol value, is never echoed.
-const WS_SUBPROTOCOL: &str = "cider.v1";
+pub(crate) mod socket;
 
 // A slow client that falls this many messages behind loses the oldest, and is sent what a joining one is.
 const QUEUE_BROADCAST_CAPACITY: usize = 32;
-
-// While something downloads the queue poll pushes a frame every two seconds; rechecking per frame would cost each socket two indexed reads that often, while 30 s bounds the exposure at a fifteenth of the load.
-const CREDENTIAL_RECHECK_INTERVAL: Duration = Duration::from_secs(30);
-
-// A client sends only control frames (close, ping, pong — at most 125 payload bytes each), so anything larger ends the socket instead of being buffered.
-const MAX_CLIENT_MESSAGE_BYTES: usize = 1024;
-
-// Every client ping is answered, so without a cap a client that pings and never reads grows this buffer without bound.
-// A whole event must fit, so the cap sits far above the largest queue snapshot.
-const MAX_WRITE_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 
 /// A server-pushed live event, tagged on `type` for forward compatibility.
 ///
@@ -124,145 +83,6 @@ pub struct ScanProgressPayload {
     pub roots: Vec<ScanRootView>,
 }
 
-/// A setting the operator has not supplied, named as its settings field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MissingSetting {
-    /// The TMDB API key the movie and TV libraries need.
-    TmdbApiKey,
-    /// The MusicBrainz contact the music library needs.
-    MusicbrainzUserAgent,
-}
-
-impl MissingSetting {
-    /// The setting the metadata provider of `media` needs.
-    #[must_use]
-    pub const fn for_media(media: MediaType) -> Self {
-        match media {
-            MediaType::Movies | MediaType::Tv => Self::TmdbApiKey,
-            MediaType::Music => Self::MusicbrainzUserAgent,
-        }
-    }
-}
-
-/// The library a root folder or a quality profile holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryMediaView {
-    /// Movies.
-    Movies,
-    /// TV series.
-    Tv,
-    /// Music.
-    Music,
-}
-
-impl From<MediaType> for LibraryMediaView {
-    fn from(media: MediaType) -> Self {
-        match media {
-            MediaType::Movies => Self::Movies,
-            MediaType::Tv => Self::Tv,
-            MediaType::Music => Self::Music,
-        }
-    }
-}
-
-impl From<LibraryMediaView> for MediaType {
-    fn from(media: LibraryMediaView) -> Self {
-        match media {
-            LibraryMediaView::Movies => Self::Movies,
-            LibraryMediaView::Tv => Self::Tv,
-            LibraryMediaView::Music => Self::Music,
-        }
-    }
-}
-
-/// Where one root folder's walk stands this run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-pub enum RootWalk {
-    /// The walk has not reached it yet.
-    Queued,
-    /// It still has units the walk owes.
-    Scanning,
-    /// It waits before the walk can go on.
-    Waiting {
-        /// The missing setting it waits for; `None` while it waits on a
-        /// provider that stopped answering.
-        #[schema(required = true)]
-        waiting_for: Option<MissingSetting>,
-    },
-    /// The walk has been through every unit.
-    Finished,
-    /// It was not there when the walk came to it, or came back to it.
-    NotFound,
-    /// It was there, but cider might not list or enter it.
-    NoAccess,
-}
-
-/// One root folder's scan progress.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-pub struct ScanRootView {
-    /// The root folder's path.
-    pub path: String,
-    /// Its library.
-    pub media_type: LibraryMediaView,
-    /// Where its walk stands.
-    pub walk: RootWalk,
-    /// Match units the walk is past, those it saw before the folder went away
-    /// included.
-    pub done: usize,
-    /// Match units under it when the walk last read it, or `None` when it never
-    /// could.
-    #[schema(required = true)]
-    pub total: Option<usize>,
-}
-
-/// A scan run's progress in the root folder it names, whatever id that has.
-#[derive(Debug, Clone)]
-pub struct ScanRootProgress {
-    /// The root folder.
-    pub folder: RootFolderKey,
-    /// Its progress as it is served.
-    pub view: ScanRootView,
-}
-
-/// Whether imports from one download client into one root folder hard-link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HardlinkVerdict {
-    /// A real hard link from the client's downloads folder succeeded.
-    Linked,
-    /// The link was refused across devices: imports into the root copy.
-    Copies,
-    /// The pair could not be tested, and why.
-    Untested {
-        /// What kept the pair from being tested.
-        reason: String,
-    },
-}
-
-/// One (download client, root folder) hard-link check.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HardlinkCheck {
-    /// The download client's name.
-    pub client: String,
-    /// The root folder's row id.
-    pub root_folder_id: i64,
-    /// The root folder's path.
-    pub root: String,
-    /// The client's downloads folder as cider reads it, or `None` when the
-    /// client could not say.
-    pub downloads: Option<String>,
-    /// Whether imports from the client into the root hard-link.
-    pub verdict: HardlinkVerdict,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HardlinkRound {
-    pub(crate) checked_at: Option<i64>,
-    pub(crate) checks: Vec<HardlinkCheck>,
-}
-
 /// What action a [`ServerEvent::LibraryUpdate`] reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -301,33 +121,12 @@ impl LibraryChange {
 
 /// In-process fan-out hub for [`ServerEvent`]s.
 ///
-/// Cheap to clone (the inner channel + a shared lock).
+/// Clones share the channel, the downloads as last read and the running search.
 #[derive(Clone)]
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
-    scan_deferral: Arc<std::sync::Mutex<ScanDeferral>>,
-    scan_roots: Arc<std::sync::Mutex<RunRoots>>,
-    hardlinks: Arc<std::sync::Mutex<HardlinkRound>>,
-    hardlink_probe: Arc<tokio::sync::Notify>,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
-    folders: FolderJudge,
-}
-
-/// Live wait state of the running scan: how long it has been waiting, and on
-/// what.
-///
-/// In-memory by design: it describes the CURRENT process's retry loop, and a
-/// restart legitimately starts that count over.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScanDeferral {
-    /// Consecutive scan ticks the run has spent on this wait; `0` when it is not
-    /// waiting.
-    pub deferred: i64,
-    /// What the run is waiting on — the provider that went silent, or every
-    /// missing setting plus whether the other roots are still scanning, have
-    /// nothing left to scan, or are waiting too. `None` when it is not waiting.
-    pub waiting_on: Option<String>,
 }
 
 impl Default for EventHub {
@@ -344,12 +143,7 @@ impl EventHub {
         Self {
             sender,
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
-            scan_deferral: Arc::new(std::sync::Mutex::new(ScanDeferral::default())),
-            scan_roots: Arc::new(std::sync::Mutex::new(RunRoots::default())),
-            hardlinks: Arc::new(std::sync::Mutex::new(HardlinkRound::default())),
-            hardlink_probe: Arc::new(tokio::sync::Notify::new()),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
-            folders: FolderJudge::default(),
         }
     }
 
@@ -395,110 +189,6 @@ impl EventHub {
     /// receivers is a no-op, not an error.
     pub fn publish_scan_progress(&self, progress: ScanProgressPayload) {
         let _ = self.sender.send(ServerEvent::ScanProgress(progress));
-    }
-
-    /// Record the scan's live deferral state, replacing whatever was there.
-    pub fn set_scan_deferral(&self, deferral: ScanDeferral) {
-        match self.scan_deferral.lock() {
-            Ok(mut guard) => *guard = deferral,
-            Err(poisoned) => *poisoned.into_inner() = deferral,
-        }
-    }
-
-    /// The scan's live deferral state — default (`0`, `None`) when the scan is
-    /// not waiting on a provider.
-    #[must_use]
-    pub fn scan_deferral(&self) -> ScanDeferral {
-        match self.scan_deferral.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
-    }
-
-    /// Record each root folder's progress in the scan run that started at
-    /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
-        let kept = RunRoots {
-            run_started_at,
-            roots,
-        };
-        match self.scan_roots.lock() {
-            Ok(mut guard) => *guard = kept,
-            Err(poisoned) => *poisoned.into_inner() = kept,
-        }
-    }
-
-    /// The progress the scan run that started at `run_started_at` recorded for
-    /// those of `folders` it knew, in their order; empty when the last record
-    /// belongs to another run.
-    #[must_use]
-    pub fn scan_roots(
-        &self,
-        run_started_at: Option<i64>,
-        folders: &[RootFolder],
-    ) -> Vec<ScanRootView> {
-        let kept = match self.scan_roots.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        if kept.run_started_at == run_started_at {
-            folders
-                .iter()
-                .filter_map(|folder| {
-                    let named = folder.key();
-                    kept.roots
-                        .iter()
-                        .find(|root| root.folder == named)
-                        .map(|root| root.view.clone())
-                })
-                .collect()
-        } else {
-            Vec::new()
-        }
-    }
-
-    /// The judge of the library folders every surface shares.
-    #[must_use]
-    pub const fn folders(&self) -> &FolderJudge {
-        &self.folders
-    }
-
-    /// Record a round of hard-link checks, run now, replacing what was there.
-    pub fn set_hardlinks(&self, checks: Vec<HardlinkCheck>) {
-        let round = HardlinkRound {
-            checked_at: Some(Timestamp::now().as_second()),
-            checks,
-        };
-        match self.hardlinks.lock() {
-            Ok(mut guard) => *guard = round,
-            Err(poisoned) => *poisoned.into_inner() = round,
-        }
-    }
-
-    /// The hard-link checks as last recorded; empty until the first check.
-    #[must_use]
-    pub fn hardlinks(&self) -> Vec<HardlinkCheck> {
-        self.hardlink_round().checks
-    }
-
-    #[must_use]
-    pub(crate) fn hardlink_round(&self) -> HardlinkRound {
-        match self.hardlinks.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
-    }
-
-    /// Ask for the hard-link checks to run again: a download client or root
-    /// folder changed. Requests made before the checker waits again collapse
-    /// into one.
-    pub fn request_hardlink_probe(&self) {
-        self.hardlink_probe.notify_one();
-    }
-
-    /// Wait until the hard-link checks are asked to run again.
-    pub async fn hardlink_probe_requested(&self) {
-        self.hardlink_probe.notified().await;
     }
 
     /// Start a search of every missing album at `progress` and broadcast it,
@@ -555,83 +245,6 @@ impl EventHub {
     }
 }
 
-fn extract_subprotocol_key(headers: &HeaderMap) -> Option<String> {
-    let raw = headers.get(SEC_WEBSOCKET_PROTOCOL)?.to_str().ok()?;
-    raw.split(',')
-        .map(str::trim)
-        .filter(|token| !token.is_empty() && *token != WS_SUBPROTOCOL)
-        .map(str::to_owned)
-        .next()
-}
-
-/// `GET /ws` — authenticate, then upgrade to a WebSocket that streams
-/// [`ServerEvent`]s.
-///
-/// Auth runs before the upgrade on a `cider_session` cookie (browser), read
-/// first, or an api key in the `Sec-WebSocket-Protocol` header (automation); a
-/// cookie naming no account falls through to the key. The feed is admin data:
-/// a credential naming a non-admin is `403`, none naming an account `401`, and
-/// neither upgrades.
-pub async fn ws_handler(
-    upgrade: WebSocketUpgrade,
-    State(verifier): State<ApiKeyVerifier>,
-    State(storage): State<Storage>,
-    State(hub): State<EventHub>,
-    headers: HeaderMap,
-) -> Response {
-    let credentials = Credential::session(&headers)
-        .into_iter()
-        .chain(extract_subprotocol_key(&headers).map(Credential::ApiKey));
-    match auth::resolve_first(&storage, &verifier, credentials).await {
-        Ok(Some(Resolved {
-            credential,
-            principal,
-        })) if principal.is_admin() => {
-            let recheck = Recheck {
-                credential,
-                storage,
-                verifier,
-            };
-            upgrade
-                .max_frame_size(MAX_CLIENT_MESSAGE_BYTES)
-                .max_message_size(MAX_CLIENT_MESSAGE_BYTES)
-                .max_write_buffer_size(MAX_WRITE_BUFFER_BYTES)
-                .protocols([WS_SUBPROTOCOL])
-                .on_upgrade(move |socket| serve_socket(socket, hub, recheck))
-        }
-        Ok(Some(_)) => CiderError::Forbidden.into_response(),
-        Ok(None) => CiderError::Unauthorized.into_response(),
-        Err(err) => err.into_response(),
-    }
-}
-
-struct Recheck {
-    credential: Credential,
-    storage: Storage,
-    verifier: ApiKeyVerifier,
-}
-
-impl Recheck {
-    // A failed lookup closes the socket too: a credential that cannot be
-    // checked is not trusted to keep streaming.
-    async fn close_frame(&self) -> Option<CloseFrame> {
-        match auth::resolve(&self.storage, &self.verifier, &self.credential).await {
-            Ok(Some(principal)) if principal.is_admin() => None,
-            Ok(_) => Some(CloseFrame {
-                code: close_code::POLICY,
-                reason: Utf8Bytes::from_static("credential no longer valid"),
-            }),
-            Err(err) => {
-                tracing::warn!(error = %err, "ws credential recheck failed; closing socket");
-                Some(CloseFrame {
-                    code: close_code::ERROR,
-                    reason: Utf8Bytes::from_static("credential recheck failed"),
-                })
-            }
-        }
-    }
-}
-
 // What a socket is sent on connecting, and again once it lagged: the downloads
 // as last read, then a running search of every missing album's latest progress.
 fn joining_frames(hub: &EventHub) -> Vec<ServerEvent> {
@@ -641,88 +254,6 @@ fn joining_frames(hub: &EventHub) -> Vec<ServerEvent> {
         .into_iter()
         .chain(hub.missing_search().map(ServerEvent::MissingSearchProgress))
         .collect()
-}
-
-async fn serve_socket(mut socket: WebSocket, hub: EventHub, recheck: Recheck) {
-    let mut receiver = hub.subscribe();
-    let mut recheck_due = tokio::time::interval_at(
-        tokio::time::Instant::now() + CREDENTIAL_RECHECK_INTERVAL,
-        CREDENTIAL_RECHECK_INTERVAL,
-    );
-    recheck_due.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    if send_events(&mut socket, joining_frames(&hub))
-        .await
-        .is_err()
-    {
-        return;
-    }
-    loop {
-        // Biased so a due recheck runs before any further frame goes out.
-        let next_event = tokio::select! {
-            biased;
-            _ = recheck_due.tick() => {
-                if let Some(frame) = recheck.close_frame().await {
-                    let _ = socket.send(Message::Close(Some(frame))).await;
-                    return;
-                }
-                // Hours may pass with no event, and a proxy closes a socket nothing is sent on
-                // (nginx after 60 s by default).
-                if socket.send(Message::Ping(Bytes::new())).await.is_err() {
-                    return;
-                }
-                continue;
-            }
-            // A close is read like any other frame: the next read sends the
-            // reply, then reports the socket ended.
-            frame = socket.recv() => match frame {
-                Some(Ok(_)) => continue,
-                Some(Err(_)) | None => return,
-            },
-            next_event = receiver.recv() => next_event,
-        };
-        let due = match next_event {
-            Ok(event) => vec![event],
-            // The client fell behind the channel's capacity and the oldest
-            // events are gone. The newest queue may be among them, and no other
-            // comes until the downloads change, so it is sent here; the events
-            // still kept follow it.
-            Err(broadcast::error::RecvError::Lagged(skipped)) => {
-                tracing::debug!(skipped, "ws client lagged; sending the current state");
-                joining_frames(&hub)
-            }
-            Err(broadcast::error::RecvError::Closed) => return,
-        };
-        if send_events(&mut socket, due).await.is_err() {
-            return;
-        }
-    }
-}
-
-async fn send_events(socket: &mut WebSocket, events: Vec<ServerEvent>) -> Result<(), ()> {
-    for event in events {
-        send_event(socket, &event).await?;
-    }
-    Ok(())
-}
-
-async fn send_event(socket: &mut WebSocket, event: &ServerEvent) -> Result<(), ()> {
-    let payload = match serde_json::to_string(event) {
-        Ok(json) => json,
-        Err(err) => {
-            tracing::error!(error = %err, "failed to serialize ws event");
-            return Err(());
-        }
-    };
-    socket
-        .send(Message::Text(payload.into()))
-        .await
-        .map_err(|_| ())
-}
-
-#[derive(Debug, Clone, Default)]
-struct RunRoots {
-    run_started_at: Option<i64>,
-    roots: Vec<ScanRootProgress>,
 }
 
 #[cfg(test)]

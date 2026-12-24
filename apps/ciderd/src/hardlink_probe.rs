@@ -6,7 +6,7 @@
 use std::future::Future;
 use std::path::Path;
 
-use cider_api::{EventHub, HardlinkCheck, HardlinkVerdict};
+use cider_api::{HardlinkCheck, HardlinkVerdict, Hardlinks};
 use cider_core::RootFolder;
 use cider_import::{HardlinkProbe, probe_hardlink};
 use cider_search::AdapterCache;
@@ -14,20 +14,20 @@ use cider_storage::Storage;
 
 /// Check every pair at boot, then again on each request, for as long as ciderd
 /// runs.
-pub async fn run(storage: Storage, adapter_cache: AdapterCache, hub: EventHub) {
-    serve(&hub, || check_all(&storage, &adapter_cache)).await;
+pub async fn run(storage: Storage, adapter_cache: AdapterCache, hardlinks: Hardlinks) {
+    serve(&hardlinks, || check_all(&storage, &adapter_cache)).await;
 }
 
 // Record a round of checks, then wait for the next request; requests made while
 // a round runs collapse into the one after it.
-async fn serve<F, Fut>(hub: &EventHub, mut check: F)
+async fn serve<F, Fut>(hardlinks: &Hardlinks, mut check: F)
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Vec<HardlinkCheck>>,
 {
     loop {
-        hub.set_hardlinks(check().await);
-        hub.hardlink_probe_requested().await;
+        hardlinks.record(check().await);
+        hardlinks.check_requested().await;
     }
 }
 
@@ -131,7 +131,7 @@ mod test {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use cider_api::{EventHub, HardlinkCheck, HardlinkVerdict};
+    use cider_api::{HardlinkCheck, HardlinkVerdict, Hardlinks};
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{DownloadClientAuthKind, DownloadClientKind, MediaType, RootFolder};
     use cider_search::AdapterCache;
@@ -267,13 +267,13 @@ mod test {
 
     #[tokio::test]
     async fn a_request_checks_every_pair_again() {
-        let hub = EventHub::new();
+        let hardlinks = Hardlinks::default();
         let rounds = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&rounds);
         let serving = tokio::spawn({
-            let hub = hub.clone();
+            let hardlinks = hardlinks.clone();
             async move {
-                serve(&hub, || {
+                serve(&hardlinks, || {
                     let round = counted.fetch_add(1, Ordering::SeqCst);
                     async move {
                         vec![HardlinkCheck {
@@ -293,11 +293,14 @@ mod test {
             }
         });
         wait_for(|| rounds.load(Ordering::SeqCst) == 1).await;
-        let at_boot = hub.hardlinks();
+        let at_boot = hardlinks.checks();
 
-        hub.request_hardlink_probe();
+        hardlinks.request_check();
         wait_for(|| {
-            hub.hardlinks().first().map(|check| check.verdict.clone())
+            hardlinks
+                .checks()
+                .first()
+                .map(|check| check.verdict.clone())
                 == Some(HardlinkVerdict::Copies)
         })
         .await;
@@ -312,8 +315,8 @@ mod test {
                     .collect::<Vec<_>>(),
                 rounds.load(Ordering::SeqCst),
             ),
-            "the checks run once at start and once more for the request, and the hub keeps \
-             the newest round",
+            "the checks run once at start and once more for the request, and the newest \
+             round is kept",
         );
     }
 

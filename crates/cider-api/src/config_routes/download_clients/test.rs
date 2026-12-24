@@ -19,9 +19,9 @@ use crate::config_routes::view::{
     CreateDownloadClientRequest, DownloadClientView, ProbeDownloadClientRequest, ProbeResult,
     ProbeStatusView, UpdateDownloadClientRequest,
 };
+use crate::hardlinks::Hardlinks;
 use crate::router::test_harness::{authed_router, json, settings_req};
 use crate::state::WebhookPolicy;
-use crate::ws::EventHub;
 
 use super::{
     create_download_client, delete_download_client, list_download_clients, test_download_client,
@@ -493,12 +493,12 @@ async fn deleting_a_soulseek_client_off_the_soulseek_network_with_open_grabs_is_
 async fn each_client_write_asks_for_the_hardlink_check_again() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let qbittorrent = reachable_qbittorrent().await;
-    let hub = EventHub::new();
+    let hardlinks = Hardlinks::default();
 
     let (_status, Json(created)) = create_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(hub.clone()),
+        State(hardlinks.clone()),
         AppJson::new(CreateDownloadClientRequest {
             name: CLIENT_NAME.to_owned(),
             kind: "qbittorrent".to_owned(),
@@ -514,34 +514,34 @@ async fn each_client_write_asks_for_the_hardlink_check_again() {
     .await
     .expect("create");
     let id = created.id;
-    let after_create = hardlink_check_requested(&hub);
+    let after_create = hardlink_check_requested(&hardlinks);
     let _disabled = update_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(hub.clone()),
+        State(hardlinks.clone()),
         Path(id),
         AppJson::new(disable()),
     )
     .await
     .expect("disable");
-    let after_update = hardlink_check_requested(&hub);
+    let after_update = hardlink_check_requested(&hardlinks);
     delete_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(hub.clone()),
+        State(hardlinks.clone()),
         Path(id),
     )
     .await
     .expect("delete");
-    let after_delete = hardlink_check_requested(&hub);
+    let after_delete = hardlink_check_requested(&hardlinks);
     let refused = delete_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(hub.clone()),
+        State(hardlinks.clone()),
         Path(id),
     )
     .await;
-    let after_refused = hardlink_check_requested(&hub);
+    let after_refused = hardlink_check_requested(&hardlinks);
 
     assert_eq!(
         (true, true, true, true, false),
@@ -974,7 +974,7 @@ async fn patch(
     update_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(EventHub::new()),
+        State(Hardlinks::default()),
         Path(id),
         AppJson::new(request),
     )
@@ -986,7 +986,7 @@ async fn delete(storage: &Storage, id: i64) -> Result<StatusCode, CiderError> {
     delete_download_client(
         State(storage.clone()),
         State(allow_private()),
-        State(EventHub::new()),
+        State(Hardlinks::default()),
         Path(id),
     )
     .await

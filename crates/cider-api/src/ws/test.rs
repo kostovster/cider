@@ -1,49 +1,13 @@
 use std::collections::BTreeSet;
 
 use super::{
-    EventHub, LibraryAction, LibraryChange, LibraryMediaView, MissingSearchProgress,
-    ScanProgressPayload, ServerEvent, extract_subprotocol_key, joining_frames,
+    EventHub, LibraryAction, LibraryChange, MissingSearchProgress, ScanProgressPayload,
+    ServerEvent, joining_frames,
 };
-use axum::http::HeaderMap;
-use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
-use cider_core::MediaType;
 use cider_search::{QueueItemView, QueueStateView};
-use jiff::Timestamp;
-use serde_json::Value;
 
 use crate::client_queues::ClientQueue;
 use crate::search_missing::SearchMissingSummary;
-
-#[test]
-fn every_media_type_round_trips_through_its_library_view_and_serves_its_storage_string() {
-    let round_trips: Vec<(MediaType, Value)> = MediaType::ALL
-        .into_iter()
-        .map(|media| {
-            let view = LibraryMediaView::from(media);
-            (
-                MediaType::from(view),
-                serde_json::to_value(view).expect("serialises"),
-            )
-        })
-        .collect();
-    assert_eq!(
-        MediaType::ALL
-            .into_iter()
-            .map(|media| (media, Value::from(media.as_str())))
-            .collect::<Vec<_>>(),
-        round_trips,
-        "each library comes back as itself and is served as the string storage keeps",
-    );
-}
-
-fn headers_with_protocol(value: &str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        SEC_WEBSOCKET_PROTOCOL,
-        value.parse().expect("valid header value"),
-    );
-    headers
-}
 
 fn sample_item() -> QueueItemView {
     QueueItemView {
@@ -67,35 +31,6 @@ fn sample_item() -> QueueItemView {
         title: None,
         artist: None,
     }
-}
-
-#[test]
-fn extracts_api_key_from_subprotocol_after_marker() {
-    let headers = headers_with_protocol("cider.v1, ck_the-key");
-    assert_eq!(
-        Some("ck_the-key".to_owned()),
-        extract_subprotocol_key(&headers)
-    );
-}
-
-#[test]
-fn extracts_api_key_when_marker_follows_key() {
-    let headers = headers_with_protocol("ck_the-key, cider.v1");
-    assert_eq!(
-        Some("ck_the-key".to_owned()),
-        extract_subprotocol_key(&headers)
-    );
-}
-
-#[test]
-fn marker_only_yields_no_key() {
-    let headers = headers_with_protocol("cider.v1");
-    assert_eq!(None, extract_subprotocol_key(&headers));
-}
-
-#[test]
-fn missing_header_yields_no_key() {
-    assert_eq!(None, extract_subprotocol_key(&HeaderMap::new()));
 }
 
 #[test]
@@ -148,48 +83,6 @@ fn each_frame_holds_every_answering_client_s_downloads_until_one_fails_or_leaves
         vec![vec!["other"], vec!["abc", "other"], vec!["abc"], vec![]],
         sent,
         "a client that answers the same, stays unread or stays enabled sends no frame",
-    );
-}
-
-#[test]
-fn a_hardlink_round_records_when_it_ran() {
-    let hub = EventHub::new();
-    let before = hub.hardlink_round().checked_at;
-    let start = Timestamp::now().as_second();
-
-    hub.set_hardlinks(Vec::new());
-
-    let at = hub.hardlink_round().checked_at.expect("the round's time");
-    assert_eq!(None, before, "no round has run yet");
-    assert!(
-        (start..=Timestamp::now().as_second()).contains(&at),
-        "{at} is when the round was recorded"
-    );
-}
-
-#[tokio::test]
-async fn a_hardlink_probe_request_made_before_the_wait_still_wakes_it() {
-    let hub = EventHub::new();
-    hub.request_hardlink_probe();
-    hub.request_hardlink_probe();
-
-    let woke = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        hub.hardlink_probe_requested(),
-    )
-    .await
-    .is_ok();
-    let woke_again = tokio::time::timeout(
-        std::time::Duration::from_millis(50),
-        hub.hardlink_probe_requested(),
-    )
-    .await
-    .is_ok();
-
-    assert_eq!(
-        (true, false),
-        (woke, woke_again),
-        "requests made while nothing waits wake the next wait once",
     );
 }
 
