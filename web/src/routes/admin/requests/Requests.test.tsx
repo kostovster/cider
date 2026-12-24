@@ -12,18 +12,20 @@ import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";
 import { Location } from "@/test/where";
 import {
-  adminRequestsHandler,
   apiError,
   makeAdminRequestView,
   makeEpisodesReady,
   makeHomeView,
   makeIdentity,
   makeMeResponse,
-  makeRequestsMockup,
   makeSearchMissingView,
+} from "@/test/fixtures";
+import {
+  adminRequestsHandler,
+  makeRequestsMockup,
   type RequestListStatus,
   type RequestsMockup,
-} from "@/test/fixtures";
+} from "@/test/mockups/requests";
 import { Requests } from "@/routes/admin/requests/Requests";
 
 const NOW = new Date();
