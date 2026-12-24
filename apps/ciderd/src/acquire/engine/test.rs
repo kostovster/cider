@@ -22,7 +22,7 @@ use super::{
     run_search_missing,
 };
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
 
@@ -337,6 +337,7 @@ fn boom() -> cider_import::ImportError {
 impl MediaAcquisition for FakeStrategy<'_> {
     type Scope = ();
     type SubScope = FakeSub;
+    type LeftToOthers = ();
 
     fn loop_kind(&self) -> &'static str {
         "fake"
@@ -520,9 +521,9 @@ impl MediaAcquisition for FakeStrategy<'_> {
         _sub: &FakeSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), cider_import::ImportError> {
+    ) -> Result<(), GrabFailure<()>> {
         if self.record_grab_fails {
-            return Err((self.grab_error)());
+            return Err(GrabFailure::from((self.grab_error)()));
         }
         let parked = self.first_grab_parks.lock().unwrap().take();
         if let Some((started, release)) = parked {
@@ -543,6 +544,7 @@ impl MediaAcquisition for FakeStrategy<'_> {
         &self,
         _sub: &FakeSub,
         _release: &ReleaseView,
+        _left_to_others: (),
         now: Timestamp,
     ) -> Result<(), cider_import::ImportError> {
         self.record_grab_failure_calls

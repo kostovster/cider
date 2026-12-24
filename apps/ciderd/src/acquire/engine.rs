@@ -14,7 +14,9 @@ use cider_storage::{SearchEnd, SourceNames, TargetSearchOutcome};
 
 use super::query::{Unserviceable, pick};
 use super::shared::UnmatchedSampler;
-use super::strategy::{self, Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics};
+use super::strategy::{
+    self, Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+};
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
 
 enum Backoff {
@@ -361,7 +363,10 @@ where
             metrics.grabbed += 1;
             Some(Picked::Grabbed)
         }
-        Err(err) => {
+        Err(GrabFailure {
+            error: err,
+            left_to_others,
+        }) => {
             tracing::warn!(loop_kind = strategy.loop_kind(), library_target = %strategy.target_label(sub), release_title = %cider_common::redact::log_excerpt(&release.title), error = %err, "acquisition could not grab the picked release");
             let refusal = err.copy_refusal();
             if let Some(refusal) = refusal
@@ -385,7 +390,9 @@ where
             let peer_fault = refusal.is_some_and(|refusal| refusal.fault == CopyFault::Peer);
             if !peer_fault
                 && !matches!(err, cider_import::ImportError::EgressBlocked { .. })
-                && let Err(record_err) = strategy.record_grab_failure(sub, release, clock()).await
+                && let Err(record_err) = strategy
+                    .record_grab_failure(sub, release, left_to_others, clock())
+                    .await
             {
                 tracing::warn!(loop_kind = strategy.loop_kind(), error = %record_err, "acquisition could not record the grab failure for backoff; the target may re-grab next tick");
             }
