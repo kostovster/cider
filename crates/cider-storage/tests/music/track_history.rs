@@ -1,8 +1,9 @@
 use cider_core::{GrabTargetKind, TrackHistoryKind};
-use cider_storage::repo::track_history::{FileNote, HistoryLine, OperatorDeletes};
-use cider_storage::repo::{DayOffset, NewTrackHistory};
 use cider_storage::test_util::{self, TestStorage, at, storage};
-use cider_storage::{AlbumEntry, AlbumTracks, EntryGrab, GrabTarget, NewGrab, Storage};
+use cider_storage::{
+    AlbumEntry, AlbumTracks, DayOffset, EntryGrab, FileNote, GrabTarget, HistoryLine, NewGrab,
+    NewTrackHistory, OperatorDeletes, Storage,
+};
 use jiff::tz;
 use std::collections::BTreeSet;
 

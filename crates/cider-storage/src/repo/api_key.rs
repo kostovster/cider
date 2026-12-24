@@ -7,10 +7,10 @@ use cider_common::auth::{LAST_USE_RESOLUTION_SECS, api_key};
 use cider_core::Role;
 use sqlx::{FromRow, SqliteExecutor};
 
+#[cfg(feature = "auth")]
+use crate::credential;
 use crate::error::StorageError;
 use crate::pool::Pool;
-#[cfg(feature = "auth")]
-use crate::repo::credential;
 
 #[cfg(all(test, feature = "auth"))]
 mod verify_test;

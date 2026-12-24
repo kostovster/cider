@@ -4,9 +4,9 @@ use async_trait::async_trait;
 use cider_common::auth::session::{Session, SessionStore};
 use cider_common::error::CiderError;
 
+use crate::credential;
 use crate::pool::Pool;
-use crate::repo::credential;
-use crate::repo::session::{NewSession, SessionRecord, SessionRepo};
+use crate::repo::{NewSession, SessionRecord, SessionRepo};
 
 /// SQLite implementation of [`SessionStore`].
 ///

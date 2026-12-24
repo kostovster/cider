@@ -11,9 +11,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_trait::async_trait;
 use cider_core::{MediaType, QualityTier};
 use cider_metadata::MetadataError;
-use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd, ScanPhase};
 use cider_storage::test_util::{Placement, TestStorage, new_movie, storage};
-use cider_storage::{NewMovieFile, NewRootFolder, Storage};
+use cider_storage::{
+    NewMovieFile, NewRootFolder, NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd, ScanPhase,
+    Storage,
+};
 use cider_test_support::{FakeFailure, as_plain_user};
 use tempfile::TempDir;
 

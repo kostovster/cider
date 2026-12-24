@@ -25,11 +25,10 @@ use cider_search::{
     IndexerFailureView, QueueItemView, QueueStateView, ReleaseOrigin, ReleaseView,
     ReleaseViewParts, ScoreView,
 };
-use cider_storage::repo::track_history::{FileNote, HistoryLine};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
-    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, GrabTarget, NewAlbum, NewGrab, NewTrack,
-    Storage,
+    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, FileNote, GrabTarget, HistoryLine, NewAlbum,
+    NewGrab, NewTrack, Storage,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;

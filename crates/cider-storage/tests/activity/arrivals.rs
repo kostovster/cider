@@ -2,11 +2,10 @@ use cider_core::{
     EpisodeHistoryKind, GrabStatus, GrabTargetKind, MovieFile, MovieHistoryKind, QualityTier,
     TrackHistoryKind,
 };
-use cider_storage::repo::{Arrivals, ArrivedEpisodes, ArrivedMovie, ArrivedSeries};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
-    GrabTarget, GrabbedBy, NewEpisodeFile, NewEpisodeHistory, NewGrab, NewMovieFile,
-    NewMovieImport, NewTrackFile, Storage,
+    Arrivals, ArrivedEpisodes, ArrivedMovie, ArrivedSeries, GrabTarget, GrabbedBy, NewEpisodeFile,
+    NewEpisodeHistory, NewGrab, NewMovieFile, NewMovieImport, NewTrackFile, Storage,
 };
 
 use crate::feed::{

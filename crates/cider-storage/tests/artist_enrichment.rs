@@ -3,9 +3,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cider_core::{MbId, MediaType, QualityTier};
-use cider_storage::Storage;
-use cider_storage::repo::{ArtistEnrichment, NewArtist};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
+use cider_storage::{ArtistEnrichment, NewArtist, Storage};
 
 fn mbid(s: &str) -> MbId {
     MbId::try_from(s).expect("valid mbid")

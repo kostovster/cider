@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use cider_api::{MissingSetting, RootWalk, ScanRootProgress, ScanRootView};
 use cider_core::{RootFolder, RootFolderKey};
-use cider_storage::repo::ScanRun;
+use cider_storage::ScanRun;
 use serde::{Deserialize, Serialize};
 
 // One entry per root folder, in root-folder order.

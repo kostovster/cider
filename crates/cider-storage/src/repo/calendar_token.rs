@@ -9,9 +9,9 @@ use cider_common::auth::LAST_USE_RESOLUTION_SECS;
 use cider_common::auth::calendar_token::{lookup_prefix, verify_calendar_token};
 use sqlx::FromRow;
 
+use crate::credential;
 use crate::error::StorageError;
 use crate::pool::Pool;
-use crate::repo::credential;
 
 /// A row of the `calendar_tokens` table. Pure DTO — public fields per the DTO
 /// exception to *Encapsulate struct data*. Carries `token_hash`; the redacted

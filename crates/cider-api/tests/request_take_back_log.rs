@@ -19,9 +19,8 @@ use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
     LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
-use cider_storage::repo::ApprovedTitle;
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
-use cider_storage::{GrabTarget, NewGrab, NewRequest, SqliteSessionStore, Storage};
+use cider_storage::{ApprovedTitle, GrabTarget, NewGrab, NewRequest, SqliteSessionStore, Storage};
 use jiff::Timestamp;
 use tower::ServiceExt as _;
 

@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use async_trait::async_trait;
 use cider_common::error::CiderError;
 use cider_core::CandidateRef;
-use cider_storage::repo::{ParsedGuess, ReviewRefusal, ScanReviewItem};
+use cider_storage::{ParsedGuess, ReviewRefusal, ScanReviewItem};
 use jiff::Timestamp;
 
 use super::view::{

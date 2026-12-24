@@ -1,7 +1,6 @@
 use cider_core::{Artist, MediaType, QualityProfile, QualityTier, ReleaseType};
-use cider_storage::Storage;
-use cider_storage::repo::{ArtistUpdate, ArtistWrite, NewAlbum, NewArtist};
 use cider_storage::test_util::{self, TestStorage, at, storage};
+use cider_storage::{ArtistUpdate, ArtistWrite, NewAlbum, NewArtist, Storage};
 
 use crate::common::{
     ALBUM_MB, ARTIST_MB, artist_fixtures, mbid, new_album, new_artist, seed_artist,

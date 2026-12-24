@@ -15,8 +15,7 @@ use cider_import::{ImportError, UnitFiles};
 use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, PlexClient};
 use cider_metadata::matcher::Candidate;
 use cider_parser::LibraryName;
-use cider_storage::Storage;
-use cider_storage::repo::{ReviewMedia, ReviewStatus, ScanPhase, ScanReviewItem};
+use cider_storage::{ReviewMedia, ReviewStatus, ScanPhase, ScanReviewItem, Storage};
 
 use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
 use crate::library_scan::{ScanError, ScanPipeline as _};

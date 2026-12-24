@@ -11,12 +11,12 @@ use cider_core::{
     DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
     TrackerKind,
 };
-use cider_storage::repo::{NewScanReviewItem, ReviewMedia, ReviewStatus, ScanEnd};
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
     GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewEpisode, NewEpisodeFile,
-    NewEpisodeImport, NewGrab, NewIndexer, NewMovieFile, NewMovieImport, NewSeason, NewTrackFile,
-    ProbeReport, ProbeVerdict, Prober, SearchDial, SearchOutcomeKind, SourceCause, Storage,
+    NewEpisodeImport, NewGrab, NewIndexer, NewMovieFile, NewMovieImport, NewScanReviewItem,
+    NewSeason, NewTrackFile, ProbeReport, ProbeVerdict, Prober, ReviewMedia, ReviewStatus, ScanEnd,
+    SearchDial, SearchOutcomeKind, SourceCause, Storage,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -807,7 +807,7 @@ async fn seed_music_artist(h: &Harness) -> i64 {
 // Returns the album ids in that order.
 async fn seed_music_library(h: &Harness) -> [i64; 3] {
     use cider_core::ReleaseType;
-    use cider_storage::repo::{NewAlbum, NewTrack};
+    use cider_storage::{ActivitySubject, NewAlbum, NewTrack, TargetSearchOutcome};
     let storage = &h.storage;
     let artist = seed_music_artist(h).await;
     let mut ids = [0; 3];
@@ -863,10 +863,10 @@ async fn seed_music_library(h: &Harness) -> [i64; 3] {
         ids[slot] = album.id;
     }
     let outcomes = [
-        (ids[0], cider_storage::repo::TargetSearchOutcome::NoResults),
+        (ids[0], TargetSearchOutcome::NoResults),
         (
             ids[1],
-            cider_storage::repo::TargetSearchOutcome::Grabbed {
+            TargetSearchOutcome::Grabbed {
                 candidates: 1,
                 release_title: "Pink Floyd - Meddle".to_owned(),
             },
@@ -876,7 +876,7 @@ async fn seed_music_library(h: &Harness) -> [i64; 3] {
         storage
             .activity_events()
             .record_search_outcome(
-                cider_storage::repo::ActivitySubject::Album(album),
+                ActivitySubject::Album(album),
                 &outcome.into(),
                 Timestamp::now(),
             )

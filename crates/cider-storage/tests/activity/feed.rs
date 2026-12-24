@@ -4,13 +4,13 @@ use cider_core::{
     EpisodeHistoryKind, GrabTargetKind, MediaType, MovieHistoryKind, QualityTier, ReleaseType,
     TrackHistoryKind,
 };
-use cider_storage::repo::{
-    ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia, ActivityRecord,
-    ActivitySubject, AutoUnmonitorReason, NewAlbum, NewEpisode, NewEpisodeHistory, NewMovieHistory,
-    NewSeason, NewSeries, NewTrack, NewTrackHistory,
-};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
-use cider_storage::{GrabTarget, NewCleanupRun, NewGrab, NewMovie, Storage};
+use cider_storage::{
+    ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia, ActivityRecord,
+    ActivitySubject, AutoUnmonitorReason, GrabTarget, NewAlbum, NewCleanupRun, NewEpisode,
+    NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory, NewSeason, NewSeries, NewTrack,
+    NewTrackHistory, Storage,
+};
 
 pub async fn seed_movie(storage: &Storage, title: &str) -> i64 {
     let placement = Placement::seed(

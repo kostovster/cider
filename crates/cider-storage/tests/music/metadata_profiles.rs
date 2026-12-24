@@ -1,5 +1,5 @@
 use cider_core::{MetadataProfile, MetadataProfileKind, ReleaseType};
-use cider_storage::repo::NewMetadataProfile;
+use cider_storage::NewMetadataProfile;
 use cider_storage::test_util::{TestStorage, at, storage};
 
 #[tokio::test]

@@ -12,10 +12,9 @@ use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
 use cider_core::GrabTargetKind;
-use cider_storage::Storage;
-use cider_storage::repo::{
+use cider_storage::{
     ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
-    ActivityPage as ActivityRows, ActivityRecord, DayAbout, DayOutcome, DayShow, TitleDay,
+    ActivityPage as ActivityRows, ActivityRecord, DayAbout, DayOutcome, DayShow, Storage, TitleDay,
     TriedReason,
 };
 use jiff::Timestamp;

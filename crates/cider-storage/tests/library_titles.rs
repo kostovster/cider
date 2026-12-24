@@ -5,11 +5,10 @@ use std::collections::{HashMap, HashSet};
 use cider_core::{
     MbId, MediaType, NameMatch, NameQuery, QualityTier, ReleaseType, SPECIALS_SEASON_NUMBER, TmdbId,
 };
-use cider_storage::repo::{NewEpisode, NewSeason};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    AlbumMerge, HoldingAlbum, LibraryTitleKind, MovieFilter, NewAlbum, NewArtist, NewMovie,
-    NewSeries, NewTrack, SeriesFilter, Storage,
+    AlbumMerge, HoldingAlbum, LibraryTitleKind, MovieFilter, NewAlbum, NewArtist, NewEpisode,
+    NewMovie, NewSeason, NewSeries, NewTrack, SeriesFilter, Storage,
 };
 
 const SEEDED_METADATA_PROFILE: i64 = 1;

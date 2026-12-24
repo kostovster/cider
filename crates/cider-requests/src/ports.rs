@@ -11,8 +11,7 @@ use std::collections::BTreeSet;
 
 use async_trait::async_trait;
 use cider_core::{RequestTarget, SeasonPartial, TargetSummary, TmdbId, TvdbId};
-use cider_storage::StorageError;
-use cider_storage::repo::ApprovedTitle;
+use cider_storage::{ApprovedTitle, StorageError};
 
 /// Why a metadata-existence lookup could not run.
 ///

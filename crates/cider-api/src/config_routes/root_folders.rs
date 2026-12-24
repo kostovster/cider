@@ -12,7 +12,6 @@ use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_core::{MediaType, RootFolder};
-use cider_storage::repo::root_folder;
 use cider_storage::{NewRootFolder, RootFolderDeletion, RootFolderStats, RootFolderUse, Storage};
 use jiff::Timestamp;
 use rustix::fs::Dev;
@@ -393,7 +392,7 @@ pub async fn create_root_folder(
 ) -> Result<(StatusCode, Json<RootFolderView>), CiderError> {
     let request = body.into_inner();
     validate_root_folder_path(&request.path)?;
-    let path = root_folder::normalise_path(&request.path);
+    let path = cider_storage::normalise_root_folder_path(&request.path);
     let stored = storage.root_folders().list().await?;
     let (judge_of_new, added) = (judge.clone(), path.clone());
     on_blocking_pool(move || may_be_added(&judge_of_new, &added, &stored)).await??;

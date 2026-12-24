@@ -2,12 +2,11 @@ use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use cider_core::{EpisodeHistoryKind, GrabTargetKind, MovieHistoryKind, TrackHistoryKind};
-use cider_storage::repo::{
-    ActivityMedia, DayAbout, DayOffset, DayOutcome, DayShow, NewEpisode, NewEpisodeHistory,
-    NewSeason, TitleDay, TriedReason,
-};
 use cider_storage::test_util::{TestStorage, at, storage};
-use cider_storage::{GrabTarget, Storage};
+use cider_storage::{
+    ActivityMedia, DayAbout, DayOffset, DayOutcome, DayShow, GrabTarget, NewEpisode,
+    NewEpisodeHistory, NewSeason, Storage, TitleDay, TriedReason,
+};
 use jiff::civil::date;
 use jiff::tz;
 

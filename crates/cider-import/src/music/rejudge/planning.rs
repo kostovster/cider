@@ -7,8 +7,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use cider_core::{Album, FileTitle, MbId, QualityProfile, SlotTitle, Track, TrackFile};
-use cider_storage::Storage;
-use cider_storage::repo::track_history::OperatorDeletes;
+use cider_storage::{OperatorDeletes, Storage};
 
 use crate::error::ImportError;
 use crate::reference;

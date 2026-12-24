@@ -4,8 +4,7 @@
 use std::collections::BTreeSet;
 
 use cider_core::{Album, Artist, Track};
-use cider_storage::Storage;
-use cider_storage::repo::track_history::OperatorDeletes;
+use cider_storage::{OperatorDeletes, Storage};
 use jiff::Timestamp;
 
 use crate::AdoptionLock;

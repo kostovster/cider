@@ -73,7 +73,7 @@ async fn movie(storage: &Storage) -> i64 {
 
 async fn artist_with_album(storage: &Storage) -> (i64, i64) {
     use cider_core::{MbId, ReleaseType};
-    use cider_storage::repo::{NewAlbum, NewArtist};
+    use cider_storage::{NewAlbum, NewArtist};
 
     let placement = Placement::on_seeded_profile(storage, MediaType::Music, "/data/music").await;
     let metadata_profile_id = storage

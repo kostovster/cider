@@ -1,8 +1,6 @@
 use cider_core::{Album, ReleaseType};
-use cider_storage::StorageError;
-use cider_storage::repo::album::AlbumTitle;
-use cider_storage::repo::{AlbumUpdate, NewAlbum};
 use cider_storage::test_util::{TestStorage, at, storage};
+use cider_storage::{AlbumTitle, AlbumUpdate, NewAlbum, StorageError};
 use std::collections::HashMap;
 
 use crate::common::{

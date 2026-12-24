@@ -17,10 +17,10 @@ use cider_events::{
     Event, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher, RequestApproved,
     RequestCompleted, RequestCreated, RequestDeclined,
 };
-use cider_storage::repo::{
-    ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
+use cider_storage::{
+    ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, Storage, StorageError, TakeBack,
+    TakenBack, TitleChange,
 };
-use cider_storage::{Storage, StorageError};
 
 use crate::delivery::SeriesRequestDelivery;
 use crate::eligibility::Eligibility;

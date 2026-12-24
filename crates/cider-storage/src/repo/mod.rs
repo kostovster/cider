@@ -44,76 +44,74 @@ pub(crate) use with_sql;
 
 use cider_core::FailureReason;
 
-pub mod activity;
+mod activity;
 mod activity_days;
-pub mod activity_event;
-pub mod album;
-pub mod api_key;
-pub mod artist;
-pub mod blocklist;
-pub mod browse_settings;
+mod activity_event;
+mod album;
+mod api_key;
+mod artist;
+mod blocklist;
+mod browse_settings;
 #[cfg(feature = "auth")]
-pub mod calendar_token;
-pub mod cleanup;
-pub(crate) mod convert;
-#[cfg(feature = "auth")]
-pub(crate) mod credential;
-pub mod cutoff;
+mod calendar_token;
+mod cleanup;
+mod convert;
+mod cutoff;
 #[cfg(feature = "crypto")]
-pub mod download_client;
-pub mod download_hold;
-pub mod download_settings;
-pub mod episode;
-pub mod episode_file;
-pub mod episode_history;
-pub mod failure_backoff;
-pub mod grab_history;
-pub mod grab_refusal;
+mod download_client;
+mod download_hold;
+mod download_settings;
+mod episode;
+mod episode_file;
+mod episode_history;
+mod failure_backoff;
+mod grab_history;
+mod grab_refusal;
 mod grab_target;
-pub mod grab_track;
+mod grab_track;
 #[cfg(feature = "crypto")]
-pub mod indexer;
-pub mod indexer_health_settings;
+mod indexer;
+mod indexer_health_settings;
 mod indexer_search_outcome;
 #[cfg(feature = "crypto")]
 mod jellyfin_settings;
 mod library_title;
-pub mod metadata_profile;
+mod metadata_profile;
 #[cfg(feature = "crypto")]
-pub mod metadata_settings;
-pub mod movie;
-pub mod movie_file;
-pub mod movie_history;
+mod metadata_settings;
+mod movie;
+mod movie_file;
+mod movie_history;
 mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
 #[cfg(feature = "crypto")]
-pub mod plex_settings;
-pub mod quality_profile;
-pub mod reconcile_settings;
+mod plex_settings;
+mod quality_profile;
+mod reconcile_settings;
 mod rejection;
-pub mod request;
-pub mod root_folder;
-pub mod scan;
-pub mod search_outcome;
-pub mod season;
-pub mod series;
-pub mod session;
-pub mod setup_settings;
+mod request;
+mod root_folder;
+mod scan;
+mod search_outcome;
+mod season;
+mod series;
+mod session;
+mod setup_settings;
 mod sit_out;
 #[cfg(feature = "crypto")]
 mod slskd;
-pub mod soulseek_expectation;
+mod soulseek_expectation;
 #[cfg(feature = "crypto")]
-pub mod subscriber;
+mod subscriber;
 mod title_delete;
-pub mod track;
-pub mod track_file;
-pub mod track_history;
+mod track;
+mod track_file;
+mod track_history;
 #[cfg(feature = "crypto")]
-pub mod tracker_session;
-pub mod user;
-pub mod webhooks_settings;
+mod tracker_session;
+mod user;
+mod webhooks_settings;
 
 pub use activity::{
     ACTIVITY_PAGE_MAX, ActivityCursor, ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia,
@@ -128,9 +126,9 @@ pub use activity_event::{
     CutoffSweep, SetAsideFile, StoredSearchOutcome,
 };
 pub use album::{
-    AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
-    AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair, ShelfTotals,
-    StudioMonitoring,
+    AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
+    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair,
+    ShelfTotals, StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
 pub use artist::{
@@ -214,13 +212,15 @@ pub use request::{
 };
 pub use root_folder::{
     NewRootFolder, RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse,
+    normalise_path as normalise_root_folder_path,
 };
 pub use scan::{
     NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanEnd, ScanPhase,
     ScanProgress, ScanReviewItem, ScanReviewItemRepo, ScanRun, ScanRunRepo,
 };
 pub use search_outcome::{
-    SearchCycle, SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
+    MISSED_SEARCHES_BEFORE_COUNTING, SAMPLE_TITLE_CHARS, SAMPLE_TITLES, SOURCES_KEPT, SearchCycle,
+    SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
@@ -247,7 +247,10 @@ pub use track_file::{
     AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordingFile, Refile, RejudgedSet,
     Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
-pub use track_history::{AlbumEntry, AlbumTracks, EntryGrab, NewTrackHistory, TrackHistoryRepo};
+pub use track_history::{
+    AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,
+    TrackHistoryRepo,
+};
 #[cfg(feature = "crypto")]
 pub use tracker_session::{TrackerSession, TrackerSessionRepo};
 pub use user::{

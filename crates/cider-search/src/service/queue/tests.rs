@@ -416,8 +416,7 @@ async fn resolve_queue_media_maps_grab_targets_and_leaves_unmatched_none() {
 // Seed a root folder, quality + metadata profiles, an artist, and one album carrying [`ALBUM_COVER_MB`] (so a Cover Art Archive URL derives on create).
 async fn seed_music_album(storage: &Storage) -> (i64, i64) {
     use cider_core::{MbId, ReleaseType};
-    use cider_storage::repo::{NewAlbum, NewArtist};
-    use cider_storage::{NewQualityProfile, NewRootFolder};
+    use cider_storage::{NewAlbum, NewArtist, NewQualityProfile, NewRootFolder};
 
     let created_at = Timestamp::from_second(1).expect("timestamp");
     let root = storage

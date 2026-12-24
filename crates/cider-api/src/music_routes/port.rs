@@ -18,8 +18,7 @@ use cider_core::{
 use cider_import::music::{DownloadFile, FileMapping, MappedFile};
 use cider_import::{AlbumRescanSummary, ImportError};
 use cider_search::{GrabRelease, ReleaseOrigin, ReleaseSearchView};
-use cider_storage::repo::track_history::HistoryLine;
-use cider_storage::{AlbumCounts, AlbumFileAggregate, AlbumTrackFacets};
+use cider_storage::{AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, HistoryLine};
 
 /// A validated request to add an artist under a library placement.
 #[derive(Debug, Clone, PartialEq, Eq)]

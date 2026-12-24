@@ -21,7 +21,7 @@ use cider_import::music::parse;
 use cider_metadata::MetadataError;
 use cider_metadata::matcher;
 use cider_parser::LibraryName;
-use cider_storage::repo::ScanReviewItem;
+use cider_storage::ScanReviewItem;
 
 use crate::library_scan::ScanError;
 use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};

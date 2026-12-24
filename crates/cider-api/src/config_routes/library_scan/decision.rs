@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use cider_common::error::CiderError;
 use cider_core::CandidateRef;
-use cider_storage::repo::{ParsedGuess, ReviewStatus};
-use cider_storage::{Storage, StorageError};
+use cider_storage::{ParsedGuess, ReviewStatus, Storage, StorageError};
 use jiff::Timestamp;
 use tokio::sync::{Mutex, MutexGuard};
 
