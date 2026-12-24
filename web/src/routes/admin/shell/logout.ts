@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { useForcedNavigate } from "@/components/primitives/unsaved-changes";
 import { api } from "@/lib/api";
+import { ADMIN_HOME } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 
 interface Logout {
@@ -14,7 +15,7 @@ export function useLoggedOut(): () => void {
   const queryClient = useQueryClient();
   const forcedNavigate = useForcedNavigate();
   return () => {
-    forcedNavigate("/admin", { replace: true });
+    forcedNavigate(ADMIN_HOME, { replace: true });
     void queryClient.invalidateQueries({ queryKey: queryKeys.me() });
   };
 }

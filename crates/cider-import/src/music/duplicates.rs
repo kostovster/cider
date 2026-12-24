@@ -73,27 +73,25 @@ impl HeldFiles {
         only: Option<i64>,
     ) -> Result<Self, ImportError> {
         let profile = album_profile(storage, album).await?;
-        let AlbumFiles { rows, roots } = AlbumFiles::read(storage, tracks).await?;
-        let home = album_home(&rows, &roots);
-        let filled: BTreeSet<i64> = rows
-            .iter()
-            .filter(|(_, files)| !files.is_empty())
-            .map(|(track, _)| track.id)
-            .collect();
+        let roots = storage.root_folders().paths_for(MediaType::Music).await?;
+        let files = storage.track_files().by_album(album.id).await?;
+        let home = album_home(&files, &roots);
+        let files = files_by_track(files);
+        let filled: BTreeSet<i64> = files.keys().copied().collect();
         let candidates = CandidateTrack::prepare(tracks.to_vec(), &filled);
         let mut by_track = BTreeMap::new();
-        for (track, files) in rows
-            .into_iter()
-            .filter(|(track, _)| only.is_none_or(|only| only == track.id))
+        for (track, files) in tracks
+            .iter()
+            .filter(|track| only.is_none_or(|only| only == track.id))
+            .filter_map(|track| files.get(&track.id).map(|files| (track, files)))
         {
             let held = match files.as_slice() {
-                [] => None,
-                [one] => Some(Held::One(Box::new(
+                [one] => Held::One(Box::new(
                     HeldFile::read(one, track, &candidates, home.as_ref(), &roots).await?,
-                ))),
-                _ => Some(Held::Several),
+                )),
+                _ => Held::Several,
             };
-            by_track.extend(held.map(|held| (track.id, held)));
+            by_track.insert(track.id, held);
         }
         Ok(Self {
             profile,
@@ -1129,29 +1127,22 @@ pub async fn album_folder(
     storage: &Storage,
     album_id: i64,
 ) -> Result<Option<TitleFolder>, ImportError> {
-    let tracks = storage.tracks().by_album(album_id).await?;
-    let AlbumFiles { rows, roots } = AlbumFiles::read(storage, &tracks).await?;
-    Ok(album_home(&rows, &roots))
+    let roots = storage.root_folders().paths_for(MediaType::Music).await?;
+    let files = storage.track_files().by_album(album_id).await?;
+    Ok(album_home(&files, &roots))
 }
 
-struct AlbumFiles<'tracks> {
-    rows: Vec<(&'tracks Track, Vec<TrackFile>)>,
-    roots: Vec<PathBuf>,
-}
-
-impl<'tracks> AlbumFiles<'tracks> {
-    async fn read(storage: &Storage, tracks: &'tracks [Track]) -> Result<Self, ImportError> {
-        let roots = storage.root_folders().paths_for(MediaType::Music).await?;
-        let mut rows = Vec::with_capacity(tracks.len());
-        for track in tracks {
-            rows.push((track, storage.track_files().by_track(track.id).await?));
-        }
-        Ok(Self { rows, roots })
+// A track holding no file has no entry.
+pub(super) fn files_by_track(files: Vec<TrackFile>) -> BTreeMap<i64, Vec<TrackFile>> {
+    let mut by_track = BTreeMap::<i64, Vec<TrackFile>>::new();
+    for file in files {
+        by_track.entry(file.track_id).or_default().push(file);
     }
+    by_track
 }
 
-fn album_home(rows: &[(&Track, Vec<TrackFile>)], roots: &[PathBuf]) -> Option<TitleFolder> {
-    let mut kept: Vec<&TrackFile> = rows.iter().flat_map(|(_, files)| files).collect();
+fn album_home(files: &[TrackFile], roots: &[PathBuf]) -> Option<TitleFolder> {
+    let mut kept: Vec<&TrackFile> = files.iter().collect();
     kept.sort_by_key(|file| (file.imported_at, file.id));
     let paths: Vec<&str> = kept.iter().map(|file| file.path.as_str()).collect();
     place::home_of(MediaType::Music, &paths, roots)

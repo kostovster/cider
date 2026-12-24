@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cider_core::{Episode, QualityTier, SPECIALS_SEASON_NUMBER, SeasonAirDates, SeasonDelivery};
 use jiff::Timestamp;
-use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection};
+use sqlx::{Executor, Sqlite, SqliteConnection};
 
 use super::convert::{
     datetime_to_unix, i64_to_u16, i64_to_u16_opt, i64_to_u32, str_to_quality_opt, u16_to_i64,
@@ -157,32 +157,6 @@ pub struct CalendarEpisode {
     pub season_episode_count: u32,
     /// When the automatic search last searched the episode; `None` when it never did.
     pub last_search_at: Option<Timestamp>,
-}
-
-// `EpisodeAiring::has_aired` over an `episodes` row at `now_unix`: its own air
-// date has passed, or it has none and an episode of its season has aired.
-fn push_has_aired(builder: &mut QueryBuilder<sqlx::Sqlite>, now_unix: i64) {
-    builder.push("((episodes.aired_at IS NOT NULL AND episodes.aired_at <= ");
-    builder.push_bind(now_unix);
-    builder.push(
-        ") OR (episodes.aired_at IS NULL AND EXISTS ( \
-             SELECT 1 FROM episodes AS dated \
-             WHERE dated.season_id = episodes.season_id AND dated.aired_at <= ",
-    );
-    builder.push_bind(now_unix);
-    builder.push(")))");
-}
-
-fn push_not_downloading(builder: &mut QueryBuilder<sqlx::Sqlite>, downloading: &HashSet<i64>) {
-    if downloading.is_empty() {
-        return;
-    }
-    builder.push(" AND episodes.id NOT IN (");
-    let mut separated = builder.separated(", ");
-    for id in downloading {
-        separated.push_bind(*id);
-    }
-    builder.push(")");
 }
 
 struct EpisodeRow {
@@ -551,15 +525,12 @@ impl<'a> EpisodeRepo<'a> {
             .collect())
     }
 
-    /// Series-wide episode counts for `series_ids`: total episodes and how many
-    /// have at least one attached file ("downloaded"), keyed by `series_id`.
-    ///
-    /// Episodes of the specials season ([`SPECIALS_SEASON_NUMBER`]) are left
-    /// out. A multi-episode file counts for every episode it backs. A series
-    /// with no regular-season episodes (or one not in the database) has no
-    /// entry in the returned map.
+    /// The [`SeriesEpisodeCounts`] of each of `series_ids`, by `series_id`; one
+    /// with no regular-season episode, or of no row, has no entry. A
+    /// multi-episode file counts for every episode it backs.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn counts_for_series(
@@ -569,33 +540,35 @@ impl<'a> EpisodeRepo<'a> {
         if series_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT episodes.series_id AS series_id, COUNT(*) AS total, \
-                 SUM(CASE WHEN EXISTS ( \
-                     SELECT 1 FROM episode_file_episodes \
-                     WHERE episode_file_episodes.episode_id = episodes.id \
-                 ) THEN 1 ELSE 0 END) AS downloaded \
-             FROM episodes JOIN seasons ON seasons.id = episodes.season_id \
-             WHERE seasons.number <> ",
-        );
-        builder.push_bind(i64::from(SPECIALS_SEASON_NUMBER));
-        builder.push(" AND episodes.series_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in series_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY episodes.series_id");
-        let rows = builder
-            .build_query_as::<(i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let ids = serde_json::to_string(series_ids)?;
+        let specials = i64::from(SPECIALS_SEASON_NUMBER);
+        let rows = sqlx::query!(
+            r#"SELECT
+                   episodes.series_id AS "series_id!: i64",
+                   COUNT(*) AS "total!: i64",
+                   SUM(
+                       CASE WHEN EXISTS (
+                           SELECT 1 FROM episode_file_episodes
+                           WHERE episode_file_episodes.episode_id = episodes.id
+                       ) THEN 1 ELSE 0 END
+                   ) AS "downloaded!: i64"
+               FROM episodes
+               JOIN seasons ON seasons.id = episodes.season_id
+               WHERE seasons.number <> ?2
+                 AND episodes.series_id IN (SELECT value FROM json_each(?1))
+               GROUP BY episodes.series_id"#,
+            ids,
+            specials,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         rows.into_iter()
-            .map(|(series_id, total, downloaded)| {
+            .map(|row| {
                 Ok((
-                    series_id,
+                    row.series_id,
                     SeriesEpisodeCounts {
-                        total: i64_to_u32(total, "episode total")?,
-                        downloaded: i64_to_u32(downloaded, "episode downloaded")?,
+                        total: i64_to_u32(row.total, "episode total")?,
+                        downloaded: i64_to_u32(row.downloaded, "episode downloaded")?,
                     },
                 ))
             })
@@ -622,12 +595,12 @@ impl<'a> EpisodeRepo<'a> {
         .map_err(StorageError::from)
     }
 
-    /// Each of `series_ids`' monitored-episode [`SeriesMonitoredCounts`] as of
-    /// `now_unix`, none for a series with no monitored episode. An undated episode
-    /// has aired once an episode of its season has; one in `downloading` is
-    /// neither aired-missing nor future.
+    /// The [`SeriesMonitoredCounts`] as of `now_unix` of each of `series_ids`, by
+    /// `series_id`; one with no monitored episode has no entry. An episode in
+    /// `downloading` is neither aired-missing nor future.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn monitored_counts_for_series(
@@ -639,68 +612,44 @@ impl<'a> EpisodeRepo<'a> {
         if series_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT series_id, COUNT(*) AS monitored_total, \
-                 SUM(CASE WHEN EXISTS ( \
-                     SELECT 1 FROM episode_file_episodes \
-                     WHERE episode_file_episodes.episode_id = episodes.id \
-                 ) THEN 1 ELSE 0 END) AS monitored_with_file, \
-                 SUM(CASE WHEN NOT EXISTS ( \
-                     SELECT 1 FROM episode_file_episodes \
-                     WHERE episode_file_episodes.episode_id = episodes.id \
-                 )",
-        );
-        push_not_downloading(&mut builder, downloading);
-        builder.push(" AND ");
-        push_has_aired(&mut builder, now_unix);
-        builder.push(
-            " THEN 1 ELSE 0 END) AS aired_missing_count, \
-                 SUM(CASE WHEN NOT EXISTS ( \
-                     SELECT 1 FROM episode_file_episodes \
-                     WHERE episode_file_episodes.episode_id = episodes.id \
-                 )",
-        );
-        push_not_downloading(&mut builder, downloading);
-        builder.push(" AND NOT ");
-        push_has_aired(&mut builder, now_unix);
-        builder.push(
-            " THEN 1 ELSE 0 END) AS future_monitored_count \
-             FROM episodes WHERE monitored = 1 AND series_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in series_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY series_id");
-        let rows = builder
-            .build_query_as::<(i64, i64, i64, i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let ids = serde_json::to_string(series_ids)?;
+        let downloading = serde_json::to_string(downloading)?;
+        // `aired` is `EpisodeAiring::has_aired`: the episode's own air date has
+        // passed, or it has none and an episode of its season has aired.
+        let rows = sqlx::query!(
+            r#"SELECT series_id AS "series_id!: i64",
+                      COUNT(*) AS "total!: i64",
+                      SUM(held) AS "with_file!: i64",
+                      SUM(NOT held AND NOT downloading AND aired) AS "aired_missing!: i64",
+                      SUM(NOT held AND NOT downloading AND NOT aired) AS "future!: i64"
+               FROM (SELECT series_id,
+                            EXISTS (SELECT 1 FROM episode_file_episodes
+                                     WHERE episode_file_episodes.episode_id = episodes.id) AS held,
+                            id IN (SELECT value FROM json_each(?2)) AS downloading,
+                            (aired_at IS NOT NULL AND aired_at <= ?3)
+                                OR (aired_at IS NULL
+                                    AND EXISTS (SELECT 1 FROM episodes AS dated
+                                                 WHERE dated.season_id = episodes.season_id
+                                                   AND dated.aired_at <= ?3)) AS aired
+                     FROM episodes
+                     WHERE monitored = 1
+                       AND series_id IN (SELECT value FROM json_each(?1)))
+               GROUP BY series_id"#,
+            ids,
+            downloading,
+            now_unix,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         rows.into_iter()
             .map(|row| {
-                let (
-                    series_id,
-                    monitored_total,
-                    monitored_with_file,
-                    aired_missing_count,
-                    future_monitored_count,
-                ) = row;
                 Ok((
-                    series_id,
+                    row.series_id,
                     SeriesMonitoredCounts {
-                        monitored_total: i64_to_u32(monitored_total, "monitored total")?,
-                        monitored_with_file: i64_to_u32(
-                            monitored_with_file,
-                            "monitored with file",
-                        )?,
-                        aired_missing_count: i64_to_u32(
-                            aired_missing_count,
-                            "aired missing count",
-                        )?,
-                        future_monitored_count: i64_to_u32(
-                            future_monitored_count,
-                            "future monitored count",
-                        )?,
+                        monitored_total: i64_to_u32(row.total, "monitored total")?,
+                        monitored_with_file: i64_to_u32(row.with_file, "monitored with file")?,
+                        aired_missing_count: i64_to_u32(row.aired_missing, "aired missing count")?,
+                        future_monitored_count: i64_to_u32(row.future, "future monitored count")?,
                     },
                 ))
             })
@@ -711,6 +660,7 @@ impl<'a> EpisodeRepo<'a> {
     /// `series_id`; a series with no episodes, or of no row, has no entry.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a count that does not fit `u32` or a
     /// timestamp out of range, or [`StorageError::Query`] on a query failure.
     pub async fn list_facets_for_series(
@@ -721,67 +671,49 @@ impl<'a> EpisodeRepo<'a> {
         if series_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let ids = serde_json::to_string(series_ids)?;
+        let specials = i64::from(SPECIALS_SEASON_NUMBER);
         // `next` ranks each series' future episodes by air date (ties by season and
         // episode number); its first row joins every row of the group, so the bare
         // columns read the same value whichever row SQLite takes.
-        let mut builder = QueryBuilder::new(
-            "WITH next AS ( \
-                 SELECT episodes.series_id AS series_id, episodes.aired_at AS aired_at, \
-                     seasons.number AS season_number, episodes.number AS episode_number, \
-                     ROW_NUMBER() OVER ( \
-                         PARTITION BY episodes.series_id \
-                         ORDER BY episodes.aired_at, seasons.number, episodes.number \
-                     ) AS rank \
-                 FROM episodes JOIN seasons ON seasons.id = episodes.season_id \
-                 WHERE episodes.aired_at > ",
-        );
-        builder.push_bind(now_unix);
-        builder.push(" AND episodes.series_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in series_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(
-            ")) SELECT episodes.series_id AS series_id, \
-                 COUNT(DISTINCT CASE WHEN seasons.number <> ",
-        );
-        builder.push_bind(i64::from(SPECIALS_SEASON_NUMBER));
-        builder.push(
-            " THEN episodes.season_id END) AS season_count, \
-                 next.aired_at AS next_airing_at, next.season_number AS next_season_number, \
-                 next.episode_number AS next_episode_number, \
-                 MIN(CASE WHEN seasons.number <> ",
-        );
-        builder.push_bind(i64::from(SPECIALS_SEASON_NUMBER));
-        builder.push(
-            " AND NOT EXISTS ( \
-                     SELECT 1 FROM episodes dated \
-                     WHERE dated.season_id = seasons.id AND dated.aired_at IS NOT NULL \
-                 ) THEN seasons.number END) AS announced_season \
-             FROM episodes JOIN seasons ON seasons.id = episodes.season_id \
-             LEFT JOIN next ON next.series_id = episodes.series_id AND next.rank = 1 \
-             WHERE episodes.series_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in series_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") GROUP BY episodes.series_id");
-        let rows = builder
-            .build_query_as::<(i64, i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let rows = sqlx::query!(
+            r#"WITH next AS (
+                   SELECT episodes.series_id AS series_id, episodes.aired_at AS aired_at,
+                          seasons.number AS season_number, episodes.number AS episode_number,
+                          ROW_NUMBER() OVER (
+                              PARTITION BY episodes.series_id
+                              ORDER BY episodes.aired_at, seasons.number, episodes.number
+                          ) AS rank
+                   FROM episodes
+                   JOIN seasons ON seasons.id = episodes.season_id
+                   WHERE episodes.aired_at > ?2
+                     AND episodes.series_id IN (SELECT value FROM json_each(?1))
+               )
+               SELECT episodes.series_id AS "series_id!: i64",
+                      COUNT(DISTINCT CASE WHEN seasons.number <> ?3 THEN episodes.season_id END)
+                          AS "season_count!: i64",
+                      next.aired_at AS "next_airing_at?: i64",
+                      next.season_number AS "next_season?: i64",
+                      next.episode_number AS "next_episode?: i64",
+                      MIN(CASE WHEN seasons.number <> ?3
+                                AND NOT EXISTS (SELECT 1 FROM episodes dated
+                                                 WHERE dated.season_id = seasons.id
+                                                   AND dated.aired_at IS NOT NULL)
+                               THEN seasons.number END) AS "announced_season?: i64"
+               FROM episodes
+               JOIN seasons ON seasons.id = episodes.season_id
+               LEFT JOIN next ON next.series_id = episodes.series_id AND next.rank = 1
+               WHERE episodes.series_id IN (SELECT value FROM json_each(?1))
+               GROUP BY episodes.series_id"#,
+            ids,
+            now_unix,
+            specials,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         rows.into_iter()
             .map(|row| {
-                let (
-                    series_id,
-                    season_count,
-                    next_airing_at,
-                    next_season,
-                    next_episode,
-                    announced_season,
-                ) = row;
-                let next_airing = match (next_airing_at, next_season, next_episode) {
+                let next_airing = match (row.next_airing_at, row.next_season, row.next_episode) {
                     (Some(at), Some(season), Some(episode)) => Some(NextAiring {
                         at: unix_to_datetime(at, "next_airing_at")?,
                         season_number: i64_to_u16(season, "next_season_number")?,
@@ -790,11 +722,12 @@ impl<'a> EpisodeRepo<'a> {
                     _ => None,
                 };
                 Ok((
-                    series_id,
+                    row.series_id,
                     SeriesListFacets {
-                        season_count: i64_to_u32(season_count, "season count")?,
+                        season_count: i64_to_u32(row.season_count, "season count")?,
                         next_airing,
-                        announced_season: announced_season
+                        announced_season: row
+                            .announced_season
                             .map(|number| i64_to_u16(number, "announced_season"))
                             .transpose()?,
                     },

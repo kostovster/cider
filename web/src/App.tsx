@@ -3,6 +3,7 @@ import { Toaster } from "sonner";
 
 import { useTheme } from "@/components/primitives/use-theme";
 import { useLazyPart } from "@/lib/lazyPart";
+import { ADMIN_HOME } from "@/lib/pages";
 import { NotFound } from "@/routes/NotFound";
 import { ShellSkeleton } from "@/routes/admin/shell/shell-skeleton";
 import { adminPart, portalPart } from "@/routes/parts";
@@ -30,7 +31,7 @@ export function App() {
   return (
     <>
       <Routes>
-        <Route path="/" element={<Navigate to="/admin" replace />} />
+        <Route path="/" element={<Navigate to={ADMIN_HOME} replace />} />
         <Route path="/admin/*" element={<Admin />} />
         <Route path="/request/*" element={<Portal />} />
         <Route path="*" element={<NotFound />} />

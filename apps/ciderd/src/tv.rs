@@ -6,8 +6,12 @@
 //! not used to dispatch. Routing is by library match inside each pipeline.
 
 mod acquisition;
+mod grab;
+mod plan;
 mod port;
 mod rss;
+#[cfg(test)]
+mod test_support;
 
 pub use rss::run_rss_sync_loop;
 

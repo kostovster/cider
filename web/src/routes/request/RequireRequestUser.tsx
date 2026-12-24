@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Outlet, useLocation } from "react-router";
 
 import { useRequestIdentity } from "@/hooks/useRequestPortal";
+import { PORTAL_ROOT } from "@/lib/pages";
 import { ForcedNavigate } from "@/components/primitives/unsaved-changes";
 import { IdentitySkeleton } from "@/routes/request/portal-skeleton";
 
@@ -23,7 +24,7 @@ export function RequireRequestUser({ children }: { children?: ReactNode }): Reac
   if (!isAuthenticated) {
     return (
       <ForcedNavigate
-        to="/request"
+        to={PORTAL_ROOT}
         replace
         state={{ from: `${location.pathname}${location.search}` }}
       />

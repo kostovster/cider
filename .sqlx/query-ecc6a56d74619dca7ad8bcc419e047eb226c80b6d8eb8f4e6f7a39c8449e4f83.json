@@ -1,0 +1,57 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT h.episode_id AS \"episode_id!: i64\",\n                      h.created_at AS \"created_at!: i64\",\n                      h.quality AS \"quality?: String\",\n                      h.release_title IS ?2 AS \"after_watching!: bool\"\n               FROM episode_history h\n               WHERE h.kind = ?3\n                 AND h.created_at > COALESCE((SELECT MAX(i.created_at) FROM episode_history i\n                                               WHERE i.episode_id = h.episode_id\n                                                 AND i.kind IN (?4, ?5)), ?6)\n                 AND h.episode_id IN (SELECT value FROM json_each(?1))\n               ORDER BY h.created_at, h.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "episode_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "episode_id"
+          }
+        }
+      },
+      {
+        "name": "created_at!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "after_watching!: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 6
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "ecc6a56d74619dca7ad8bcc419e047eb226c80b6d8eb8f4e6f7a39c8449e4f83"
+}

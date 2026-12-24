@@ -30,6 +30,7 @@ import { queries } from "@/lib/queries";
 import { downloadProgressByMovie } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
 import { movieReleasesSubject, pickReplaces } from "@/lib/releaseHeading";
+import { listPath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useLayout } from "@/hooks/useLayout";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
@@ -72,7 +73,7 @@ export function MovieDetail() {
       shape="poster"
       noun="movie"
       icon={Film}
-      back={{ label: "Back to movies", to: "/admin/movies" }}
+      back={{ label: "Back to movies", to: listPath("movie") }}
     >
       {(movie, id) => <MoviePage key={id} movie={movie} />}
     </DetailRoute>
@@ -182,7 +183,7 @@ function MovieHeader({
         }
         alerts={<MovieAlerts actions={actions} />}
         about={{ text: movie.overview }}
-        back={{ label: "Movies", to: "/admin/movies" }}
+        back={{ label: "Movies", to: listPath("movie") }}
         phoneTitle="section"
         spacing="video"
       />
@@ -264,7 +265,7 @@ function useDeleteMovie(movie: MovieView) {
       id: movie.id,
       leaving: `${movie.title} and its history leave cider.`,
       remove: (fromDisk) => api.deleteMovie(movie.id, fromDisk),
-      leaveFor: "/admin/movies",
+      leaveFor: listPath("movie"),
     });
   };
   return { handleDelete, dialog };

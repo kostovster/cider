@@ -12,7 +12,9 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileOpError, Move};
+use crate::fs::delete::Duplicate;
+use crate::fs::moves::Move;
+use crate::fs::{self, FileOpError};
 use crate::place::Destination;
 use crate::{landing, reference};
 
@@ -282,13 +284,13 @@ async fn place<'set>(
         .filter(|planned| matches!(planned.action, Action::SetAside { .. }))
     {
         let recorded = &planned.recorded;
-        let name = fs::link_aside(roots.to_vec(), PathBuf::from(&recorded.file.path))
+        let name = fs::aside::link_aside(roots.to_vec(), PathBuf::from(&recorded.file.path))
             .await
             .map_err(Refusal::LinkAside)?;
         placed.asides.push(Aside { recorded, name });
     }
     let staged = landings.iter().filter_map(Landing::staged).collect();
-    let pending = fs::stage_moves(roots.to_vec(), staged)
+    let pending = fs::moves::stage_moves(roots.to_vec(), staged)
         .await
         .map_err(Refusal::Place)?;
     debug_assert!(pending.is_empty(), "invariant: no move replaces a file");
@@ -507,7 +509,7 @@ async fn take_scheme_name(
         .await
         .map_err(Refusal::ReadRow)?
         .ok_or(Refusal::Changed)?;
-    let pending = fs::stage_moves(
+    let pending = fs::moves::stage_moves(
         roots.to_vec(),
         vec![Move::new(landing.at.clone(), landing.scheme.clone())],
     )
@@ -553,13 +555,14 @@ async fn prune(roots: &[PathBuf], set: &[&Planned], gone: &[PathBuf]) {
 
 async fn remove_name(roots: &[PathBuf], name: Duplicate) {
     let copy = name.copy.clone();
-    let removed = fs::delete_copy_within_roots(roots.to_vec(), name).await;
+    let removed = fs::delete::delete_copy_within_roots(roots.to_vec(), name).await;
     warn_if_left(&copy, removed);
 }
 
 async fn remove_link(roots: &[PathBuf], name: &Path, kept: &Path) {
     let removed =
-        fs::delete_second_name(roots.to_vec(), name.to_path_buf(), kept.to_path_buf()).await;
+        fs::delete::delete_second_name(roots.to_vec(), name.to_path_buf(), kept.to_path_buf())
+            .await;
     warn_if_left(name, removed);
 }
 

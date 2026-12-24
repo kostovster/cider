@@ -547,6 +547,75 @@ async fn list_returns_the_album_files_with_track_linkage() {
 }
 
 #[tokio::test]
+async fn list_orders_files_by_slot_then_by_import_time() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let (album, opener) = seeded_album(&storage).await;
+    let mut tracks = Vec::new();
+    for (disc_number, track_number, title) in [
+        (2, 1, "Dogs"),
+        (1, 3, "Sheep"),
+        (1, 2, "Pigs (Three Different Ones)"),
+    ] {
+        let track = storage
+            .tracks()
+            .create(&NewTrack {
+                album_id: album,
+                mb_id: None,
+                disc_number,
+                track_number,
+                title: title.to_owned(),
+                duration_ms: None,
+            })
+            .await
+            .expect("track");
+        tracks.push(track.id);
+    }
+    let [dogs, sheep, _pigs_without_a_file] = tracks[..] else {
+        panic!("three tracks were created");
+    };
+    for (track_id, path, imported_at) in [
+        (dogs, "/data/music/dogs.flac", 10),
+        (sheep, "/data/music/sheep-late.flac", 30),
+        (sheep, "/data/music/sheep-early.flac", 20),
+        (opener, "/data/music/opener.flac", 40),
+    ] {
+        storage
+            .track_files()
+            .insert(&cider_storage::test_util::track_file(
+                track_id,
+                path.to_owned(),
+                5,
+                Some(QualityTier::Flac),
+                None,
+                at(imported_at),
+            ))
+            .await
+            .expect("insert file");
+    }
+
+    let listed: Vec<(String, String)> = list_album_files(State(storage), Path(album))
+        .await
+        .expect("list")
+        .0
+        .into_iter()
+        .map(|file| (file.track_title, file.path))
+        .collect();
+
+    assert_eq!(
+        [
+            ("Pigs on the Wing 1", "/data/music/opener.flac"),
+            ("Sheep", "/data/music/sheep-early.flac"),
+            ("Sheep", "/data/music/sheep-late.flac"),
+            ("Dogs", "/data/music/dogs.flac"),
+        ]
+        .map(|(title, path)| (title.to_owned(), path.to_owned()))
+        .to_vec(),
+        listed,
+        "disc by disc and track by track, a track's oldest file first",
+    );
+}
+
+#[tokio::test]
 async fn list_404s_on_unknown_album() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let (album, _track) = seeded_album(&storage).await;

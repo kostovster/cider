@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use cider_download::{DownloadClient, DownloadHandle, ProtectedPaths};
 use cider_storage::Storage;
 
-use crate::service::SearchServiceError;
+use crate::error::SearchServiceError;
 
 /// Remove `handle`'s download from `client`, with its files when `delete_files`.
 /// A finished job's completed output goes too, except in or around a library root
@@ -113,7 +113,7 @@ mod test {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{remove_from_client, remove_on_request};
-    use crate::service::SearchServiceError;
+    use crate::error::SearchServiceError;
     use crate::{AdapterCache, cached_download_client};
 
     const JOB: &str = "9e42afd3-9e6e-4495-ac60-6aeeaa90f716";

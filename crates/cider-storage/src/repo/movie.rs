@@ -380,8 +380,9 @@ impl<'a> MovieRepo<'a> {
     /// title then id. An empty filter lists the whole library.
     ///
     /// # Errors
-    /// [`StorageError::Json`] / [`StorageError::MalformedData`] on a decode
-    /// failure, or [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the filter's ids cannot be encoded or a movie's
+    /// stored genres cannot be decoded, [`StorageError::MalformedData`] on another
+    /// decode failure, or [`StorageError::Query`] on a query failure.
     pub async fn list(&self, filter: &MovieFilter) -> Result<Vec<TrackedMovie>, StorageError> {
         let mut builder = QueryBuilder::new("SELECT ");
         builder
@@ -396,7 +397,7 @@ impl<'a> MovieRepo<'a> {
                  ORDER BY size_bytes DESC LIMIT 1) AS quality",
             )
             .push(" FROM movies");
-        filter.push_where(&mut builder);
+        filter.push_where(&mut builder)?;
         builder.push(" ORDER BY movies.title, movies.id");
         let rows = builder
             .build_query_as::<MovieRow>()
@@ -409,6 +410,7 @@ impl<'a> MovieRepo<'a> {
     /// An empty filter lists the whole library.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the filter's ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a year that does not fit `u16`, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn title_keys(
@@ -417,7 +419,7 @@ impl<'a> MovieRepo<'a> {
     ) -> Result<Vec<MovieTitleKey>, StorageError> {
         let mut builder =
             QueryBuilder::new("SELECT movies.id, movies.title, movies.year FROM movies");
-        filter.push_where(&mut builder);
+        filter.push_where(&mut builder)?;
         builder.push(" ORDER BY movies.title, movies.id");
         let rows = builder
             .build_query_as::<(i64, String, Option<i64>)>()
@@ -688,22 +690,22 @@ impl<'a> MovieRepo<'a> {
     /// The titles of the movies among `ids`, by id; an absent id is left out.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn titles_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new("SELECT id, title FROM movies WHERE id IN (");
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", title
+               FROM movies
+               WHERE id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows.into_iter().map(|row| (row.id, row.title)).collect())
     }
 
     /// The poster URL of each movie in `ids` that has one, keyed by movie id.
@@ -712,24 +714,26 @@ impl<'a> MovieRepo<'a> {
     /// an empty map without touching the database.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
     pub async fn posters_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT id, poster_url FROM movies WHERE poster_url IS NOT NULL AND id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", poster_url AS "poster_url!: String"
+               FROM movies
+               WHERE poster_url IS NOT NULL
+                 AND id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.poster_url))
+            .collect())
     }
 
     fn decode_row(row: MovieRow) -> Result<TrackedMovie, StorageError> {

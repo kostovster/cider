@@ -1,9 +1,8 @@
 import type { MovieView } from "@/lib/api";
 import { dotJoin, formatCount, formatCountOf } from "@/lib/format";
 import type { SearchedName } from "@/lib/names";
+import type { MovieLens } from "@/lib/titlePath";
 import type { Lens, SortOption } from "@/hooks/useLibraryList";
-
-type MovieLens = "all" | "missing" | "downloading" | "monitored" | "unmonitored";
 
 /** A monitored movie with no file and none on the way: searched for, or not out yet. */
 export function isWanted(movie: Pick<MovieView, "monitored" | "state">): boolean {

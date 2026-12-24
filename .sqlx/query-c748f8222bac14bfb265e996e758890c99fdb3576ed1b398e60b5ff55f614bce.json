@@ -1,0 +1,76 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH next AS (\n                   SELECT episodes.series_id AS series_id, episodes.aired_at AS aired_at,\n                          seasons.number AS season_number, episodes.number AS episode_number,\n                          ROW_NUMBER() OVER (\n                              PARTITION BY episodes.series_id\n                              ORDER BY episodes.aired_at, seasons.number, episodes.number\n                          ) AS rank\n                   FROM episodes\n                   JOIN seasons ON seasons.id = episodes.season_id\n                   WHERE episodes.aired_at > ?2\n                     AND episodes.series_id IN (SELECT value FROM json_each(?1))\n               )\n               SELECT episodes.series_id AS \"series_id!: i64\",\n                      COUNT(DISTINCT CASE WHEN seasons.number <> ?3 THEN episodes.season_id END)\n                          AS \"season_count!: i64\",\n                      next.aired_at AS \"next_airing_at?: i64\",\n                      next.season_number AS \"next_season?: i64\",\n                      next.episode_number AS \"next_episode?: i64\",\n                      MIN(CASE WHEN seasons.number <> ?3\n                                AND NOT EXISTS (SELECT 1 FROM episodes dated\n                                                 WHERE dated.season_id = seasons.id\n                                                   AND dated.aired_at IS NOT NULL)\n                               THEN seasons.number END) AS \"announced_season?: i64\"\n               FROM episodes\n               JOIN seasons ON seasons.id = episodes.season_id\n               LEFT JOIN next ON next.series_id = episodes.series_id AND next.rank = 1\n               WHERE episodes.series_id IN (SELECT value FROM json_each(?1))\n               GROUP BY episodes.series_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "series_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "series_id"
+          }
+        }
+      },
+      {
+        "name": "season_count!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "next_airing_at?: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "aired_at"
+          }
+        }
+      },
+      {
+        "name": "next_season?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "next_episode?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "announced_season?: i64",
+        "ordinal": 5,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "c748f8222bac14bfb265e996e758890c99fdb3576ed1b398e60b5ff55f614bce"
+}

@@ -7,7 +7,8 @@ use cider_download::{DownloadClient, QueueItem};
 use cider_storage::Storage;
 
 use crate::error::ImportError;
-use crate::fs::{self, FileOpError, Move};
+use crate::fs::moves::Move;
+use crate::fs::{self, FileOpError};
 use crate::held::VideoRow;
 use crate::length::Ruler;
 use crate::settle::video;
@@ -26,11 +27,7 @@ pub struct Paths<'landing> {
 
 impl Paths<'_> {
     pub async fn stage_and_commit(self) -> Result<(), FileOpError> {
-        fs::stage_and_commit(vec![(
-            self.source.to_path_buf(),
-            self.destination.to_path_buf(),
-        )])
-        .await
+        fs::staging::stage_and_commit(self.source, self.destination).await
     }
 }
 
@@ -343,18 +340,18 @@ where
         Some(held) => onto.replacing(held),
         None => onto,
     };
-    let pending = fs::stage_moves(roots, vec![onto]).await?;
+    let pending = fs::moves::stage_moves(roots, vec![onto]).await?;
     let size_bytes = match pending.first() {
         Some(staged) => staged.size_bytes(),
         None => file_size(destination).await?,
     };
     match record(size_bytes).await {
         Ok(recorded) => {
-            fs::commit_replacements(pending).await?;
+            fs::moves::commit_replacements(pending).await?;
             Ok(recorded)
         }
         Err(err) => {
-            if let Err(kept) = fs::discard_replacements(pending).await {
+            if let Err(kept) = fs::moves::discard_replacements(pending).await {
                 tracing::warn!(path = %destination.display(), error = %kept, "a staged copy stays for the orphan sweep");
             }
             Err(err)
@@ -501,7 +498,7 @@ pub fn is_companion_file_name(name: &str, claimed_title: Option<&str>) -> bool {
 async fn files_have_same_bytes(a: &Path, b: &Path) -> Result<bool, ImportError> {
     let (left, right) = (a.to_path_buf(), b.to_path_buf());
     fs::blocking(a, move || {
-        fs::same_bytes_blocking(&left, &right).map_err(ImportError::File)
+        fs::compare::same_bytes_blocking(&left, &right).map_err(ImportError::File)
     })
     .await
 }

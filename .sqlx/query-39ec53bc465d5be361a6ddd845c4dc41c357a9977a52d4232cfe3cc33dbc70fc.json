@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT eh.grab_id AS \"grab_id!: i64\", e.id AS \"id!: i64\",\n                      se.number AS \"season!: i64\", e.number AS \"number!: i64\",\n                      NULLIF(e.title, '') AS \"title?: String\"\n               FROM episode_history eh\n               JOIN episodes e ON e.id = eh.episode_id\n               JOIN seasons se ON se.id = e.season_id\n               WHERE eh.kind = ?1\n                 AND eh.grab_id IN (SELECT value FROM json_each(?2))",
+  "describe": {
+    "columns": [
+      {
+        "name": "grab_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episode_history",
+            "name": "grab_id"
+          }
+        }
+      },
+      {
+        "name": "id!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "season!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "number!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "episodes",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "39ec53bc465d5be361a6ddd845c4dc41c357a9977a52d4232cfe3cc33dbc70fc"
+}

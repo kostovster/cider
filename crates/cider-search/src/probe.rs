@@ -24,6 +24,7 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::AdapterCache;
+use crate::adapters;
 use crate::orchestrator::{FailureKind, SearchContext, fanout_deadline};
 use crate::service;
 
@@ -292,7 +293,7 @@ async fn probe_as(
     judge: Judge,
     context: SearchContext,
 ) -> Probed {
-    match service::tracker_config(record, None, policy)
+    match adapters::tracker_config(record, None, policy)
         .map(|config| build_tracker(record.kind, config))
     {
         Ok(Ok(indexer)) => probe_built(indexer.as_ref(), record, judge, context).await,
@@ -399,7 +400,7 @@ pub async fn probe_download_client(
     policy: EgressPolicy,
     writes: CategoryWrites,
 ) -> ClientProbe {
-    match service::download_client_config(record, &policy) {
+    match adapters::download_client_config(record, &policy) {
         Ok(mut config) => {
             config.category_writes = writes;
             match build_download(record.kind, config) {

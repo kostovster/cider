@@ -9,6 +9,7 @@ import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useScanStatus } from "@/hooks/useLibraryScan";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
+import { ADMIN_HOME } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 import { settingsHref } from "@/lib/settingsSections";
 import { cn } from "@/lib/utils";
@@ -18,12 +19,7 @@ import { PageHeader } from "@/components/primitives/page-header";
 import { TableSkeleton } from "@/components/primitives/skeletons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import {
-  DesktopFooter,
-  HOME_PATH,
-  PhoneActionBar,
-  PhoneTaskBar,
-} from "@/routes/admin/library/review-bars";
+import { DesktopFooter, PhoneActionBar, PhoneTaskBar } from "@/routes/admin/library/review-bars";
 import { useReviewDecision } from "@/routes/admin/library/review-decision";
 import {
   CandidateList,
@@ -327,7 +323,7 @@ export function ScanReview() {
     <section className={cn("flex flex-col", running ? "gap-4" : "gap-6")}>
       <PageHeader
         title="Scan review"
-        back={{ label: "Home", to: HOME_PATH }}
+        back={{ label: "Home", to: ADMIN_HOME }}
         description={page.data ? subtitle : undefined}
       />
       <ScanStrip scan={scan.data} layout={layout} />

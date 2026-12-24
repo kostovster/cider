@@ -32,7 +32,9 @@ use cider_storage::{
 use super::MusicCollaborators;
 use crate::acquire;
 use crate::acquire::query::SearchCategories;
-use crate::acquire::strategy::{Candidate, MatchPolicy, MediaAcquisition, PlanOutcome};
+use crate::acquire::strategy::{
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome,
+};
 
 // Each a Soulseek search, under the search budget the album searches share.
 const ITEM_SEARCHES_PER_TICK: usize = 8;
@@ -294,6 +296,7 @@ struct ItemGrab {
 impl MediaAcquisition for TrackFillAcquisition<'_> {
     type Scope = ItemAlbum;
     type SubScope = TrackSub;
+    type LeftToOthers = ();
 
     // The album search's own, so a grab claim on an album's tracks holds an
     // item grab of one of them, and the other way round.
@@ -485,7 +488,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
         sub: &TrackSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), ImportError> {
+    ) -> Result<(), GrabFailure<()>> {
         let storage = self.collaborators.storage().clone();
         let adapter_cache = self.collaborators.adapter_cache.clone();
         let clients = Arc::clone(&self.clients);
@@ -504,6 +507,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
             .await
         })
         .await
+        .map_err(GrabFailure::from)
     }
 
     // A grab that failed before it was recorded leaves nothing for the track:
@@ -513,6 +517,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
         &self,
         _sub: &TrackSub,
         _release: &ReleaseView,
+        _left_to_others: (),
         _now: Timestamp,
     ) -> Result<(), ImportError> {
         Ok(())

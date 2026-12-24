@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import { useQuery, type QueryKey, type UseQueryResult } from "@tanstack/react-query";
 
 import { nameQuery, type SearchedName } from "@/lib/names";
+import { LENS_PARAM } from "@/lib/titlePath";
 
 /** A list lens: its URL value, its chip label and the items it keeps. */
 export interface Lens<T, V extends string> {
@@ -23,7 +24,6 @@ export interface SortOption<S extends string> {
   readonly label: string;
 }
 
-const LENS_PARAM = "lens";
 const SEARCH_PARAM = "q";
 const SORT_PARAM = "sort";
 const SHOWN_PARAM = "shown";

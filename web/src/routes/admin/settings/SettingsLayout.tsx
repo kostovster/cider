@@ -12,6 +12,7 @@ import { useAnchorHighlight } from "@/hooks/useAnchorHighlight";
 import { useHome } from "@/hooks/useHome";
 import { useLayout } from "@/hooks/useLayout";
 import { sectionHealth } from "@/lib/attention";
+import { ADMIN_HOME } from "@/lib/pages";
 import {
   movedAnchorPath,
   SETTINGS_ROOT,
@@ -24,7 +25,7 @@ import { QualityPhoneAdd } from "@/routes/admin/settings/sections/Quality";
 import { PhoneHeaderAction } from "@/routes/admin/settings/phone-header-action";
 import { PhoneHeaderSlot } from "@/routes/admin/settings/phone-header-slot";
 
-const HOME = { label: "Home", to: "/admin" } as const;
+const HOME = { label: "Home", to: ADMIN_HOME } as const;
 const SETTINGS = { label: "Settings", to: SETTINGS_ROOT } as const;
 
 const SectionActionsSlot = createContext<HTMLElement | null>(null);
