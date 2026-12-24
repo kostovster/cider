@@ -1,7 +1,6 @@
 use std::error::Error;
 
 use cider_common::error::CiderError;
-use cider_common::path::percent_decode;
 use cider_common::settings_validation::EgressPolicy;
 use cider_core::{IndexerAuth, TrackerKind};
 use cider_download::{CopyFault, DownloadError, ReleaseUrl};
@@ -207,18 +206,6 @@ fn parse_release_url_rejects_control_bytes_in_slsk_segments() {
             "{bad} must be rejected",
         );
     }
-}
-
-#[test]
-fn percent_decode_handles_escapes_literals_and_bad_input() {
-    assert_eq!(Some("a/b".to_owned()), percent_decode("a%2Fb"));
-    assert_eq!(Some(r"a\b".to_owned()), percent_decode("a%5Cb"));
-    assert_eq!(Some("a b".to_owned()), percent_decode("a%20b"));
-    // `+` is a literal in a path segment, never a space.
-    assert_eq!(Some("a+b".to_owned()), percent_decode("a+b"));
-    // Truncated and non-hex escapes fail closed.
-    assert_eq!(None, percent_decode("a%2"));
-    assert_eq!(None, percent_decode("a%2G"));
 }
 
 #[tokio::test]

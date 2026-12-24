@@ -277,8 +277,14 @@ mod test {
     }
 
     #[test]
+    fn percent_decode_reads_a_plus_as_a_plus() {
+        assert_eq!(Some("a+b".to_owned()), percent_decode("a+b"));
+    }
+
+    #[test]
     fn percent_decode_fails_closed_on_malformed_escape() {
         assert_eq!(None, percent_decode("a%2"));
+        assert_eq!(None, percent_decode("a%2G"));
         assert_eq!(None, percent_decode("a%zz"));
         assert_eq!(None, percent_decode("%ff"));
     }

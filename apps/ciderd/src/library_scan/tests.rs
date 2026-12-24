@@ -2105,8 +2105,7 @@ async fn seed_review_row(engine: &LibraryScanEngine, lib: &Path, candidates: &st
 
 #[tokio::test]
 async fn resume_guard_skips_an_already_adopted_unit() {
-    // A unit whose entity
-    // already resolves and whose files are present is skipped without a
+    // A unit the library records every file of is passed over without a
     // provider search, so a second run does zero searches for adopted units.
     let adopted = Arc::new(FakePipeline::default());
     let lib = TempDir::new().expect("tempdir");
@@ -2127,7 +2126,7 @@ async fn resume_guard_skips_an_already_adopted_unit() {
     assert_eq!(
         1,
         pipeline.processed.load(Ordering::SeqCst),
-        "the adopted unit is skipped by the provider-id resume arm"
+        "the adopted unit is passed over; only the other one is processed"
     );
 }
 

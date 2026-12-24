@@ -1,9 +1,7 @@
-//! Authenticated config routes: `/api/indexers` + `/api/download-clients`.
+//! The operator's config routes, one module per resource.
 //!
-//! Each resource exposes list / create / update / delete plus a live
-//! `/test` health probe. Secrets live only on the write
-//! path: response views ([`view::IndexerView`] / [`view::DownloadClientView`])
-//! expose presence flags, never secret values.
+//! Secrets live only on the write path: a response view says whether one is
+//! stored, never its value.
 
 pub mod browse_settings;
 pub mod cleanup;

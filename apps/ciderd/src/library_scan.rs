@@ -159,7 +159,7 @@ pub trait ScanPipeline: Send + Sync {
     async fn finalize(&self);
 }
 
-// An adopted or skipped row is the operator's decision and stays terminal.
+// An adopted or skipped row stays terminal, whether the operator or the system resolved it.
 fn is_reclassifiable(row: &ScanReviewItem) -> bool {
     row.state == ReviewStatus::Pending
 }

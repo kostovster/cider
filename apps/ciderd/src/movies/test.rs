@@ -209,11 +209,6 @@ fn routed_release(download_url: &str) -> SearchResult {
         release_id: "rid-routed".to_owned(),
         title: ROUTED_RELEASE_TITLE.to_owned(),
         download_url: download_url.to_owned(),
-        size_bytes: 900_000_000,
-        seeders: Some(80),
-        score_total: 0,
-        quality: "WebDl1080p".to_owned(),
-        published_at: 0,
         tracker: Some("primary".to_owned()),
     }
 }

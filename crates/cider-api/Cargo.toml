@@ -83,7 +83,6 @@ futures-util = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tokio-tungstenite = { workspace = true }
-tower = { workspace = true }
 wiremock = { workspace = true }
 
 [lints]

@@ -27,9 +27,8 @@ impl GrabHistoryRepo<'_> {
     /// Record that music matcher `matcher_version` judged the download on
     /// `download_client`'s handle `external_id` for album `album_id`: every
     /// terminal grab of that album on that `(client, handle)` pair carries the
-    /// version afterwards. A still-open grab is left unstamped. A grab of another
-    /// album on the same download (a Soulseek folder or a torrent grabbed for
-    /// two albums) is not: no matcher judged the download for that album.
+    /// version afterwards. An open grab, and another album's of the same
+    /// download, are left as they are.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.

@@ -1,6 +1,6 @@
 use cider_core::{
-    Album, AlbumEdition, Artist, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType,
-    MetadataProfile, QualityTier, ReleaseType, Track, TrackHistoryKind,
+    AlbumEdition, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType, QualityTier,
+    ReleaseType, TrackHistoryKind,
 };
 use cider_storage::test_util::{self, Placement, at};
 use cider_storage::{
@@ -14,7 +14,6 @@ pub const ALBUM_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 pub const TRACK_MB: &str = "c5e2f0e7-7e2a-4b1e-9f1a-2c3d4e5f6a7b";
 // A further MusicBrainz recording id for the track-refill repo tests.
 pub const RECORDING_2: &str = "c5e2f0e7-7e2a-4b1e-9f1a-000000000002";
-// Two more release-group ids for the title-delete tests' extra albums.
 pub const SECOND_ALBUM_MB: &str = "1dc4c347-a1db-32aa-b14f-bc9cc507b843";
 pub const SECOND_ARTIST_MB: &str = "6e3c1a6d-6b9f-4a59-9b0a-3f0c2f1d4e02";
 pub const THIRD_ALBUM_MB: &str = "b1392450-e666-3926-a536-22c65f834433";
@@ -331,17 +330,6 @@ pub async fn album_with_tracks(
         tracks.push(track.id);
     }
     (album, tracks)
-}
-
-// Anchor the imported domain types so an unused-import lint does not mask a
-// genuine surface gap while the implementation is still red.
-#[allow(dead_code)]
-fn _domain_types_referenced(
-    _artist: Artist,
-    _album: Album,
-    _track: Track,
-    _profile: MetadataProfile,
-) {
 }
 
 pub async fn seed_edition_album(storage: &Storage) -> EditionAlbum {

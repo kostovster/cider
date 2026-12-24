@@ -84,15 +84,6 @@ async fn seed_movie_rooted(storage: &Storage, root_path: &str) -> i64 {
     seed_movie_wanting(storage, root_path, &[QualityTier::WebDl1080p], Some(120)).await
 }
 
-fn removal_collaborators(storage: &Storage) -> Arc<MovieCollaborators> {
-    let (bus, _disp) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-    let metadata = TmdbProvider::create(TmdbConfig::new("test-key".to_owned()).expect("config"))
-        .expect("provider");
-    let collaborators =
-        MovieCollaborators::from_parts(storage.clone(), metadata, Arc::new(bus), dialling_cache());
-    Arc::new(collaborators)
-}
-
 // The grab pins the match by id, so a dummy `.mkv` named for no title imports.
 async fn import_movie() -> (
     cider_test_support::FakeDownloadClient,
@@ -100,7 +91,7 @@ async fn import_movie() -> (
     (TempDir, TempDir, TempDir),
 ) {
     let (client, storage, dirs) = stage_completed_movie().await;
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     super::import_completed_with_client(&collaborators, 1, &client)
         .await
         .expect("import tick");
@@ -122,7 +113,7 @@ async fn a_tick_imports_while_another_import_loop_reads_its_queue() {
     let (client, storage, _dirs) = stage_completed_movie().await;
     let other_loop = storage.try_settled_grabs().expect("no grab is registering");
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
     drop(other_loop);
@@ -140,7 +131,7 @@ async fn a_tick_imports_nothing_while_a_grab_is_registering() {
     let (client, storage, dirs) = stage_completed_movie().await;
     let registering = storage.grab_registration();
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
     drop(registering);
@@ -167,7 +158,7 @@ async fn a_tick_imports_nothing_when_a_grab_registers_during_its_queue_read() {
         move || async move { drop(storage.grab_registration()) }
     });
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
 
@@ -208,7 +199,7 @@ async fn a_download_goes_to_its_open_grab_once_a_newer_one_was_taken_back() {
         .await
         .expect("the newer grab ends");
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
 
@@ -254,7 +245,7 @@ async fn a_movie_whose_flip_fails_stays_on_its_client() {
     let (client, storage, _dirs) = stage_completed_movie().await;
     cider_test_support::fault::fail_updates(&storage, "grab_history").await;
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
 
@@ -301,7 +292,7 @@ async fn a_movie_grab_over_a_file_other_than_the_librarys_stays_grabbed_and_on_i
         dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
     );
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("second import tick");
 
@@ -360,7 +351,7 @@ async fn a_grab_landing_a_movie_at_its_cutoff_unmonitors_it_once() {
         .await
         .expect("the operator monitors it again");
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("second import tick");
 
@@ -507,7 +498,7 @@ async fn import_stored_movie(
         .ino();
 
     super::import_completed_with_client(
-        &removal_collaborators(&storage),
+        &quiet_collaborators(&storage),
         routed.id,
         routed.client.as_ref(),
     )
@@ -791,7 +782,7 @@ async fn a_movie_upgrade_links_the_new_file_to_the_upgrade_grab() {
         dir: _db_dir,
     } = storage().await;
     let movie_id = seed_upgradable_movie(&storage, &lib.path().to_string_lossy()).await;
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     let (_first, _dl_720p) = land_movie_download(
         &storage,
         &collaborators,
@@ -838,7 +829,7 @@ async fn a_movie_download_adopting_an_orphaned_file_links_it_to_that_grab() {
     for link in file_grab_links(&storage, FileTable::Movie).await {
         forget_file_row(&storage, FileTable::Movie, link.file_id).await;
     }
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     record_movie_grab(&storage, Some(movie_id), "hash-again").await;
     let client = cider_test_support::FakeDownloadClient::new();
     client.add_completed(
@@ -876,7 +867,7 @@ async fn a_movie_download_cider_never_grabbed_is_not_removed_after_its_import() 
     stage_feature_sized_media(&release.join("Test.Movie.2024.1080p.WEB-DL.mkv"));
     let client = FakeDownloadClient::new();
     client.add_completed("hash-external", "Test Movie", release);
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     super::import_completed_with_client(&collaborators, 1, &client)
         .await
         .expect("import tick");
@@ -915,7 +906,7 @@ async fn an_untargeted_movie_download_lands_unlinked_and_stays_on_its_client() {
         dir: _db_dir,
     } = storage().await;
     seed_movie_rooted(&storage, &lib.path().to_string_lossy()).await;
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
 
     let from = Timestamp::now().as_second();
     let (client, _dl) = land_movie_download(
@@ -980,7 +971,7 @@ async fn a_download_completing_before_its_grab_is_recorded_still_lands_linked_to
         .id;
     // The fake hands its first enqueue the handle `hash-1`.
     let (client, _dl) = stage_completed_download("hash-1");
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     let adapter_cache = dialling_cache();
     let router = ClientList::qbittorrent(client_id, client.clone());
     let port = TickAfterEnqueue {
@@ -996,11 +987,6 @@ async fn a_download_completing_before_its_grab_is_recorded_still_lands_linked_to
         release_id: "rid-fast".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:fastfinish".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
@@ -1066,7 +1052,7 @@ async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content()
         .id;
     // The fake hands its first enqueue the handle `hash-1`.
     let (client, _dl) = stage_completed_download("hash-1");
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
     let adapter_cache = dialling_cache();
     let router = ClientList::qbittorrent(client_id, client.clone());
     let port = SearchPortAdapter::new(&storage, &adapter_cache, &router);
@@ -1077,11 +1063,6 @@ async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content()
         release_id: "rid-picked".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
@@ -1161,7 +1142,7 @@ async fn a_claimed_movie_download_no_better_than_its_file_ends_imported_and_leav
     record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
     let (client, _dl) = stage_completed_download("hash-hd");
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("the import tick");
 
@@ -1211,11 +1192,6 @@ async fn a_hand_picked_copy_replaces_a_better_file_at_the_cutoff() {
         release_id: "rid-picked".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
@@ -1228,7 +1204,7 @@ async fn a_hand_picked_copy_replaces_a_better_file_at_the_cutoff() {
         )
         .await
         .expect("the operator's pick is grabbed");
-    super::import_completed_with_client(&removal_collaborators(&storage), client_id, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), client_id, &client)
         .await
         .expect("the import tick");
 
@@ -1409,7 +1385,7 @@ async fn import_with_a_dangling(
     record_movie_grab(&storage, Some(movie_id), "hash-dangling").await;
     cider_test_support::delete_ignoring_foreign_keys(&storage, table, referenced).await;
     let (client, _dl) = stage_completed_download("hash-dangling");
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
 
     let err = cider_import::pipeline::ImportPipeline::new(
         &storage,
@@ -1762,7 +1738,7 @@ async fn untargeted_download_matching_no_movie_logs_a_debug_skip_not_a_warn() {
         storage,
         dir: _db_dir,
     } = storage().await;
-    let collaborators = removal_collaborators(&storage);
+    let collaborators = quiet_collaborators(&storage);
 
     // No grab-history row means loop_claim yields an untargeted claim, so
     // the movie loop processes it via its own title match. The download
@@ -1926,7 +1902,7 @@ impl StagedCopy {
     }
 
     async fn tick(&self) -> CopyVerdict {
-        super::import_completed_with_client(&removal_collaborators(&self.storage), 1, &self.client)
+        super::import_completed_with_client(&quiet_collaborators(&self.storage), 1, &self.client)
             .await
             .expect("import tick");
         let holds = held_tiers(&self.storage, self.movie_id).await;
@@ -2074,7 +2050,7 @@ async fn a_claimed_file_naming_no_tier_is_held_to_its_grab_title_s_runtime_floor
     let client = FakeDownloadClient::new();
     client.add_completed("hash-small", "a1b2c3d4", release);
 
-    super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
         .await
         .expect("import tick");
 
@@ -2120,7 +2096,7 @@ async fn tick_over_one_file(storage: &Storage, handle: &str, file_name: &str) ->
     std::fs::write(release.join(file_name), b"a few bytes").expect("download file");
     let client = FakeDownloadClient::new();
     client.add_completed(handle, "Test Movie", release);
-    super::import_completed_with_client(&removal_collaborators(storage), 1, &client)
+    super::import_completed_with_client(&quiet_collaborators(storage), 1, &client)
         .await
         .expect("import tick");
     dl
@@ -2278,7 +2254,7 @@ mod already_held {
     use cider_core::GrabStatus;
 
     use super::{
-        FakeDownloadClient, TmdbId, import_movie, record_movie_grab, removal_collaborators,
+        FakeDownloadClient, TmdbId, import_movie, quiet_collaborators, record_movie_grab,
         removal_grab_status,
     };
 
@@ -2300,7 +2276,7 @@ mod already_held {
             dl.path().join("Test.Movie.2024.1080p.WEB-DL"),
         );
 
-        super::super::import_completed_with_client(&removal_collaborators(&storage), 1, &client)
+        super::super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
             .await
             .expect("second import tick");
 

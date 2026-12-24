@@ -1,16 +1,10 @@
-//! The `/api/library/scan` admin surface.
+//! The `/api/library/scan` admin surface: start a scan, read its status, page
+//! the review queue and decide its rows.
 //!
-//! Starts a library scan, reads its live status + counters, pages the pending
-//! review queue, and applies a review decision (adopt a picked candidate in
-//! place, or skip a unit).
-//!
-//! The walk is confined to the configured root folders server-side, so **no
-//! request DTO carries a filesystem path**.
-//!
-//! A review `adopt` needs the metadata providers, which the API may not name,
-//! so that one action routes through the
-//! [`ScanReviewExecutor`](port::ScanReviewExecutor) port the composition root
-//! implements. `skip` is storage-only and never touches the port.
+//! No request carries a filesystem path. What needs a metadata provider, an
+//! `adopt` or a search for another title, and each read of a row's folder go
+//! through the [`ScanReviewExecutor`](port::ScanReviewExecutor) port; `skip` is
+//! storage-only.
 
 pub(crate) mod decision;
 pub(crate) mod handlers;

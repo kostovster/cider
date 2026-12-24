@@ -48,9 +48,6 @@ import type { ReviewCandidate } from "@/lib/scanReview";
 
 type Schemas = components["schemas"];
 
-// Sourced from the generated client so the fixtures — and the tests that import this alias — stay pinned to the wire contract.
-export type LibraryState = Schemas["LibraryState"];
-
 export function makeIdentity(overrides: Partial<OperatorIdentity> = {}): Identity {
   const user: OperatorIdentity = {
     id: 1,
@@ -655,15 +652,6 @@ export function makeApiKeyView(
     prefix: "AbCd1234",
     created_at: 1_700_000_000,
     last_used_at: null,
-    ...overrides,
-  };
-}
-
-export function makeBootstrapStatus(
-  overrides: Partial<Schemas["BootstrapStatus"]> = {},
-): Schemas["BootstrapStatus"] {
-  return {
-    needed: false,
     ...overrides,
   };
 }
