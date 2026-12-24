@@ -27,8 +27,7 @@ use cider_requests::{
     ImportedTarget, LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata,
     RequestService, SeriesListing, TitleHold,
 };
-use cider_storage::repo::ApprovedTitle;
-use cider_storage::{GrabClaim, Storage, StorageError, WebhooksSettings};
+use cider_storage::{ApprovedTitle, GrabClaim, Storage, StorageError, WebhooksSettings};
 use futures_util::StreamExt as _;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;

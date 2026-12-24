@@ -78,7 +78,7 @@ pub enum PlanOutcome {
         /// Releases the search found.
         candidates: usize,
         /// The first refused titles, in the search's order: at most
-        /// [`SAMPLE_TITLES`](cider_storage::repo::search_outcome::SAMPLE_TITLES).
+        /// [`SAMPLE_TITLES`](cider_storage::SAMPLE_TITLES).
         sample_titles: Vec<String>,
     },
     /// The search found `candidates` releases and some were named for the

@@ -8,8 +8,7 @@ use cider_core::Artist;
 use cider_events::LibraryPublisher;
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore};
-use cider_storage::Storage;
-use cider_storage::repo::ArtistEnrichment as StoredEnrichment;
+use cider_storage::{ArtistEnrichment as StoredEnrichment, Storage};
 
 use super::MusicCollaborators;
 use super::refresh;
@@ -203,8 +202,8 @@ async fn stamp_absence(storage: &Storage, artist_id: i64, now: Timestamp) -> Out
 // Fully qualified to disambiguate the two identically named `ArtistEnrichment` types.
 fn to_storage_enrichment(
     enrichment: cider_metadata::wikimedia::ArtistEnrichment,
-) -> cider_storage::repo::ArtistEnrichment {
-    cider_storage::repo::ArtistEnrichment {
+) -> cider_storage::ArtistEnrichment {
+    cider_storage::ArtistEnrichment {
         image_url: enrichment.image_url,
         bio: enrichment.bio,
         bio_source_url: enrichment.bio_source_url,

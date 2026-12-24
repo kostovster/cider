@@ -3,9 +3,8 @@ use std::collections::BTreeMap;
 use cider_api::CleanupReport;
 use cider_core::{EpisodeHistoryKind, MediaType, QualityTier};
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
-use cider_storage::Storage;
-use cider_storage::repo::{ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia};
 use cider_storage::test_util::{TestStorage, at, storage};
+use cider_storage::{ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia, Storage};
 use tempfile::TempDir;
 use wiremock::MockServer;
 

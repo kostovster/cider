@@ -9,8 +9,7 @@ use jiff::{SignedDuration, Timestamp};
 use cider_core::{SearchCadence, SearchTurn};
 use cider_download::CopyFault;
 use cider_search::{Diagnosed, IndexerFailures, ReleaseSearchView, ReleaseView};
-use cider_storage::repo::search_outcome::SAMPLE_TITLES;
-use cider_storage::{SearchEnd, SourceNames, TargetSearchOutcome};
+use cider_storage::{SAMPLE_TITLES, SearchEnd, SourceNames, TargetSearchOutcome};
 
 use super::query::{Unserviceable, pick};
 use super::shared::UnmatchedSampler;

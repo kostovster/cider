@@ -1,7 +1,7 @@
 use cider_core::{ArtistMetadata, MediaType};
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
 use cider_metadata::wikimedia::ArtistEnrichment;
-use cider_storage::repo::ArtistEnrichment as StoredEnrichment;
+use cider_storage::ArtistEnrichment as StoredEnrichment;
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_test_support::{FakeEnrichmentSource, FakeFailure, FakeMusicMetadataProvider};
 
