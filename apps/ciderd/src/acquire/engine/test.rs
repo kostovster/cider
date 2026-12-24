@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::oneshot;
 
-use cider_core::{ReleaseProtocol, SearchTurn, SearchedItem, Sought};
+use cider_core::{QualityTier, ReleaseProtocol, SearchTurn, SearchedItem, Sought};
 use cider_download::CopyFault;
 use cider_download::ReleaseUrlKind;
 use cider_search::{Diagnosed, IndexerFailures, ReleaseView, ReleaseViewParts, ScoreView};
@@ -155,7 +155,7 @@ fn release_over(
         size_bytes: 1,
         seeders: Some(1),
         leechers: None,
-        quality: "web-dl-1080p".to_owned(),
+        quality: QualityTier::WebDl1080p,
         published_at: 0,
         categories: vec![2040],
         served_by: "primary".to_owned(),

@@ -51,7 +51,7 @@ pub use listing_check::VerifyFor;
 pub use queue::{ErrorCause, QueueItemView, QueueStateView};
 #[cfg(feature = "test-util")]
 pub use release_view::ReleaseViewParts;
-pub use release_view::{ReleaseView, ScoreView, rank_releases};
+pub use release_view::{GrabFiles, ReleaseView, ScoreView, rank_releases};
 pub use search_result::{
     Diagnosed, IndexerFailureView, IndexerFailures, ReleaseSearchView, SkippedSourceView,
     SourceCauseView, TargetedSearch, UnmatchedRelease,

@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use cider_common::settings_validation::EgressPolicy;
+use cider_download::ReleaseUrl;
 use cider_download::nzb::Nzb;
-use cider_download::{FileSelection, ReleaseUrl};
 use cider_storage::{IndexerRecord, Storage};
 use jiff::Timestamp;
 use tokio::task::{JoinError, JoinSet};
@@ -20,7 +20,7 @@ use crate::release_fetch::{self, ResolvedGrabbable, Served};
 use crate::torrent_meta::{self, FileListing};
 
 use super::SearchService;
-use super::release_view::ReleaseView;
+use super::release_view::{GrabFiles, ReleaseView};
 
 // Each survivor cost a `.torrent` fetch, so the bound stops a large-discography artist from turning one fallback into dozens of credential-bearing fetches; the candidates are score-ordered, so the best packs are inspected first.
 const MAX_PACK_CANDIDATES: usize = 20;
@@ -308,11 +308,7 @@ impl ListingCheck<'_> {
         match self.fit {
             Fit::Pack => match files.album_files(self.expected) {
                 Some(wanted) => {
-                    release.pack_files = match files.selecting(wanted) {
-                        FileSelection::Whole => None,
-                        FileSelection::Only(wanted) => Some(wanted),
-                    };
-                    release.pack = true;
+                    release.files = GrabFiles::Pack(files.selecting(wanted));
                     Checked::Fits(release)
                 }
                 None => Checked::Wrong,
@@ -326,7 +322,7 @@ impl ListingCheck<'_> {
                     .filter(|file| album_match::writes_tags(file))
                 {
                     Some(file) => {
-                        release.track_file = Some(file);
+                        release.files = GrabFiles::Track(file);
                         Checked::Fits(release)
                     }
                     None => Checked::Wrong,
@@ -625,9 +621,9 @@ impl NzbChecks {
 
 impl SearchService<'_> {
     /// The torrent `candidates` whose `.torrent` holds the wanted album in one
-    /// folder, in input order, each marked a pack and stamped with the files to
-    /// download as its `pack_files` (`None` when they are every audio and video
-    /// file it lists). A magnet, an unreadable list or one without the album is
+    /// folder, in input order, each a [`GrabFiles::Pack`] of the files to
+    /// download (the whole release when they are every audio and video file it
+    /// lists). A magnet, an unreadable list or one without the album is
     /// dropped; how far the pass checks is `purpose`'s ([`VerifyFor`]). Never
     /// errors.
     pub(crate) async fn verify_pack_candidates(

@@ -14,8 +14,6 @@ use cider_import::{ImportError, settle};
 use cider_search::ReleaseView;
 use cider_storage::{EpisodeWithFile, Storage};
 
-use crate::acquire::strategy;
-
 pub struct SpanSeason {
     pub number: u16,
     pub missing: Vec<Episode>,
@@ -98,7 +96,7 @@ impl HeldEpisodes {
     pub fn improved_by(self, release: &ReleaseView) -> impl Iterator<Item = Episode> + use<'_> {
         self.better
             .into_iter()
-            .filter(|(_, better)| strategy::is_better_copy(better, release))
+            .filter(|(_, better)| better.admits(release.quality))
             .map(|(episode, _)| episode)
     }
 

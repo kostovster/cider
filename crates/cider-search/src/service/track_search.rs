@@ -15,7 +15,7 @@ use crate::scoring::MarkerScope;
 
 use super::SearchService;
 use super::listing_check::{Fit, VerifyFor};
-use super::release_view::{Barred, ReleaseView};
+use super::release_view::{Barred, GrabFiles, ReleaseView};
 use super::search_result::{IndexerFailures, UnmatchedRelease};
 use super::soulseek::{self, LegViews, SoulseekFind};
 
@@ -187,7 +187,7 @@ fn track_view(
         views,
         MarkerScope::for_search(target.titles(), &title),
     );
-    view.track_file = Some(candidate.filename.clone());
+    view.files = GrabFiles::Track(candidate.filename.clone());
     view
 }
 
