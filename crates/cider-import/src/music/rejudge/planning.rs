@@ -15,11 +15,11 @@ use crate::reference;
 use crate::settle::fingerprint::{Listener, Program};
 use crate::settle::{self, Claim, Heard, Judgement as SlotJudgement, SlotCopy};
 
+use super::super::matching::AS_WRITTEN;
 use super::super::parse::{self, MusicTags};
 use super::super::{duplicates, payload};
 use super::judging::Recorded;
 
-const AS_WRITTEN: usize = 0;
 // A move by title needs 2 s; the import grants a file at its own number 10.
 const CLOSE: Duration = Duration::from_secs(2);
 const OWN_NUMBER: Duration = Duration::from_secs(10);
