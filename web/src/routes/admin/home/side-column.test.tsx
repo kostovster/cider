@@ -3,7 +3,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
-import { apiError, makeHomeMockup, makeHomeView, makeQueueItem } from "@/test/fixtures";
+import { apiError, makeHomeView, makeQueueItem } from "@/test/fixtures";
+import { makeHomeMockup } from "@/test/mockups/home";
 import {
   homeToday,
   libraryPanel,

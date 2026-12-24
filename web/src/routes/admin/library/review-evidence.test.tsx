@@ -7,12 +7,8 @@ import type { ReviewFilesView, ReviewItemView } from "@/lib/api";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
-import {
-  apiError,
-  makeReviewCandidate,
-  makeReviewItem,
-  makeScanReviewMockup,
-} from "@/test/fixtures";
+import { apiError, makeReviewCandidate, makeReviewItem } from "@/test/fixtures";
+import { makeScanReviewMockup } from "@/test/mockups/scan-review";
 import {
   CandidateList,
   FileList,

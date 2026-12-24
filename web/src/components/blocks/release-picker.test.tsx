@@ -17,12 +17,11 @@ import { stubDesktop } from "@/test/music";
 import {
   HD_ENGLISH,
   NO_INDEXER_USE,
-  PIRATE_BAY,
   apiError,
-  makeReleasePickerMockup,
   makeReleaseSearch,
   makeReleaseView,
 } from "@/test/fixtures";
+import { PIRATE_BAY, makeReleasePickerMockup } from "@/test/mockups/release-picker";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 

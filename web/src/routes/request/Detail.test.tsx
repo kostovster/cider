@@ -12,9 +12,9 @@ import {
   makeEpisodesReady,
   makeMovieBrowseDetail,
   makeRequestView,
-  makeRookieDetail,
   makeSeriesBrowseDetail,
 } from "@/test/fixtures";
+import { makeRookieDetail } from "@/test/mockups/portal";
 import { MovieDetail, SeriesDetail } from "@/routes/request/Detail";
 import type { MovieBrowseDetailView, SeriesBrowseDetailView } from "@/lib/requestApi";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";

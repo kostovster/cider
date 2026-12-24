@@ -19,15 +19,12 @@ import { queryKeys } from "@/lib/queryKeys";
 import { renderWithProviders } from "@/test/render";
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
+import { apiError, makeAlbum, makeAlbumDetail, makeTrackView } from "@/test/fixtures";
 import {
-  apiError,
-  makeAlbum,
-  makeAlbumDetail,
   makeManualImportAlbum,
   makeManualImportDownloads,
   makeManualImportFiles,
-  makeTrackView,
-} from "@/test/fixtures";
+} from "@/test/mockups/manual-import";
 
 const NOW = new Date(2026, 9, 3, 12, 0);
 const unix = (day: number) => Math.floor(new Date(2026, 9, day, 12).getTime() / 1000);

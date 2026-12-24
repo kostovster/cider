@@ -7,7 +7,8 @@ import type { TitleDayView } from "@/lib/api";
 import { ActivityHistory } from "@/components/blocks/activity-feed";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { apiError, makeHistoryMockup, makeTitleDay } from "@/test/fixtures";
+import { apiError, makeTitleDay } from "@/test/fixtures";
+import { makeHistoryMockup } from "@/test/mockups/downloads";
 
 const NOW = new Date(2026, 11, 22, 10, 0);
 const NEWER = makeTitleDay({ key: "2.1.2", title: "Furiosa" });

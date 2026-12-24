@@ -19,10 +19,10 @@ import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/r
 import {
   apiError,
   makeAlbum,
-  makeArtistPageMockup,
   makeQueueItem,
   makeSearchMissingView as tally,
 } from "@/test/fixtures";
+import { makeArtistPageMockup } from "@/test/mockups/artist-album";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
 import { layOutText } from "@/test/text-layout";
 import { Where } from "@/test/where";

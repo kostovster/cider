@@ -20,13 +20,13 @@ import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/r
 import {
   apiError,
   makeAcquisitionStatus,
-  makeAlbumPageMockup,
   makeQueueItem,
   makeReleaseSearch,
   makeReleaseView,
   makeSearchMissingView as tally,
   makeTrackView,
 } from "@/test/fixtures";
+import { makeAlbumPageMockup } from "@/test/mockups/artist-album";
 import { cellTexts, htmlElement, renderMusicInShell, stubDesktop, stubWidth } from "@/test/music";
 import { Where } from "@/test/where";
 import { AlbumDetail } from "@/routes/admin/AlbumDetail";

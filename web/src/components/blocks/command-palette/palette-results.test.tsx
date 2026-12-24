@@ -4,13 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { Route, Routes } from "react-router";
 import { http, HttpResponse } from "msw";
 
-import {
-  apiError,
-  makeArtist,
-  makeOdysseyCandidates,
-  makeOdysseyMovie,
-  makeSeriesView,
-} from "@/test/fixtures";
+import { apiError, makeArtist, makeSeriesView } from "@/test/fixtures";
+import { makeOdysseyCandidates, makeOdysseyMovie } from "@/test/mockups/add-title";
 import { stubDesktop } from "@/test/music";
 import {
   albumCandidate,

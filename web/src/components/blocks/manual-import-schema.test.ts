@@ -15,7 +15,8 @@ import {
   taggedElsewhereText,
   valuesFromFiles,
 } from "@/components/blocks/manual-import-schema";
-import { makeManualImportAlbum, makeManualImportFiles, makeTrackView } from "@/test/fixtures";
+import { makeTrackView } from "@/test/fixtures";
+import { makeManualImportAlbum, makeManualImportFiles } from "@/test/mockups/manual-import";
 
 const ALBUM = makeManualImportAlbum();
 const FILES = makeManualImportFiles();

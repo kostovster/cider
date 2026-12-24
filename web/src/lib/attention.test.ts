@@ -10,7 +10,8 @@ import {
   type AttentionItem,
 } from "@/lib/attention";
 import { formatDayMonth } from "@/lib/format";
-import { HOME_MOCKUP_ATTENTION, makeHomeView } from "@/test/fixtures";
+import { makeHomeView } from "@/test/fixtures";
+import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
 
 type Attention = HomeView["attention"];
 

@@ -20,13 +20,13 @@ import {
   QUALITY_PROFILE,
   apiError,
   makeEpisodeView,
-  makeMobLandMockup,
   makeReleaseSearch,
   makeReleaseView,
   makeSeasonDetailView,
   makeSeriesDetailView,
   makeSeriesView,
 } from "@/test/fixtures";
+import { makeMobLandMockup } from "@/test/mockups/series";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
 import { layOutText } from "@/test/text-layout";
 import { BrowserBack } from "@/test/where";
