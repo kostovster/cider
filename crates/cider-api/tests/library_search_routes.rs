@@ -10,9 +10,10 @@ use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key, send};
 use cider_api::{ArtistLibrary, MovieLibrary, RouterDeps, SeriesLibrary, build_router};
 use cider_core::{Artist, MediaType, Movie, QualityTier, ReleaseType, Series};
-use cider_storage::repo::{NewEpisode, NewSeason};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
-use cider_storage::{AlbumCounts, MovieFilter, NewAlbum, NewTrack, SeriesFilter, Storage};
+use cider_storage::{
+    AlbumCounts, MovieFilter, NewAlbum, NewEpisode, NewSeason, NewTrack, SeriesFilter, Storage,
+};
 use serde_json::{Value, json};
 
 const SEEDED_METADATA_PROFILE: i64 = 1;

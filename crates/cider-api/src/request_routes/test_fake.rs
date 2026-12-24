@@ -13,7 +13,7 @@ use cider_events::{LibraryPublisher, NoopLibraryPublisher};
 use cider_requests::{
     LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
-use cider_storage::repo::ApprovedTitle;
+use cider_storage::ApprovedTitle;
 
 use super::ops::RequestOps;
 

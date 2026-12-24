@@ -15,8 +15,9 @@ use cider_core::{
     TrackHistoryKind, TrackState, album_state, rollup, track_state,
 };
 use cider_import::AlbumRescanSummary;
-use cider_storage::repo::track_history::{FileNote, HistoryLine};
-use cider_storage::{AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist};
+use cider_storage::{
+    AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist, FileNote, HistoryLine,
+};
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::library_ref::{AlbumStanding, LibraryRefView};

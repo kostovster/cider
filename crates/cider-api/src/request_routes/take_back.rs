@@ -4,8 +4,7 @@
 use cider_common::redact;
 use cider_requests::UndoneRequest;
 use cider_search::{AdapterCache, SearchService, SearchServiceError};
-use cider_storage::Storage;
-use cider_storage::repo::{LeftDownload, TakenBack, TitleChange};
+use cider_storage::{LeftDownload, Storage, TakenBack, TitleChange};
 use tracing::Instrument as _;
 
 /// Log what a request taken back changed in the library, and remove the

@@ -18,12 +18,11 @@ use cider_api::{
     ScanLive, ScanReviewError, ScanReviewExecutor, UnrecordedCause, UnrecordedFile, build_router,
 };
 use cider_core::{CandidateRef, Role};
-use cider_storage::Storage;
-use cider_storage::repo::{
-    NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanProgress,
-    ScanReviewItem,
-};
 use cider_storage::test_util::{TestStorage, storage};
+use cider_storage::{
+    NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanProgress,
+    ScanReviewItem, Storage,
+};
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use tempfile::TempDir;
