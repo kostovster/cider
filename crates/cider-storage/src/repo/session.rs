@@ -247,7 +247,7 @@ impl SessionRepo<'_> {
 }
 
 // Takes an executor so a caller's write transaction can revoke sessions too.
-pub(crate) async fn delete_sessions_of<'e>(
+pub async fn delete_sessions_of<'e>(
     executor: impl SqliteExecutor<'e>,
     user_id: i64,
 ) -> Result<(), StorageError> {

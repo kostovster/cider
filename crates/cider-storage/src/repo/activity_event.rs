@@ -642,7 +642,7 @@ async fn record_auto_unmonitor(
 /// # Errors
 /// [`StorageError::Json`] if the detail cannot be encoded, or
 /// [`StorageError::Query`] on a query failure.
-pub(crate) async fn record_copy_settled(
+pub async fn record_copy_settled(
     conn: &mut SqliteConnection,
     subject: ActivitySubject,
     settled: &CopySettled,
@@ -729,7 +729,7 @@ async fn unmonitor(
 
 /// What a deleted file backed, by id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LostFile {
+pub enum LostFile {
     Movie(i64),
     Episode(i64),
     Track(i64),
@@ -741,7 +741,7 @@ pub(crate) enum LostFile {
 ///
 /// # Errors
 /// [`StorageError::Query`] on a query failure.
-pub(crate) async fn forget_search_while_held(
+pub async fn forget_search_while_held(
     conn: &mut SqliteConnection,
     lost: LostFile,
 ) -> Result<(), StorageError> {
@@ -779,7 +779,7 @@ pub(crate) async fn forget_search_while_held(
 /// unmonitored and its newest `auto_unmonitored` or `remonitored` event is the
 /// `auto_unmonitored` one, of either reason. An album its artist's discography
 /// leaves out stays unmonitored.
-pub(crate) async fn remonitor_if_auto_unmonitored(
+pub async fn remonitor_if_auto_unmonitored(
     conn: &mut SqliteConnection,
     subject: ActivitySubject,
 ) -> Result<(), StorageError> {

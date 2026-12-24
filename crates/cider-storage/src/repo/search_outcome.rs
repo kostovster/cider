@@ -415,7 +415,7 @@ use cycle_code;
 
 /// The library rows whose empty-search counts a loop search weighs.
 #[derive(Debug, Clone, Copy)]
-pub(crate) enum CycleItems {
+pub enum CycleItems {
     Seasons,
     Albums,
 }
@@ -445,7 +445,7 @@ macro_rules! note_search_cycle_sql {
 /// # Errors
 /// [`StorageError::Json`] if the ids cannot be encoded, or
 /// [`StorageError::Query`] on a query failure.
-pub(crate) async fn note_search_cycle(
+pub async fn note_search_cycle(
     pool: &Pool,
     items: CycleItems,
     ids: &[i64],

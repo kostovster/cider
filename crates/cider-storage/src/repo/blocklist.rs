@@ -15,7 +15,7 @@ use crate::redact;
 
 /// How long a [`BlocklistKind::Temporary`] entry lasts after the release last
 /// failed: 14 days, in seconds.
-pub(crate) const TEMPORARY_BLOCKLIST_SECS: i64 = 14 * 24 * 60 * 60;
+pub const TEMPORARY_BLOCKLIST_SECS: i64 = 14 * 24 * 60 * 60;
 
 const PERMANENT: &str = "permanent";
 const TEMPORARY: &str = "temporary";
@@ -604,7 +604,7 @@ where
 // for the album again: the verdicts on its failed grabs and its matcher entries
 // go. An imported grab's verdict, the copies' refusals and every other entry
 // stay.
-pub(crate) async fn forget_refused_copies(
+pub async fn forget_refused_copies(
     conn: &mut sqlx::SqliteConnection,
     album_id: i64,
 ) -> Result<(), StorageError> {

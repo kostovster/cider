@@ -4,7 +4,7 @@
 //! PRAGMAs, runs the embedded migrations, and hands out repos.
 //! The [`pool`] module is retained as public API only because the HTTP
 //! layer uses [`Pool`] as its Axum state type; new persistence consumers
-//! go through [`Storage`] and the [`repo`] types, never the pool directly.
+//! go through [`Storage`] and the repo types, never the pool directly.
 
 #[cfg(feature = "auth")]
 pub mod auth;
@@ -16,7 +16,7 @@ mod grab_gate;
 pub mod migrate;
 pub mod pool;
 mod redact;
-pub mod repo;
+mod repo;
 pub mod storage;
 // Public as a module: `cider_storage::test_util` is the name tests cite, and a
 // flat `storage` re-export would sit beside `pub mod storage`.
