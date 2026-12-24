@@ -8,7 +8,8 @@ import type { ReviewItemView, ReviewPage } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { server } from "@/test/server";
 import { renderWithProviders, testQueryClient } from "@/test/render";
-import { apiError, makeReviewCandidate, makeScanReviewMockup } from "@/test/fixtures";
+import { apiError, makeReviewCandidate } from "@/test/fixtures";
+import { makeScanReviewMockup } from "@/test/mockups/scan-review";
 import { SearchAnotherTitle } from "@/routes/admin/library/review-search";
 
 const MOCKUP = makeScanReviewMockup(Date.now());

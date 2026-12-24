@@ -27,10 +27,9 @@ import {
   makeReviewItem,
   makeReviewPage,
   makeScanIdle,
-  makeScanReviewMockup,
-  makeScanRunningMockup,
   makeSetupStatus,
 } from "@/test/fixtures";
+import { makeScanReviewMockup, makeScanRunningMockup } from "@/test/mockups/scan-review";
 import { ScanReview } from "@/routes/admin/library/ScanReview";
 
 const MOCKUP = makeScanReviewMockup(Date.now());
