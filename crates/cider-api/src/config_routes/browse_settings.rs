@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_storage::{BrowseSettings, BrowseSettingsUpdate, Storage};
@@ -17,6 +18,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::settings::validate_browse_root;
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_BROWSE_SETTINGS: &str = "/api/browse-settings";
 
 /// The browse settings as the UI reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -48,6 +52,13 @@ fn to_view(settings: BrowseSettings) -> BrowseSettingsView {
 pub(crate) async fn stored_roots(storage: &Storage) -> Result<Vec<PathBuf>, CiderError> {
     let settings = storage.browse_settings().get().await?;
     Ok(settings.roots.into_iter().map(PathBuf::from).collect())
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(
+        ROUTE_BROWSE_SETTINGS,
+        get(get_browse_settings).put(update_browse_settings),
+    )
 }
 
 /// Read the browse settings.

@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::get;
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_core::{MediaType, ProfileLanguage, QualityProfile, QualityTier};
@@ -20,7 +21,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::time;
+use crate::operator_routes::OperatorRoutes;
 use crate::ws::LibraryMediaView;
+
+const ROUTE_QUALITY_PROFILES: &str = "/api/quality-profiles";
+const ROUTE_QUALITY_PROFILE_BY_ID: &str = "/api/quality-profiles/{id}";
 
 fn validate_profile_policy(profile: &QualityProfile) -> Result<(), CiderError> {
     // An empty `allowed` would silently stop all acquisition for the media type.
@@ -220,6 +225,20 @@ impl QualityProfileRequest {
             language: self.language,
         }
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_QUALITY_PROFILES,
+            get(list_quality_profiles).post(create_quality_profile),
+        )
+        .route(
+            ROUTE_QUALITY_PROFILE_BY_ID,
+            get(get_quality_profile)
+                .put(update_quality_profile)
+                .delete(delete_quality_profile),
+        )
 }
 
 /// `GET /api/quality-profiles` — list every quality profile.

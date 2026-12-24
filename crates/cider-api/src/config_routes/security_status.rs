@@ -9,10 +9,14 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::operator_routes::OperatorRoutes;
 use crate::state::SecurityStatus;
+
+const ROUTE_SECURITY_STATUS: &str = "/api/security-status";
 
 /// The api-key pepper posture: present + provenance, never the value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -28,6 +32,10 @@ pub struct PepperStatusView {
 pub struct SecurityStatusView {
     /// The api-key HMAC pepper posture.
     pub api_key_pepper: PepperStatusView,
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(ROUTE_SECURITY_STATUS, get(get_security_status))
 }
 
 /// Read the server's secret posture. Presence + provenance only — no value.

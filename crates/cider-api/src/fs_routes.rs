@@ -9,6 +9,7 @@ use std::path::{Component, Path, PathBuf};
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_import::fs::FileIdentity;
@@ -17,6 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::config_routes::browse_settings;
 use crate::folder;
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_FS_BROWSE: &str = "/api/fs/browse";
 
 const TOP_FOLDER: &str = "/";
 
@@ -94,6 +98,10 @@ impl From<BrowseReject> for CiderError {
             BrowseReject::NotADirectory => Self::BadRequest("path is not a directory".to_owned()),
         }
     }
+}
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(ROUTE_FS_BROWSE, get(browse))
 }
 
 /// `GET /api/fs/browse` — list the immediate sub-directories of a path.

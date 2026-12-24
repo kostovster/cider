@@ -7,6 +7,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
@@ -23,6 +24,10 @@ use utoipa::ToSchema;
 
 use crate::config_routes::time;
 use crate::library_state;
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_ACTIVITY: &str = "/api/activity";
+const ROUTE_ACTIVITY_DAYS: &str = "/api/activity/days";
 
 const DEFAULT_LIMIT: i64 = 25;
 
@@ -194,6 +199,12 @@ pub struct ActivityQuery {
     /// or `auto_unmonitored`.
     #[serde(default)]
     pub kind: Option<String>,
+}
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_ACTIVITY, get(list_activity))
+        .route(ROUTE_ACTIVITY_DAYS, get(list_activity_days))
 }
 
 /// `GET /api/activity` — one newest-first page of the activity timeline.

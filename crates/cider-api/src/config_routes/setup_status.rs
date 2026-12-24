@@ -4,6 +4,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::error::CiderError;
 use cider_core::{Health, MediaType};
 use cider_storage::Storage;
@@ -11,7 +12,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::operator_routes::OperatorRoutes;
 use crate::ws::MissingSetting;
+
+const ROUTE_SETUP_STATUS: &str = "/api/setup/status";
 
 /// Onboarding progress as the first-run wizard and Home's welcome read it.
 ///
@@ -157,6 +161,13 @@ impl SetupFacts {
 async fn build_setup_status(storage: &Storage) -> Result<SetupStatusView, CiderError> {
     let completed_at = storage.setup_settings().get().await?.completed_at;
     Ok(SetupFacts::read(storage).await?.status(completed_at))
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(
+        ROUTE_SETUP_STATUS,
+        get(get_setup_status).put(complete_setup),
+    )
 }
 
 /// Report onboarding progress and the persisted completion latch.

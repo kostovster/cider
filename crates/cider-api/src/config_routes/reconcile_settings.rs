@@ -7,6 +7,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppJson;
 use cider_common::cadence::{self, Cadence};
 use cider_common::error::CiderError;
@@ -16,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::config_routes::settings::duration_secs;
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_RECONCILE_SETTINGS: &str = "/api/reconcile-settings";
 
 /// The reconciliation policy as the UI reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -78,6 +82,13 @@ fn to_view(settings: &ReconcileSettings) -> ReconcileSettingsView {
         orphan_sweep_interval_secs: settings.orphan_sweep_interval_secs.secs(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(
+        ROUTE_RECONCILE_SETTINGS,
+        get(get_reconcile_settings).put(update_reconcile_settings),
+    )
 }
 
 /// Read the reconciliation policy.

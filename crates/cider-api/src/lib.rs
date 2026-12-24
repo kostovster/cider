@@ -25,6 +25,7 @@ pub mod me_routes;
 pub mod movie_routes;
 pub mod music_routes;
 pub mod openapi;
+mod operator_routes;
 pub mod ready;
 pub mod request_routes;
 pub mod restart;
