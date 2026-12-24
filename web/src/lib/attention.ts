@@ -2,9 +2,11 @@ import type { AttentionView, HomeView, MissingSetting, SittingOutSourceView } fr
 import { CAUSE_PHRASES, atTime } from "@/lib/connections";
 import { dotJoin, formatCount, formatCountOf, formatList } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
+import { downloadsPath, SCAN_REVIEW_PATH } from "@/lib/pages";
 import { settingsHref } from "@/lib/settingsSections";
 import { factChip, type ChipStatus } from "@/lib/status/chip";
 import { hardlinkChip, NOT_ANSWERING, rootStateChip, sitOutChip } from "@/lib/status/connections";
+import { listPath } from "@/lib/titlePath";
 import { unreachable } from "@/lib/utils";
 
 /** A condition Home shows: one field of the served `attention`. */
@@ -59,12 +61,12 @@ export const ATTENTION_ROUTES = {
   root_folders_unusable: settingsHref("library", "root-folders"),
   scan_waiting: SETTING_ROUTE,
   source_sitting_out: settingsHref("sources", "indexers"),
-  review_pending: "/admin/library/review",
-  grabs_stuck: "/admin/downloads#downloading",
+  review_pending: SCAN_REVIEW_PATH,
+  grabs_stuck: downloadsPath({ part: "downloading" }),
   hardlinks_unavailable: settingsHref("library", "root-folders"),
-  movies_missing: "/admin/movies?lens=missing",
-  albums_missing: "/admin/artists?lens=missing",
-  titles_got_nothing: "/admin/downloads?history=failed#history",
+  movies_missing: listPath("movie", "missing"),
+  albums_missing: listPath("artist", "missing"),
+  titles_got_nothing: downloadsPath({ part: "history", filter: "failed" }),
 } as const satisfies Record<Exclude<AttentionKind, "setup_gaps">, string>;
 
 /** How a sentence names a setting the scan waits for, and the action that supplies it. */

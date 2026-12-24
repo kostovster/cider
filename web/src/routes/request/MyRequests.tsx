@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { useAskAgain, useCancelRequest, useMyRequests } from "@/hooks/useRequestPortal";
 import { useRequestedNotice } from "@/hooks/useRequestedNotice";
+import { PORTAL_HOME } from "@/lib/pages";
 import { cancelFailure, isConflict, requestFailure, type RequestView } from "@/lib/requestApi";
 import { requestPlace, type RequestPlace } from "@/lib/requestPlace";
 import { requestLine } from "@/lib/status/requests";
@@ -254,7 +255,7 @@ function RequestsBody() {
       <p className="mt-2 text-body-m text-muted-foreground">
         Nothing requested yet.{" "}
         <Link
-          to="/request/browse"
+          to={PORTAL_HOME}
           className="relative text-link underline-offset-4 after:absolute after:inset-x-0 after:-inset-y-3 hover:underline"
         >
           Browse titles

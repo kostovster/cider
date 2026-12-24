@@ -14,7 +14,7 @@ use crate::error::ImportError;
 use crate::fs;
 use crate::fs::delete::Duplicate;
 
-use super::MusicImportOutcome;
+use super::outcome::MusicImportOutcome;
 use super::settling;
 
 // The copy suffixes a download client or file manager gives a second copy, as

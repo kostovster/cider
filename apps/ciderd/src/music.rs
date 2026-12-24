@@ -40,7 +40,7 @@ use cider_import::music::MusicImportPipeline;
 use cider_import::music::rejudge::RejudgeSources;
 use cider_import::settle::fingerprint::Program;
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, TitleLevel, reference};
-use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
+use cider_mediaserver::LibraryNotifier;
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup};
 use cider_search::{
@@ -59,12 +59,14 @@ use crate::config::CiderdConfig;
 use crate::library_publisher;
 use crate::library_scan::Unanswered;
 use crate::search_budget::{BUDGET_GRACE, SEARCH_MONITORED_BUDGET, gather_until_deadline};
+use crate::shared_parts::SharedParts;
 
 const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
 const SOULSEEK_LEG_FAILED: &str = "Soulseek search failed";
 
 mod download_lock;
+mod enrich;
 mod fill;
 mod import;
 mod manual_import;
@@ -156,8 +158,8 @@ pub struct MusicCollaborators {
     held_names: fill::HeldNames,
 }
 
-/// Build the music-library collaborators from config, or `None` when
-/// the MusicBrainz `user_agent` is unset.
+/// Build the music-library collaborators over the `shared` parts from config,
+/// or `None` when the MusicBrainz `user_agent` is unset.
 ///
 /// Keyless Wikimedia enrichment is optional: a build failure downgrades to "no
 /// enrichment" rather than failing the whole music surface.
@@ -165,12 +167,8 @@ pub struct MusicCollaborators {
 /// # Errors
 /// Returns an error string when a present User-Agent fails to build.
 pub fn build_collaborators(
-    storage: Storage,
+    shared: &SharedParts,
     config: &CiderdConfig,
-    events: Arc<EventBus>,
-    adapter_cache: AdapterCache,
-    plex: Option<Arc<PlexClient>>,
-    jellyfin: Option<Arc<JellyfinClient>>,
 ) -> Result<Option<MusicCollaborators>, String> {
     let Some(provider) = crate::adapters::build_musicbrainz(&config.metadata.music)? else {
         return Ok(None);
@@ -179,14 +177,7 @@ pub fn build_collaborators(
         provider = MusicMetadataProviderCore::name(&provider),
         "music-metadata provider configured",
     );
-    let collaborators = MusicCollaborators::new(
-        storage,
-        Box::new(provider),
-        events,
-        plex,
-        jellyfin,
-        adapter_cache,
-    );
+    let collaborators = MusicCollaborators::new(shared, Box::new(provider));
     Ok(Some(
         match crate::adapters::build_wikimedia(&config.metadata.music) {
             Ok(Some(client)) => {
@@ -203,28 +194,19 @@ pub fn build_collaborators(
 }
 
 impl MusicCollaborators {
-    /// Assemble the collaborators from the built music-metadata provider
-    /// (MusicBrainz in production; a fake in tests), the running webhook bus the
-    /// import pipeline publishes album-grain events on, and the optional Plex
-    /// and Jellyfin clients whose music libraries the import refreshes.
+    /// The music collaborators over the `shared` parts and the built
+    /// music-metadata provider (MusicBrainz in production; a fake in tests).
     #[must_use]
-    pub fn new(
-        storage: Storage,
-        metadata: Box<dyn MusicMetadataProviderCore>,
-        events: Arc<EventBus>,
-        plex: Option<Arc<PlexClient>>,
-        jellyfin: Option<Arc<JellyfinClient>>,
-        adapter_cache: AdapterCache,
-    ) -> Self {
+    pub fn new(shared: &SharedParts, metadata: Box<dyn MusicMetadataProviderCore>) -> Self {
         Self {
-            storage,
-            adapter_cache,
+            storage: shared.storage.clone(),
+            adapter_cache: shared.adapter_cache.clone(),
             metadata: Arc::from(metadata),
-            events,
-            notifiers: crate::adapters::media_servers(plex, jellyfin),
+            events: Arc::clone(&shared.events),
+            notifiers: shared.notifiers(),
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
-            adoptions: AdoptionLock::default(),
+            adoptions: shared.adoptions.clone(),
             held_names: fill::HeldNames::default(),
         }
     }
@@ -431,7 +413,7 @@ impl MusicCollaborators {
             }
         }
 
-        self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+        self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
             .await;
         // Re-read so the returned record carries the now-derived `monitored`
         // (the `create` above ran before any album existed, so its derived value
@@ -535,7 +517,7 @@ impl MusicCollaborators {
             .create(&new_artist(request, metadata, now))
             .await;
         if let Ok(artist) = &created {
-            self.enrich_artist(artist.id, wikidata_qid.as_deref(), now)
+            self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
                 .await;
         }
         match created {
@@ -661,33 +643,6 @@ impl MusicCollaborators {
             },
             Ok(None) | Err(MetadataError::NotFound) => Err(not_listed()),
             Err(err) => Err(map_metadata_error(err)),
-        }
-    }
-
-    // A transport error leaves the four columns NULL and unstamped so the refresh pass retries.
-    async fn enrich_artist(&self, artist_id: i64, wikidata_qid: Option<&str>, now: Timestamp) {
-        let (Some(source), Some(qid)) = (self.enrichment(), wikidata_qid) else {
-            return;
-        };
-        match source.fetch_artist(qid).await {
-            Ok(enrichment) => {
-                let record = to_storage_enrichment(enrichment);
-                if let Err(err) = self
-                    .storage
-                    .artists()
-                    .record_enrichment(artist_id, &record, now)
-                    .await
-                {
-                    tracing::warn!(artist_id, error = %err, "add-artist could not persist enrichment");
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    artist_id,
-                    error = %err,
-                    "add-artist enrichment hit a transport error; leaving unstamped for a later refresh retry",
-                );
-            }
         }
     }
 
@@ -1396,17 +1351,6 @@ fn map_metadata_error(err: cider_metadata::MetadataError) -> ImportError {
         | E::Malformed { .. }
         | E::Unreachable { .. }
         | E::Other { .. }) => ImportError::Metadata(other),
-    }
-}
-
-// Fully qualified to disambiguate the two identically named `ArtistEnrichment` types.
-fn to_storage_enrichment(
-    enrichment: cider_metadata::wikimedia::ArtistEnrichment,
-) -> cider_storage::repo::ArtistEnrichment {
-    cider_storage::repo::ArtistEnrichment {
-        image_url: enrichment.image_url,
-        bio: enrichment.bio,
-        bio_source_url: enrichment.bio_source_url,
     }
 }
 

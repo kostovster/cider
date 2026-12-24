@@ -15,6 +15,7 @@ import {
 import { PHONE_GUTTER } from "@/routes/admin/shell/gutter";
 import { initialOf } from "@/lib/format";
 import { onceIdle } from "@/lib/lazyPart";
+import { PORTAL_ACCOUNT, PORTAL_HOME, PORTAL_REQUESTS } from "@/lib/pages";
 import { cn } from "@/lib/utils";
 import { adminPart } from "@/routes/parts";
 import { usePortalLogout } from "@/routes/request/logout";
@@ -30,23 +31,14 @@ interface PortalTab {
 }
 
 const TABS: readonly PortalTab[] = [
-  { section: "browse", to: "/request/browse", label: "Browse", icon: Search },
-  { section: "requests", to: "/request/me", label: "My requests", icon: Inbox },
-  { section: "account", to: "/request/account", label: "Account", icon: UserRound },
+  { section: "browse", to: PORTAL_HOME, label: "Browse", icon: Search },
+  { section: "requests", to: PORTAL_REQUESTS, label: "My requests", icon: Inbox },
+  { section: "account", to: PORTAL_ACCOUNT, label: "Account", icon: UserRound },
 ];
 
 // A title page is part of Browse.
 function portalSectionFor(pathname: string): PortalSection | null {
-  if (pathname.startsWith("/request/browse")) {
-    return "browse";
-  }
-  if (pathname.startsWith("/request/me")) {
-    return "requests";
-  }
-  if (pathname.startsWith("/request/account")) {
-    return "account";
-  }
-  return null;
+  return TABS.find(({ to }) => pathname.startsWith(to))?.section ?? null;
 }
 
 const HEADER_LINK =
@@ -86,7 +78,7 @@ function AccountMenu({ username }: { username: string }) {
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-50">
-        <DropdownMenuItem onSelect={() => navigate("/request/account")}>
+        <DropdownMenuItem onSelect={() => navigate(PORTAL_ACCOUNT)}>
           <User aria-hidden />
           Account
         </DropdownMenuItem>
@@ -115,7 +107,7 @@ function PortalHeader({
       className="sticky top-0 z-20 flex h-16 items-center gap-8 border-b border-sidebar-border bg-sidebar pr-[calc(32px+var(--inset-right))] pl-[calc(32px+var(--inset-left))] max-lg:hidden"
     >
       <Link
-        to="/request/browse"
+        to={PORTAL_HOME}
         aria-label="cider home"
         className="rounded-sm focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
       >

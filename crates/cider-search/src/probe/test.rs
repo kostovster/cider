@@ -22,8 +22,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use cider_common::settings_validation::EgressPolicy;
 
 use crate::AdapterCache;
+use crate::adapters;
 use crate::orchestrator::{self, SearchContext};
-use crate::service;
 
 use super::{
     AS_A_CLIENT, AS_A_SOURCE, CategoryWrites, ClientProbe, IndexerProbe, ProbeOutcome, Probed,
@@ -48,7 +48,7 @@ fn probe_budget(
     };
     let indexer = cider_indexers::build(
         kind,
-        service::tracker_config(&record, None, &permissive()).expect("the config builds"),
+        adapters::tracker_config(&record, None, &permissive()).expect("the config builds"),
     )
     .expect("the indexer builds");
     super::probe_budget(judge, &record, indexer.as_ref(), context)
@@ -59,7 +59,7 @@ fn a_soulseek_test_search_gets_the_adapter_s_own_deadline_under_its_context() {
     let own = Some(
         cider_indexers::build(
             TrackerKind::Soulseek,
-            service::tracker_config(
+            adapters::tracker_config(
                 &indexer_record(TrackerKind::Soulseek, "http://slskd.example/"),
                 None,
                 &permissive(),
@@ -1400,7 +1400,7 @@ async fn a_name_is_local_only_where_every_refused_address_is_for_every_indexer_k
         };
         for (addresses, expected) in RESOLVED_ADDRESSES {
             let mut config =
-                service::tracker_config(&record, None, &EgressPolicy::new(false)).expect("url");
+                adapters::tracker_config(&record, None, &EgressPolicy::new(false)).expect("url");
             config.egress = guard_resolving_to(addresses);
             let indexer = cider_indexers::build(kind, config).expect("the indexer builds");
             let probed = super::probe_built(
@@ -1431,7 +1431,7 @@ async fn a_name_is_local_only_where_every_refused_address_is_for_every_client_ki
             ..download_record(kind, NAMED_URL)
         };
         for (addresses, expected) in RESOLVED_ADDRESSES {
-            let mut config = service::download_client_config(&record, &EgressPolicy::new(false))
+            let mut config = adapters::download_client_config(&record, &EgressPolicy::new(false))
                 .expect("a name is left to its resolution");
             config.egress = guard_resolving_to(addresses);
             let client = cider_download::build(kind, config).expect("the client builds");

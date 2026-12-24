@@ -2,15 +2,13 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Link } from "react-router";
 
 import { useBackTo } from "@/hooks/useBackTo";
+import { ADMIN_HOME } from "@/lib/pages";
 import { cn } from "@/lib/utils";
 import { PageTitle } from "@/components/primitives/page-title";
 import { Button } from "@/components/ui/button";
 import { DESKTOP_BUTTON } from "@/routes/admin/library/review-classes";
 import type { Neighbours } from "@/routes/admin/library/review-selection";
 import { PHONE_BLEED } from "@/routes/admin/shell/gutter";
-
-/** Where the review screen's way back leads. */
-export const HOME_PATH = "/admin";
 
 function Kbd({ children, primary = false }: { children: string; primary?: boolean }) {
   return (
@@ -123,7 +121,7 @@ export function PhoneTaskBar({
   neighbours: Neighbours | null;
 }) {
   const step = "grid size-11 place-items-center rounded-full disabled:opacity-40";
-  const goBack = useBackTo(HOME_PATH);
+  const goBack = useBackTo(ADMIN_HOME);
   return (
     <div
       className={cn(
@@ -132,7 +130,7 @@ export function PhoneTaskBar({
       )}
     >
       <Link
-        to={HOME_PATH}
+        to={ADMIN_HOME}
         onClick={goBack}
         aria-label="Close"
         className="grid size-11 place-items-center"

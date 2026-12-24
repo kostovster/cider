@@ -44,7 +44,7 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::held;
-use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord};
+use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
 use crate::place::{self, Destination};
@@ -451,10 +451,12 @@ impl<'a> TvImportPipeline<'a> {
         );
         let episode_ids: Vec<i64> = episodes.iter().map(|episode| episode.id).collect();
         let arriving = Arriving {
-            series: &series,
-            season,
-            episode_numbers: numbers.episodes(),
-            episode_ids: &episode_ids,
+            episodes: Episodes {
+                series: &series,
+                season,
+                numbers: numbers.episodes(),
+                ids: &episode_ids,
+            },
             source,
             quality,
             scheme: &scheme,
@@ -484,11 +486,19 @@ impl<'a> TvImportPipeline<'a> {
     ) -> Result<Landed, ImportError> {
         let destination = series_destination(
             self.storage,
-            arriving.series,
-            arriving.season,
+            arriving.episodes.series,
+            arriving.episodes.season,
             arriving.scheme,
         )
         .await?;
+        let at = AtPath {
+            episodes: arriving.episodes,
+            paths: Paths {
+                source: arriving.source,
+                destination: &destination,
+            },
+            now: arriving.now,
+        };
         let pick = match arriving.grab {
             Some(grab) => {
                 let covered = grab.covered_episode_ids.clone();
@@ -497,7 +507,7 @@ impl<'a> TvImportPipeline<'a> {
             None => None,
         };
         let held: Vec<Held<EpisodeFile>> =
-            held::held_outside_extras(self.storage, arriving.episode_ids)
+            held::held_outside_extras(self.storage, arriving.episodes.ids)
                 .await?
                 .into_iter()
                 .map(|held| Held {
@@ -505,8 +515,7 @@ impl<'a> TvImportPipeline<'a> {
                     leaves: held.episodes,
                 })
                 .collect();
-        let unfinished =
-            landing::unfinished(pick.as_ref(), &held, arriving.source, &destination).await?;
+        let unfinished = landing::unfinished(pick.as_ref(), &held, at.paths).await?;
         let Weighed {
             refusal,
             supersession,
@@ -514,39 +523,40 @@ impl<'a> TvImportPipeline<'a> {
             quality: arriving.quality,
             profile: &profile,
             held,
-            leaves: arriving.episode_ids.iter().copied().collect(),
+            leaves: arriving.episodes.ids.iter().copied().collect(),
             pick: pick.as_ref(),
         }
         .weigh();
-        let request = arriving.request(&destination, &supersession);
+        let request = LandRequest {
+            at,
+            quality: arriving.quality,
+            supersession: &supersession,
+            grab_id: arriving.grab.map(|grab| grab.grab_id),
+            monitors_landed: false,
+        };
         let at_destination = landing::at_destination(
             unfinished,
             pick.as_ref(),
             &supersession,
-            arriving.source,
-            &destination,
+            at.paths,
             Ruler {
                 program: self.lengths,
                 runtime: None,
             },
-            self.collision(&arriving.collision(&destination)),
+            self.collision(at),
         )
         .await?;
         match (at_destination, refusal) {
-            (AtDestination::Unfinished(recorded), _) => landing::finish(
-                self.storage,
-                MediaType::Tv,
-                arriving.source,
-                &destination,
-                recorded,
-            )
-            .await
-            .map(|file| {
-                Landed::Recorded(Recorded {
-                    file,
-                    landed_as: LandedAs::Imported,
-                })
-            }),
+            (AtDestination::Unfinished(recorded), _) => {
+                landing::finish(self.storage, MediaType::Tv, at.paths, recorded)
+                    .await
+                    .map(|file| {
+                        Landed::Recorded(Recorded {
+                            file,
+                            landed_as: LandedAs::Imported,
+                        })
+                    })
+            }
             (AtDestination::ReplacedFile, _) => self.land_over(&request).await,
             (AtDestination::Collided(Collided::Settled(outcome)), _) => {
                 Ok(Landed::Settled(outcome))
@@ -572,7 +582,7 @@ impl<'a> TvImportPipeline<'a> {
             Landed::Recorded(recorded) => {
                 self.refresh_libraries().await;
                 self.emit_landed(arriving, &recorded);
-                let episode_ids = arriving.episode_ids.to_vec();
+                let episode_ids = arriving.episodes.ids.to_vec();
                 match recorded.landed_as {
                     LandedAs::Upgraded { previous_quality } => TvImportOutcome::Upgraded {
                         file: recorded.file,
@@ -589,29 +599,18 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
-        match fs::staging::stage_and_commit(request.source, request.destination).await {
+        match request.at.paths.stage_and_commit().await {
             Ok(()) => self.record_landed(request).await.map(Landed::Recorded),
-            Err(FileOpError::DestinationExists { .. }) => {
-                let collision = Collision {
-                    series: request.series,
-                    season: request.season,
-                    episode_numbers: request.episode_numbers,
-                    episode_ids: request.episode_ids,
-                    source: request.source,
-                    destination: request.destination,
-                    now: request.now,
-                };
-                match self.collision(&collision).await? {
-                    Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
-                    Collided::TakeOver => self.record_landed(request).await.map(Landed::Recorded),
-                }
-            }
+            Err(FileOpError::DestinationExists { .. }) => match self.collision(request.at).await? {
+                Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
+                Collided::TakeOver => self.record_landed(request).await.map(Landed::Recorded),
+            },
             Err(err) => Err(ImportError::File(err)),
         }
     }
 
     async fn record_landed(&self, request: &LandRequest<'_>) -> Result<Recorded, ImportError> {
-        let size_bytes = landing::file_size(request.destination).await?;
+        let size_bytes = landing::file_size(request.at.paths.destination).await?;
         let persisted = self.persist_import(request, size_bytes).await?;
         Ok(self.retire_superseded(request, persisted).await)
     }
@@ -620,8 +619,7 @@ impl<'a> TvImportPipeline<'a> {
         let persisted = landing::land_over(
             self.storage,
             MediaType::Tv,
-            request.source,
-            request.destination,
+            request.at.paths,
             |size_bytes| self.persist_import(request, size_bytes),
         )
         .await?;
@@ -635,6 +633,7 @@ impl<'a> TvImportPipeline<'a> {
         request: &LandRequest<'_>,
         persisted: RecordedEpisodeImport,
     ) -> Recorded {
+        let destination = request.at.paths.destination;
         // A row removed while the upgrade copied (an operator delete keeping the
         // file) leaves its file alone: it is no longer the upgrade's. A file
         // only unlinked still backs another episode and is never deleted.
@@ -643,14 +642,14 @@ impl<'a> TvImportPipeline<'a> {
             .superseded
             .iter()
             // The landed file already took this one's place on disk.
-            .filter(|previous| Path::new(&previous.path) != request.destination)
+            .filter(|previous| Path::new(&previous.path) != destination)
         {
             if persisted.removed_superseded_ids.contains(&previous.id) {
                 landing::delete_superseded(
                     self.storage,
                     MediaType::Tv,
                     &previous.path,
-                    request.destination,
+                    destination,
                 )
                 .await;
             } else {
@@ -680,7 +679,8 @@ impl<'a> TvImportPipeline<'a> {
         request: &LandRequest<'_>,
         size_bytes: u64,
     ) -> Result<RecordedEpisodeImport, ImportError> {
-        let settled = request.supersession.settled(request.destination);
+        let destination = request.at.paths.destination;
+        let settled = request.supersession.settled(destination);
         let unlinked: Vec<EpisodeUnlink> = request
             .supersession
             .unlinked
@@ -692,14 +692,14 @@ impl<'a> TvImportPipeline<'a> {
             .collect();
         let import = NewEpisodeImport {
             file: NewEpisodeFile {
-                path: request.destination.display().to_string(),
+                path: destination.display().to_string(),
                 size_bytes,
                 quality: request.quality.is_classified().then_some(request.quality),
                 parsed: None,
-                imported_at: request.now,
+                imported_at: request.at.now,
                 grab_id: request.grab_id,
             },
-            episode_ids: request.episode_ids,
+            episode_ids: request.at.episodes.ids,
             upgraded_episode_ids: &request.supersession.upgraded,
             superseded: &request.supersession.superseded,
             unlinked: &unlinked,
@@ -714,15 +714,9 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     // A destination is taken over only while no row of any title records it.
-    async fn collision(
-        &self,
-        collision: &Collision<'_>,
-    ) -> Result<Collided<TvImportOutcome>, ImportError> {
-        let destination = collision.destination.display().to_string();
-        let record = match self
-            .path_record(&destination, collision.episode_ids)
-            .await?
-        {
+    async fn collision(&self, at: AtPath<'_>) -> Result<Collided<TvImportOutcome>, ImportError> {
+        let destination = at.paths.destination.display().to_string();
+        let record = match self.path_record(&destination, at.episodes.ids).await? {
             DestinationRecord::Unrecorded
                 if landing::recorded_anywhere(self.storage, &destination).await? =>
             {
@@ -731,17 +725,12 @@ impl<'a> TvImportPipeline<'a> {
             record => record,
         };
         Ok(
-            match record
-                .judge(collision.source, collision.destination)
-                .await?
-            {
+            match record.judge(at.paths.source, at.paths.destination).await? {
                 CollisionVerdict::AlreadyLanded => {
                     Collided::Settled(TvImportOutcome::SkippedIdentical { path: destination })
                 }
                 CollisionVerdict::AdoptInPlace => Collided::TakeOver,
-                CollisionVerdict::Conflict => {
-                    Collided::Settled(self.record_conflict(collision).await?)
-                }
+                CollisionVerdict::Conflict => Collided::Settled(self.record_conflict(at).await?),
             },
         )
     }
@@ -763,23 +752,17 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     // The event goes out only with a row, so a download polled again records and publishes its conflict once.
-    async fn record_conflict(
-        &self,
-        collision: &Collision<'_>,
-    ) -> Result<TvImportOutcome, ImportError> {
-        let (source_path, destination_path) = (
-            collision.source.display().to_string(),
-            collision.destination.display().to_string(),
-        );
-        let episodes = self
-            .match_episodes(
-                collision.series,
-                collision.season,
-                collision.episode_numbers,
-            )
-            .await?;
+    async fn record_conflict(&self, at: AtPath<'_>) -> Result<TvImportOutcome, ImportError> {
+        let source_path = at.paths.source.display().to_string();
+        let destination_path = at.paths.destination.display().to_string();
+        let Episodes {
+            series,
+            season,
+            numbers,
+            ..
+        } = at.episodes;
         let mut recorded = false;
-        for episode in &episodes {
+        for episode in self.match_episodes(series, season, numbers).await? {
             recorded |= self
                 .storage
                 .episode_history()
@@ -789,17 +772,17 @@ impl<'a> TvImportPipeline<'a> {
                         source: &source_path,
                         destination: &destination_path,
                     },
-                    collision.now,
+                    at.now,
                 )
                 .await?;
         }
         if recorded {
             self.events
                 .publish(Event::EpisodeImportConflict(EpisodeImportConflict {
-                    series_id: collision.series.id,
-                    series_title: collision.series.title.clone(),
-                    season: collision.season,
-                    episodes: collision.episode_numbers.to_vec(),
+                    series_id: series.id,
+                    series_title: series.title.clone(),
+                    season,
+                    episodes: numbers.to_vec(),
                     source_path: source_path.clone(),
                     destination_path: destination_path.clone(),
                 }))
@@ -886,17 +869,23 @@ impl<'a> TvImportPipeline<'a> {
             let stored = self
                 .persist_import(
                     &LandRequest {
-                        series,
-                        season,
-                        episode_numbers: numbers.episodes(),
-                        episode_ids: &episode_ids,
-                        source: file,
-                        destination: file,
+                        at: AtPath {
+                            episodes: Episodes {
+                                series,
+                                season,
+                                numbers: numbers.episodes(),
+                                ids: &episode_ids,
+                            },
+                            paths: Paths {
+                                source: file,
+                                destination: file,
+                            },
+                            now,
+                        },
                         quality: held::adopted_tier(file),
                         supersession: &Supersession::beside(Vec::new()),
                         grab_id: None,
                         monitors_landed: true,
-                        now,
                     },
                     size_bytes,
                 )
@@ -928,20 +917,26 @@ impl<'a> TvImportPipeline<'a> {
     fn emit_landed(&self, arriving: &Arriving<'_>, recorded: &Recorded) {
         let stored = &recorded.file;
         let file = EpisodeFilePayload::new(stored.path.clone(), stored.size_bytes, stored.quality);
+        let Episodes {
+            series,
+            season,
+            numbers,
+            ..
+        } = arriving.episodes;
         let event = match &recorded.landed_as {
             LandedAs::Upgraded { previous_quality } => Event::EpisodeUpgraded(EpisodeUpgraded {
-                series_id: arriving.series.id,
-                series_title: arriving.series.title.clone(),
-                season: arriving.season,
-                episodes: arriving.episode_numbers.to_vec(),
+                series_id: series.id,
+                series_title: series.title.clone(),
+                season,
+                episodes: numbers.to_vec(),
                 file,
                 previous_quality: *previous_quality,
             }),
             LandedAs::Imported => Event::EpisodeImported(EpisodeImported {
-                series_id: arriving.series.id,
-                series_title: arriving.series.title.clone(),
-                season: arriving.season,
-                episodes: arriving.episode_numbers.to_vec(),
+                series_id: series.id,
+                series_title: series.title.clone(),
+                season,
+                episodes: numbers.to_vec(),
                 file,
             }),
         };
@@ -1019,19 +1014,28 @@ impl<'a> TvImportPipeline<'a> {
     }
 }
 
-struct LandRequest<'a> {
+#[derive(Clone, Copy)]
+struct Episodes<'a> {
     series: &'a Series,
     season: u16,
-    episode_numbers: &'a [u16],
-    episode_ids: &'a [i64],
-    source: &'a Path,
-    destination: &'a Path,
+    numbers: &'a [u16],
+    ids: &'a [i64],
+}
+
+#[derive(Clone, Copy)]
+struct AtPath<'a> {
+    episodes: Episodes<'a>,
+    paths: Paths<'a>,
+    now: Timestamp,
+}
+
+struct LandRequest<'a> {
+    at: AtPath<'a>,
     quality: QualityTier,
     supersession: &'a Supersession<EpisodeFile>,
     grab_id: Option<i64>,
-    // Whether the transaction that records the file also monitors each episode it backs, the season holding it, and that season's episodes airing after `now`.
+    // Whether the transaction that records the file also monitors each episode it backs, the season holding it, and that season's episodes airing after `at.now`.
     monitors_landed: bool,
-    now: Timestamp,
 }
 
 impl LandRequest<'_> {
@@ -1040,64 +1044,13 @@ impl LandRequest<'_> {
     }
 }
 
-struct Collision<'a> {
-    series: &'a Series,
-    season: u16,
-    episode_numbers: &'a [u16],
-    episode_ids: &'a [i64],
-    source: &'a Path,
-    destination: &'a Path,
-    now: Timestamp,
-}
-
-#[derive(Clone, Copy)]
 struct Arriving<'a> {
-    series: &'a Series,
-    season: u16,
-    episode_numbers: &'a [u16],
-    episode_ids: &'a [i64],
+    episodes: Episodes<'a>,
     source: &'a Path,
     quality: QualityTier,
     scheme: &'a Path,
     grab: Option<&'a SeriesGrab>,
     now: Timestamp,
-}
-
-impl<'a> Arriving<'a> {
-    const fn collision(self, destination: &'a Path) -> Collision<'a> {
-        Collision {
-            series: self.series,
-            season: self.season,
-            episode_numbers: self.episode_numbers,
-            episode_ids: self.episode_ids,
-            source: self.source,
-            destination,
-            now: self.now,
-        }
-    }
-
-    const fn request(
-        self,
-        destination: &'a Path,
-        supersession: &'a Supersession<EpisodeFile>,
-    ) -> LandRequest<'a> {
-        LandRequest {
-            series: self.series,
-            season: self.season,
-            episode_numbers: self.episode_numbers,
-            episode_ids: self.episode_ids,
-            source: self.source,
-            destination,
-            quality: self.quality,
-            supersession,
-            grab_id: match self.grab {
-                Some(grab) => Some(grab.grab_id),
-                None => None,
-            },
-            monitors_landed: false,
-            now: self.now,
-        }
-    }
 }
 
 enum Landed {

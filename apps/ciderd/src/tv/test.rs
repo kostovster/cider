@@ -35,6 +35,7 @@ use wiremock::MockServer;
 
 use crate::acquire::import_loop::ImportLeg as _;
 use crate::acquire::{ClientRouter as _, StoredClients};
+use crate::shared_parts::SharedParts;
 
 async fn seed_pack_grab(storage: &Storage, series_id: i64, covered: &[i64]) -> i64 {
     let grab = storage
@@ -812,16 +813,14 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_tv_library() {
     .expect("the Jellyfin block builds")
     .map(Arc::new);
     let collaborators = Arc::new(TvCollaborators::build(
-        storage.clone(),
+        &SharedParts {
+            jellyfin: live_jellyfin,
+            ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
+        },
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),
-        Arc::new(bus),
-        cider_search::AdapterCache::default(),
-        None,
-        live_jellyfin,
-        cider_import::AdoptionLock::default(),
     ));
 
     let (_client, _dirs) =
@@ -870,16 +869,14 @@ fn plex_wired_tv_collaborators(
     .expect("the boot Plex block builds")
     .map(Arc::new);
     Arc::new(TvCollaborators::build(
-        storage.clone(),
+        &SharedParts {
+            plex: live_plex,
+            ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
+        },
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),
-        Arc::new(bus),
-        cider_search::AdapterCache::default(),
-        live_plex,
-        None,
-        cider_import::AdoptionLock::default(),
     ))
 }
 

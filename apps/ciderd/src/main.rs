@@ -5,6 +5,7 @@ mod adapters;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
+mod boot_passes;
 mod child;
 mod cleanup;
 mod config;
@@ -14,10 +15,10 @@ mod file_reconcile;
 mod fingerprint;
 mod hardlink_probe;
 mod indexer_health;
-mod library_loops;
 mod library_publisher;
 mod library_scan;
 mod library_scan_pipeline;
+mod loops;
 mod media_length;
 mod movies;
 mod music;
@@ -28,6 +29,7 @@ mod reconcile;
 mod reload;
 mod requests;
 mod search_budget;
+mod shared_parts;
 mod soulseek_reconnect;
 mod tv;
 
@@ -50,16 +52,19 @@ use cider_api::{ApiKeyVerifier, EventHub, RouterDeps, TrustConfig};
 use cider_common::config::CookieSecureMode;
 use cider_common::settings_validation::EgressPolicy;
 use cider_common::{config::load_toml, signal::shutdown_signal, tracing as cider_tracing};
+use cider_import::AdoptionLock;
 use cider_import::settle::fingerprint::Program;
 use cider_metadata::tmdb::TmdbProvider;
 use cider_storage::Storage;
 
 use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
+use crate::boot_passes::BootPasses;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
 use crate::media_length::Request as MediaLengthRequest;
 use crate::movies::MovieCollaborators;
+use crate::shared_parts::SharedParts;
 use crate::tv::TvCollaborators;
 
 const SERVICE_NAME: &str = "ciderd";
@@ -352,36 +357,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         .map_err(|err| anyhow::anyhow!(err).context("build TMDB provider"))?
         .map(Arc::new);
 
-    // Music-library collaborators (MusicBrainz + the bus + optional Plex). `None`
-    // when Settings → Media servers sets no MusicBrainz contact:
-    // the music surface then stays unwired and its routes / tools fail closed,
-    // mirroring the movie / tv legs.
-    let music_collaborators = match music::build_collaborators(
-        storage.clone(),
-        &cfg,
-        Arc::clone(&event_bus),
-        adapter_cache.clone(),
-        plex.clone(),
-        jellyfin.clone(),
-    ) {
-        Ok(Some(collaborators)) => Some(Arc::new(collaborators)),
-        Ok(None) => {
-            tracing::warn!("{MUSIC_DISABLED}");
-            None
-        }
-        Err(err) => return Err(anyhow::anyhow!(err).context("build music collaborators")),
-    };
-    // The one lock every adoption, album rescan, album the boot pass over
-    // unrecorded files judges, movie or TV import landing and music import
-    // replacement takes its turn on.
-    let adoptions = music_collaborators
-        .as_ref()
-        .map_or_else(cider_import::AdoptionLock::default, |music| {
-            music.adoptions()
-        });
-    let refile_turns = adoptions.clone();
-    let split_turns = adoptions.clone();
-
     // A file's length and fingerprint are read in a child copy of this binary,
     // never here.
     let program = std::env::current_exe()
@@ -394,32 +369,28 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         .ok()
         .map(Program::new);
 
-    // Movie-library collaborators (TMDB + Plex + the bus). `None` when TMDB has
-    // no key: the movie surface stays unwired and its routes / tools fail closed.
-    let collaborators = tmdb
-        .clone()
-        .map(|tmdb| {
-            MovieCollaborators::build(
-                storage.clone(),
-                tmdb,
-                Arc::clone(&event_bus),
-                adapter_cache.clone(),
-                plex.clone(),
-                jellyfin.clone(),
-                adoptions.clone(),
-            )
-            .measured_by(program.clone())
-        })
-        .map_or_else(
-            || {
-                tracing::warn!("{MOVIES_DISABLED}");
-                None
-            },
-            |collaborators| {
-                tracing::info!("movie library configured");
-                Some(Arc::new(collaborators))
-            },
-        );
+    let shared = SharedParts {
+        storage,
+        events: event_bus,
+        adapter_cache,
+        plex,
+        jellyfin,
+        adoptions: AdoptionLock::default(),
+        program,
+    };
+
+    // `None` when Settings → Media servers sets no MusicBrainz contact: the music
+    // surface then stays unwired and its routes / tools fail closed, mirroring
+    // the movie / tv legs.
+    let music_collaborators = match music::build_collaborators(&shared, &cfg) {
+        Ok(Some(collaborators)) => Some(Arc::new(collaborators)),
+        Ok(None) => {
+            tracing::warn!("{MUSIC_DISABLED}");
+            None
+        }
+        Err(err) => return Err(anyhow::anyhow!(err).context("build music collaborators")),
+    };
+    let collaborators = build_movie_collaborators(&shared, tmdb.as_ref());
     // The REST `cider_api::ArtistLibrary` port; the unsize coercion happens at
     // the typed binding (no `as` cast). `None` when no music-metadata provider is
     // configured, leaving the surface failing closed.
@@ -434,18 +405,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         library
     });
 
-    // TV-library collaborators. One `Arc<TvCollaborators>` backs the `/api/series` port and both
-    // background loops; `None` when no series-metadata provider is configured.
-    let tv_collaborators = build_tv_collaborators(
-        &storage,
-        tmdb.as_ref(),
-        &event_bus,
-        &adapter_cache,
-        plex.as_ref(),
-        jellyfin.as_ref(),
-        &adoptions,
-    )
-    .map(|tv| Arc::new(tv.measured_by(program.clone())));
+    let tv_collaborators = build_tv_collaborators(&shared, tmdb.as_ref());
     // The REST `cider_api::SeriesLibrary` port; the unsize coercion happens at
     // the typed binding (no `as` cast). `None` when no series-metadata provider
     // is configured, leaving the surface failing closed.
@@ -459,7 +419,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // before they store a row; a save that passes restarts cider.
     let probe: Arc<dyn cider_api::CredentialProbe> = Arc::new(credential_probe::Prober::new(
         cfg.clone(),
-        adapter_cache.clone(),
+        shared.adapter_cache.clone(),
     ));
 
     // Request-orchestration collaborators: the composite port the
@@ -468,15 +428,14 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // their metadata providers + library-add path) and the shared storage. A
     // missing bundle leaves that target kind failing closed.
     let request_collaborators = Arc::new(requests::RequestCollaborators::new(
-        storage.clone(),
-        Arc::clone(&event_bus),
+        shared.storage.clone(),
+        Arc::clone(&shared.events),
         collaborators.clone(),
         tv_collaborators.clone(),
         events.clone(),
     ));
-    let removal_reconcile = Arc::clone(&request_collaborators);
     // The unsize coercion happens at the typed binding (no `as` cast).
-    let request_api: Arc<dyn cider_api::RequestOps> = request_collaborators;
+    let request_api: Arc<dyn cider_api::RequestOps> = request_collaborators.clone();
     let request_ops: Option<Arc<dyn cider_api::RequestOps>> = Some(request_api);
 
     // Browse-discovery port for the public `/api/request/browse/*` surface. Built
@@ -496,10 +455,10 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // daily loop, so the two never run at once (unconfigured Plex is a 409 on
     // run-now, an idle loop otherwise).
     let cleanup_engine = cleanup::CleanupEngine::new(
-        storage.clone(),
-        Arc::clone(&event_bus),
+        shared.storage.clone(),
+        Arc::clone(&shared.events),
         Arc::clone(&loop_publisher),
-        plex.clone(),
+        shared.plex.clone(),
     );
     let cleanup_port: Arc<dyn cider_api::CleanupPort> = Arc::new(cleanup_engine.clone());
 
@@ -518,34 +477,34 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // trait objects).
     let scan_review_decisions = ReviewDecisionLock::default();
     let scan_pipeline = Arc::new(library_scan_pipeline::CiderScanPipeline::new(
-        storage.clone(),
-        Arc::clone(&event_bus),
+        shared.storage.clone(),
+        Arc::clone(&shared.events),
         Arc::clone(&loop_publisher),
         library_scan_pipeline::ScanCollaborators {
             movie: collaborators.clone(),
             tv: tv_collaborators.clone(),
             music: music_collaborators.clone(),
-            fingerprints: program.clone(),
+            fingerprints: shared.program.clone(),
         },
-        adoptions,
+        shared.adoptions.clone(),
         scan_review_decisions.clone(),
     ));
     let scan_executor: Arc<dyn cider_api::ScanReviewExecutor> = scan_pipeline.clone();
 
     let (router, bootstrap_token) = cider_api::build_router(RouterDeps {
-        storage: storage.clone(),
+        storage: shared.storage.clone(),
         verifier,
         service_name: SERVICE_NAME,
         version: CRATE_VERSION,
         events: events.clone(),
-        adapter_cache: adapter_cache.clone(),
+        adapter_cache: shared.adapter_cache.clone(),
         movies: movie_library,
         cleanup: cleanup_port,
         scan_review_executor: scan_executor,
         scan_review_decisions,
         series: series_library,
         artists: artist_library,
-        event_bus: Arc::clone(&event_bus),
+        event_bus: Arc::clone(&shared.events),
         egress,
         trust,
         artwork,
@@ -561,7 +520,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // gate is open: once a credentialed admin exists the token is inert and
     // logging it would leak a useless secret into the journal. Emitted from the
     // ciderd target so the production default filter (ciderd=info) shows it.
-    let admin_exists = storage
+    let admin_exists = shared
+        .storage
         .users()
         .credentialed_admin_exists()
         .await
@@ -574,140 +534,22 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         );
     }
 
-    // The hard-link check runs at boot and again after every download-client or
-    // root-folder write, for the life of the process. Advisory only, so it is
-    // spawned rather than awaited.
-    tokio::spawn(hardlink_probe::run(
-        storage.clone(),
-        adapter_cache.clone(),
-        events.clone(),
-    ));
-    let scan_hub = events.clone();
-    tokio::spawn(queue_poll::run(
-        storage.clone(),
-        adapter_cache.clone(),
-        events,
-    ));
-    // Failed-download reconciliation loop: qBittorrent never signals a bad grab,
-    // so an errored/stalled/vanished download would otherwise leave its grab stuck
-    // `grabbed` forever, blocking re-search of its target (the no-double-grab gate
-    // keys off an open grab). This loop retires those grabs — status → `failed`,
-    // release blocklisted, per-child `Failed` history (none for a Soulseek peer's
-    // fault), and the dead torrent + its partial files removed from the client.
-    // It re-reads the `reconcile_settings` row each tick, so the cadence,
-    // policy, and enabled flag all apply without a restart — always spawned, idle while the row is disabled, like the
-    // cleanup loop. The write boundary rejects a zero interval.
     let search_wakes = SearchWakes::default();
-    tokio::spawn(reconcile::run(
-        storage.clone(),
-        adapter_cache.clone(),
-        search_wakes.clone(),
-    ));
-    // Orphan `.tmp` sweep: reclaims staged temp files an
-    // interrupted or SIGKILLed import stranded under a library root. The loop's
-    // first tick is the startup sweep; it then re-reads the sweep cadence and the
-    // `.tmp` min-age from the `reconcile_settings` row each tick, so a
-    // change applies without a restart. The per-root delete is guarded and
-    // fail-closed inside `cleanup_orphan_tmps`, so an unmounted root (the music
-    // root is a separate filesystem here) is skipped, never mistaken for a
-    // directory full of orphans.
-    tokio::spawn(orphan_sweep::run(storage.clone()));
-    // Library file-row reconciliation: retire `*_files` rows whose file was
-    // deleted out-of-band so the media goes file-less and re-acquirable again. Its
-    // own slow, guarded sweep loop, independent of the grab reconciler above.
-    tokio::spawn(file_reconcile::run_file_reconcile_loop(
-        storage.clone(),
-        Arc::clone(&loop_publisher),
-    ));
-    tokio::spawn(requests::run_removal_reconcile_loop(removal_reconcile));
-    // Background indexer health re-probe, so a dead indexer is found without a
-    // manual `/test`.
-    tokio::spawn(indexer_health::run_health_reprobe_loop(
-        storage.clone(),
-        adapter_cache.clone(),
-    ));
-    // An slskd hung half way through a disconnect is asked to reconnect,
-    // never restarted.
-    tokio::spawn(soulseek_reconnect::run(
-        storage.clone(),
-        adapter_cache.clone(),
-    ));
-    // The watched-media cleanup loop is DB-driven, not a fixed-interval
-    // job: it re-reads the `cleanup_settings` row every poll so a policy or
-    // cadence change applies without a restart, and stays idle until enabled.
-    tokio::spawn(cleanup::run_cleanup_loop(cleanup_engine));
-    // First-run library scan: the walk → parse → match → adopt
-    // engine, spawned like the other DB-driven background loops and idle until an
-    // operator starts a scan. Wired even when some providers are unconfigured —
-    // those media types route their units to review as no-match rather than
-    // silently skipping, so a misconfiguration stays visible. Built before the
-    // acquisition-loop blocks below consume the collaborator bundles.
-    {
-        let scan_seam: Arc<dyn library_scan::ScanPipeline> = scan_pipeline.clone();
-        let scan_engine = Arc::new(library_scan::LibraryScanEngine::new(
-            storage.clone(),
-            scan_hub,
-            scan_seam,
-        ));
-        tokio::spawn(library_scan::run_library_scan_loop(scan_engine));
-        tokio::spawn(library_scan_pipeline::run_review_rejudge(
-            Arc::clone(&scan_pipeline),
-            plex,
-        ));
-    }
-    // The boot re-file moves each grabbed episode file onto the episode its
-    // release's title names; shutdown waits for it up to the drain deadline,
-    // so a stop rarely falls between the record of its moves and their renames.
-    let refile = tv_collaborators.as_ref().map(|tv| {
-        let storage = storage.clone();
-        let notifiers = tv.notifiers().to_vec();
-        tokio::spawn(async move {
-            cider_import::tv::refile::run(&storage, &notifiers, &refile_turns, Timestamp::now())
-                .await;
-        })
-    });
-    // Awaited at shutdown, as the re-file is, so a stop rarely falls between
-    // the record of its moves and their unlinks.
-    let (splitting, split_done) = tokio::sync::oneshot::channel::<()>();
-    let split = music_collaborators.as_ref().map(|music| {
-        let storage = storage.clone();
-        let notifiers = music.notifiers().to_vec();
-        tokio::spawn(async move {
-            // Dropped however the split ends, which starts the recording below.
-            let _splitting = splitting;
-            cider_import::music::folder_split::run(
-                &storage,
-                &notifiers,
-                &split_turns,
-                Timestamp::now(),
-            )
-            .await;
-        })
-    });
-    // The split first, so a file is judged in the folder it ends in; the
-    // re-judge of recorded files next, so a file lying unrecorded may take a
-    // track it emptied. Awaited at shutdown like the split, and told of the
-    // stop, after which it starts nothing.
-    let boot_stopping = Arc::new(AtomicBool::new(false));
-    let recording = music_collaborators.as_ref().map(|music| {
-        let music = Arc::clone(music);
-        let library = Arc::clone(&loop_publisher);
-        let stopping = Arc::clone(&boot_stopping);
-        tokio::spawn(async move {
-            split_done.await.ok();
-            music
-                .rejudge_recorded_files(
-                    library.as_ref(),
-                    program.as_ref(),
-                    &stopping,
-                    Timestamp::now(),
-                )
-                .await;
-            music
-                .record_unrecorded_files(library.as_ref(), Timestamp::now())
-                .await;
-        })
-    });
+    loops::start_shared(
+        &shared,
+        &events,
+        &loop_publisher,
+        &search_wakes,
+        request_collaborators,
+        cleanup_engine,
+        scan_pipeline,
+    );
+    let boot_passes = BootPasses::start(
+        tv_collaborators.as_ref(),
+        music_collaborators.as_ref(),
+        shared.program.as_ref(),
+        &loop_publisher,
+    );
     // Each acquisition loop below re-reads its cadence (and per-tick window) from
     // the `webhooks_settings` row every cycle, so an
     // import-poll / RSS-sync / re-search / episode-sync change applies without a
@@ -716,13 +558,13 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // A leg with no bundle here gets its loops when a metadata save restarts
     // cider.
     if let Some(collaborators) = &collaborators {
-        library_loops::start_movie(collaborators, &loop_publisher, &search_wakes);
+        loops::start_movie(collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(tv_collaborators) = &tv_collaborators {
-        library_loops::start_tv(tv_collaborators, &loop_publisher, &search_wakes);
+        loops::start_tv(tv_collaborators, &loop_publisher, &search_wakes);
     }
     if let Some(music_collaborators) = &music_collaborators {
-        library_loops::start_music(music_collaborators, &loop_publisher, &search_wakes);
+        loops::start_music(music_collaborators, &loop_publisher, &search_wakes);
     }
     let listener = tokio::net::TcpListener::bind(cfg.server.bind_address())
         .await
@@ -733,25 +575,12 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         router,
         restart,
         cfg.server.shutdown_timeout(),
-        &boot_stopping,
+        &boot_passes,
     )
     .await?;
 
-    if let Some(refile) = refile {
-        finish_boot_pass(refile, "episode re-file", stop.deadline).await;
-    }
-    if let Some(split) = split {
-        finish_boot_pass(split, "album folder split", stop.deadline).await;
-    }
-    if let Some(recording) = recording {
-        finish_boot_pass(
-            recording,
-            "re-judge of recorded and recording of unrecorded album files",
-            stop.deadline,
-        )
-        .await;
-    }
-    storage.close().await;
+    boot_passes.finish(stop.deadline).await;
+    shared.storage.close().await;
     tracing::info!("ciderd stopped");
     Ok(stop)
 }
@@ -761,7 +590,7 @@ async fn serve_until_stopped(
     router: axum::Router,
     restart: cider_api::RestartTrigger,
     bound: Duration,
-    boot_passes_stopping: &AtomicBool,
+    boot_passes: &BootPasses,
 ) -> Result<Stop> {
     let stopped = Arc::new(AtomicBool::new(false));
     let drain = Arc::new(tokio::sync::Notify::new());
@@ -778,7 +607,7 @@ async fn serve_until_stopped(
         .into_future(),
     );
     shutdown_or_restart(restart, Arc::clone(&stopped)).await;
-    boot_passes_stopping.store(true, Ordering::Release);
+    boot_passes.stop();
     let deadline = Instant::now() + bound;
     drain.notify_one();
     match tokio::time::timeout_at(deadline.into(), &mut server).await {
@@ -802,50 +631,39 @@ async fn serve_until_stopped(
     Ok(Stop { exit, deadline })
 }
 
-async fn finish_boot_pass(pass: tokio::task::JoinHandle<()>, label: &str, deadline: Instant) {
-    if !pass.is_finished() {
-        tracing::info!(pass = label, "waiting for a boot pass to finish");
-    }
-    match tokio::time::timeout_at(deadline.into(), pass).await {
-        Ok(Ok(())) => {}
-        Ok(Err(err)) => tracing::error!(pass = label, error = %err, "a boot pass task failed"),
-        Err(_elapsed) => {
-            tracing::warn!(
-                pass = label,
-                "a boot pass was still running at the shutdown deadline"
-            );
-        }
-    }
+// `None` when TMDB has no key: the movie surface then stays unwired and its
+// routes / tools fail closed.
+fn build_movie_collaborators(
+    shared: &SharedParts,
+    tmdb: Option<&Arc<TmdbProvider>>,
+) -> Option<Arc<MovieCollaborators>> {
+    tmdb.map_or_else(
+        || {
+            tracing::warn!("{MOVIES_DISABLED}");
+            None
+        },
+        |tmdb| {
+            let collaborators = MovieCollaborators::build(shared, Arc::clone(tmdb));
+            tracing::info!("movie library configured");
+            Some(Arc::new(collaborators))
+        },
+    )
 }
 
+// `None` when TMDB, the series provider too, has no key.
 fn build_tv_collaborators(
-    storage: &Storage,
+    shared: &SharedParts,
     tmdb: Option<&Arc<TmdbProvider>>,
-    event_bus: &Arc<cider_events::EventBus>,
-    adapter_cache: &cider_search::AdapterCache,
-    plex: Option<&Arc<cider_mediaserver::PlexClient>>,
-    jellyfin: Option<&Arc<cider_mediaserver::JellyfinClient>>,
-    adoptions: &cider_import::AdoptionLock,
-) -> Option<TvCollaborators> {
-    tmdb.map(|tmdb| {
-        TvCollaborators::build(
-            storage.clone(),
-            Arc::<TmdbProvider>::clone(tmdb),
-            Arc::clone(event_bus),
-            adapter_cache.clone(),
-            plex.cloned(),
-            jellyfin.cloned(),
-            adoptions.clone(),
-        )
-    })
-    .map_or_else(
+) -> Option<Arc<TvCollaborators>> {
+    tmdb.map_or_else(
         || {
             tracing::warn!("{SERIES_DISABLED}");
             None
         },
-        |tv_collaborators| {
+        |tmdb| {
+            let collaborators = TvCollaborators::build(shared, Arc::<TmdbProvider>::clone(tmdb));
             tracing::info!("tv library + import + rss sync configured");
-            Some(tv_collaborators)
+            Some(Arc::new(collaborators))
         },
     )
 }
@@ -1013,16 +831,115 @@ mod boot_clients_test {
 
     use cider_common::config::SecretString;
     use cider_common::settings_validation::EgressPolicy;
-    use cider_events::{BusConfig, EventBus};
+    use cider_download::DownloadClientKind;
     use cider_mediaserver::LibraryNotifier;
-    use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
-    use cider_search::AdapterCache;
     use cider_storage::test_util::{TestStorage, storage};
+    use futures_util::FutureExt as _;
 
+    use crate::acquire::import_loop::ImportLeg;
+    use crate::acquire::shared::test::seed_client;
+    use crate::acquire::test_support::quiet_bus;
+    use crate::acquire::{EnabledClient, enabled_download_clients};
     use crate::adapters;
     use crate::config::{CiderdConfig, JellyfinBlock, PlexBlock};
     use crate::movies::MovieCollaborators;
+    use crate::music::{self, MusicCollaborators};
+    use crate::shared_parts::SharedParts;
     use crate::tv::TvCollaborators;
+
+    struct Bundles {
+        movie: Arc<MovieCollaborators>,
+        tv: Arc<TvCollaborators>,
+        music: Arc<MusicCollaborators>,
+    }
+
+    impl Bundles {
+        // As the composition root wires them once every provider is configured.
+        fn over(shared: &SharedParts) -> Self {
+            let mut config = CiderdConfig::default();
+            config.metadata.tmdb.api_key = Some(SecretString::new("key".to_owned()));
+            config.metadata.music.user_agent = Some("cider/0.1.0 (you@example.com)".to_owned());
+            let tmdb = adapters::build_tmdb(&config.metadata.tmdb)
+                .expect("the TMDB block builds")
+                .map(Arc::new);
+            Self {
+                movie: super::build_movie_collaborators(shared, tmdb.as_ref())
+                    .expect("a TMDB provider wires the movie bundle"),
+                tv: super::build_tv_collaborators(shared, tmdb.as_ref())
+                    .expect("a TMDB provider wires the TV bundle"),
+                music: music::build_collaborators(shared, &config)
+                    .expect("build the music bundle")
+                    .map(Arc::new)
+                    .expect("a User-Agent-configured config wires the music bundle"),
+            }
+        }
+    }
+
+    // Two locks would let two settles judge the same copies at once.
+    #[tokio::test]
+    async fn every_bundle_takes_its_turn_on_the_one_adoption_lock() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let shared = SharedParts::for_tests(storage, Arc::new(quiet_bus().0));
+        let bundles = Bundles::over(&shared);
+        let locks = [
+            ("movie", bundles.movie.adoptions().clone()),
+            ("tv", bundles.tv.adoptions().clone()),
+            ("music", bundles.music.adoptions()),
+        ];
+
+        let turn = shared.adoptions.turn().await;
+        for (leg, lock) in &locks {
+            assert!(
+                lock.turn().now_or_never().is_none(),
+                "the {leg} bundle waits while the shared turn is taken",
+            );
+        }
+        drop(turn);
+        for (leg, lock) in &locks {
+            assert!(
+                lock.turn().now_or_never().is_some(),
+                "the {leg} bundle gets its turn once the shared one is given back",
+            );
+        }
+        shared.storage.close().await;
+    }
+
+    // The cache holds the live clients with their sessions and the Soulseek
+    // search budget, so a second one would sign in twice and spend it twice.
+    #[tokio::test]
+    async fn every_bundle_reaches_a_download_client_through_the_one_adapter_cache() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        seed_client(
+            &storage,
+            DownloadClientKind::Qbittorrent,
+            "https://qbit.example",
+        )
+        .await;
+        let shared = SharedParts::for_tests(storage, Arc::new(quiet_bus().0));
+        let bundles = Bundles::over(&shared);
+
+        let cached = enabled_download_clients(&shared.storage, &shared.adapter_cache)
+            .await
+            .expect("the shared cache's clients");
+        let [cached] = cached.as_slice() else {
+            panic!("one client is enabled, got {}", cached.len());
+        };
+        for (leg, clients) in [
+            ("movie", ImportLeg::clients(&bundles.movie).await),
+            ("tv", ImportLeg::clients(&bundles.tv).await),
+            ("music", ImportLeg::clients(&bundles.music).await),
+        ] {
+            let clients = clients.expect("the bundle's clients");
+            assert!(
+                matches!(
+                    clients.as_slice(),
+                    [EnabledClient { client, .. }] if Arc::ptr_eq(client, &cached.client)
+                ),
+                "the {leg} bundle reuses the client the shared cache built",
+            );
+        }
+        shared.storage.close().await;
+    }
 
     // The composition root builds one Plex and one Jellyfin client and hands
     // them to every bundle, so each bundle refreshes through those very
@@ -1030,12 +947,6 @@ mod boot_clients_test {
     #[tokio::test]
     async fn every_bundle_serves_the_one_boot_plex_and_jellyfin_client() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let (bus, _dispatcher) =
-            EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-        let events = Arc::new(bus);
-        let mut config = CiderdConfig::default();
-        config.metadata.tmdb.api_key = Some(SecretString::new("key".to_owned()));
-        config.metadata.music.user_agent = Some("cider/0.1.0 (you@example.com)".to_owned());
         let plex = adapters::build_plex(
             &PlexBlock {
                 url: Some("http://127.0.0.1:1".to_owned()),
@@ -1056,51 +967,19 @@ mod boot_clients_test {
         .expect("the Jellyfin block builds")
         .map(Arc::new);
 
-        let movie = MovieCollaborators::build(
-            storage.clone(),
-            crate::adapters::build_tmdb(&config.metadata.tmdb)
-                .expect("the TMDB block builds")
-                .map(Arc::new)
-                .expect("a TMDB key builds the provider"),
-            Arc::clone(&events),
-            AdapterCache::default(),
-            plex.clone(),
-            jellyfin.clone(),
-            cider_import::AdoptionLock::default(),
-        );
-        let tv = TvCollaborators::build(
-            storage.clone(),
-            crate::adapters::build_tmdb(&config.metadata.tmdb)
-                .expect("the TMDB block builds")
-                .map(
-                    |tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> {
-                        Arc::new(tmdb)
-                    },
-                )
-                .expect("a TMDB key builds the provider"),
-            Arc::clone(&events),
-            AdapterCache::default(),
-            plex.clone(),
-            jellyfin.clone(),
-            cider_import::AdoptionLock::default(),
-        );
-        let music = crate::music::build_collaborators(
-            storage.clone(),
-            &config,
-            Arc::clone(&events),
-            AdapterCache::default(),
-            plex.clone(),
-            jellyfin.clone(),
-        )
-        .expect("build the music bundle")
-        .expect("a User-Agent-configured config wires the music bundle");
+        let shared = SharedParts {
+            plex: plex.clone(),
+            jellyfin: jellyfin.clone(),
+            ..SharedParts::for_tests(storage, Arc::new(quiet_bus().0))
+        };
+        let bundles = Bundles::over(&shared);
 
         let plex: Arc<dyn LibraryNotifier> = plex.expect("a Plex client");
         let jellyfin: Arc<dyn LibraryNotifier> = jellyfin.expect("a Jellyfin client");
         for (leg, served) in [
-            ("movie", movie.notifiers()),
-            ("tv", tv.notifiers()),
-            ("music", music.notifiers()),
+            ("movie", bundles.movie.notifiers()),
+            ("tv", bundles.tv.notifiers()),
+            ("music", bundles.music.notifiers()),
         ] {
             assert!(
                 matches!(
@@ -1110,48 +989,20 @@ mod boot_clients_test {
                 "the {leg} bundle serves the boot Plex client, then the boot Jellyfin client",
             );
         }
-        storage.close().await;
+        shared.storage.close().await;
     }
 
     #[tokio::test]
     async fn the_movie_and_tv_bundles_share_one_tmdb_provider() {
         let TestStorage { storage, dir: _dir } = storage().await;
-        let (bus, _dispatcher) =
-            EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-        let events = Arc::new(bus);
-        let tmdb = Arc::new(
-            TmdbProvider::create(TmdbConfig::new("key".to_owned()).expect("config"))
-                .expect("provider"),
-        );
-
-        let movie = MovieCollaborators::build(
-            storage.clone(),
-            Arc::clone(&tmdb),
-            Arc::clone(&events),
-            AdapterCache::default(),
-            None,
-            None,
-            cider_import::AdoptionLock::default(),
-        );
-        let tv = super::build_tv_collaborators(
-            &storage,
-            Some(&tmdb),
-            &events,
-            &AdapterCache::default(),
-            None,
-            None,
-            &cider_import::AdoptionLock::default(),
-        )
-        .expect("a TMDB provider wires the TV bundle");
+        let shared = SharedParts::for_tests(storage, Arc::new(quiet_bus().0));
+        let bundles = Bundles::over(&shared);
 
         assert_eq!(
-            (true, Arc::as_ptr(&tmdb).cast::<()>()),
-            (
-                Arc::ptr_eq(&movie.tmdb(), &tmdb),
-                Arc::as_ptr(&tv.series()).cast::<()>(),
-            ),
+            Arc::as_ptr(&bundles.movie.tmdb()).cast::<()>(),
+            Arc::as_ptr(&bundles.tv.series()).cast::<()>(),
             "both bundles hold the one provider",
         );
-        storage.close().await;
+        shared.storage.close().await;
     }
 }

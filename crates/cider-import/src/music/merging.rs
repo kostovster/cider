@@ -22,8 +22,8 @@ use crate::place::TitleFolder;
 use crate::reference;
 use crate::settle;
 
-use super::CandidateTrack;
 use super::duplicates::{self, AloneVerdict, HeldFile, HeldFiles};
+use super::matching::CandidateTrack;
 use super::settling::{self, Naming, Placing, Staging, Target};
 
 /// What became of two albums of one artist whose tracks carry the same

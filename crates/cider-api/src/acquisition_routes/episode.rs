@@ -21,7 +21,7 @@ use crate::acquisition_routes::view::{
     AcquisitionFacts, AcquisitionGate, AcquisitionStatusView, EpisodeSeasonView,
 };
 use crate::config_routes::time;
-use crate::library_state::in_flight_handles;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 /// `GET /api/episodes/{id}/acquisition` — why an episode is or is not
@@ -101,7 +101,12 @@ async fn episode_status(
             airing,
             holding,
             open,
-            in_flight: open && episode_in_flight(storage, hub, series_id, id).await?,
+            in_flight: open
+                && InFlight::read(storage, hub)
+                    .await?
+                    .episodes_of(storage, series_id)
+                    .await?
+                    .contains(&id),
             failures: storage.episode_history().consecutive_failures(id).await?,
             last_search_at: storage.episodes().last_search_at(id).await?,
         },
@@ -144,20 +149,6 @@ async fn episode_status(
     Ok(AcquisitionStatusView::assemble(
         &facts, records, season, now,
     ))
-}
-
-async fn episode_in_flight(
-    storage: &Storage,
-    hub: &EventHub,
-    series_id: i64,
-    episode_id: i64,
-) -> Result<bool, CiderError> {
-    let handles = in_flight_handles(storage, hub).await?;
-    Ok(
-        crate::library_state::downloading_episode_ids(storage, &handles, series_id)
-            .await?
-            .contains(&episode_id),
-    )
 }
 
 /// The monitored episodes of `episodes`, all of series `series_id`, whose

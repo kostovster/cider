@@ -239,8 +239,7 @@ impl WikimediaClient {
             pairs.append_pair(PARAM_SITEFILTER, SITELINK_ENWIKI);
             pairs.append_pair(PARAM_FORMAT, FORMAT_JSON);
         }
-        let value = self.http.get_json(&url).await?;
-        let response: WikidataResponse = provider_http::decode(value, "wikidata entities")?;
+        let response: WikidataResponse = self.http.get(&url, "wikidata entities").await?;
         Ok(response
             .entities
             .into_iter()
@@ -257,8 +256,7 @@ impl WikimediaClient {
             .config
             .wikipedia_base_url
             .endpoint(&[&WIKIPEDIA_SUMMARY_PATH[..], &[title]].concat());
-        let value = self.http.get_json(&url).await?;
-        let summary: WikipediaSummary = provider_http::decode(value, "wikipedia summary")?;
+        let summary: WikipediaSummary = self.http.get(&url, "wikipedia summary").await?;
         if summary.summary_type.as_deref() == Some(SUMMARY_TYPE_DISAMBIGUATION) {
             return Ok((None, None));
         }

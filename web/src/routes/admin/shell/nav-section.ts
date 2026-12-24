@@ -1,4 +1,6 @@
+import { REQUESTS_PATH } from "@/lib/pages";
 import { SETTINGS_ROOT } from "@/lib/settingsSections";
+import { titlesRoot } from "@/lib/titlePath";
 
 /** A navigation item of the admin shell: a sidebar item on desktop, a tab on the phone. */
 export type NavSection = "home" | "movies" | "series" | "music" | "requests" | "settings";
@@ -7,11 +9,11 @@ export type NavSection = "home" | "movies" | "series" | "music" | "requests" | "
 type Viewport = "desktop" | "phone";
 
 const SECTION_PREFIXES: readonly (readonly [string, NavSection])[] = [
-  ["/admin/movies", "movies"],
-  ["/admin/series", "series"],
-  ["/admin/artists", "music"],
-  ["/admin/albums", "music"],
-  ["/admin/requests", "requests"],
+  [titlesRoot("movie"), "movies"],
+  [titlesRoot("series"), "series"],
+  [titlesRoot("artist"), "music"],
+  [titlesRoot("album"), "music"],
+  [REQUESTS_PATH, "requests"],
   [SETTINGS_ROOT, "settings"],
 ];
 

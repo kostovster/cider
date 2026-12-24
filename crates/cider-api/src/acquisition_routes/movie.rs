@@ -19,6 +19,7 @@ use crate::acquisition_routes::view::{
     AcquisitionFacts, AcquisitionGate, AcquisitionStatusView, ReleaseGateView,
 };
 use crate::config_routes::time;
+use crate::library_state::InFlight;
 use crate::ws::EventHub;
 
 /// `GET /api/movies/{id}/acquisition` — why a movie is or is not downloading.
@@ -66,7 +67,9 @@ pub(crate) async fn movie_status(
             has_file: tracked.last_imported_at.is_some(),
             open,
             in_flight: open
-                && shared::target_in_flight(storage, hub, GrabTargetKind::Movie, id).await?,
+                && InFlight::read(storage, hub)
+                    .await?
+                    .has(GrabTargetKind::Movie, id),
             failures: storage.movie_history().consecutive_failures(id).await?,
             searched: searched_item(storage, &tracked, now).await?,
             better_copy: better_copy(storage, &tracked).await?,
@@ -193,15 +196,14 @@ fn movie_facts(
 }
 
 /// What the acquisition read says of the automatic search of each monitored
-/// movie of `movies`, keyed by id; `downloading` holds the in-flight grab
-/// targets.
+/// movie of `movies`, keyed by id.
 ///
 /// # Errors
 /// A storage error from the grab, file, profile, history or settings reads.
 pub(crate) async fn schedules<'movie, I>(
     storage: &Storage,
     movies: I,
-    downloading: &HashSet<(GrabTargetKind, i64)>,
+    in_flight: &InFlight,
     now: Timestamp,
 ) -> Result<HashMap<i64, MovieSchedule>, CiderError>
 where
@@ -229,7 +231,7 @@ where
             MovieRecords {
                 has_file: tracked.last_imported_at.is_some(),
                 open,
-                in_flight: open && downloading.contains(&(GrabTargetKind::Movie, id)),
+                in_flight: open && in_flight.has(GrabTargetKind::Movie, id),
                 failures: storage.movie_history().consecutive_failures(id).await?,
                 searched: searched_item(storage, tracked, now).await?,
                 better_copy: better_copy(storage, tracked).await?,

@@ -18,6 +18,19 @@ use crate::weigh::{Held, Pick, Supersession};
 // imported as the feature.
 const SAMPLE_MARKER: &str = "sample";
 
+// The file of a download that lands and the library name it takes.
+#[derive(Debug, Clone, Copy)]
+pub struct Paths<'landing> {
+    pub source: &'landing Path,
+    pub destination: &'landing Path,
+}
+
+impl Paths<'_> {
+    pub async fn stage_and_commit(self) -> Result<(), FileOpError> {
+        fs::staging::stage_and_commit(self.source, self.destination).await
+    }
+}
+
 // Whom the library row at an existing destination records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DestinationRecord {
@@ -219,8 +232,7 @@ pub fn preference_rank(tier: QualityTier, profile: &QualityProfile) -> usize {
 pub async fn unfinished<Row>(
     pick: Option<&Pick>,
     held: &[Held<Row>],
-    source: &Path,
-    destination: &Path,
+    paths: Paths<'_>,
 ) -> Result<Option<Row>, ImportError>
 where
     Row: VideoRow,
@@ -228,12 +240,14 @@ where
     let recorded = pick.and_then(|pick| {
         held.iter()
             .map(|held| &held.row)
-            .find(|row| pick.landed(*row) && Path::new(row.path()) == destination)
+            .find(|row| pick.landed(*row) && Path::new(row.path()) == paths.destination)
     });
     Ok(match recorded {
-        Some(row) if fs::exists(destination).await? => {
-            let (source, on_disk) = (file_size(source).await?, file_size(destination).await?);
-            let was_there = written_at(destination).await? <= SystemTime::from(row.recorded_at());
+        Some(row) if fs::exists(paths.destination).await? => {
+            let source = file_size(paths.source).await?;
+            let on_disk = file_size(paths.destination).await?;
+            let was_there =
+                written_at(paths.destination).await? <= SystemTime::from(row.recorded_at());
             (was_there && row.size_bytes() == source && row.size_bytes() != on_disk)
                 .then(|| row.clone())
         }
@@ -248,8 +262,7 @@ pub async fn at_destination<Row, Outcome, Colliding>(
     unfinished: Option<Row>,
     pick: Option<&Pick>,
     supersession: &Supersession<Row>,
-    source: &Path,
-    destination: &Path,
+    paths: Paths<'_>,
     ruler: Ruler<'_>,
     collision: Colliding,
 ) -> Result<AtDestination<Row, Outcome>, ImportError>
@@ -259,12 +272,14 @@ where
 {
     let found = if let Some(recorded) = unfinished {
         AtDestination::Unfinished(recorded)
-    } else if !fs::exists(destination).await? {
+    } else if !fs::exists(paths.destination).await? {
         AtDestination::Free
     } else if pick.is_some()
-        && supersession.replaces(destination)
+        && supersession.replaces(paths.destination)
         && matches!(
-            DestinationRecord::Ours.judge(source, destination).await?,
+            DestinationRecord::Ours
+                .judge(paths.source, paths.destination)
+                .await?,
             CollisionVerdict::Conflict
         )
     {
@@ -273,7 +288,9 @@ where
         AtDestination::Collided(collision.await?)
     };
     if !matches!(found, AtDestination::Collided(Collided::Settled(_))) {
-        ruler.admit(source, supersession, pick.is_some()).await?;
+        ruler
+            .admit(paths.source, supersession, pick.is_some())
+            .await?;
     }
     Ok(found)
 }
@@ -281,11 +298,10 @@ where
 pub async fn finish<Row>(
     storage: &Storage,
     media: MediaType,
-    source: &Path,
-    destination: &Path,
+    paths: Paths<'_>,
     recorded: Row,
 ) -> Result<Row, ImportError> {
-    land_over(storage, media, source, destination, |_size_bytes| {
+    land_over(storage, media, paths, |_size_bytes| {
         std::future::ready(Ok(recorded))
     })
     .await
@@ -301,15 +317,17 @@ async fn written_at(path: &Path) -> Result<SystemTime, ImportError> {
     .await
 }
 
-// Land `source` at `destination`, a name one of the files it replaces holds:
+// Land the source at its destination, a name one of the files it replaces holds:
 // staged beside it, recorded at the staged copy's size, then renamed over it. A
 // failed record leaves the held file and no staged copy; a failed rename leaves
 // the held file under the new row, which the download's next pass finishes.
 pub async fn land_over<R, F, Recording>(
     storage: &Storage,
     media: MediaType,
-    source: &Path,
-    destination: &Path,
+    Paths {
+        source,
+        destination,
+    }: Paths<'_>,
     record: F,
 ) -> Result<R, ImportError>
 where

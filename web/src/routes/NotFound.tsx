@@ -15,6 +15,7 @@ import { Link } from "react-router";
 
 import { EmptyState } from "@/components/primitives/empty-state";
 import { Button } from "@/components/ui/button";
+import { ADMIN_HOME, PORTAL_HOME, PORTAL_ROOT } from "@/lib/pages";
 
 /** Unmatched URL outside either shell — offers both entry points. */
 export function NotFound() {
@@ -28,10 +29,10 @@ export function NotFound() {
         action={
           <div className="flex flex-wrap justify-center gap-2">
             <Button asChild>
-              <Link to="/admin">Go to Home</Link>
+              <Link to={ADMIN_HOME}>Go to Home</Link>
             </Button>
             <Button asChild variant="outline">
-              <Link to="/request">Request a title</Link>
+              <Link to={PORTAL_ROOT}>Request a title</Link>
             </Button>
           </div>
         }
@@ -50,7 +51,7 @@ export function RequestNotFound() {
         description="That address does not match anything in the request portal."
         action={
           <Button asChild>
-            <Link to="/request/browse">Browse titles</Link>
+            <Link to={PORTAL_HOME}>Browse titles</Link>
           </Button>
         }
       />

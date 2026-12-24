@@ -11,9 +11,10 @@ use super::item::{
     pigs_name, row, slskd_answering, soulseek_fake,
 };
 use super::{
-    RELEASE_MAGNET, RELEASE_TITLE, no_throttle, qbit_router, quiet_collaborators,
-    seed_download_client, seed_indexer, seed_soulseek_indexer,
+    RELEASE_MAGNET, RELEASE_TITLE, qbit_router, quiet_collaborators, seed_download_client,
+    seed_indexer, seed_soulseek_indexer,
 };
+use crate::acquire::test_support::no_throttle;
 
 const FLAC_FOLDER: &str = "Music/Pink Floyd/Animals [FLAC]";
 
