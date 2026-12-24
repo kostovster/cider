@@ -451,11 +451,6 @@ fn to_search_result(view: &ReleaseView) -> SearchResult {
         release_id: view.release_id.clone(),
         title: view.title.clone(),
         download_url: view.download_url.clone(),
-        size_bytes: view.size_bytes,
-        seeders: view.seeders,
-        score_total: view.score.total,
-        quality: view.quality.as_str().to_owned(),
-        published_at: view.published_at,
         tracker: Some(view.served_by.clone()),
     }
 }

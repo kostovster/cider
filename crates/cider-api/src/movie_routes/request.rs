@@ -139,11 +139,6 @@ impl From<GrabReleaseRequest> for SearchResult {
             release_id: request.release_id,
             title: request.title,
             download_url: request.download_url,
-            size_bytes: request.size_bytes,
-            seeders: request.seeders,
-            score_total: request.score_total,
-            quality: String::new(),
-            published_at: 0,
             tracker: request.indexer,
         }
     }

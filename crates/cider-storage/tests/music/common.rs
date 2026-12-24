@@ -1,6 +1,6 @@
 use cider_core::{
-    Album, AlbumEdition, Artist, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType,
-    MetadataProfile, QualityTier, ReleaseType, Track, TrackHistoryKind,
+    AlbumEdition, EditionExtra, GrabStatus, GrabTargetKind, MbId, MediaType, QualityTier,
+    ReleaseType, TrackHistoryKind,
 };
 use cider_storage::repo::{
     DayOffset, EditionRewrite, EditionTrack, KeptTrack, NewAlbum, NewArtist, NewTrack,
@@ -331,17 +331,6 @@ pub async fn album_with_tracks(
         tracks.push(track.id);
     }
     (album, tracks)
-}
-
-// Anchor the imported domain types so an unused-import lint does not mask a
-// genuine surface gap while the implementation is still red.
-#[allow(dead_code)]
-fn _domain_types_referenced(
-    _artist: Artist,
-    _album: Album,
-    _track: Track,
-    _profile: MetadataProfile,
-) {
 }
 
 pub async fn seed_edition_album(storage: &Storage) -> EditionAlbum {

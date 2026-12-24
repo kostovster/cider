@@ -11,9 +11,7 @@ use cider_storage::GrabbedBy;
 
 use crate::error::ImportError;
 
-/// One search result a [`MovieSearchPort`] returns.
-///
-/// The import-local projection of a ranked, non-disqualified release.
+/// The release chosen to be grabbed for a movie.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
     /// Stable content-derived id (the search layer's SHA-256 of the URL).
@@ -22,17 +20,6 @@ pub struct SearchResult {
     pub title: String,
     /// Magnet, `.torrent` or `.nzb` URL — the download target.
     pub download_url: String,
-    /// Total release size in bytes.
-    pub size_bytes: u64,
-    /// Seeder count, when the tracker reported it.
-    pub seeders: Option<u32>,
-    /// Total score against the active profile (higher is better).
-    pub score_total: i32,
-    /// Resolved quality-tier discriminant for this release.
-    pub quality: String,
-    /// Publication time as a Unix timestamp in whole seconds; `0` when the
-    /// indexer reported no date.
-    pub published_at: i64,
     /// Indexer the release was found on, when known.
     pub tracker: Option<String>,
 }

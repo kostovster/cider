@@ -996,11 +996,6 @@ async fn a_download_completing_before_its_grab_is_recorded_still_lands_linked_to
         release_id: "rid-fast".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:fastfinish".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
@@ -1077,11 +1072,6 @@ async fn a_hand_picked_better_copy_replaces_the_held_file_whatever_its_content()
         release_id: "rid-picked".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
@@ -1211,11 +1201,6 @@ async fn a_hand_picked_copy_replaces_a_better_file_at_the_cutoff() {
         release_id: "rid-picked".to_owned(),
         title: "Test.Movie.2024.1080p.WEB-DL".to_owned(),
         download_url: "magnet:?xt=urn:btih:pickedbyhand".to_owned(),
-        size_bytes: 700 * 1024 * 1024,
-        seeders: Some(10),
-        score_total: 100,
-        quality: "WEBDL-1080p".to_owned(),
-        published_at: 1,
         tracker: None,
     };
 
