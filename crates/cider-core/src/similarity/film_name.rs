@@ -107,13 +107,13 @@ pub struct TitledWork<'work> {
     pub year: Option<u16>,
 }
 
-/// Whether `release` names something other than `library` by carrying extra
-/// title words around it.
+/// Whether `release` carries title words of its own around `library`'s title.
 ///
-/// Case and punctuation aside, only articles and a year may stand before the
-/// library's title, and after it only edition, language and dub words, a year, or
-/// `AKA` and a name of no sequel when both years are known and agree. A release
-/// that does not hold the title answers `false`: it may be a localised name.
+/// Case and punctuation aside, only articles and years may stand before the
+/// library's title, and after it only these, edition, language and dub words, or
+/// at once `AKA` and a name holding neither the title again nor a sequel word
+/// (`part`, `ii`), if both years are known and at most one apart. A release
+/// without the title answers `false`: it may be a localised name.
 #[must_use]
 pub fn title_carries_extra_tokens(library: TitledWork<'_>, release: TitledWork<'_>) -> bool {
     let library_tokens = super::title_tokens(library.title);

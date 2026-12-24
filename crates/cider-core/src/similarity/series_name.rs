@@ -194,13 +194,13 @@ impl TryFrom<SeriesAliasFields> for SeriesAlias {
     }
 }
 
-/// Whether `release_name`, the run a TV release carries before its season
-/// marker, names `series` rather than another show.
+/// Whether `release_name`, a TV release up to its season marker, names `series`.
 ///
-/// It opens with one of the series' titles or aliases, behind articles only, and
-/// nothing follows but a year agreeing with the first-air year (an alias's own)
-/// or a country code, which must be the title's where that has one in brackets.
-/// Of several names separated by ` / `, one naming the series is enough.
+/// It opens with one of the series' titles or aliases, behind articles only. Only
+/// a country code (the one the title has in parentheses, else `us`, `uk`, `au`,
+/// `nz` or `ca`) and a year at most one from the first-air year (else the title's
+/// in parentheses; an alias's own; any when none is known) may follow. Of several
+/// names separated by ` / `, one naming the series is enough.
 #[must_use]
 pub fn release_names_the_series(series: TitledSeries<'_>, release_name: &str) -> bool {
     let titles = series.titles();
