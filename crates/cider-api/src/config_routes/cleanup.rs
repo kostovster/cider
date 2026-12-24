@@ -84,7 +84,7 @@ impl<'accounts> WatchAccounts<'accounts> {
 
 /// One movie a run removed (or would remove).
 // The activity timeline reads `movie_id` and `title` from persisted execute
-// reports in SQL (`cider_storage::repo::activity`): renaming either breaks it.
+// reports in SQL (`cider_storage::ActivityRepo`): renaming either breaks it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CleanupMovie {
     /// The library row id.

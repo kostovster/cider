@@ -7,7 +7,7 @@
 //! rejects a malformed timestamp with one message.
 
 use cider_common::error::CiderError;
-use cider_storage::repo::DayOffset;
+use cider_storage::DayOffset;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 

@@ -6,7 +6,7 @@ use std::path::{Component, Path};
 use cider_common::error::CiderError;
 use cider_core::CandidateRef;
 use cider_import::RefusalReason;
-use cider_storage::repo::{ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanReviewItem};
+use cider_storage::{ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanReviewItem};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
@@ -602,7 +602,7 @@ mod tests {
     use std::os::unix::ffi::OsStrExt as _;
     use std::path::Path;
 
-    use cider_storage::repo::{ReviewMedia, ReviewStatus, ScanReviewItem};
+    use cider_storage::{ReviewMedia, ReviewStatus, ScanReviewItem};
 
     use super::{
         FolderView, REVIEW_FILES_LISTED, ReviewFileView, ReviewFilesView, ReviewMediaView,
