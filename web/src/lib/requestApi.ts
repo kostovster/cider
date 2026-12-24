@@ -95,7 +95,7 @@ async function toError(res: Response): Promise<RequestApiError | RequestAuthErro
   try {
     const body: unknown = await res.json();
     if (typeof body === "object" && body !== null) {
-      const envelope = body as { code?: unknown; message?: unknown };
+      const envelope: { code?: unknown; message?: unknown } = body;
       if (typeof envelope.message === "string" && envelope.message) {
         message = envelope.message;
       }
@@ -130,12 +130,10 @@ async function call<M extends Method, P extends PathOf<M>, Q>(
   if (!res.ok) {
     throw await toError(res);
   }
-  if (res.status === NO_CONTENT) {
-    return undefined as Answer<M, P>;
-  }
   // The password change answers 200 with an empty body; a blank payload is
   // `undefined`, not a `res.json()` SyntaxError after the change went through.
-  const text = await res.text();
+  const text = res.status === NO_CONTENT ? "" : await res.text();
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the type is generated from the server's own spec, and the browser holds nothing to check an answer with
   return (text === "" ? undefined : JSON.parse(text)) as Answer<M, P>;
 }
 

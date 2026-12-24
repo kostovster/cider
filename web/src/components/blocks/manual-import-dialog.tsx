@@ -348,7 +348,8 @@ function MappingForm({
     <form
       noValidate
       className={layout === "phone" ? "gap-0" : "gap-4"}
-      onSubmit={form.handleSubmit(submit)}
+      // save.mutate shows its own failure in the dialog, so handleSubmit never rejects.
+      onSubmit={(event) => void form.handleSubmit(submit)(event)}
     >
       <StepHeader
         layout={layout}

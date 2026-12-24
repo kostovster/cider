@@ -16,19 +16,14 @@ interface RunBulkResult<Id> {
  */
 export async function runBulk<Id>(opts: RunBulkOptions<Id>): Promise<RunBulkResult<Id>> {
   const { ids, action } = opts;
-  const total = ids.length;
 
   const succeeded: Id[] = [];
   const failed: { id: Id; error: unknown }[] = [];
-  let cursor = 0;
+  // One iterator for all workers: each takes the next id nobody has taken.
+  const waiting = ids.values();
 
   async function worker(): Promise<void> {
-    while (cursor < total) {
-      const index = cursor;
-      cursor += 1;
-      // index < total holds (loop guard), so the element is present despite
-      // noUncheckedIndexedAccess widening the lookup to `Id | undefined`.
-      const id = ids[index] as Id;
+    for (const id of waiting) {
       try {
         await action(id);
         succeeded.push(id);
@@ -38,7 +33,7 @@ export async function runBulk<Id>(opts: RunBulkOptions<Id>): Promise<RunBulkResu
     }
   }
 
-  const workers = Array.from({ length: Math.min(CONCURRENCY, total) }, () => worker());
+  const workers = Array.from({ length: Math.min(CONCURRENCY, ids.length) }, () => worker());
   await Promise.all(workers);
 
   return { succeeded, failed };

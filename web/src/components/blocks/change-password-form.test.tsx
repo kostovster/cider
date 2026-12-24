@@ -196,7 +196,7 @@ describe("ChangePasswordForm", () => {
 
     await user.type(screen.getByLabelText("Current password"), "old-pass");
     expect(
-      JSON.parse(screen.getByLabelText("Dirty sources").textContent ?? ""),
+      JSON.parse(screen.getByLabelText("Dirty sources").textContent),
       "the form registers under the frozen account.password guard id",
     ).toEqual([{ id: "account.password", label: "Password" }]);
     await user.click(screen.getByRole("link", { name: "Leave" }));

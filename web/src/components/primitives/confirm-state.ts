@@ -57,6 +57,7 @@ export interface PlainConfirm extends ConfirmBase, PlainOptions, No<DeleteOption
    * error's message (an `ApiError`'s verbatim, otherwise a generic one), confirm
    * disabled and Cancel as Close, which takes focus.
    */
+  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- most actions answer nothing, and a Promise<void> does not fit a union with undefined
   action?: () => Promise<PlainConfirm | void>;
 }
 

@@ -18,8 +18,8 @@ use crate::acquisition_routes::shared::{self, ItemRows};
 use crate::acquisition_routes::view::{
     AcquisitionFacts, AcquisitionGate, AcquisitionStatusView, ReleaseGateView,
 };
-use crate::config_routes::time;
 use crate::library_state::InFlight;
+use crate::time;
 use crate::ws::EventHub;
 
 /// `GET /api/movies/{id}/acquisition` — why a movie is or is not downloading.

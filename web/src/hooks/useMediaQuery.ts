@@ -9,7 +9,7 @@ export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => read(query));
 
   useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
       return;
     }
     const list = window.matchMedia(query);
@@ -23,7 +23,7 @@ export function useMediaQuery(query: string): boolean {
 }
 
 function read(query: string): boolean {
-  if (typeof window === "undefined" || !window.matchMedia) {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
     return false;
   }
   return window.matchMedia(query).matches;

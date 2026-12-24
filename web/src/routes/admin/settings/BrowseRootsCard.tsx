@@ -123,7 +123,7 @@ function BrowseRootsForm({
                     </Button>
                   </div>
                   {rootErrors?.[index] ? (
-                    <p className="text-small text-status-failed">{rootErrors[index]?.message}</p>
+                    <p className="text-small text-status-failed">{rootErrors[index].message}</p>
                   ) : null}
                 </div>
               ))

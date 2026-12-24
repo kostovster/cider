@@ -20,7 +20,8 @@ use crate::fixtures::{
     seed_album_two_tracks, seed_soulseek_indexer_with, settled_slskd_mock, verified_at,
 };
 use crate::orchestrator::SearchTarget;
-use crate::service::{ReleaseView, ScoreView, SearchService};
+use crate::service::fixtures::album_candidate;
+use crate::service::{GrabFiles, ReleaseView, ScoreView, SearchService};
 
 use super::{AlbumRequest, CandidatesFor, JudgedReleases, merge_folders};
 
@@ -220,7 +221,10 @@ async fn animals_found(
         .expect("the album search")
         .kept
         .into_iter()
-        .map(|release| (release.title, release.pack))
+        .map(|release| {
+            let pack = matches!(release.files, GrabFiles::Pack(_));
+            (release.title, pack)
+        })
         .collect()
 }
 
@@ -390,9 +394,9 @@ fn the_album_candidates_are_reordered_only_once_a_free_folder_joins_them() {
 #[test]
 fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outranks_it() {
     let ranked =
-        |id: &str, url: &str, protocol, quality: &str, tier: i32, total: i32| ReleaseView {
+        |id: &str, url: &str, protocol, quality: QualityTier, tier: i32, total: i32| ReleaseView {
             protocol,
-            quality: quality.to_owned(),
+            quality,
             score: ScoreView {
                 total,
                 components: BTreeMap::from([("tier".to_owned(), tier)]),
@@ -403,7 +407,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
         "usenet-mp3",
         "https://indexer.invalid/1.nzb",
         ReleaseProtocol::Usenet,
-        "Mp3_320",
+        QualityTier::Mp3_320,
         990,
         1010,
     );
@@ -411,7 +415,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
         "usenet-flac",
         "https://indexer.invalid/2.nzb",
         ReleaseProtocol::Usenet,
-        "Flac",
+        QualityTier::Flac,
         1000,
         1020,
     );
@@ -425,7 +429,7 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
             "folder-flac",
             "slsk://peer/Music%5CAlbum",
             ReleaseProtocol::Soulseek,
-            "Flac",
+            QualityTier::Flac,
             1000,
             1000,
         )
@@ -444,34 +448,13 @@ fn a_soulseek_flac_folder_outranks_a_usenet_mp3_post_and_a_usenet_flac_post_outr
 
 fn view(id: &str, url: &str, total: i32, signals: Option<SourceSignals>) -> ReleaseView {
     ReleaseView {
-        release_id: id.to_owned(),
-        title: format!("Artist - Album {id}"),
-        download_url: url.to_owned(),
-        protocol: ReleaseProtocol::Torrent,
-        size_bytes: 100,
         seeders: None,
-        leechers: None,
-        quality: "flac".to_owned(),
-        published_at: 0,
-        categories: vec![3040],
-        served_by: "primary".to_owned(),
-        indexers: vec!["primary".to_owned()],
         score: ScoreView {
             total,
             components: BTreeMap::new(),
         },
         source_signals: signals,
-        imdb_id: None,
-        source: None,
-        languages: None,
-        expected_audio_count: None,
-        soulseek_match: None,
-        pack_files: None,
-        track_file: None,
-        nzb: None,
-        audio_extensions: None,
-        pack: false,
-        blocklisted: false,
+        ..album_candidate(id, url)
     }
 }
 

@@ -1,3 +1,4 @@
+use cider_core::QualityTier;
 use cider_search::ReleaseView;
 use cider_test_support::fault;
 use cider_test_support::file_grab_link::{FileTable, file_grab_links};
@@ -33,7 +34,7 @@ async fn a_named_episode_another_run_is_grabbing_is_left_to_that_run() {
 
 fn uhd_release(release_id: &str, title: &str) -> ReleaseView {
     let mut release = pack_candidate(release_id, title, false);
-    release.quality = "WebDl2160p".to_owned();
+    release.quality = QualityTier::WebDl2160p;
     release
 }
 

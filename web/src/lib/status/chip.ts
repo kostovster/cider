@@ -29,6 +29,7 @@ export type ChipStatus = {
 };
 
 export function chip(tone: StatusTone, word: string): ChipStatus {
+  // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the one place a ChipStatus is made
   return { tone, word } as ChipStatus;
 }
 

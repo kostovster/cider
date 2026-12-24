@@ -70,11 +70,11 @@ const unhandledRequests: string[] = [];
 export function recordUnhandledRequest(request: Request): never {
   const path = new URL(request.url).pathname;
   unhandledRequests.push(`${request.method} ${path}`);
-  // MSW errors an HTTP request on a thrown network-error Response, but a
-  // WebSocket connection only on a thrown Error.
+  // MSW errors a WebSocket connection only on a thrown Error.
   if (request.headers.get("upgrade") === "websocket") {
     throw new Error(`Unhandled WebSocket connection to ${path}`);
   }
+  // eslint-disable-next-line @typescript-eslint/only-throw-error -- MSW errors an HTTP request on a thrown network-error Response
   throw HttpResponse.error();
 }
 

@@ -115,7 +115,7 @@ export function useSettingsForm<S extends FormSchema, TServer, TSaved = TServer>
 
   const rebaselineFrom = (saved: TSaved): z.input<S> => {
     const { rebaseline, toValues } = latest.current;
-    // RebaselineOption makes `rebaseline` required whenever TSaved is not a TServer.
+    // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- RebaselineOption makes `rebaseline` required whenever TSaved is not a TServer
     return rebaseline ? rebaseline(saved) : toValues(saved as unknown as TServer);
   };
 
@@ -124,7 +124,7 @@ export function useSettingsForm<S extends FormSchema, TServer, TSaved = TServer>
     let shown = 0;
     for (const [name, message] of Object.entries<string | undefined>(fieldErrors)) {
       if (message !== undefined) {
-        // The keys come from a record typed by FieldPath; Object.entries widens them to string.
+        // eslint-disable-next-line @typescript-eslint/consistent-type-assertions -- the keys come from a record typed by FieldPath; Object.entries widens them to string
         form.setError(name as FieldPath<z.input<S>>, { message });
         shown += 1;
       }

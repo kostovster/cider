@@ -157,7 +157,7 @@ describe("SettingsLayout from lg", () => {
     ).toBeInTheDocument();
     const dotted = within(nav)
       .getAllByRole("link")
-      .filter((link) => /\((failing|needs attention)\)/.test(link.textContent ?? ""))
+      .filter((link) => /\((failing|needs attention)\)/.test(link.textContent))
       .map((link) => link.getAttribute("href"));
     expect(dotted).toEqual([
       "/admin/settings/sources",
@@ -190,7 +190,7 @@ describe("SettingsLayout from lg", () => {
     expect(plex).toHaveAccessibleName("Media servers (unsaved changes)");
     const dotted = within(sectionNav())
       .getAllByRole("link")
-      .filter((link) => /unsaved changes/.test(link.textContent ?? ""));
+      .filter((link) => /unsaved changes/.test(link.textContent));
     expect(dotted).toEqual([plex]);
   });
 

@@ -66,7 +66,7 @@ async function editDialog(user: UserEvent, name: string) {
 type DialogQueries = BoundFunctions<typeof queries>;
 
 function pressedTypes(dialog: DialogQueries): string[] {
-  return dialog.queryAllByRole("button", { pressed: true }).map((chip) => chip.textContent ?? "");
+  return dialog.queryAllByRole("button", { pressed: true }).map((chip) => chip.textContent);
 }
 
 async function chooseKind(user: UserEvent, dialog: DialogQueries, kind: string): Promise<void> {

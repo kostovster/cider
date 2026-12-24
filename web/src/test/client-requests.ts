@@ -24,9 +24,11 @@ export async function expectRequest([send, line]: ClientRequest): Promise<void> 
 
   await send();
 
-  const requests = fetched.mock.calls.map(([url, init]) => {
+  // The clients hand `fetch` an address and a body that are strings already.
+  const calls = fetched.mock.calls as [string, (RequestInit & { body?: string })?][];
+  const requests = calls.map(([url, init]) => {
     const { method, body, signal: sentSignal, ...rest } = init ?? {};
-    const address = String(url).replace(window.location.origin, "");
+    const address = url.replace(window.location.origin, "");
     return {
       line: [method, address, ...(body === undefined ? [] : [body])].join(" "),
       passesSignal: sentSignal === signal,

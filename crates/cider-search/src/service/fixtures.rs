@@ -1,8 +1,8 @@
 //! The release views the tests of several modules share.
 
-use cider_core::ReleaseProtocol;
+use cider_core::{QualityTier, ReleaseProtocol};
 
-use crate::service::{ReleaseView, ScoreView};
+use crate::service::{GrabFiles, ReleaseView, ScoreView};
 
 pub fn album_candidate(id: &str, url: &str) -> ReleaseView {
     ReleaseView {
@@ -13,7 +13,7 @@ pub fn album_candidate(id: &str, url: &str) -> ReleaseView {
         size_bytes: 100,
         seeders: Some(10),
         leechers: None,
-        quality: "flac".to_owned(),
+        quality: QualityTier::Flac,
         published_at: 0,
         categories: vec![3040],
         served_by: "primary".to_owned(),
@@ -28,11 +28,8 @@ pub fn album_candidate(id: &str, url: &str) -> ReleaseView {
         languages: None,
         expected_audio_count: None,
         soulseek_match: None,
-        pack_files: None,
-        track_file: None,
         nzb: None,
-        audio_extensions: None,
-        pack: false,
+        files: GrabFiles::Whole,
         blocklisted: false,
     }
 }

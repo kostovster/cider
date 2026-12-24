@@ -44,7 +44,7 @@ export function rgba(value: string): Rgba {
   }
   const hsl = /^hsl\(([\d.]+), ([\d.]+)%, ([\d.]+)%\)$/.exec(v);
   if (hsl) {
-    const [h = 0, s = 0, l = 0] = [Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100];
+    const [h, s, l] = [Number(hsl[1]), Number(hsl[2]) / 100, Number(hsl[3]) / 100];
     const channel = (n: number) => {
       const k = (n + h / 30) % 12;
       return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1));
@@ -59,7 +59,7 @@ export function rgba(value: string): Rgba {
   const oklch = /^oklch\(([^)]*)\)$/.exec(v);
   if (oklch) {
     const [channels = "", alpha] = (oklch[1] ?? "").split("/");
-    const [r = 0, g = 0, b = 0] = encodedSrgb(channels);
+    const [r, g, b] = encodedSrgb(channels);
     return [r, g, b, alpha === undefined ? 1 : number(alpha.trim())];
   }
   throw new Error(`not a colour: ${v}`);

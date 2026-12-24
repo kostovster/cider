@@ -79,7 +79,8 @@ function parseServerEvent(raw: unknown): ServerEvent | null {
   if (typeof message !== "object" || message === null) {
     return null;
   }
-  const event = message as { type?: unknown; payload?: unknown };
+  const event: { type?: unknown; payload?: unknown } = message;
+  /* eslint-disable @typescript-eslint/consistent-type-assertions -- these payloads' types are the server's own, and the browser holds nothing to check them with */
   if (event.type === EVENT_QUEUE_UPDATE && Array.isArray(event.payload)) {
     return { kind: "queue", items: event.payload as QueueItemView[] };
   }
@@ -97,6 +98,7 @@ function parseServerEvent(raw: unknown): ServerEvent | null {
   ) {
     return { kind: "scan", progress: event.payload as ScanProgress };
   }
+  /* eslint-enable @typescript-eslint/consistent-type-assertions */
   if (event.type === EVENT_MISSING_SEARCH_PROGRESS) {
     const progress = MISSING_SEARCH_PROGRESS.safeParse(event.payload);
     return progress.success ? { kind: "missingSearch", progress: progress.data } : null;

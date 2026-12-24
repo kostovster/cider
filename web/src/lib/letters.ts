@@ -1,11 +1,38 @@
 import { foldLetters } from "@/lib/fold";
 
 /** The A–Z index's letters in order: `#` (digits, symbols, other scripts), then A to Z. */
-export const INDEX_LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"] as const;
+export const INDEX_LETTERS = [
+  "#",
+  "A",
+  "B",
+  "C",
+  "D",
+  "E",
+  "F",
+  "G",
+  "H",
+  "I",
+  "J",
+  "K",
+  "L",
+  "M",
+  "N",
+  "O",
+  "P",
+  "Q",
+  "R",
+  "S",
+  "T",
+  "U",
+  "V",
+  "W",
+  "X",
+  "Y",
+  "Z",
+] as const;
 
 export type IndexLetter = (typeof INDEX_LETTERS)[number];
 
-const LATIN = /^[A-Z]$/;
 const LEADING_THE = /^the\s+(?=\S)/i;
 
 function indexName(name: string): string {
@@ -15,7 +42,7 @@ function indexName(name: string): string {
 /** The index letter a name files under: its first letter after a leading The, accents dropped, else `#`. */
 export function indexLetter(name: string): IndexLetter {
   const first = indexName(name).charAt(0).toUpperCase();
-  return LATIN.test(first) ? (first as IndexLetter) : "#";
+  return INDEX_LETTERS.find((letter) => letter === first) ?? "#";
 }
 
 /** Orders names as the index shows them: by index letter (`#` first), then by name after a leading The. */
