@@ -415,6 +415,29 @@ impl<'a> TrackFileRepo<'a> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
+    /// List every file backing a track of `album_id`, in the tracks' slot
+    /// order, a track's own files oldest first then by id.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure (including an
+    /// unrecognised stored quality tier), or [`StorageError::Query`] on a query
+    /// failure.
+    pub async fn by_album(&self, album_id: i64) -> Result<Vec<TrackFile>, StorageError> {
+        let rows = super::with_sql!(sqlx::query_as {
+            TrackFileRow,
+            r#"SELECT
+                   "# + track_file_row!() + r#"
+               FROM track_files
+               JOIN tracks t ON t.id = track_files.track_id
+               WHERE t.album_id = ?1
+               ORDER BY t.disc_number, t.track_number, t.id, track_files.imported_at, track_files.id"#,
+            album_id,
+        })
+        .fetch_all(self.pool.read())
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
+    }
+
     /// The subset of `track_ids` that have at least one imported file.
     ///
     /// A track absent from the result has no file. An empty `track_ids` slice returns

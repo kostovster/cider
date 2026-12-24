@@ -805,11 +805,8 @@ impl MusicCollaborators {
             .await?;
         let mut paths = Vec::new();
         for &album_id in album_ids {
-            for track in self.storage.tracks().by_album(album_id).await? {
-                for file in self.storage.track_files().by_track(track.id).await? {
-                    paths.push(PathBuf::from(file.path));
-                }
-            }
+            let files = self.storage.track_files().by_album(album_id).await?;
+            paths.extend(files.into_iter().map(|file| PathBuf::from(file.path)));
         }
         tracing::info!(
             album_ids = ?album_ids,

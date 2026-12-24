@@ -197,14 +197,11 @@ enum Rank {
 impl Side {
     async fn read(storage: &Storage, album: Album) -> Result<Self, ImportError> {
         let tracks = storage.tracks().by_album(album.id).await?;
-        let mut files = BTreeMap::new();
-        for track in &tracks {
-            files.insert(track.id, storage.track_files().by_track(track.id).await?);
-        }
+        let files = storage.track_files().by_album(album.id).await?;
         Ok(Self {
             album,
             tracks,
-            files,
+            files: duplicates::files_by_track(files),
         })
     }
 

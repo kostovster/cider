@@ -146,7 +146,7 @@ impl Group<'_> {
         let mut files: BTreeMap<i64, Vec<TrackFile>> = BTreeMap::new();
         let mut held: BTreeMap<TitleFolder, BTreeMap<i64, usize>> = BTreeMap::new();
         for album in self.albums {
-            let recorded = album_files(storage, album.id).await?;
+            let recorded = storage.track_files().by_album(album.id).await?;
             for file in &recorded {
                 if let Some(folder) =
                     TitleFolder::of(MediaType::Music, Path::new(&file.path), roots)
@@ -268,17 +268,6 @@ fn mover(
     })
 }
 
-pub(super) async fn album_files(
-    storage: &Storage,
-    album_id: i64,
-) -> Result<Vec<TrackFile>, ImportError> {
-    let mut files = Vec::new();
-    for track in storage.tracks().by_album(album_id).await? {
-        files.extend(storage.track_files().by_track(track.id).await?);
-    }
-    Ok(files)
-}
-
 // Logged before any file is touched, so a pass run without its library still
 // reports what it would move.
 fn log_plan(plan: &Plan) {
@@ -359,8 +348,11 @@ async fn split(
         .await
         .map_err(|err| logged(each, &err, "its files could not be placed"))?;
     debug_assert!(pending.is_empty(), "invariant: no move replaces a file");
-    let now_recorded = album_files(storage, each.album_id)
+    let now_recorded = storage
+        .track_files()
+        .by_album(each.album_id)
         .await
+        .map_err(ImportError::from)
         .map_err(|err| logged(each, &err, "its files could not be read again"))?;
     let unchanged = now_recorded
         .iter()
