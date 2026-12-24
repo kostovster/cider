@@ -1,5 +1,6 @@
 use cider_core::{Album, ReleaseType};
 use cider_storage::StorageError;
+use cider_storage::repo::album::AlbumTitle;
 use cider_storage::repo::{AlbumUpdate, NewAlbum};
 use cider_storage::test_util::{TestStorage, at, storage};
 use std::collections::HashMap;
@@ -234,6 +235,39 @@ async fn album_create_without_mb_id_leaves_cover_art_null() {
 }
 
 #[tokio::test]
+async fn album_titles_for_names_only_the_albums_asked_for() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist_id = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
+    let repo = storage.albums();
+    let mut ids = Vec::new();
+    for title in ["OK Computer", "Kid A", "Amnesiac"] {
+        let album = NewAlbum {
+            mb_id: None,
+            ..new_album(artist_id, ALBUM_MB, title)
+        };
+        ids.push(repo.create(&album).await.expect("album").id);
+    }
+
+    let titles = repo
+        .titles_for(&[ids[2], ids[0], 9_999])
+        .await
+        .expect("titles_for");
+
+    let by_radiohead = |title: &str| AlbumTitle {
+        title: title.to_owned(),
+        artist: "Radiohead".to_owned(),
+    };
+    assert_eq!(
+        HashMap::from([
+            (ids[0], by_radiohead("OK Computer")),
+            (ids[2], by_radiohead("Amnesiac")),
+        ]),
+        titles,
+        "an album not asked for and an id of no album have no entry",
+    );
+}
+
+#[tokio::test]
 async fn album_covers_for_returns_only_albums_with_a_cover() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist_id = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
@@ -423,6 +457,23 @@ async fn album_artists_for_maps_each_album_to_its_owning_artist() {
         "an album id with no row has no owner entry"
     );
     assert_eq!(2, owners.len());
+}
+
+#[tokio::test]
+async fn album_artists_for_takes_a_list_past_the_number_of_values_one_statement_binds() {
+    // SQLite's `SQLITE_MAX_VARIABLE_NUMBER` as sqlx builds it.
+    const BOUND_VALUES: i64 = 32_766;
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
+    let album = seed_album(&storage, artist, ALBUM_MB, "OK Computer").await;
+    let ids: Vec<i64> = (album..=album + BOUND_VALUES).collect();
+
+    let owners = storage.albums().artists_for(&ids).await;
+
+    assert_eq!(
+        HashMap::from([(album, artist)]),
+        owners.expect("a list of any length is read"),
+    );
 }
 
 #[tokio::test]

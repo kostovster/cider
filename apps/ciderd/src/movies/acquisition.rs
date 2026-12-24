@@ -25,7 +25,7 @@ use tokio::sync::Notify;
 
 use crate::acquire::query::{self, SearchCategories};
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::acquire::{self, ClientRouter, engine};
 
@@ -136,6 +136,7 @@ impl<'a> MovieAcquisition<'a> {
 impl MediaAcquisition for MovieAcquisition<'_> {
     type Scope = Movie;
     type SubScope = MovieSub;
+    type LeftToOthers = ();
 
     fn loop_kind(&self) -> &'static str {
         LOOP_KIND
@@ -334,7 +335,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         sub: &MovieSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), ImportError> {
+    ) -> Result<(), GrabFailure<()>> {
         let collaborators = self.collaborators.clone();
         let clients = Arc::clone(&self.clients);
         let movie_id = sub.movie.id;
@@ -346,12 +347,14 @@ impl MediaAcquisition for MovieAcquisition<'_> {
                 .map(|_external_id| ())
         })
         .await
+        .map_err(GrabFailure::from)
     }
 
     async fn record_grab_failure(
         &self,
         sub: &MovieSub,
         _release: &ReleaseView,
+        _left_to_others: (),
         now: Timestamp,
     ) -> Result<(), ImportError> {
         // Mirror the reconciler's movie arm (`record_child_failures`): one `Failed`

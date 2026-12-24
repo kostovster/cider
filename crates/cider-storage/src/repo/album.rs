@@ -500,13 +500,12 @@ impl AlbumRepo<'_> {
         rows.into_iter().map(Self::decode_row).collect()
     }
 
-    /// A representative album cover per artist — the newest album (by
-    /// `released_at`, nulls last) that carries a Cover Art Archive URL — for
-    /// artists whose Wikidata portrait enrichment resolved nothing. Only artists
-    /// with at least one covered album appear in the map. An empty slice returns
-    /// an empty map without touching the database.
+    /// The cover URL of each artist's newest album that has one (by
+    /// `released_at`, undated last), keyed by artist id. An artist with no
+    /// covered album has no entry; an empty slice reads nothing.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn cover_fallbacks_for_artists(
         &self,
@@ -515,53 +514,53 @@ impl AlbumRepo<'_> {
         if artist_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let artist_ids = serde_json::to_string(artist_ids)?;
         // One row per artist: the newest covered album wins. `released_at DESC`
         // with a NULL-guard first sort keeps dated albums ahead of undated ones.
-        let mut builder = QueryBuilder::new(
-            "SELECT artist_id, cover_art_url FROM (\
-                 SELECT artist_id, cover_art_url, \
-                     ROW_NUMBER() OVER (\
-                         PARTITION BY artist_id \
-                         ORDER BY released_at IS NULL, released_at DESC, id DESC\
-                     ) AS rn \
-                 FROM albums \
-                 WHERE cover_art_url IS NOT NULL AND artist_id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in artist_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")) WHERE rn = 1");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let rows = sqlx::query!(
+            r#"SELECT artist_id AS "artist_id!: i64", cover_art_url AS "cover_art_url!: String"
+               FROM (SELECT artist_id, cover_art_url,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY artist_id
+                                ORDER BY released_at IS NULL, released_at DESC, id DESC
+                            ) AS rn
+                     FROM albums
+                     WHERE cover_art_url IS NOT NULL
+                       AND artist_id IN (SELECT value FROM json_each(?1)))
+               WHERE rn = 1"#,
+            artist_ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.artist_id, row.cover_art_url))
+            .collect())
     }
 
-    /// The owning `artist_id` of each album in `album_ids`, keyed by album id.
-    /// An album
-    /// id with no row (a grab whose album was deleted mid-download) has no entry;
-    /// the caller leaves that item's `artist_id` `None`. An empty slice returns
-    /// an empty map without touching the database.
+    /// The owning `artist_id` of each album in `album_ids`, keyed by album id. An
+    /// id with no row has no entry; an empty slice reads nothing.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
     pub async fn artists_for(&self, album_ids: &[i64]) -> Result<HashMap<i64, i64>, StorageError> {
         if album_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new("SELECT id, artist_id FROM albums WHERE id IN (");
-        let mut separated = builder.separated(", ");
-        for id in album_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, i64)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(album_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", artist_id AS "artist_id!: i64"
+               FROM albums
+               WHERE id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.artist_id))
+            .collect())
     }
 
     /// When the track refresh compared each of `album_ids` with its standard
@@ -764,27 +763,33 @@ impl AlbumRepo<'_> {
     /// is left out.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn titles_for(&self, ids: &[i64]) -> Result<HashMap<i64, AlbumTitle>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT al.id, al.title, ar.name FROM albums al \
-             JOIN artists ar ON ar.id = al.artist_id WHERE al.id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT al.id AS "id!: i64", al.title, ar.name AS artist
+               FROM albums al
+               JOIN artists ar ON ar.id = al.artist_id
+               WHERE al.id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         Ok(rows
             .into_iter()
-            .map(|(id, title, artist)| (id, AlbumTitle { title, artist }))
+            .map(|row| {
+                (
+                    row.id,
+                    AlbumTitle {
+                        title: row.title,
+                        artist: row.artist,
+                    },
+                )
+            })
             .collect())
     }
 
@@ -793,24 +798,26 @@ impl AlbumRepo<'_> {
     /// without touching the database.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn covers_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT id, cover_art_url FROM albums WHERE cover_art_url IS NOT NULL AND id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", cover_art_url AS "cover_art_url!: String"
+               FROM albums
+               WHERE cover_art_url IS NOT NULL
+                 AND id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.cover_art_url))
+            .collect())
     }
 
     /// Set (or clear) an album's derived Cover Art Archive URL.

@@ -6,6 +6,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::IndexerCategory;
@@ -18,7 +19,15 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::operator_routes::OperatorRoutes;
 use crate::ws::EventHub;
+
+const ROUTE_SEARCH: &str = "/api/search";
+const ROUTE_GRAB: &str = "/api/grab";
+const ROUTE_QUEUE: &str = "/api/queue";
+const ROUTE_QUEUE_BY_ID: &str = "/api/queue/{id}";
+const ROUTE_QUEUE_PAUSE: &str = "/api/queue/{id}/pause";
+const ROUTE_QUEUE_RESUME: &str = "/api/queue/{id}/resume";
 
 /// Query parameters for `GET /api/search`.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -54,6 +63,19 @@ pub struct RemoveParams {
     /// When `true`, the download client also deletes the item's files.
     #[serde(default)]
     pub delete_files: bool,
+}
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_SEARCH, get(search))
+        .route(ROUTE_GRAB, post(grab))
+        .route(ROUTE_QUEUE, get(list_queue))
+        .route(
+            ROUTE_QUEUE_BY_ID,
+            get(get_queue_item).delete(remove_queue_item),
+        )
+        .route(ROUTE_QUEUE_PAUSE, post(pause_queue_item))
+        .route(ROUTE_QUEUE_RESUME, post(resume_queue_item))
 }
 
 /// `GET /api/search` — fan out across the enabled indexers and rank.

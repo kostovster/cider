@@ -12,6 +12,7 @@ use std::path::Path;
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::error::CiderError;
 use cider_core::{Health, LibraryState};
 use cider_search::SourceCauseView;
@@ -30,10 +31,14 @@ use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::config_routes::time;
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
+use crate::operator_routes::OperatorRoutes;
 use crate::ws::{
     EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
     ScanRootView,
 };
+
+const ROUTE_HOME: &str = "/api/home";
+const ROUTE_DOWNLOADS: &str = "/api/downloads";
 
 const STUCK_AFTER: SignedDuration = SignedDuration::from_hours(24 * 3);
 const GOT_NOTHING_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
@@ -414,6 +419,12 @@ pub struct GrabTargetView {
     pub kind: ActivityMediaView,
     /// Its row.
     pub id: i64,
+}
+
+pub fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_HOME, get(home))
+        .route(ROUTE_DOWNLOADS, get(downloads))
 }
 
 /// `GET /api/home`: Home's attention conditions and library totals.

@@ -3,6 +3,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppJson;
 use cider_common::cadence::{self, Cadence};
 use cider_common::error::CiderError;
@@ -10,6 +11,10 @@ use cider_storage::{IndexerHealthSettings, IndexerHealthSettingsUpdate, Storage}
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_INDEXER_SETTINGS: &str = "/api/indexer-settings";
 
 /// The indexer-health settings as the UI reads them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -35,6 +40,13 @@ fn to_view(settings: &IndexerHealthSettings) -> IndexerSettingsView {
         health_reprobe_secs: settings.health_reprobe_secs.secs(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(
+        ROUTE_INDEXER_SETTINGS,
+        get(get_indexer_settings).put(update_indexer_settings),
+    )
 }
 
 /// Read the indexer-health settings.

@@ -4,6 +4,7 @@
 //! pipeline drives. It supplies only what genuinely differs between movies, TV,
 //! and music.
 
+use std::fmt::{Display, Formatter};
 use std::num::NonZeroUsize;
 use std::ops::Add;
 
@@ -172,6 +173,29 @@ impl TickMetrics {
     }
 }
 
+/// A grab that failed before it was recorded, and what it had left to the other
+/// runs grabbing at the same moment.
+#[derive(Debug)]
+pub struct GrabFailure<L> {
+    pub error: cider_import::ImportError,
+    pub left_to_others: L,
+}
+
+impl<L> Display for GrabFailure<L> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl From<cider_import::ImportError> for GrabFailure<()> {
+    fn from(error: cider_import::ImportError) -> Self {
+        Self {
+            error,
+            left_to_others: (),
+        }
+    }
+}
+
 /// The per-media seam the shared acquisition engine drives. Each method supplies
 /// exactly one axis of media-specific behavior; the engine owns everything else.
 #[async_trait]
@@ -182,6 +206,9 @@ pub trait MediaAcquisition: Send + Sync {
     /// library-child ids the engine reserves per tick (a movie; a season pack
     /// with its episode ids; an album with its track ids; a single episode).
     type SubScope: Send + Sync;
+    /// What a grab leaves to the runs already grabbing it: `()` for a media
+    /// whose grab takes nothing beyond its sub-scope.
+    type LeftToOthers: Send;
 
     /// The loop-kind tag (`movie` / `tv` / `music`) used in log fields and the
     /// shared unmatched sampler.
@@ -314,15 +341,16 @@ pub trait MediaAcquisition: Send + Sync {
         sub: &Self::SubScope,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), cider_import::ImportError>;
+    ) -> Result<(), GrabFailure<Self::LeftToOthers>>;
 
     /// Record a grab that failed before it was recorded as one batch of
-    /// `Failed` history rows at `now`, one per covered child. `Err` when the
-    /// rows could not be written.
+    /// `Failed` history rows at `now`, one per covered child but those in
+    /// `left_to_others`. `Err` when the rows could not be written.
     async fn record_grab_failure(
         &self,
         sub: &Self::SubScope,
         release: &ReleaseView,
+        left_to_others: Self::LeftToOthers,
         now: Timestamp,
     ) -> Result<(), cider_import::ImportError>;
 

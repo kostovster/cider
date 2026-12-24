@@ -38,6 +38,7 @@ use crate::movies::test_support::{
     seed_movie_wanting,
 };
 use crate::movies::{MovieCollaborators, SearchPortAdapter};
+use crate::shared_parts::SharedParts;
 
 // The import pipeline gates a candidate on whether it could hold the movie's known runtime at a plausible bitrate.
 const FIXTURE_MEDIA_BYTES: u64 = 700 * 1024 * 1024;
@@ -1599,19 +1600,17 @@ fn plex_wired_collaborators(
     let live_plex = crate::adapters::build_plex(plex, EgressPolicy::new(true))
         .expect("the boot Plex block builds")
         .map(Arc::new);
-    let collaborators = MovieCollaborators::build(
-        storage.clone(),
+    Arc::new(MovieCollaborators::build(
+        &SharedParts {
+            adapter_cache: dialling_cache(),
+            plex: live_plex,
+            ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
+        },
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
-        Arc::new(bus),
-        dialling_cache(),
-        live_plex,
-        None,
-        cider_import::AdoptionLock::default(),
-    );
-    Arc::new(collaborators.measured_by_the_stand_in())
+    ))
 }
 
 // The bundle's Jellyfin client reaches the import, so a landed movie asks
@@ -1628,19 +1627,17 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_movies_library() {
     config.metadata.tmdb.api_key = Some(cider_common::config::SecretString::new(
         "test-key".to_owned(),
     ));
-    let collaborators = MovieCollaborators::build(
-        storage.clone(),
+    let collaborators = Arc::new(MovieCollaborators::build(
+        &SharedParts {
+            adapter_cache: dialling_cache(),
+            jellyfin: live_jellyfin(&server),
+            ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
+        },
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
-        Arc::new(bus),
-        dialling_cache(),
-        None,
-        live_jellyfin(&server),
-        cider_import::AdoptionLock::default(),
-    );
-    let collaborators = Arc::new(collaborators.measured_by_the_stand_in());
+    ));
 
     let (_lib, _dl) = import_one_movie(&storage, &collaborators, "hash-jellyfin").await;
     assert_eq!(

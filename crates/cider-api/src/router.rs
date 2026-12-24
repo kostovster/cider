@@ -9,7 +9,7 @@ use axum::extract::State;
 use axum::handler::Handler as _;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::{MethodRouter, get, patch, post};
+use axum::routing::{get, patch, post};
 use axum::{Json, Router, middleware};
 use cider_common::auth::ratelimit::{LoginRateLimitConfig, LoginRateLimiter};
 use cider_common::error::CiderError;
@@ -23,109 +23,30 @@ use cider_search::AdapterCache;
 use cider_storage::Storage;
 use tower_http::limit::RequestBodyLimitLayer;
 
-use crate::acquisition_routes::album::album_acquisition;
-use crate::acquisition_routes::episode::episode_acquisition;
-use crate::acquisition_routes::movie::movie_acquisition;
-use crate::activity_routes::{self, list_activity};
+use crate::activity_routes;
 use crate::artwork::ArtworkCache;
 use crate::auth_routes::{
     self, bootstrap, bootstrap_status, change_my_password, login, logout, require_admin,
     require_admin_either, require_csrf, require_either, require_session,
 };
-use crate::blocklist_routes::{delete_blocklist_entry, list_blocklist};
-use crate::calendar_routes::ical::calendar_ics;
-use crate::calendar_routes::tokens::{
-    create_calendar_token, list_calendar_tokens, revoke_calendar_token,
-};
-use crate::config_routes::browse_settings::{get_browse_settings, update_browse_settings};
+use crate::blocklist_routes;
+use crate::calendar_routes::{self, calendar_ics};
+use crate::config_routes;
 use crate::config_routes::cleanup::CleanupPort;
-use crate::config_routes::cleanup::{
-    get_cleanup_run, get_cleanup_settings, list_cleanup_accounts, list_cleanup_runs, run_cleanup,
-    update_cleanup_settings,
-};
-use crate::config_routes::download_clients::{
-    create_download_client, delete_download_client, list_download_clients, test_download_client,
-    test_unsaved_download_client, update_download_client,
-};
-use crate::config_routes::download_settings::{
-    apply_cutoff, get_download_settings, update_download_settings,
-};
-use crate::config_routes::indexer_settings::{get_indexer_settings, update_indexer_settings};
-use crate::config_routes::indexers::{
-    create_indexer, delete_indexer, list_indexers, test_indexer, test_unsaved_indexer,
-    update_indexer,
-};
-use crate::config_routes::jellyfin_settings;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
-use crate::config_routes::library_scan::handlers::{
-    apply_scan_review, get_scan_review_item, list_scan_review, list_scan_review_files, scan_status,
-    search_scan_review, start_scan,
-};
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
-use crate::config_routes::metadata_settings::{
-    get_metadata_settings, test_metadata_settings, update_metadata_settings,
-};
-use crate::config_routes::plex_settings::{
-    get_plex_settings, list_plex_sections, test_plex_settings, update_plex_settings,
-};
-use crate::config_routes::quality_profiles::{
-    create_quality_profile, delete_quality_profile, get_quality_profile, list_quality_profiles,
-    update_quality_profile,
-};
-use crate::config_routes::reconcile_settings::{get_reconcile_settings, update_reconcile_settings};
-use crate::config_routes::root_folders::{
-    accept_copies, create_root_folder, delete_root_folder, get_root_folder, list_root_folders,
-};
-use crate::config_routes::security_status::get_security_status;
-use crate::config_routes::setup_status::{complete_setup, get_setup_status};
-use crate::config_routes::webhooks::{
-    create_webhook, delete_webhook, get_webhook, list_webhooks, recent_webhook, test_webhook,
-    update_webhook,
-};
-use crate::config_routes::webhooks_settings::{get_webhooks_settings, update_webhooks_settings};
 use crate::credential_probe::CredentialProbe;
-use crate::fs_routes::browse;
+use crate::fs_routes;
 use crate::home_routes;
 use crate::library_search_routes;
 use crate::me_routes::me;
-use crate::movie_routes::MovieLibrary;
-use crate::movie_routes::files::{delete_movie_file, list_movie_files};
-use crate::movie_routes::handlers::{
-    add_movie, delete_movie, get_movie, grab_release, list_movies, lookup_movie_by_imdb,
-    lookup_movie_detail, lookup_movies, movie_history, refresh_movie, search_movie,
-    search_movie_missing, update_movie,
-};
-use crate::music_routes::ArtistLibrary;
-use crate::music_routes::files::{delete_album_file, list_album_files};
-use crate::music_routes::handlers::albums::{
-    delete_album, get_album, grab_album, list_albums, lookup_albums, refresh_album, search_album,
-    search_album_missing, set_album_monitored, set_track_monitored,
-};
-use crate::music_routes::handlers::artists::{
-    add_artist, add_to_artist, artist_history, delete_artist, get_artist, get_studio_albums,
-    list_artists, lookup_artists, search_artist, search_artist_missing, update_artist,
-};
-use crate::music_routes::handlers::metadata_profiles::{
-    create_metadata_profile, delete_metadata_profile, list_metadata_profiles,
-    update_metadata_profile,
-};
-use crate::music_routes::manual_import::{
-    list_manual_import_downloads, list_manual_import_files, manual_import,
-};
-use crate::request_routes::{BrowseProvider, RequestOps};
+use crate::movie_routes::{self, MovieLibrary};
+use crate::music_routes::{self, ArtistLibrary};
+use crate::operator_routes::OperatorRoutes;
+use crate::request_routes::{self, BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
-use crate::search_routes::{
-    get_queue_item, grab, list_queue, pause_queue_item, remove_queue_item, resume_queue_item,
-    search,
-};
-use crate::series_routes::SeriesLibrary;
-use crate::series_routes::files::{delete_episode_file, list_episode_files, series_owned_files};
-use crate::series_routes::handlers::{
-    add_series, calendar, delete_series, get_series, grab_episode, grab_season, grab_series,
-    list_episodes, list_series, lookup_series, refresh_series, search_episode, search_season,
-    search_series, search_series_missing, series_history, set_episode_monitored,
-    set_season_monitored, set_series_aliases, update_series,
-};
+use crate::search_routes;
+use crate::series_routes::{self, SeriesLibrary};
 use crate::state::{ApiKeyVerifier, ApiState, SecurityStatus};
 use crate::trust::TrustConfig;
 use crate::user_routes::{
@@ -157,147 +78,12 @@ const ROUTE_VERSION: &str = "/api/version";
 const ROUTE_OPENAPI_JSON: &str = "/api/openapi.json";
 const ROUTE_WS: &str = "/ws";
 
-const ROUTE_CLEANUP: &str = "/api/cleanup";
-const ROUTE_CLEANUP_RUNS: &str = "/api/cleanup/runs";
-const ROUTE_CLEANUP_RUN: &str = "/api/cleanup/run";
-const ROUTE_CLEANUP_ACCOUNTS: &str = "/api/cleanup/accounts";
-
-const ROUTE_LIBRARY_SCAN: &str = "/api/library/scan";
-const ROUTE_LIBRARY_SCAN_REVIEW: &str = "/api/library/scan/review";
-const ROUTE_LIBRARY_SCAN_REVIEW_ITEM: &str = "/api/library/scan/review/{id}";
-const ROUTE_LIBRARY_SCAN_REVIEW_FILES: &str = "/api/library/scan/review/{id}/files";
-const ROUTE_LIBRARY_SCAN_REVIEW_SEARCH: &str = "/api/library/scan/review/{id}/search";
-const ROUTE_DOWNLOAD_SETTINGS: &str = "/api/download-settings";
-const ROUTE_APPLY_CUTOFF: &str = "/api/download-settings/apply-cutoff";
-const ROUTE_SETUP_STATUS: &str = "/api/setup/status";
-const ROUTE_METADATA_SETTINGS: &str = "/api/metadata-settings";
-const ROUTE_METADATA_SETTINGS_TEST: &str = "/api/metadata-settings/test";
-const ROUTE_PLEX_SETTINGS: &str = "/api/plex-settings";
-const ROUTE_PLEX_SETTINGS_TEST: &str = "/api/plex-settings/test";
-const ROUTE_PLEX_SETTINGS_SECTIONS: &str = "/api/plex-settings/sections";
-const ROUTE_JELLYFIN_SETTINGS: &str = "/api/jellyfin-settings";
-const ROUTE_JELLYFIN_SETTINGS_TEST: &str = "/api/jellyfin-settings/test";
-const ROUTE_WEBHOOKS_SETTINGS: &str = "/api/webhooks-settings";
-const ROUTE_RECONCILE_SETTINGS: &str = "/api/reconcile-settings";
-const ROUTE_INDEXER_SETTINGS: &str = "/api/indexer-settings";
-const ROUTE_BROWSE_SETTINGS: &str = "/api/browse-settings";
-const ROUTE_SECURITY_STATUS: &str = "/api/security-status";
-
-const ROUTE_INDEXERS: &str = "/api/indexers";
-const ROUTE_INDEXER_BY_ID: &str = "/api/indexers/{id}";
-const ROUTE_INDEXER_TEST: &str = "/api/indexers/{id}/test";
-// The literal `test` segment takes precedence over the `/api/indexers/{id}` dynamic route, so it never reads as an id.
-const ROUTE_INDEXER_TEST_UNSAVED: &str = "/api/indexers/test";
-const ROUTE_DOWNLOAD_CLIENTS: &str = "/api/download-clients";
-const ROUTE_DOWNLOAD_CLIENT_BY_ID: &str = "/api/download-clients/{id}";
-const ROUTE_DOWNLOAD_CLIENT_TEST: &str = "/api/download-clients/{id}/test";
-const ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED: &str = "/api/download-clients/test";
-
-const ROUTE_SEARCH: &str = "/api/search";
-const ROUTE_GRAB: &str = "/api/grab";
-const ROUTE_QUEUE: &str = "/api/queue";
-const ROUTE_QUEUE_BY_ID: &str = "/api/queue/{id}";
-const ROUTE_QUEUE_PAUSE: &str = "/api/queue/{id}/pause";
-const ROUTE_QUEUE_RESUME: &str = "/api/queue/{id}/resume";
-
-const ROUTE_MOVIES: &str = "/api/movies";
-const ROUTE_MOVIE_LOOKUP: &str = "/api/movies/lookup";
-const ROUTE_MOVIE_LOOKUP_TMDB: &str = "/api/movies/lookup/{tmdb_id}";
-const ROUTE_MOVIE_LOOKUP_IMDB: &str = "/api/movies/lookup/imdb/{imdb_id}";
-const ROUTE_MOVIE_BY_ID: &str = "/api/movies/{id}";
-const ROUTE_MOVIE_HISTORY: &str = "/api/movies/{id}/history";
-const ROUTE_MOVIE_ACQUISITION: &str = "/api/movies/{id}/acquisition";
-const ROUTE_MOVIE_REFRESH: &str = "/api/movies/{id}/refresh";
-const ROUTE_MOVIE_SEARCH: &str = "/api/movies/{id}/search";
-const ROUTE_MOVIE_SEARCH_MISSING: &str = "/api/movies/{id}/search-missing";
-const ROUTE_MOVIE_GRAB: &str = "/api/movies/{id}/grab";
-const ROUTE_MOVIE_FILES: &str = "/api/movies/{id}/files";
-const ROUTE_MOVIE_FILE_BY_ID: &str = "/api/movies/{id}/files/{file_id}";
-
-const ROUTE_SERIES: &str = "/api/series";
-const ROUTE_SERIES_LOOKUP: &str = "/api/series/lookup";
-const ROUTE_SERIES_BY_ID: &str = "/api/series/{id}";
-const ROUTE_SERIES_SEASON: &str = "/api/series/{id}/seasons/{number}";
-const ROUTE_SERIES_EPISODES: &str = "/api/series/{id}/episodes";
-const ROUTE_SERIES_EPISODE: &str = "/api/series/{id}/episodes/{episode_id}";
-const ROUTE_SERIES_EPISODE_FILES: &str = "/api/series/{id}/episodes/{episode_id}/files";
-const ROUTE_SERIES_OWNED_FILES: &str = "/api/series/{id}/owned-files";
-const ROUTE_EPISODE_ACQUISITION: &str = "/api/episodes/{id}/acquisition";
-const ROUTE_SERIES_EPISODE_FILE_BY_ID: &str =
-    "/api/series/{id}/episodes/{episode_id}/files/{file_id}";
-const ROUTE_SERIES_SEARCH: &str = "/api/series/{id}/search";
-const ROUTE_SERIES_SEARCH_MISSING: &str = "/api/series/{id}/search-missing";
-const ROUTE_SERIES_SEASON_SEARCH: &str = "/api/series/{id}/seasons/{number}/search";
-const ROUTE_SERIES_EPISODE_SEARCH: &str = "/api/series/{id}/episodes/{episode_id}/search";
-const ROUTE_SERIES_GRAB: &str = "/api/series/{id}/grab";
-const ROUTE_SERIES_SEASON_GRAB: &str = "/api/series/{id}/seasons/{number}/grab";
-const ROUTE_SERIES_EPISODE_GRAB: &str = "/api/series/{id}/episodes/{episode_id}/grab";
-const ROUTE_SERIES_HISTORY: &str = "/api/series/{id}/history";
-const ROUTE_SERIES_REFRESH: &str = "/api/series/{id}/refresh";
-const ROUTE_SERIES_ALIASES: &str = "/api/series/{id}/aliases";
-const ROUTE_CALENDAR: &str = "/api/calendar";
 // Public iCal feed — mounted on the OUTER router (token-authed via `?token=`), not under the api-key layer, since calendar apps cannot send `X-API-Key`.
 const ROUTE_CALENDAR_ICS: &str = "/api/calendar.ics";
-const ROUTE_CALENDAR_TOKENS: &str = "/api/calendar/tokens";
-const ROUTE_CALENDAR_TOKEN_BY_ID: &str = "/api/calendar/tokens/{id}";
-
-const ROUTE_ARTISTS: &str = "/api/artists";
-// Registered BEFORE `/api/artists/{id}` so the literal `lookup` segment wins the match (else the dynamic id route shadows it).
-const ROUTE_ARTIST_LOOKUP: &str = "/api/artists/lookup";
-const ROUTE_ARTIST_BY_ID: &str = "/api/artists/{id}";
-const ROUTE_ARTIST_HISTORY: &str = "/api/artists/{id}/history";
-const ROUTE_ARTIST_SEARCH: &str = "/api/artists/{id}/search";
-const ROUTE_ARTIST_SEARCH_MISSING: &str = "/api/artists/{id}/search-missing";
-const ROUTE_ARTIST_ALBUMS: &str = "/api/artists/{id}/albums";
-const ROUTE_ARTIST_STUDIO_ALBUMS: &str = "/api/artists/{id}/studio-albums";
-const ROUTE_ARTIST_ALBUM: &str = "/api/artists/{id}/albums/{album_id}";
-const ROUTE_ARTIST_ALBUM_TRACK: &str = "/api/artists/{id}/albums/{album_id}/tracks/{track_id}";
-const ROUTE_ARTIST_ALBUM_SEARCH: &str = "/api/artists/{id}/albums/{album_id}/search";
-const ROUTE_ARTIST_ALBUM_GRAB: &str = "/api/artists/{id}/albums/{album_id}/grab";
-const ROUTE_ALBUMS: &str = "/api/albums";
-const ROUTE_ALBUM_LOOKUP: &str = "/api/albums/lookup";
-const ROUTE_ALBUMS_SEARCH_MISSING: &str = "/api/albums/search-missing";
-const ROUTE_ALBUM_BY_ID: &str = "/api/albums/{id}";
-const ROUTE_ALBUM_REFRESH: &str = "/api/albums/{id}/refresh";
-const ROUTE_ALBUM_ACQUISITION: &str = "/api/albums/{id}/acquisition";
-const ROUTE_ALBUM_SEARCH_MISSING: &str = "/api/albums/{id}/search-missing";
-const ROUTE_ALBUM_MANUAL_IMPORT: &str = "/api/albums/{id}/manual-import";
-const ROUTE_ALBUM_MANUAL_IMPORT_DOWNLOAD: &str = "/api/albums/{id}/manual-import/{grab_id}";
-const ROUTE_ALBUM_FILES: &str = "/api/albums/{album_id}/files";
-const ROUTE_ALBUM_FILE_BY_ID: &str = "/api/albums/{album_id}/files/{file_id}";
-const ROUTE_METADATA_PROFILES: &str = "/api/metadata-profiles";
-const ROUTE_METADATA_PROFILE_BY_ID: &str = "/api/metadata-profiles/{id}";
 
 const ROUTE_ME: &str = "/api/me";
 // Reachable by BOTH the operator admin SPA and the public request portal via `require_either` (any authenticated session OR api key); a GET, so CSRF-exempt.
 const ROUTE_ARTWORK: &str = "/api/artwork";
-
-const ROUTE_HOME: &str = "/api/home";
-const ROUTE_DOWNLOADS: &str = "/api/downloads";
-const ROUTE_LIBRARY_SEARCH: &str = "/api/library/search";
-
-const ROUTE_FS_BROWSE: &str = "/api/fs/browse";
-
-const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
-const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
-const ROUTE_ROOT_FOLDER_ACCEPT_COPIES: &str = "/api/root-folders/{id}/accept-copies";
-
-const ROUTE_QUALITY_PROFILES: &str = "/api/quality-profiles";
-const ROUTE_QUALITY_PROFILE_BY_ID: &str = "/api/quality-profiles/{id}";
-
-const ROUTE_WEBHOOKS: &str = "/api/webhooks";
-const ROUTE_WEBHOOK_BY_ID: &str = "/api/webhooks/{id}";
-const ROUTE_WEBHOOK_TEST: &str = "/api/webhooks/{id}/test";
-const ROUTE_WEBHOOK_RECENT: &str = "/api/webhooks/{id}/recent";
-
-const ROUTE_ACTIVITY: &str = "/api/activity";
-const ROUTE_ACTIVITY_DAYS: &str = "/api/activity/days";
-const ROUTE_BLOCKLIST: &str = "/api/blocklist";
-const ROUTE_BLOCKLIST_BY_RELEASE: &str = "/api/blocklist/{release_id}";
-
-const ROUTE_ADMIN_REQUESTS: &str = "/api/admin/requests";
-const ROUTE_ADMIN_REQUEST_APPROVE: &str = "/api/admin/requests/{id}/approve";
-const ROUTE_ADMIN_REQUEST_DECLINE: &str = "/api/admin/requests/{id}/decline";
 
 /// The collaborators the router's routes use.
 pub struct RouterDeps {
@@ -393,26 +179,6 @@ impl RouterDeps {
     }
 }
 
-// The operator routes as data rather than a `Router`, so the gating tests can
-// walk every path and method registered behind the operator's auth layer.
-#[derive(Default)]
-struct OperatorRoutes(Vec<(&'static str, MethodRouter<ApiState>)>);
-
-impl OperatorRoutes {
-    fn route(mut self, path: &'static str, methods: MethodRouter<ApiState>) -> Self {
-        self.0.push((path, methods));
-        self
-    }
-
-    fn into_router(self) -> Router<ApiState> {
-        self.0
-            .into_iter()
-            .fold(Router::new(), |router, (path, methods)| {
-                router.route(path, methods)
-            })
-    }
-}
-
 /// Build the Axum router for `ciderd`, returning it with the one-time token that
 /// authorizes `POST /api/bootstrap` until a credentialed admin exists.
 // allow-reason: the linear route-registration body is the composition seam's whole job, not extractable logic.
@@ -437,7 +203,10 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     // exactly these paths and not to /health, /ready, /api/version,
     // /api/openapi.json, or the SPA fallback.
     let authed = operator_routes()
-        .into_router()
+        .into_iter()
+        .fold(Router::new(), |router, (path, methods)| {
+            router.route(path, methods)
+        })
         .layer(middleware::from_fn_with_state(
             state.clone(),
             title_writes::tell,
@@ -463,7 +232,7 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     // session-cookie auth layer (a separate scheme from the api-key layer): the
     // `/api/request/*` surface must NOT demand an api key. Merged before
     // `authed` so the two credential schemes stay non-overlapping.
-    let public = public.merge(crate::request_routes::build_request_router(&state));
+    let public = public.merge(request_routes::build_request_router(&state));
 
     // Admin password-login surface. `login` + the bootstrap routes are
     // unauthenticated (the operator has no session yet). `logout`,
@@ -545,273 +314,20 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     (router, bootstrap_token)
 }
 
-// allow-reason: one registration per operator route; the list is the function's whole job.
-#[allow(clippy::too_many_lines)]
 fn operator_routes() -> OperatorRoutes {
-    let routes = OperatorRoutes::default()
-        .route(
-            ROUTE_CLEANUP,
-            get(get_cleanup_settings).put(update_cleanup_settings),
-        )
-        .route(ROUTE_CLEANUP_RUNS, get(list_cleanup_runs))
-        .route(ROUTE_CLEANUP_RUN, get(get_cleanup_run).post(run_cleanup))
-        .route(ROUTE_CLEANUP_ACCOUNTS, get(list_cleanup_accounts))
-        .route(ROUTE_LIBRARY_SCAN, get(scan_status).post(start_scan))
-        .route(
-            ROUTE_LIBRARY_SCAN_REVIEW,
-            get(list_scan_review).post(apply_scan_review),
-        )
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_ITEM, get(get_scan_review_item))
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_FILES, get(list_scan_review_files))
-        .route(ROUTE_LIBRARY_SCAN_REVIEW_SEARCH, post(search_scan_review))
-        .route(
-            ROUTE_DOWNLOAD_SETTINGS,
-            get(get_download_settings).put(update_download_settings),
-        )
-        .route(ROUTE_APPLY_CUTOFF, post(apply_cutoff))
-        .route(
-            ROUTE_SETUP_STATUS,
-            get(get_setup_status).put(complete_setup),
-        )
-        .route(
-            ROUTE_METADATA_SETTINGS,
-            get(get_metadata_settings).put(update_metadata_settings),
-        )
-        .route(ROUTE_METADATA_SETTINGS_TEST, post(test_metadata_settings))
-        .route(
-            ROUTE_PLEX_SETTINGS,
-            get(get_plex_settings).put(update_plex_settings),
-        )
-        .route(ROUTE_PLEX_SETTINGS_TEST, post(test_plex_settings))
-        .route(ROUTE_PLEX_SETTINGS_SECTIONS, post(list_plex_sections))
-        .route(
-            ROUTE_JELLYFIN_SETTINGS,
-            get(jellyfin_settings::get_jellyfin_settings)
-                .put(jellyfin_settings::update_jellyfin_settings),
-        )
-        .route(
-            ROUTE_JELLYFIN_SETTINGS_TEST,
-            post(jellyfin_settings::test_jellyfin_settings),
-        )
-        .route(ROUTE_SECURITY_STATUS, get(get_security_status))
-        .route(
-            ROUTE_WEBHOOKS_SETTINGS,
-            get(get_webhooks_settings).put(update_webhooks_settings),
-        )
-        .route(
-            ROUTE_RECONCILE_SETTINGS,
-            get(get_reconcile_settings).put(update_reconcile_settings),
-        )
-        .route(
-            ROUTE_INDEXER_SETTINGS,
-            get(get_indexer_settings).put(update_indexer_settings),
-        )
-        .route(
-            ROUTE_BROWSE_SETTINGS,
-            get(get_browse_settings).put(update_browse_settings),
-        )
-        .route(ROUTE_INDEXERS, get(list_indexers).post(create_indexer))
-        .route(
-            ROUTE_INDEXER_BY_ID,
-            patch(update_indexer).delete(delete_indexer),
-        )
-        .route(ROUTE_INDEXER_TEST, post(test_indexer))
-        .route(ROUTE_INDEXER_TEST_UNSAVED, post(test_unsaved_indexer))
-        .route(
-            ROUTE_DOWNLOAD_CLIENTS,
-            get(list_download_clients).post(create_download_client),
-        )
-        .route(
-            ROUTE_DOWNLOAD_CLIENT_BY_ID,
-            patch(update_download_client).delete(delete_download_client),
-        )
-        .route(ROUTE_DOWNLOAD_CLIENT_TEST, post(test_download_client))
-        .route(
-            ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED,
-            post(test_unsaved_download_client),
-        )
-        .route(ROUTE_SEARCH, get(search))
-        .route(ROUTE_GRAB, post(grab))
-        .route(ROUTE_QUEUE, get(list_queue))
-        .route(
-            ROUTE_QUEUE_BY_ID,
-            get(get_queue_item).delete(remove_queue_item),
-        )
-        .route(ROUTE_QUEUE_PAUSE, post(pause_queue_item))
-        .route(ROUTE_QUEUE_RESUME, post(resume_queue_item))
-        .route(ROUTE_MOVIES, get(list_movies).post(add_movie))
-        .route(ROUTE_MOVIE_LOOKUP, get(lookup_movies))
-        .route(ROUTE_MOVIE_LOOKUP_TMDB, get(lookup_movie_detail))
-        .route(ROUTE_MOVIE_LOOKUP_IMDB, get(lookup_movie_by_imdb))
-        .route(
-            ROUTE_MOVIE_BY_ID,
-            get(get_movie).patch(update_movie).delete(delete_movie),
-        )
-        .route(ROUTE_MOVIE_HISTORY, get(movie_history))
-        .route(ROUTE_MOVIE_ACQUISITION, get(movie_acquisition))
-        .route(ROUTE_MOVIE_REFRESH, post(refresh_movie))
-        .route(ROUTE_MOVIE_SEARCH, post(search_movie))
-        .route(ROUTE_MOVIE_SEARCH_MISSING, post(search_movie_missing))
-        .route(ROUTE_MOVIE_GRAB, post(grab_release))
-        .route(ROUTE_MOVIE_FILES, get(list_movie_files))
-        .route(
-            ROUTE_MOVIE_FILE_BY_ID,
-            axum::routing::delete(delete_movie_file),
-        )
-        .route(ROUTE_FS_BROWSE, get(browse))
-        .route(
-            ROUTE_ROOT_FOLDERS,
-            get(list_root_folders).post(create_root_folder),
-        )
-        .route(
-            ROUTE_ROOT_FOLDER_BY_ID,
-            get(get_root_folder).delete(delete_root_folder),
-        )
-        .route(ROUTE_ROOT_FOLDER_ACCEPT_COPIES, post(accept_copies))
-        .route(
-            ROUTE_QUALITY_PROFILES,
-            get(list_quality_profiles).post(create_quality_profile),
-        )
-        .route(
-            ROUTE_QUALITY_PROFILE_BY_ID,
-            get(get_quality_profile)
-                .put(update_quality_profile)
-                .delete(delete_quality_profile),
-        )
-        .route(ROUTE_WEBHOOKS, get(list_webhooks).post(create_webhook))
-        .route(
-            ROUTE_WEBHOOK_BY_ID,
-            get(get_webhook)
-                .patch(update_webhook)
-                .delete(delete_webhook),
-        )
-        .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
-        .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
-        .route(ROUTE_ACTIVITY, get(list_activity))
-        .route(
-            ROUTE_ACTIVITY_DAYS,
-            get(activity_routes::list_activity_days),
-        )
-        .route(ROUTE_BLOCKLIST, get(list_blocklist))
-        .route(
-            ROUTE_BLOCKLIST_BY_RELEASE,
-            axum::routing::delete(delete_blocklist_entry),
-        );
-
-    // Series surface — registered behind the same operator-auth layer. Static
-    // `/api/series/lookup` is added before the `/api/series/{id}` dynamic route
-    // so the literal segment wins the match. `/api/calendar` shares this layer.
-    let routes = routes
-        .route(ROUTE_HOME, get(home_routes::home))
-        .route(ROUTE_DOWNLOADS, get(home_routes::downloads))
-        .route(
-            ROUTE_LIBRARY_SEARCH,
-            get(library_search_routes::search_library),
-        )
-        .route(ROUTE_SERIES, get(list_series).post(add_series))
-        .route(ROUTE_SERIES_LOOKUP, get(lookup_series))
-        .route(
-            ROUTE_SERIES_BY_ID,
-            get(get_series).patch(update_series).delete(delete_series),
-        )
-        .route(ROUTE_SERIES_SEASON, patch(set_season_monitored))
-        .route(ROUTE_SERIES_EPISODES, get(list_episodes))
-        .route(ROUTE_SERIES_EPISODE, patch(set_episode_monitored))
-        .route(ROUTE_SERIES_EPISODE_FILES, get(list_episode_files))
-        .route(ROUTE_SERIES_OWNED_FILES, get(series_owned_files))
-        .route(ROUTE_EPISODE_ACQUISITION, get(episode_acquisition))
-        .route(
-            ROUTE_SERIES_EPISODE_FILE_BY_ID,
-            axum::routing::delete(delete_episode_file),
-        )
-        .route(ROUTE_SERIES_SEARCH, post(search_series))
-        .route(ROUTE_SERIES_SEARCH_MISSING, post(search_series_missing))
-        .route(ROUTE_SERIES_SEASON_SEARCH, post(search_season))
-        .route(ROUTE_SERIES_EPISODE_SEARCH, post(search_episode))
-        .route(ROUTE_SERIES_GRAB, post(grab_series))
-        .route(ROUTE_SERIES_SEASON_GRAB, post(grab_season))
-        .route(ROUTE_SERIES_EPISODE_GRAB, post(grab_episode))
-        .route(ROUTE_SERIES_HISTORY, get(series_history))
-        .route(ROUTE_SERIES_REFRESH, post(refresh_series))
-        .route(ROUTE_SERIES_ALIASES, axum::routing::put(set_series_aliases))
-        .route(ROUTE_CALENDAR, get(calendar))
-        .route(
-            ROUTE_CALENDAR_TOKENS,
-            get(list_calendar_tokens).post(create_calendar_token),
-        )
-        .route(
-            ROUTE_CALENDAR_TOKEN_BY_ID,
-            axum::routing::delete(revoke_calendar_token),
-        );
-
-    // Music surface — registered behind the same operator-auth layer. Static
-    // `/api/artists/lookup` is added before the `/api/artists/{id}` dynamic route
-    // so the literal segment wins the match. The metadata-profile CRUD shares
-    // this layer.
-    let routes = routes
-        .route(ROUTE_ARTISTS, get(list_artists).post(add_artist))
-        .route(ROUTE_ARTIST_LOOKUP, get(lookup_artists))
-        .route(
-            ROUTE_ARTIST_BY_ID,
-            get(get_artist).patch(update_artist).delete(delete_artist),
-        )
-        .route(ROUTE_ARTIST_HISTORY, get(artist_history))
-        .route(ROUTE_ARTIST_SEARCH, post(search_artist))
-        .route(ROUTE_ARTIST_SEARCH_MISSING, post(search_artist_missing))
-        .route(ROUTE_ARTIST_ALBUMS, post(add_to_artist))
-        .route(ROUTE_ARTIST_STUDIO_ALBUMS, post(get_studio_albums))
-        .route(ROUTE_ARTIST_ALBUM, patch(set_album_monitored))
-        .route(ROUTE_ARTIST_ALBUM_TRACK, patch(set_track_monitored))
-        .route(ROUTE_ARTIST_ALBUM_SEARCH, post(search_album))
-        .route(ROUTE_ARTIST_ALBUM_GRAB, post(grab_album))
-        .route(ROUTE_ALBUMS, get(list_albums))
-        .route(ROUTE_ALBUM_LOOKUP, get(lookup_albums))
-        .route(
-            ROUTE_ALBUMS_SEARCH_MISSING,
-            post(crate::music_routes::search_all::search_all_missing),
-        )
-        .route(ROUTE_ALBUM_BY_ID, get(get_album).delete(delete_album))
-        .route(ROUTE_ALBUM_REFRESH, post(refresh_album))
-        .route(ROUTE_ALBUM_ACQUISITION, get(album_acquisition))
-        .route(ROUTE_ALBUM_SEARCH_MISSING, post(search_album_missing))
-        .route(ROUTE_ALBUM_MANUAL_IMPORT, get(list_manual_import_downloads))
-        .route(
-            ROUTE_ALBUM_MANUAL_IMPORT_DOWNLOAD,
-            get(list_manual_import_files).post(manual_import),
-        )
-        .route(ROUTE_ALBUM_FILES, get(list_album_files))
-        .route(
-            ROUTE_ALBUM_FILE_BY_ID,
-            axum::routing::delete(delete_album_file),
-        )
-        .route(
-            ROUTE_METADATA_PROFILES,
-            get(list_metadata_profiles).post(create_metadata_profile),
-        )
-        .route(
-            ROUTE_METADATA_PROFILE_BY_ID,
-            patch(update_metadata_profile).delete(delete_metadata_profile),
-        );
-
-    // Request-admin surface — registered behind the same operator-auth layer as
-    // the rest of the operator surface: it authenticates an admin api key OR an
-    // admin `cider_session`, and a non-admin (request-portal-tier) session is
-    // rejected by the admin gate. The request portal's own `/api/request/*`
-    // routes stay a separate surface. The boundary tests assert a non-admin
-    // session never reaches these routes.
-    routes
-        .route(
-            ROUTE_ADMIN_REQUESTS,
-            get(crate::request_routes::admin::list_requests),
-        )
-        .route(
-            ROUTE_ADMIN_REQUEST_APPROVE,
-            post(crate::request_routes::admin::approve_request),
-        )
-        .route(
-            ROUTE_ADMIN_REQUEST_DECLINE,
-            post(crate::request_routes::admin::decline_request),
-        )
+    OperatorRoutes::default()
+        .merge(config_routes::operator_routes())
+        .merge(search_routes::operator_routes())
+        .merge(movie_routes::operator_routes())
+        .merge(fs_routes::operator_routes())
+        .merge(activity_routes::operator_routes())
+        .merge(blocklist_routes::operator_routes())
+        .merge(home_routes::operator_routes())
+        .merge(library_search_routes::operator_routes())
+        .merge(series_routes::operator_routes())
+        .merge(calendar_routes::operator_routes())
+        .merge(music_routes::operator_routes())
+        .merge(request_routes::admin::operator_routes())
 }
 
 fn time_limited(router: Router, limit: Duration) -> Router {
@@ -841,6 +357,8 @@ async fn openapi_json_handler() -> Result<Json<serde_json::Value>, StatusCode> {
 
 #[cfg(test)]
 pub(crate) mod test_harness;
+#[cfg(test)]
+mod tier_test;
 
 #[cfg(test)]
 mod test {

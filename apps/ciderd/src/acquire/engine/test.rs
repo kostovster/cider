@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -22,7 +22,7 @@ use super::{
     run_search_missing,
 };
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
 
@@ -78,6 +78,66 @@ const PRODUCTION_CLIENTS: [ReleaseUrlKind; 3] = [
     ReleaseUrlKind::Magnet,
     ReleaseUrlKind::TorrentFile,
     ReleaseUrlKind::PeerFolder,
+];
+
+// The fake accepts season packs alone, and this names one episode.
+const OTHER_RELEASE: &str = "Show S01E01 1080p";
+
+// The reason a search records, with the mixes of candidates that give it: each
+// candidate is named by everything that keeps it from a grab.
+const PASSED_OVER_MIXES: [(&str, &[&str]); 4] = [
+    (
+        "no_capable_client",
+        &[
+            "nzb",
+            "nzb judged",
+            "nzb listed",
+            "nzb other",
+            "nzb judged listed",
+            "nzb judged other",
+            "nzb listed other",
+            "nzb judged listed other",
+        ],
+    ),
+    (
+        "all_judged",
+        &[
+            "judged",
+            "judged-nzb",
+            "judged listed",
+            "judged other",
+            "judged listed other",
+            "judged-nzb listed-nzb",
+            "judged-nzb other-nzb",
+            "judged-nzb listed-judged other-nzb",
+        ],
+    ),
+    (
+        "all_blocklisted",
+        &[
+            "listed",
+            "listed-nzb",
+            "listed-judged",
+            "listed-judged-nzb",
+            "listed other",
+            "listed-nzb other-nzb",
+            "listed-judged-nzb other-judged-nzb",
+        ],
+    ),
+    (
+        "all_identity_rejected",
+        &[
+            "other",
+            "other-nzb",
+            "other-judged",
+            "other-judged-nzb",
+            "other-listed",
+            "other-listed-nzb",
+            "other-listed-judged",
+            "other-listed-judged-nzb",
+            "other other-listed-judged-nzb",
+        ],
+    ),
 ];
 
 fn release_over(
@@ -277,6 +337,7 @@ fn boom() -> cider_import::ImportError {
 impl MediaAcquisition for FakeStrategy<'_> {
     type Scope = ();
     type SubScope = FakeSub;
+    type LeftToOthers = ();
 
     fn loop_kind(&self) -> &'static str {
         "fake"
@@ -460,9 +521,9 @@ impl MediaAcquisition for FakeStrategy<'_> {
         _sub: &FakeSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), cider_import::ImportError> {
+    ) -> Result<(), GrabFailure<()>> {
         if self.record_grab_fails {
-            return Err((self.grab_error)());
+            return Err(GrabFailure::from((self.grab_error)()));
         }
         let parked = self.first_grab_parks.lock().unwrap().take();
         if let Some((started, release)) = parked {
@@ -483,6 +544,7 @@ impl MediaAcquisition for FakeStrategy<'_> {
         &self,
         _sub: &FakeSub,
         _release: &ReleaseView,
+        _left_to_others: (),
         now: Timestamp,
     ) -> Result<(), cider_import::ImportError> {
         self.record_grab_failure_calls
@@ -2643,6 +2705,107 @@ async fn a_target_whose_acceptable_releases_no_client_takes_reads_no_capable_cli
 }
 
 #[tokio::test]
+async fn every_mix_of_candidates_passed_over_records_the_reason_nearest_to_a_grab() {
+    let candidates: BTreeSet<&'static str> = PASSED_OVER_MIXES
+        .iter()
+        .flat_map(|(_reason, mixes)| *mixes)
+        .flat_map(|mix| mix.split(' '))
+        .collect();
+    let TestStorage { storage, dir: _dir } = storage().await;
+    for id in candidates.iter().filter(|id| id.contains("listed")) {
+        blocklist(&storage, id).await;
+    }
+    let both_orders: Vec<(&str, Vec<&str>)> = PASSED_OVER_MIXES
+        .iter()
+        .flat_map(|(reason, mixes)| mixes.iter().map(move |mix| (*reason, mix.split(' '))))
+        .flat_map(|(reason, mix)| {
+            [
+                (reason, mix.clone().collect()),
+                (reason, mix.rev().collect()),
+            ]
+        })
+        .collect();
+    let subs = (1..)
+        .zip(&both_orders)
+        .map(|(child, (_reason, mix))| FakeSub {
+            policy: MatchPolicy::RetainByMatches,
+            ..blind_sub(
+                vec![child],
+                Canned::Releases(mix.iter().copied().map(passed_over).collect()),
+            )
+        })
+        .collect();
+    let mut strategy = FakeStrategy::new(&storage, subs);
+    strategy.takes = Some(PRODUCTION_CLIENTS.to_vec());
+    strategy.judged = candidates
+        .into_iter()
+        .filter(|id| id.contains("judged"))
+        .collect();
+
+    run_loop(&strategy, SignedDuration::from_secs(1), || at(10_000)).await;
+
+    let outcomes = strategy.outcomes.lock().unwrap().clone();
+    assert_eq!(
+        both_orders.len(),
+        outcomes.len(),
+        "each mix records how its search ended",
+    );
+    let recorded_mixes: Vec<(&str, Vec<&str>)> = outcomes
+        .iter()
+        .zip(&both_orders)
+        .map(|(end, (_reason, mix))| (end.outcome.reason().as_str(), mix.clone()))
+        .collect();
+    assert_eq!(
+        both_orders, recorded_mixes,
+        "one candidate only a missing client keeps back names the client, then one already \
+             judged, then one blocklisted, whatever else was found and in whatever order",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_search_that_grabs_nothing_logs_why_it_passed_every_candidate_over() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let subs = [(7401, "nzb"), (7402, "judged"), (7403, "other")]
+        .into_iter()
+        .map(|(child, id)| FakeSub {
+            policy: MatchPolicy::RetainByMatches,
+            ..blind_sub(vec![child], Canned::Releases(vec![passed_over(id)]))
+        })
+        .collect();
+    let mut strategy = FakeStrategy::new(&storage, subs);
+    strategy.takes = Some(PRODUCTION_CLIENTS.to_vec());
+    strategy.judged = vec!["judged"];
+    let capture = crate::acquire::shared::test::capture();
+
+    run_loop(&strategy, SignedDuration::from_secs(1), || at(10_000)).await;
+
+    for (target, line) in [
+        (
+            "library_target=fake sub [7401]",
+            "acquisition left every acceptable candidate ungrabbed: no enabled download client \
+                 that builds takes the transport it is sent over",
+        ),
+        (
+            "library_target=fake sub [7402]",
+            "acquisition left every acceptable candidate ungrabbed: each was already judged for \
+                 this target",
+        ),
+        (
+            "library_target=fake sub [7403]",
+            "acquisition rejected every candidate as not the wanted release",
+        ),
+    ] {
+        assert!(
+            capture.has_line_with(&["INFO", line, target, "candidates=1"]),
+            "`{target}` logs `{line}`; captured:\n{}",
+            capture.text(),
+        );
+    }
+    storage.close().await;
+}
+
+#[tokio::test]
 async fn an_unreadable_client_list_grabs_nothing_and_records_nothing() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let mut strategy = FakeStrategy::new(
@@ -2676,6 +2839,19 @@ async fn an_unreadable_client_list_grabs_nothing_and_records_nothing() {
         "a client list that cannot be read grabs nothing and claims no outcome (fail-closed)",
     );
     storage.close().await;
+}
+
+fn passed_over(id: &str) -> ReleaseView {
+    let title = if id.starts_with("other") {
+        OTHER_RELEASE
+    } else {
+        "Show S01 1080p"
+    };
+    if id.ends_with("nzb") {
+        usenet(id, title, 100)
+    } else {
+        release(id, title, 100)
+    }
 }
 
 fn recorded(child: i64, outcome: TargetSearchOutcome) -> RecordedOutcome {

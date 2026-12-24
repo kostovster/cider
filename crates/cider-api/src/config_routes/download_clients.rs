@@ -8,6 +8,7 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{get, patch, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_common::settings_validation::{
@@ -28,8 +29,14 @@ use crate::config_routes::view::{
     ProbeResult, UpdateDownloadClientRequest,
 };
 use crate::config_routes::{self, indexers, slskd};
+use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
+
+const ROUTE_DOWNLOAD_CLIENTS: &str = "/api/download-clients";
+const ROUTE_DOWNLOAD_CLIENT_BY_ID: &str = "/api/download-clients/{id}";
+const ROUTE_DOWNLOAD_CLIENT_TEST: &str = "/api/download-clients/{id}/test";
+const ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED: &str = "/api/download-clients/test";
 
 const DOWNLOAD_CLIENT_CREDENTIAL: &str = "download-client password";
 
@@ -370,6 +377,23 @@ fn view_among(slskds: &SlskdAddresses, record: DownloadClientRecord) -> Download
         .then(|| slskds.source_at(&record.url))
         .flatten();
     DownloadClientView::new(record, indexer_id)
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_DOWNLOAD_CLIENTS,
+            get(list_download_clients).post(create_download_client),
+        )
+        .route(
+            ROUTE_DOWNLOAD_CLIENT_BY_ID,
+            patch(update_download_client).delete(delete_download_client),
+        )
+        .route(ROUTE_DOWNLOAD_CLIENT_TEST, post(test_download_client))
+        .route(
+            ROUTE_DOWNLOAD_CLIENT_TEST_UNSAVED,
+            post(test_unsaved_download_client),
+        )
 }
 
 /// `GET /api/download-clients` — list every configured client.

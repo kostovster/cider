@@ -45,7 +45,7 @@ use crate::acquire::StoredClients;
 use crate::acquire::engine;
 use crate::acquire::query::{self, SearchCategories};
 use crate::acquire::strategy::{
-    Candidate, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
+    Candidate, GrabFailure, MatchPolicy, MediaAcquisition, PlanOutcome, TickMetrics,
 };
 use crate::search_budget;
 
@@ -251,6 +251,7 @@ struct AlbumSub {
 impl MediaAcquisition for MusicAcquisition<'_> {
     type Scope = Artist;
     type SubScope = AlbumSub;
+    type LeftToOthers = ();
 
     fn loop_kind(&self) -> &'static str {
         "music"
@@ -463,7 +464,7 @@ impl MediaAcquisition for MusicAcquisition<'_> {
         sub: &AlbumSub,
         release: &ReleaseView,
         now: Timestamp,
-    ) -> Result<(), ImportError> {
+    ) -> Result<(), GrabFailure<()>> {
         let storage = self.collaborators.storage().clone();
         let events = self.collaborators.events().clone();
         let adapter_cache = self.collaborators.adapter_cache.clone();
@@ -484,12 +485,14 @@ impl MediaAcquisition for MusicAcquisition<'_> {
             .await
         })
         .await
+        .map_err(GrabFailure::from)
     }
 
     async fn record_grab_failure(
         &self,
         sub: &AlbumSub,
         release: &ReleaseView,
+        _left_to_others: (),
         now: Timestamp,
     ) -> Result<(), ImportError> {
         // One `Failed` row on every track at a single `now`, as the reconciler

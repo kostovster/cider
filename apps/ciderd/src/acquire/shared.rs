@@ -2,6 +2,7 @@
 //! import loops.
 
 use std::borrow::Cow;
+use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -377,12 +378,13 @@ pub async fn enabled_video_clients(
 /// A grab that fails once its caller is gone has nobody left to log the error
 /// or record the failure, so its error is logged here, at `warn`. A panic in
 /// `grab` resumes in the caller.
-pub async fn run_detached<F>(grab: F) -> Result<(), ImportError>
+pub async fn run_detached<F, E>(grab: F) -> Result<(), E>
 where
-    F: Future<Output = Result<(), ImportError>> + Send + 'static,
+    F: Future<Output = Result<(), E>> + Send + 'static,
+    E: Display + Send + 'static,
 {
-    let caller = WaitingCaller(Handoff::default());
-    let handoff = caller.0.clone();
+    let caller = WaitingCaller(Handoff(Arc::default()));
+    let handoff = Handoff(Arc::clone(&caller.0.0));
     let grab = async move {
         if let Err(err) = grab.await {
             handoff.fail(err);
@@ -397,23 +399,25 @@ where
     caller.0.take()
 }
 
-#[derive(Clone, Default)]
-struct Handoff(Arc<Mutex<HandoffState>>);
+struct Handoff<E>(Arc<Mutex<HandoffState<E>>>);
 
 #[derive(Default)]
-enum HandoffState {
+enum HandoffState<E> {
     #[default]
     Waiting,
-    Failed(ImportError),
+    Failed(E),
     CallerGone,
 }
 
-impl Handoff {
-    fn state(&self) -> MutexGuard<'_, HandoffState> {
+impl<E> Handoff<E>
+where
+    E: Display,
+{
+    fn state(&self) -> MutexGuard<'_, HandoffState<E>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn fail(&self, err: ImportError) {
+    fn fail(&self, err: E) {
         let mut state = self.state();
         if matches!(*state, HandoffState::CallerGone) {
             drop(state);
@@ -423,7 +427,7 @@ impl Handoff {
         }
     }
 
-    fn take(&self) -> Result<(), ImportError> {
+    fn take(&self) -> Result<(), E> {
         let left = std::mem::take(&mut *self.state());
         match left {
             HandoffState::Failed(err) => Err(err),
@@ -433,9 +437,14 @@ impl Handoff {
 }
 
 // Dropping it marks the caller gone, and logs a failure the grab left that it never took.
-struct WaitingCaller(Handoff);
+struct WaitingCaller<E>(Handoff<E>)
+where
+    E: Display;
 
-impl Drop for WaitingCaller {
+impl<E> Drop for WaitingCaller<E>
+where
+    E: Display,
+{
     fn drop(&mut self) {
         let left = std::mem::replace(&mut *self.0.state(), HandoffState::CallerGone);
         if let HandoffState::Failed(err) = left {
@@ -444,7 +453,10 @@ impl Drop for WaitingCaller {
     }
 }
 
-fn log_unheard_failure(err: &ImportError) {
+fn log_unheard_failure<E>(err: &E)
+where
+    E: Display,
+{
     tracing::warn!(
         error = %err,
         "a grab failed after its request was dropped; its failure is not recorded",

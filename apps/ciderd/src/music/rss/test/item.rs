@@ -20,11 +20,11 @@ use cider_test_support::{FakeDownloadClient, media_files};
 
 use super::super::{album_is_wanted, music_search_once};
 use super::{
-    dialling_cache, music_profile, no_throttle, one_client, quiet_collaborators, seed_album_under,
-    seed_soulseek_indexer,
+    music_profile, one_client, quiet_collaborators, seed_album_under, seed_soulseek_indexer,
 };
 use crate::acquire::ClientRouter;
 use crate::acquire::strategy::TickMetrics;
+use crate::acquire::test_support::{dialling_cache, no_throttle};
 
 pub const PEER: &str = "peerB";
 pub const COMPILATION: &str = "Music/Drum and Bass Warfare";

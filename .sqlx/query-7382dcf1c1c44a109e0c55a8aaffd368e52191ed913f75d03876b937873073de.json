@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT artist_id AS \"artist_id!: i64\", cover_art_url AS \"cover_art_url!: String\"\n               FROM (SELECT artist_id, cover_art_url,\n                            ROW_NUMBER() OVER (\n                                PARTITION BY artist_id\n                                ORDER BY released_at IS NULL, released_at DESC, id DESC\n                            ) AS rn\n                     FROM albums\n                     WHERE cover_art_url IS NOT NULL\n                       AND artist_id IN (SELECT value FROM json_each(?1)))\n               WHERE rn = 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "artist_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "artist_id"
+          }
+        }
+      },
+      {
+        "name": "cover_art_url!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "cover_art_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "7382dcf1c1c44a109e0c55a8aaffd368e52191ed913f75d03876b937873073de"
+}

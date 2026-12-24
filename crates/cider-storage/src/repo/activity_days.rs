@@ -238,16 +238,22 @@ impl ActivityRepo<'_> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT e.id, se.number AS season, e.number, NULLIF(e.title, '') AS title \
-               FROM episodes e JOIN seasons se ON se.id = e.season_id WHERE e.id IN (",
-        );
-        push_list(&mut builder, &ids);
-        let found = builder.build().fetch_all(self.pool.read()).await?;
-        found
-            .iter()
-            .map(|row| named_episode(row).map(|episode| (episode.id, episode)))
-            .collect()
+        let ids = serde_json::to_string(&ids)?;
+        let found = sqlx::query_as!(
+            NamedEpisode,
+            r#"SELECT e.id AS "id!: i64", se.number AS "season!: i64", e.number AS "number!: i64",
+                      NULLIF(e.title, '') AS "title?: String"
+               FROM episodes e
+               JOIN seasons se ON se.id = e.season_id
+               WHERE e.id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(found
+            .into_iter()
+            .map(|episode| (episode.id, episode))
+            .collect())
     }
 
     // The episodes each tried grab of a series was made for.
@@ -263,28 +269,31 @@ impl ActivityRepo<'_> {
         if grabs.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT DISTINCT eh.grab_id, e.id, se.number AS season, e.number, \
-                    NULLIF(e.title, '') AS title \
-               FROM episode_history eh \
-               JOIN episodes e ON e.id = eh.episode_id \
-               JOIN seasons se ON se.id = e.season_id \
-              WHERE eh.kind = ",
-        );
-        builder.push_bind(EpisodeHistoryKind::Grabbed.as_str());
-        builder.push(" AND eh.grab_id IN (");
-        push_list(&mut builder, &grabs);
-        let found = builder.build().fetch_all(self.pool.read()).await?;
-        found.iter().try_fold(
-            HashMap::new(),
-            |mut by_grab: HashMap<i64, Vec<NamedEpisode>>, row| {
-                by_grab
-                    .entry(row.try_get("grab_id")?)
-                    .or_default()
-                    .push(named_episode(row)?);
-                Ok(by_grab)
-            },
+        let grabs = serde_json::to_string(&grabs)?;
+        let found = sqlx::query!(
+            r#"SELECT DISTINCT eh.grab_id AS "grab_id!: i64", e.id AS "id!: i64",
+                      se.number AS "season!: i64", e.number AS "number!: i64",
+                      NULLIF(e.title, '') AS "title?: String"
+               FROM episode_history eh
+               JOIN episodes e ON e.id = eh.episode_id
+               JOIN seasons se ON se.id = e.season_id
+               WHERE eh.kind = ?1
+                 AND eh.grab_id IN (SELECT value FROM json_each(?2))"#,
+            EpisodeHistoryKind::Grabbed.as_str(),
+            grabs,
         )
+        .fetch_all(self.pool.read())
+        .await?;
+        let mut by_grab: HashMap<i64, Vec<NamedEpisode>> = HashMap::new();
+        for row in found {
+            by_grab.entry(row.grab_id).or_default().push(NamedEpisode {
+                id: row.id,
+                season: row.season,
+                number: row.number,
+                title: row.title,
+            });
+        }
+        Ok(by_grab)
     }
 }
 
@@ -502,23 +511,6 @@ fn push_arrived_items(builder: &mut QueryBuilder<Sqlite>, offset: DayOffset) {
     );
     push_day_of(builder, "th.created_at", offset);
     builder.push(" GROUP BY p.title_id, p.day");
-}
-
-fn push_list(builder: &mut QueryBuilder<Sqlite>, ids: &[i64]) {
-    let mut list = builder.separated(", ");
-    for id in ids {
-        list.push_bind(*id);
-    }
-    list.push_unseparated(")");
-}
-
-fn named_episode(row: &SqliteRow) -> Result<NamedEpisode, StorageError> {
-    Ok(NamedEpisode {
-        id: row.try_get("id")?,
-        season: row.try_get("season")?,
-        number: row.try_get("number")?,
-        title: row.try_get("title")?,
-    })
 }
 
 // The page's days, each once with its tries: a day has a joined row per try.

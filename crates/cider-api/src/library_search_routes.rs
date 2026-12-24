@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::get;
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::{NameMatch, NameQuery};
@@ -19,9 +20,12 @@ use crate::movie_routes::view::MovieView;
 use crate::movie_routes::{self, MovieLibrary, error};
 use crate::music_routes::view::{AlbumListItemView, ArtistView};
 use crate::music_routes::{self, ArtistLibrary};
+use crate::operator_routes::OperatorRoutes;
 use crate::series_routes::view::SeriesView;
 use crate::series_routes::{self, SeriesLibrary};
 use crate::ws::EventHub;
+
+const ROUTE_LIBRARY_SEARCH: &str = "/api/library/search";
 
 const HITS_PER_KIND: usize = 6;
 
@@ -75,6 +79,10 @@ pub struct LibraryHitView {
     /// Whether something of it is on disk, as its list counts it.
     pub held: bool,
     pub title: LibraryTitleView,
+}
+
+pub fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default().route(ROUTE_LIBRARY_SEARCH, get(search_library))
 }
 
 /// `GET /api/library/search` — the library's titles whose name matches `q`.

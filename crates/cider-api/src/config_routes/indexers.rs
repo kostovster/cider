@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{get, patch, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_common::settings_validation::{
@@ -28,8 +29,15 @@ use crate::config_routes::view::{
     ProbeIndexerRequest, ProbeResult, UpdateIndexerRequest, keeps_stored,
 };
 use crate::config_routes::{self, download_clients, slskd};
+use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
+
+const ROUTE_INDEXERS: &str = "/api/indexers";
+const ROUTE_INDEXER_BY_ID: &str = "/api/indexers/{id}";
+const ROUTE_INDEXER_TEST: &str = "/api/indexers/{id}/test";
+// The literal `test` segment takes precedence over the `/api/indexers/{id}` dynamic route, so it never reads as an id.
+const ROUTE_INDEXER_TEST_UNSAVED: &str = "/api/indexers/test";
 
 const SEARCH_TIME_WINDOW_SECS: i64 = 30 * 86_400;
 const INDEXER_CREDENTIAL: &str = "indexer credential";
@@ -365,6 +373,17 @@ async fn load_for_update(
         update: request.into_update(categories, timeout_secs),
         stored,
     })
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_INDEXERS, get(list_indexers).post(create_indexer))
+        .route(
+            ROUTE_INDEXER_BY_ID,
+            patch(update_indexer).delete(delete_indexer),
+        )
+        .route(ROUTE_INDEXER_TEST, post(test_indexer))
+        .route(ROUTE_INDEXER_TEST_UNSAVED, post(test_unsaved_indexer))
 }
 
 /// `GET /api/indexers` — list every configured indexer.

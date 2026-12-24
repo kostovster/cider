@@ -5,6 +5,7 @@ import { UsersRound } from "lucide-react";
 
 import { api, type AdminRequestView, type UserView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
+import { PORTAL_HOME } from "@/lib/pages";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { requestLine, type RequestCondition, type RequestLine } from "@/lib/status/requests";
@@ -27,7 +28,6 @@ import {
   WaitingRow,
   type RequestStatus,
 } from "@/routes/admin/requests/request-row";
-import { PORTAL_HOME } from "@/routes/request/redirect";
 
 const PARTS = { completed: "completed", declined: "declined" } as const;
 const COMPLETED_SHOWN: Record<Layout, number> = { desktop: 4, phone: 2 };

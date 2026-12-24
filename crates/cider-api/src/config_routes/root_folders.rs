@@ -8,6 +8,7 @@ use std::path;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_core::{MediaType, RootFolder};
@@ -20,7 +21,12 @@ use utoipa::ToSchema;
 
 use crate::config_routes::time;
 use crate::folder::{self, FolderAccess, FolderJudge};
+use crate::operator_routes::OperatorRoutes;
 use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict, LibraryMediaView};
+
+const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
+const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
+const ROUTE_ROOT_FOLDER_ACCEPT_COPIES: &str = "/api/root-folders/{id}/accept-copies";
 
 fn validate_root_folder_path(path: &str) -> Result<(), CiderError> {
     if path::Path::new(path).is_absolute() {
@@ -302,6 +308,19 @@ pub struct CreateRootFolderRequest {
     pub path: String,
     /// Which library this root holds.
     pub media_type: LibraryMediaView,
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_ROOT_FOLDERS,
+            get(list_root_folders).post(create_root_folder),
+        )
+        .route(
+            ROUTE_ROOT_FOLDER_BY_ID,
+            get(get_root_folder).delete(delete_root_folder),
+        )
+        .route(ROUTE_ROOT_FOLDER_ACCEPT_COPIES, post(accept_copies))
 }
 
 /// `GET /api/root-folders` — list every root folder.

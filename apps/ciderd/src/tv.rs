@@ -6,8 +6,12 @@
 //! not used to dispatch. Routing is by library match inside each pipeline.
 
 mod acquisition;
+mod grab;
+mod plan;
 mod port;
 mod rss;
+#[cfg(test)]
+mod test_support;
 
 pub use rss::run_rss_sync_loop;
 
@@ -23,7 +27,7 @@ use cider_events::EventBus;
 use cider_import::settle::fingerprint::Program;
 use cider_import::tv::{SeriesGrab, TvImportOutcome, TvImportPipeline};
 use cider_import::{AdoptionLock, ImportError};
-use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
+use cider_mediaserver::LibraryNotifier;
 use cider_metadata::{Freshness, SeriesMetadataProviderCore};
 use cider_requests::SeriesListing;
 use cider_storage::{EpisodeFailure, GrabRecord, Storage, StorageError};
@@ -33,6 +37,7 @@ use cider_core::{FailureReason, LengthRefusal, MediaType};
 use crate::acquire::{self, ClaimedGrab, LoopClaim, import_loop, loop_claim};
 use crate::reconcile::{Refused, UnusableContent};
 use crate::requests::RequestCollaborators;
+use crate::shared_parts::SharedParts;
 
 /// The TV loops' name, which an automatic grab claims its episodes under.
 pub const LOOP_KIND: &str = "tv";
@@ -54,41 +59,22 @@ pub struct TvCollaborators {
 }
 
 impl TvCollaborators {
-    /// The TV collaborators over the `series` provider, asking `plex` and
-    /// `jellyfin`, when given, to rescan after an import, each file of which
-    /// lands on a turn of `adoptions`.
+    /// The TV collaborators over the `shared` parts and the `series` provider.
     #[must_use]
-    pub fn build(
-        storage: Storage,
-        series: Arc<dyn SeriesMetadataProviderCore>,
-        events: Arc<EventBus>,
-        adapter_cache: cider_search::AdapterCache,
-        plex: Option<Arc<PlexClient>>,
-        jellyfin: Option<Arc<JellyfinClient>>,
-        adoptions: AdoptionLock,
-    ) -> Self {
+    pub fn build(shared: &SharedParts, series: Arc<dyn SeriesMetadataProviderCore>) -> Self {
         Self {
-            storage,
-            adapter_cache,
+            storage: shared.storage.clone(),
+            adapter_cache: shared.adapter_cache.clone(),
             series,
-            events,
-            notifiers: crate::adapters::media_servers(plex, jellyfin),
-            adoptions,
-            lengths: None,
+            events: Arc::clone(&shared.events),
+            notifiers: shared.notifiers(),
+            adoptions: shared.adoptions.clone(),
+            lengths: shared.program.clone(),
         }
     }
 
-    /// These collaborators reading an imported file's length through `program`.
-    /// With none, no download whose length must be known lands.
-    #[must_use]
-    pub fn measured_by(mut self, program: Option<Program>) -> Self {
-        self.lengths = program;
-        self
-    }
-
-    /// Assemble the collaborators directly from their parts. Test-only seam.
-    /// Plex and Jellyfin stay unconfigured, and the tests' stand-in answers
-    /// lengths.
+    /// The collaborators over the tests' own parts, with `adapter_cache` for
+    /// their cache.
     #[cfg(test)]
     #[must_use]
     pub(super) fn from_parts(
@@ -97,17 +83,11 @@ impl TvCollaborators {
         events: Arc<EventBus>,
         adapter_cache: cider_search::AdapterCache,
     ) -> Self {
-        Self {
-            storage,
+        let shared = SharedParts {
             adapter_cache,
-            series,
-            events,
-            notifiers: Vec::new(),
-            adoptions: AdoptionLock::default(),
-            lengths: Some(Program::new(
-                cider_test_support::media_files::LENGTH_CHILD.into(),
-            )),
-        }
+            ..SharedParts::for_tests(storage, events)
+        };
+        Self::build(&shared, series)
     }
 
     /// The [`SeriesListing`] for `tvdb_id`, `None` when the provider cleanly

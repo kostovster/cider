@@ -2,6 +2,7 @@ import { useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { Link } from "react-router";
 
 import { BrandMark } from "@/components/shell/brand-mark";
+import { PORTAL_HOME } from "@/lib/pages";
 
 export function SkipLink({ main }: { main: RefObject<HTMLElement | null> }) {
   // Focus <main> directly rather than following #main: settings pages read the hash as an anchor.
@@ -31,7 +32,7 @@ export function SignedOutShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-dvh flex-col">
       <SkipLink main={mainRef} />
       <header className="sticky top-0 z-20 flex h-15 items-center gap-3.5 border-b border-border bg-[color-mix(in_oklab,var(--background)_82%,transparent)] pr-[calc(16px+var(--inset-right))] pl-[calc(16px+var(--inset-left))] backdrop-blur-[12px] sm:pr-[calc(24px+var(--inset-right))] sm:pl-[calc(24px+var(--inset-left))]">
-        <Link to="/request/browse" aria-label="cider home">
+        <Link to={PORTAL_HOME} aria-label="cider home">
           <BrandMark />
         </Link>
         <span className="text-[14px] text-muted-foreground">Request</span>
