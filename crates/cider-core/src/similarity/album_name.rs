@@ -197,11 +197,11 @@ pub struct TitledAlbum<'album> {
 
 /// Whether `release_name` names `album`, not another that shares its words.
 ///
-/// Brackets aside, it opens with the artist, then the title, only years before
-/// either; only years, copy words (`flac`, `deluxe`) and, behind one of these, a
-/// scene group follow. A word for a recording the album is not (`live`) refuses
-/// in that group and in a bracket past the title, save an edition's (`Deluxe`)
-/// and any bracket after it. Over 4 KiB, as written or folded, it names none.
+/// With all brackets dropped or all read as words, it is the artist, then the
+/// title, only years before each, then only years, copy words (`flac`) and,
+/// behind one of these, a scene group. A word for a recording not the album's
+/// (`live`) refuses in the group or a bracket past the title, save an edition's
+/// (`Deluxe`) and any after it. Over 4 KiB, written or folded, it names none.
 #[must_use]
 pub fn release_names_the_album(album: TitledAlbum<'_>, release_name: &str) -> bool {
     // One character can fold to 18 (U+FDFA), so the folded length is bounded too, or a short name would cost the work of a long one.
