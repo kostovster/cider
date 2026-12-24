@@ -10,6 +10,8 @@ use jiff::Timestamp;
 use sqlx::QueryBuilder;
 use sqlx::Sqlite;
 
+use crate::error::StorageError;
+
 const LIKE_ESCAPE: char = '\\';
 
 const RELEASE_COLUMNS: [&str; 3] = ["in_cinemas_at", "digital_release_at", "physical_release_at"];
@@ -60,13 +62,16 @@ impl MovieFilter {
     ///
     /// Each value is `push_bind`-ed, never string-interpolated; the title
     /// term is wrapped in `%…%` with `LIKE` metacharacters escaped.
-    pub fn push_where(&self, builder: &mut QueryBuilder<Sqlite>) {
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if [`Self::ids`] cannot be encoded.
+    pub fn push_where(&self, builder: &mut QueryBuilder<Sqlite>) -> Result<(), StorageError> {
         if self.is_empty() {
-            return;
+            return Ok(());
         }
         let mut separated = SeparatedWhere::new(builder);
         if let Some(ids) = &self.ids {
-            separated.one_of("movies.id", ids);
+            separated.one_of("movies.id", ids)?;
         }
         if let Some(monitored) = self.monitored {
             separated.condition("monitored = ", monitored);
@@ -90,6 +95,7 @@ impl MovieFilter {
         if let Some(window) = &self.released_within {
             separated.any_within(&RELEASE_COLUMNS, window);
         }
+        Ok(())
     }
 }
 
@@ -140,13 +146,16 @@ impl SeriesFilter {
     ///
     /// Each value is `push_bind`-ed, never string-interpolated (the
     /// *Parameterized SQL only* convention).
-    pub fn push_where(&self, builder: &mut QueryBuilder<Sqlite>) {
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if [`Self::ids`] cannot be encoded.
+    pub fn push_where(&self, builder: &mut QueryBuilder<Sqlite>) -> Result<(), StorageError> {
         if self.is_empty() {
-            return;
+            return Ok(());
         }
         let mut separated = SeparatedWhere::new(builder);
         if let Some(ids) = &self.ids {
-            separated.one_of("series.id", ids);
+            separated.one_of("series.id", ids)?;
         }
         if let Some(monitored) = self.monitored {
             // Top-level monitored is derived, from the seasons, the episodes and
@@ -171,6 +180,7 @@ impl SeriesFilter {
             let pattern = format!("%{}%", escape_like(term));
             separated.title_like_col("series.title", pattern);
         }
+        Ok(())
     }
 }
 
@@ -195,14 +205,15 @@ impl<'b> SeparatedWhere<'b> {
         self.builder.push(fragment).push_bind(value);
     }
 
-    fn one_of(&mut self, column: &str, ids: &[i64]) {
+    fn one_of(&mut self, column: &str, ids: &[i64]) -> Result<(), StorageError> {
+        let ids = serde_json::to_string(ids)?;
         self.keyword();
-        self.builder.push(column).push(" IN (");
-        let mut separated = self.builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        self.builder.push(")");
+        self.builder
+            .push(column)
+            .push(" IN (SELECT value FROM json_each(")
+            .push_bind(ids)
+            .push("))");
+        Ok(())
     }
 
     fn title_like(&mut self, pattern: String) {

@@ -242,6 +242,7 @@ impl<'a> EpisodeHistoryRepo<'a> {
     /// imported again since; an episode with none has no entry.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a stored time out of range or a
     /// stored quality that names no tier, or [`StorageError::Query`] on a
     /// query failure.
@@ -252,45 +253,37 @@ impl<'a> EpisodeHistoryRepo<'a> {
         if episode_ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::<Sqlite>::new(
-            "SELECT h.episode_id AS episode_id, h.created_at AS created_at, \
-                 h.quality AS quality, h.release_title IS ",
-        );
-        builder.push_bind(REMOVED_AFTER_WATCHING);
-        builder.push(
-            " AS after_watching \
-             FROM episode_history h \
-             WHERE h.kind = ",
-        );
-        builder.push_bind(EpisodeHistoryKind::Deleted.as_str());
-        builder.push(
-            " AND h.created_at > COALESCE((SELECT MAX(i.created_at) FROM episode_history i \
-                 WHERE i.episode_id = h.episode_id AND i.kind IN (",
-        );
-        builder.push_bind(EpisodeHistoryKind::Imported.as_str());
-        builder.push(", ");
-        builder.push_bind(EpisodeHistoryKind::Upgraded.as_str());
-        builder.push(")), ");
-        builder.push_bind(i64::MIN);
-        builder.push(") AND h.episode_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in episode_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(") ORDER BY h.created_at, h.id");
-        let rows = builder
-            .build_query_as::<(i64, i64, Option<String>, bool)>()
-            .fetch_all(self.pool.read())
-            .await?;
+        let ids = serde_json::to_string(episode_ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT h.episode_id AS "episode_id!: i64",
+                      h.created_at AS "created_at!: i64",
+                      h.quality AS "quality?: String",
+                      h.release_title IS ?2 AS "after_watching!: bool"
+               FROM episode_history h
+               WHERE h.kind = ?3
+                 AND h.created_at > COALESCE((SELECT MAX(i.created_at) FROM episode_history i
+                                               WHERE i.episode_id = h.episode_id
+                                                 AND i.kind IN (?4, ?5)), ?6)
+                 AND h.episode_id IN (SELECT value FROM json_each(?1))
+               ORDER BY h.created_at, h.id"#,
+            ids,
+            REMOVED_AFTER_WATCHING,
+            EpisodeHistoryKind::Deleted.as_str(),
+            EpisodeHistoryKind::Imported.as_str(),
+            EpisodeHistoryKind::Upgraded.as_str(),
+            i64::MIN,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
         // Rows come oldest first, so each episode keeps its newest removal.
         rows.into_iter()
-            .map(|(episode_id, created_at, quality, after_watching)| {
+            .map(|row| {
                 Ok((
-                    episode_id,
+                    row.episode_id,
                     EpisodeRemoval {
-                        at: unix_to_datetime(created_at, "episode_history.created_at")?,
-                        quality: str_to_quality_opt(quality, "episode_history")?,
-                        after_watching,
+                        at: unix_to_datetime(row.created_at, "episode_history.created_at")?,
+                        quality: str_to_quality_opt(row.quality, "episode_history")?,
+                        after_watching: row.after_watching,
                     },
                 ))
             })

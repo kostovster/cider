@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use std::collections::{BTreeSet, HashSet};
 
 use cider_core::{MbId, QualityTier, Track, TrackFile, TrackHistoryKind};
-use sqlx::{Executor, QueryBuilder, Sqlite, SqliteConnection};
+use sqlx::{Executor, Sqlite, SqliteConnection};
 
 use super::activity_event::{self, ActivitySubject, CopySettled, LostFile};
 use super::album;
@@ -421,6 +421,7 @@ impl<'a> TrackFileRepo<'a> {
     /// an empty set without touching the database.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn track_ids_with_files(
         &self,
@@ -429,18 +430,16 @@ impl<'a> TrackFileRepo<'a> {
         if track_ids.is_empty() {
             return Ok(HashSet::new());
         }
-        let mut builder =
-            QueryBuilder::new("SELECT DISTINCT track_id FROM track_files WHERE track_id IN (");
-        let mut separated = builder.separated(", ");
-        for id in track_ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_scalar::<i64>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(track_ids)?;
+        let held = sqlx::query_scalar!(
+            r#"SELECT DISTINCT track_id AS "track_id!: i64"
+               FROM track_files
+               WHERE track_id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(held.into_iter().collect())
     }
 
     /// The tracks of `album_id` that have at least one imported file.

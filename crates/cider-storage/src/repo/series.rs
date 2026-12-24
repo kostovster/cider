@@ -510,12 +510,13 @@ impl<'a> SeriesRepo<'a> {
     /// whole library.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the filter's ids cannot be encoded,
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn list(&self, filter: &SeriesFilter) -> Result<Vec<Series>, StorageError> {
         let mut builder = QueryBuilder::new("SELECT ");
         builder.push(SERIES_COLUMNS).push(" FROM series");
-        filter.push_where(&mut builder);
+        filter.push_where(&mut builder)?;
         builder.push(" ORDER BY series.title, series.id");
         let rows = builder
             .build_query_as::<SeriesRow>()
@@ -863,22 +864,22 @@ impl<'a> SeriesRepo<'a> {
     /// The titles of the series among `ids`, by id; an absent id is left out.
     ///
     /// # Errors
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn titles_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new("SELECT id, title FROM series WHERE id IN (");
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", title
+               FROM series
+               WHERE id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows.into_iter().map(|row| (row.id, row.title)).collect())
     }
 
     /// The poster URL of each series in `ids` that has one, keyed by series id.
@@ -887,24 +888,26 @@ impl<'a> SeriesRepo<'a> {
     /// an empty map without touching the database.
     ///
     /// # Errors
-    /// Returns [`StorageError::Query`] on a query failure.
+    /// [`StorageError::Json`] if the ids cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
     pub async fn posters_for(&self, ids: &[i64]) -> Result<HashMap<i64, String>, StorageError> {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        let mut builder = QueryBuilder::new(
-            "SELECT id, poster_url FROM series WHERE poster_url IS NOT NULL AND id IN (",
-        );
-        let mut separated = builder.separated(", ");
-        for id in ids {
-            separated.push_bind(*id);
-        }
-        builder.push(")");
-        let rows = builder
-            .build_query_as::<(i64, String)>()
-            .fetch_all(self.pool.read())
-            .await?;
-        Ok(rows.into_iter().collect())
+        let ids = serde_json::to_string(ids)?;
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", poster_url AS "poster_url!: String"
+               FROM series
+               WHERE poster_url IS NOT NULL
+                 AND id IN (SELECT value FROM json_each(?1))"#,
+            ids,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.poster_url))
+            .collect())
     }
 
     fn decode_row(row: SeriesRow) -> Result<Series, StorageError> {
