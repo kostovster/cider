@@ -20,7 +20,7 @@ const schema = z.object({
 
 export type FormValues = z.input<typeof schema>;
 
-// Thrown when the stored mode left Delete watched after the form loaded it.
+// Thrown when the stored mode is not the one the Delete watched confirm was given over.
 class ModeChangedElsewhere extends Error {}
 
 function toValues(settings: CleanupSettingsView): FormValues {
