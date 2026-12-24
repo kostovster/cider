@@ -21,7 +21,7 @@ import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/mu
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
 import { albumStateChip, BEST_QUALITY, notMonitored } from "@/lib/status/library";
-import { titlePath } from "@/lib/titlePath";
+import { listPath, titlePath } from "@/lib/titlePath";
 import { invalidateLibrary } from "@/lib/ws";
 import { useGetAlbum } from "@/hooks/useGetAlbum";
 import { useLayout } from "@/hooks/useLayout";
@@ -64,7 +64,7 @@ export function AlbumDetail() {
       shape="cover"
       noun="album"
       icon={Disc3}
-      back={{ label: "Back to music", to: "/admin/artists" }}
+      back={{ label: "Back to music", to: listPath("artist") }}
     >
       {(detail, id) => <AlbumPage key={id} detail={detail} />}
     </DetailRoute>

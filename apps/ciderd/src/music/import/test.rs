@@ -37,6 +37,7 @@ use crate::music::test::{
     provider_with_tracks, quiet_bus, seed_artist_and_album, seed_populated_album, seeded_storage,
     track_meta, write_flac, write_plain_flac,
 };
+use crate::shared_parts::SharedParts;
 
 mod batches;
 mod manual_import;
@@ -291,12 +292,11 @@ async fn an_import_refreshes_the_music_section_its_plex_client_carries() {
     .map(Arc::new);
     let (bus, _disp) = quiet_bus();
     let collaborators = Arc::new(MusicCollaborators::new(
-        storage.clone(),
+        &SharedParts {
+            plex: boot_plex,
+            ..SharedParts::for_tests(storage.clone(), bus)
+        },
         Box::new(provider),
-        bus,
-        boot_plex,
-        None,
-        cider_search::AdapterCache::default(),
     ));
 
     let dl = TempDir::new().expect("download dir");
@@ -346,12 +346,11 @@ async fn an_import_with_a_live_jellyfin_client_refreshes_its_music_library() {
     .map(Arc::new);
     let (bus, _disp) = quiet_bus();
     let collaborators = Arc::new(MusicCollaborators::new(
-        storage.clone(),
+        &SharedParts {
+            jellyfin: live_jellyfin,
+            ..SharedParts::for_tests(storage.clone(), bus)
+        },
         Box::new(provider),
-        bus,
-        None,
-        live_jellyfin,
-        cider_search::AdapterCache::default(),
     ));
 
     let dl = TempDir::new().expect("download dir");

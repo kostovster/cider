@@ -10,6 +10,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { ADMIN_HOME } from "@/lib/pages";
+
 export type SettingsSectionId =
   "account" | "sources" | "downloading" | "library" | "plex" | "quality" | "access" | "network";
 
@@ -20,7 +22,7 @@ export interface SettingsSection {
   readonly icon: LucideIcon;
 }
 
-export const SETTINGS_ROOT = "/admin/settings";
+export const SETTINGS_ROOT = `${ADMIN_HOME}/settings`;
 
 /** Account first, then the seven goal sections, in the order the navigation lists them. */
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [

@@ -3,6 +3,7 @@ import { AlertTriangle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ADMIN_HOME, PORTAL_HOME, PORTAL_ROOT } from "@/lib/pages";
 import { reloadIfRestarted } from "@/lib/restart";
 
 type ErrorBoundaryProps = {
@@ -14,9 +15,9 @@ type ErrorBoundaryState = {
 };
 
 function startPage(pathname: string): { name: string; path: string } {
-  return pathname.startsWith("/request")
-    ? { name: "Browse", path: "/request/browse" }
-    : { name: "Home", path: "/admin" };
+  return pathname.startsWith(PORTAL_ROOT)
+    ? { name: "Browse", path: PORTAL_HOME }
+    : { name: "Home", path: ADMIN_HOME };
 }
 
 export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundaryState> {

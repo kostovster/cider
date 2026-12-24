@@ -5,6 +5,7 @@ import { api, isLibraryOff, type ArtistView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { downloadProgressByArtist } from "@/lib/queueProgress";
+import type { MusicLens } from "@/lib/titlePath";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList, type LibraryList } from "@/hooks/useLibraryList";
 import { useMissingSearch, type MissingSearch } from "@/hooks/useMissingSearch";
@@ -24,7 +25,6 @@ import {
   artistNames,
   sortArtists,
   sortByMissing,
-  type MusicLens,
 } from "@/routes/admin/music/music-list";
 import { SearchAllButton, SearchAllStatus } from "@/routes/admin/music/search-all";
 

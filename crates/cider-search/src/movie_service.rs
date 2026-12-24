@@ -8,10 +8,9 @@ use jiff::Timestamp;
 
 use cider_core::{IndexerCategory, Movie, QualityProfile, ReleaseDate, SearchOpening};
 
+use crate::error::SearchServiceError;
 use crate::orchestrator::SearchTarget;
-use crate::service::{
-    Diagnosed, IndexerFailures, ReleaseView, SearchService, SearchServiceError, TargetedSearch,
-};
+use crate::service::{Diagnosed, IndexerFailures, ReleaseView, SearchService, TargetedSearch};
 
 /// Whether a movie may be searched yet, and what opens its search when it may
 /// not.

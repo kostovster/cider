@@ -10,18 +10,25 @@
 //! search until the movie's first release, and a scorer drop that disqualifies
 //! cam, telesync, telecine and workprint rips until a home release is out.
 
+mod adapters;
 pub mod album_match;
 mod client_cache;
+mod error;
+#[cfg(test)]
+mod fixtures;
 mod health;
 mod movie_service;
 mod orchestrator;
 mod probe;
+mod release_fetch;
 mod release_order;
 mod removal;
+mod routing;
 mod scoring;
 mod service;
 mod torrent_meta;
 
+pub use adapters::cached_download_client;
 pub use album_match::{
     AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack,
     match_albums, match_track_files, seen_folders,
@@ -29,6 +36,7 @@ pub use album_match::{
 pub use cider_download::CategoryWrites;
 pub use cider_indexers::TvSearch;
 pub use client_cache::AdapterCache;
+pub use error::SearchServiceError;
 pub use health::note_blocked_indexer;
 pub use movie_service::{MovieAvailability, MovieSearch, MovieSearchOutcome};
 pub use orchestrator::{
@@ -39,20 +47,21 @@ pub use probe::{
     ClientProbe, IndexerProbe, ProbeOutcome, StoredProbe, download_client_answers,
     probe_download_client, probe_indexer, probe_slskd, probe_stored_indexer,
 };
+pub use release_fetch::{
+    classify_release_for_indexer, parse_release_url, resolve_release_content_for_indexer,
+};
 pub use removal::remove_from_client;
+pub use routing::{ClientRouter, RoutedClient, StoredClients, unserviceable_release_message};
 pub use scoring::{
     MarkerScope, MatchScore, ReleaseSignals, TierSource, UnmatchedReason, score, unmatched_reason,
 };
 #[cfg(feature = "test-util")]
 pub use service::ReleaseViewParts;
 pub use service::{
-    AlbumCandidates, AlbumRequest, CandidatesFor, ClientRouter, Diagnosed, ErrorCause, FailedLeg,
-    GrabAck, GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget,
-    PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
-    ReleaseOrigin, ReleaseSearchView, ReleaseView, RoutedClient, ScoreView, SearchService,
-    SearchServiceError, SkippedSourceView, SourceCauseView, StoredClients, TargetedSearch,
-    TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, cached_download_client,
-    classify_release_for_indexer, default_profile, joins_torrent_fan_out, parse_release_url,
-    peer_file_folder, peer_folder, rank_releases, resolve_release_content_for_indexer,
-    searched_for, unserviceable_release_message,
+    AlbumCandidates, AlbumRequest, CandidatesFor, Diagnosed, ErrorCause, FailedLeg, GrabAck,
+    GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget, PeerFolder,
+    PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView, ReleaseOrigin,
+    ReleaseSearchView, ReleaseView, ScoreView, SearchService, SkippedSourceView, SourceCauseView,
+    TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, default_profile,
+    joins_torrent_fan_out, peer_file_folder, peer_folder, rank_releases, searched_for,
 };

@@ -22,6 +22,7 @@ import { useEffect, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, setUnauthorizedHandler } from "@/lib/api";
+import { PORTAL_ROOT } from "@/lib/pages";
 import { queryKeys } from "@/lib/queryKeys";
 import { ErrorState } from "@/components/primitives/error-state";
 import { useMe } from "@/hooks/useMe";
@@ -71,7 +72,7 @@ export function RequireAdmin({ children }: { children?: ReactNode }): ReactNode 
   }
 
   if (me.data.user.role !== "admin") {
-    return <ForcedNavigate to="/request" replace />;
+    return <ForcedNavigate to={PORTAL_ROOT} replace />;
   }
 
   return children;

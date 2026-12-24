@@ -12,6 +12,7 @@ import { formatCount, formatCountOf, formatUnixDayMonth } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { runBulk } from "@/lib/runBulk";
 import { settingsSection } from "@/lib/settingsSections";
+import { titlePath, type TitleKind } from "@/lib/titlePath";
 import { useLayout, type Layout } from "@/hooks/useLayout";
 import { useLibraryList, useShownRows, type Lens } from "@/hooks/useLibraryList";
 import { LensChips } from "@/components/blocks/lens-chips";
@@ -44,16 +45,12 @@ const SEARCH = "Search titles and releases";
 const DOWNLOADING = settingsSection("downloading");
 const BACK = { label: DOWNLOADING.label, to: DOWNLOADING.path } as const;
 
-const TARGET_ROUTE: Readonly<Record<string, string>> = {
-  movie: "/admin/movies",
-  series: "/admin/series",
-  album: "/admin/albums",
-};
+const TARGET_KINDS = ["movie", "series", "album"] as const satisfies readonly TitleKind[];
 
 function targetLink(entry: BlocklistEntryView): string | null {
-  const route = entry.target_kind ? TARGET_ROUTE[entry.target_kind] : undefined;
-  return route && entry.target_id != null && entry.target_title
-    ? `${route}/${entry.target_id}`
+  const kind = TARGET_KINDS.find((known) => known === entry.target_kind);
+  return kind && entry.target_id != null && entry.target_title
+    ? titlePath(kind, entry.target_id)
     : null;
 }
 

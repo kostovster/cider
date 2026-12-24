@@ -54,15 +54,25 @@ impl Requester {
             .map_err(into_other)
     }
 
-    /// GET `url` under the runner, a rate-limit token per attempt, and decode
-    /// its JSON body.
-    pub async fn get_json(&self, url: &Url) -> Result<Value, MetadataError> {
+    /// GET `url` under the runner, a rate-limit token per attempt, and read its
+    /// JSON body as a `T`. A body that is no JSON is
+    /// [`MetadataError::Unreachable`]; one of another shape is
+    /// [`MetadataError::Malformed`] naming `context`.
+    pub async fn get<T>(&self, url: &Url, context: &str) -> Result<T, MetadataError>
+    where
+        T: DeserializeOwned,
+    {
         self.runner
             .run(url.host_str().unwrap_or_default(), || {
                 attempt(&self.http, url)
             })
             .await
             .map_err(|err| self.to_metadata_error(err))
+            .and_then(|value| {
+                serde_json::from_value(value).map_err(|err| MetadataError::Malformed {
+                    detail: format!("{context}: {err}"),
+                })
+            })
     }
 
     fn to_metadata_error(&self, err: HttpError) -> MetadataError {
@@ -101,17 +111,6 @@ async fn attempt(http: &Client, url: &Url) -> Result<Value, HttpError> {
     let resp = error::send_ok(http.get(url.clone())).await?;
     let bytes = error::read_body_capped(resp).await?;
     serde_json::from_slice(&bytes).map_err(|err| HttpError::Decode(err.to_string()))
-}
-
-/// Deserialize `value` into `T`; a shape mismatch is
-/// [`MetadataError::Malformed`] naming `context`.
-pub fn decode<T>(value: Value, context: &str) -> Result<T, MetadataError>
-where
-    T: DeserializeOwned,
-{
-    serde_json::from_value(value).map_err(|err| MetadataError::Malformed {
-        detail: format!("{context}: {err}"),
-    })
 }
 
 pub fn into_other<E>(err: E) -> MetadataError

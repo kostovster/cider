@@ -5,6 +5,7 @@ import { formatCount } from "@/lib/format";
 import { albumCountLabel } from "@/lib/musicMeta";
 import { queryKeys } from "@/lib/queryKeys";
 import { isMissing } from "@/lib/status/library";
+import { listPath } from "@/lib/titlePath";
 import { useDeleteTitle } from "@/hooks/useDeleteTitle";
 import { SEARCH_FAILED, useSearchMissing } from "@/hooks/useSearchMissing";
 import {
@@ -35,7 +36,7 @@ export function ArtistDetail() {
       shape="round"
       noun="artist"
       icon={MicVocal}
-      back={{ label: "Back to music", to: "/admin/artists" }}
+      back={{ label: "Back to music", to: listPath("artist") }}
     >
       {(detail, id) => <ArtistPage key={id} detail={detail} />}
     </DetailRoute>
@@ -98,7 +99,7 @@ function useDeleteArtist(detail: ArtistDetailView) {
       id: artist.id,
       leaving: `${artist.name}, ${releases === 1 ? "its release" : `its ${formatCount(releases)} releases`} and their history leave cider.`,
       remove: (deleteFiles) => api.deleteArtist(artist.id, deleteFiles),
-      leaveFor: "/admin/artists",
+      leaveFor: listPath("artist"),
     });
   };
   return { handleDelete, dialog };

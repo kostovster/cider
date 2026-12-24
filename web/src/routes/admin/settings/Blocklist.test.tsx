@@ -178,6 +178,38 @@ describe("Blocklist", () => {
     );
   });
 
+  it("links each target to its page, and a target of a kind it has no page for to none", async () => {
+    stubDesktop();
+    const [blocked] = makeBlocklistMockup(NOW);
+    if (blocked === undefined) {
+      throw new Error("a blocked release expected");
+    }
+    const targeted = (kind: string | null, title: string, id: number): BlocklistEntryView => ({
+      ...blocked,
+      release_id: `release-of-${title}`,
+      target_kind: kind,
+      target_id: id,
+      target_title: title,
+      target_artist: null,
+    });
+    serve([
+      targeted("movie", "Dune", 12),
+      targeted("series", "Severance", 7),
+      targeted("album", "Homework", 41),
+      targeted("episode", "Cold Harbor", 5),
+      targeted(null, "Sinners", 6),
+    ]);
+    renderPage();
+
+    await screen.findByRole("list", { name: "Blocked releases" });
+    expect(targets()).toEqual(["Dune", "Severance", "Homework", "Cold Harbor", "Sinners"]);
+    expect(
+      within(list())
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href")),
+    ).toEqual(["/admin/movies/12", "/admin/series/7", "/admin/albums/41"]);
+  });
+
   it("says a release that stays stays, with the day it was blocked", async () => {
     stubDesktop();
     const entries = makeBlocklistMockup(NOW);

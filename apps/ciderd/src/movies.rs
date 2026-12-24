@@ -26,7 +26,7 @@ use cider_import::{
     AddMovie, AdoptionLock, GrabRequest, ImportError, MovieMetadataService, MoviePatch,
     MovieSearchPort, MovieService, SearchResult,
 };
-use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
+use cider_mediaserver::LibraryNotifier;
 use cider_metadata::tmdb::TmdbProvider;
 use cider_metadata::{Freshness, MovieMetadataProviderCore};
 use cider_search::{
@@ -35,8 +35,8 @@ use cider_search::{
 use cider_storage::{GrabTarget, GrabbedBy, MovieFilter, Storage, TrackedMovie};
 
 use crate::acquire::{self, ClientRouter, StoredClients, VIDEO_TRANSPORTS, engine};
-use crate::adapters;
 use crate::search_budget::SEARCH_MONITORED_BUDGET;
+use crate::shared_parts::SharedParts;
 
 /// The movie loops' name, which an automatic grab of a movie claims it under.
 pub const LOOP_KIND: &str = "movie";
@@ -54,40 +54,23 @@ pub struct MovieCollaborators {
 }
 
 impl MovieCollaborators {
-    /// The movie collaborators over the shared `tmdb` provider, asking `plex`
-    /// and `jellyfin`, when given, to rescan after an import, each file of
-    /// which lands on a turn of `adoptions`.
+    /// The movie collaborators over the `shared` parts and the shared `tmdb`
+    /// provider.
     #[must_use]
-    pub fn build(
-        storage: Storage,
-        tmdb: Arc<TmdbProvider>,
-        events: Arc<EventBus>,
-        adapter_cache: AdapterCache,
-        plex: Option<Arc<PlexClient>>,
-        jellyfin: Option<Arc<JellyfinClient>>,
-        adoptions: AdoptionLock,
-    ) -> Self {
+    pub fn build(shared: &SharedParts, tmdb: Arc<TmdbProvider>) -> Self {
         Self {
-            storage,
-            adapter_cache,
+            storage: shared.storage.clone(),
+            adapter_cache: shared.adapter_cache.clone(),
             metadata: tmdb,
-            events,
-            notifiers: adapters::media_servers(plex, jellyfin),
-            adoptions,
-            lengths: None,
+            events: Arc::clone(&shared.events),
+            notifiers: shared.notifiers(),
+            adoptions: shared.adoptions.clone(),
+            lengths: shared.program.clone(),
         }
     }
 
-    /// These collaborators reading an imported file's length through `program`.
-    /// With none, no download whose length must be known lands.
-    #[must_use]
-    pub fn measured_by(mut self, program: Option<Program>) -> Self {
-        self.lengths = program;
-        self
-    }
-
-    /// Assemble the collaborators directly from their parts, with Plex and
-    /// Jellyfin unconfigured and lengths answered by the tests' stand-in.
+    /// The collaborators over the tests' own parts, with `adapter_cache` for
+    /// their cache.
     #[cfg(test)]
     #[must_use]
     pub fn from_parts(
@@ -96,23 +79,11 @@ impl MovieCollaborators {
         events: Arc<EventBus>,
         adapter_cache: AdapterCache,
     ) -> Self {
-        Self {
-            storage,
+        let shared = SharedParts {
             adapter_cache,
-            metadata: Arc::new(metadata),
-            events,
-            notifiers: Vec::new(),
-            adoptions: AdoptionLock::default(),
-            lengths: None,
-        }
-        .measured_by_the_stand_in()
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    fn measured_by_the_stand_in(self) -> Self {
-        let stand_in = cider_test_support::media_files::LENGTH_CHILD.into();
-        self.measured_by(Some(Program::new(stand_in)))
+            ..SharedParts::for_tests(storage, events)
+        };
+        Self::build(&shared, Arc::new(metadata))
     }
 
     #[must_use]

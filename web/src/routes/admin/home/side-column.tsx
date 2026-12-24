@@ -6,8 +6,10 @@ import { ChevronRight, CircleAlert } from "lucide-react";
 import { errorMessage, type HomeView } from "@/lib/api";
 import { libraryLines, needsYou, type AttentionItem, type LibraryLine } from "@/lib/attention";
 import { formatBytes, formatCount, formatCountOf } from "@/lib/format";
+import { downloadsPath } from "@/lib/pages";
 import { NOTHING_DOWNLOADING, queueParts } from "@/lib/queueProgress";
 import { settingsHref } from "@/lib/settingsSections";
+import { listPath } from "@/lib/titlePath";
 import { cn } from "@/lib/utils";
 import type { Layout } from "@/hooks/useLayout";
 import { AttentionList } from "@/components/blocks/attention-list";
@@ -118,7 +120,7 @@ function DownloadingRow({ layout }: { layout: Layout }) {
   const [lead, ...rest] = queueParts(items);
   return (
     <Link
-      to="/admin/downloads#downloading"
+      to={downloadsPath({ part: "downloading" })}
       className={cn(
         "grid min-h-12 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-2",
         layout === "phone" && "min-h-11",
@@ -154,10 +156,10 @@ function Stat({ to, value, label }: { to: string; value: string; label: string }
 function Stats({ library }: { library: HomeView["library"] }) {
   return (
     <div className="grid grid-cols-2 border-t border-border">
-      <Stat to="/admin/movies" value={formatCount(library.movies)} label="Movies" />
-      <Stat to="/admin/series" value={formatCount(library.series)} label="Series" />
+      <Stat to={listPath("movie")} value={formatCount(library.movies)} label="Movies" />
+      <Stat to={listPath("series")} value={formatCount(library.series)} label="Series" />
       <Stat
-        to="/admin/artists"
+        to={listPath("artist")}
         value={formatCount(library.albums)}
         label={`Albums · ${formatCountOf(library.artists, { one: "artist", many: "artists" })}`}
       />

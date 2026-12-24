@@ -24,7 +24,7 @@ import {
   formatUnixDayMonth,
   formatUnixWeekdayDay,
 } from "@/lib/format";
-import { SCAN_REVIEW_PATH } from "@/lib/scanReview";
+import { SCAN_REVIEW_PATH } from "@/lib/pages";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { scanChip, skippedFolders } from "@/lib/status/scan";
 

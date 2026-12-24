@@ -277,8 +277,7 @@ impl MusicBrainzProvider {
                     (PARAM_OFFSET, &offset),
                 ],
             );
-            let value = self.http.get_json(&url).await?;
-            let page: MbReleaseBrowse = provider_http::decode(value, "release browse")?;
+            let page: MbReleaseBrowse = self.http.get(&url, "release browse").await?;
             let last_page = page.releases.is_empty();
             releases.extend(page.releases);
             if last_page || page.release_count <= releases.len() {
@@ -303,8 +302,7 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
             &[PATH_ARTIST],
             &[(PARAM_QUERY, query), (PARAM_LIMIT, SEARCH_LIMIT)],
         );
-        let value = self.http.get_json(&url).await?;
-        let page: MbArtistSearch = provider_http::decode(value, "artist search")?;
+        let page: MbArtistSearch = self.http.get(&url, "artist search").await?;
         page.artists
             .into_iter()
             .map(wire::to_search_result)
@@ -319,8 +317,7 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
             &[PATH_RELEASE_GROUP],
             &[(PARAM_QUERY, query), (PARAM_LIMIT, SEARCH_LIMIT)],
         );
-        let value = self.http.get_json(&url).await?;
-        let page: MbReleaseGroupSearch = provider_http::decode(value, "release-group search")?;
+        let page: MbReleaseGroupSearch = self.http.get(&url, "release-group search").await?;
         page.release_groups
             .into_iter()
             .map(wire::to_album_search_result)
@@ -478,8 +475,7 @@ impl MusicBrainzProvider {
             &[PATH_ARTIST, mb_id.as_str()],
             &[(PARAM_INC, INC_ARTIST_LOOKUP)],
         );
-        let value = self.http.get_json(&url).await?;
-        let artist: MbArtist = provider_http::decode(value, "artist lookup")?;
+        let artist: MbArtist = self.http.get(&url, "artist lookup").await?;
         wire::to_artist_metadata(artist)
     }
 
@@ -501,8 +497,7 @@ impl MusicBrainzProvider {
                     (PARAM_OFFSET, &offset),
                 ],
             );
-            let value = self.http.get_json(&url).await?;
-            let page: MbReleaseGroupBrowse = provider_http::decode(value, "release-group browse")?;
+            let page: MbReleaseGroupBrowse = self.http.get(&url, "release-group browse").await?;
             check_release_group_page(&page, &offset, &mut ids)?;
             groups.extend(page.release_groups);
             complete = page.release_group_count <= groups.len();
@@ -532,8 +527,7 @@ impl MusicBrainzProvider {
             &[PATH_RELEASE_GROUP, mb_id.as_str()],
             &[(PARAM_INC, INC_RELEASE_GROUP_LOOKUP)],
         );
-        let value = self.http.get_json(&url).await?;
-        provider_http::decode(value, "release-group lookup")
+        self.http.get(&url, "release-group lookup").await
     }
 
     async fn fetch_editions(&self, mb_id: &MbId) -> Result<Option<Editions>, MetadataError> {
@@ -552,12 +546,11 @@ impl MusicBrainzProvider {
         &self,
         release: &MbId,
     ) -> Result<Vec<TrackMetadata>, MetadataError> {
-        let release_url = self.request_url(
+        let url = self.request_url(
             &[PATH_RELEASE, release.as_str()],
             &[(PARAM_INC, INC_RELEASE_DETAIL)],
         );
-        let release_value = self.http.get_json(&release_url).await?;
-        let detail: MbReleaseDetail = provider_http::decode(release_value, "release detail")?;
+        let detail: MbReleaseDetail = self.http.get(&url, "release detail").await?;
         Ok(wire::to_tracks(detail))
     }
 
@@ -580,18 +573,16 @@ impl MusicBrainzProvider {
             &[PATH_RECORDING, recording.as_str()],
             &[(PARAM_INC, INC_RECORDING_RELEASES)],
         );
-        let value = self.http.get_json(&url).await?;
-        provider_http::decode::<MbRecordingLookup>(value, "recording lookup").map(|lookup| {
-            RecordingLengths {
-                own: wire::clamp_duration_ms(lookup.length),
-                listed: lookup
-                    .releases
-                    .into_iter()
-                    .flat_map(|release| release.media)
-                    .flat_map(|medium| medium.tracks)
-                    .filter_map(|track| wire::clamp_duration_ms(track.length))
-                    .collect(),
-            }
+        let lookup: MbRecordingLookup = self.http.get(&url, "recording lookup").await?;
+        Ok(RecordingLengths {
+            own: wire::clamp_duration_ms(lookup.length),
+            listed: lookup
+                .releases
+                .into_iter()
+                .flat_map(|release| release.media)
+                .flat_map(|medium| medium.tracks)
+                .filter_map(|track| wire::clamp_duration_ms(track.length))
+                .collect(),
         })
     }
 
@@ -614,9 +605,8 @@ impl MusicBrainzProvider {
                     (PARAM_OFFSET, &offset),
                 ],
             );
-            let value = self.http.get_json(&url).await?;
             let page: MbReleaseListingBrowse =
-                provider_http::decode(value, "release listing browse")?;
+                self.http.get(&url, "release listing browse").await?;
             let last_page = page.releases.is_empty();
             read += page.releases.len();
             tracks.extend(page.releases.into_iter().flat_map(wire::to_tracks));
