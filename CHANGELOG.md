@@ -13,9 +13,13 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
-## Unreleased
+## v0.73.0
 
-This version runs migration 0136: take the snapshot above first. It adds one index to the record of how your indexers answered each search, changes no data and takes less than a second. Nothing else to do before or after the update, and nothing changes in the API.
+This version runs migration 0136: take the snapshot above first. It adds one index to the record of how your indexers answered each search, changes no data and takes less than a second.
+
+**Only if the address you entered for qBittorrent redirects to another one**, from `http` to `https` included: enter the final address in Settings, Downloading. cider does not follow such a redirect any more, so until then the client reads as not answering (the first change below). Everyone else has nothing to do before or after the update.
+
+**If you use scripts,** no route, field or error code of the API changes. On `/ws`, a `queue.update` frame goes out only when the downloads shown changed, no longer every two seconds ("An idle cider").
 
 **To go back to v0.72.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced or deleted a file since, keep your database instead and take the index out of it:
 
@@ -27,7 +31,25 @@ sqlite3 -bail ./data/cider.db "BEGIN; DROP INDEX idx_indexer_search_outcome_newe
 
 Then start the v0.72.0 image.
 
+- **The qBittorrent client follows no redirect to another address any more.** A redirect within the address you entered (the same scheme, host and port) is followed as before. When the address redirects elsewhere, the client reads as not answering, and its Test says for example `upstream 307 Temporary Redirect`: enter the address it leads to.
+- **The web app opens faster on a first visit and after each update.** Home fetches 359 kB of script and stylesheet before it shows, and the request pages 271 kB; until now every page fetched 1,443 kB. cider compresses its web files (gzip), and a page waits only for the code it is made of; the rest follows once the page is idle. A reverse proxy needs no setting for it. API answers stay uncompressed, since one can hold a secret.
 - Settings, Sources and Home open faster, the more so the more cider searches. To say whether an indexer keeps failing, cider read the whole record of the last 30 days of searches, four times, and did so again for every indexer. It now looks up the newest searches only. With 95,000 recorded searches and four indexers, the list of indexers now answers in 0.015 seconds instead of 0.23, Home in 0.05 instead of 0.15, and the first-run guide's status at once instead of in 0.05. A search that fails no longer holds up what else cider is storing while it counts the failures.
+- A series that cider has not read in the last hour opens faster in the request pages, and adding one is faster too: cider asks TMDB for its seasons up to eight at a time and no longer asks for the series twice. One with 25 seasons opens in 0.5 seconds instead of 1.4.
+- Scanning a library that is already adopted is much faster: a scan no longer walks every root folder again for each ten folders it already knows. One over 3,000 adopted folders takes 4 seconds instead of 52. The live progress moves in larger steps.
+- A Soulseek search that matches many folders answers sooner: cider stores all of a search's matches in one write instead of two per folder. For a search with 2,304 matches the storing took 1.1 to 1.5 seconds and now takes under 0.05.
+- A Soulseek search leaves out a file whose path, or whose user's name, holds a control character, and reads a negative number in slskd's answer (upload speed, queue length, file size, bit rate, sample rate or bit depth) as not stated. Every other file is offered as before.
+- An idle cider no longer sends the download queue to every open page every two seconds: a `queue.update` frame on `/ws` goes out only when the downloads shown changed. A client that connects is still sent the current queue at once. A program that reads `/ws` must not take a missing frame for a lost connection; cider pings every open connection every 30 seconds instead.
+- When cider could not start the download of a pack of several seasons, it could note the failure on too few of its episodes and search for the others again too soon. That happened when the pack tried just before had left episodes to another download. Each failure is now noted on its own episodes.
+- On the phone, opening Settings, Library no longer makes cider ask Plex for its accounts; the Cleanup page asks when you open it.
+- Only if you set `RUST_LOG` yourself and it names a module inside a crate: a few log lines belong to another module now, so such a filter misses them. A filter that names a whole crate, such as `cider_search=debug`, still covers them, and the default log shows the same lines as before. A program that reads the log finds a new module name in more lines than these, one level below the old one. These left their module:
+  - `cider_search::service`: to `cider_search::routing` and `cider_search::release_fetch`
+  - `ciderd::music::refresh`: to `ciderd::music::enrich`
+  - `ciderd::tv::rss`: to `ciderd::tv::plan` and `ciderd::tv::grab`
+  - `cider_import::music::tags`: to `cider_import::music::payload`
+  - `cider_storage::repo::credential`: to `cider_storage::credential`
+  - `cider_api::movie_routes::error`: to `cider_api::import_error`
+- You can report a security problem in private now, on GitHub: [the security policy](https://github.com/kostovster/cider/security/policy) says how.
+- Most of the work in this version went into the code itself: large files are split, and what stood in several places stands in one. That part changes nothing you can see.
 
 ## v0.72.0
 
