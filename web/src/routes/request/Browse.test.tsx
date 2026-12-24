@@ -6,14 +6,8 @@ import { http, HttpResponse } from "msw";
 
 import { server } from "@/test/server";
 import { renderWithProviders, testQueryClient } from "@/test/render";
-import {
-  apiError,
-  makeMeResponse,
-  makeMovieCard,
-  makePortalTrendingMovies,
-  makePortalTrendingSeries,
-  makeSeriesCard,
-} from "@/test/fixtures";
+import { apiError, makeMeResponse, makeMovieCard, makeSeriesCard } from "@/test/fixtures";
+import { makePortalTrendingMovies, makePortalTrendingSeries } from "@/test/mockups/portal";
 import type { MeResponse, MovieCardView } from "@/lib/requestApi";
 import { requestKeys } from "@/lib/requestQueryKeys";
 import { Browse } from "@/routes/request/Browse";

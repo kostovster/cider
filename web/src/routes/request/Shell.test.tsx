@@ -7,13 +7,8 @@ import { http, HttpResponse } from "msw";
 import { renderedEdgeStripes } from "@/test/edge-stripes";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import {
-  apiError,
-  makeEpisodesReady,
-  makeMeResponse,
-  makePortalRequests,
-  makeRequestView,
-} from "@/test/fixtures";
+import { apiError, makeEpisodesReady, makeMeResponse, makeRequestView } from "@/test/fixtures";
+import { makePortalRequests } from "@/test/mockups/portal";
 import { RequestShell } from "@/routes/request/Shell";
 import { useDirtyRegistration } from "@/components/primitives/unsaved-changes";
 
