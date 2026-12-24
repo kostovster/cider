@@ -12,7 +12,8 @@ use jiff::Timestamp;
 use tokio::sync::oneshot;
 use tracing::Instrument as _;
 
-use crate::ws::{EventHub, ScanDeferral};
+use crate::scan_live::ScanDeferral;
+use crate::ws::EventHub;
 
 use super::decision::{self, Decision, ReviewDecisionLock};
 use super::port::{ReviewQuery, ScanReviewError, ScanReviewExecutor};

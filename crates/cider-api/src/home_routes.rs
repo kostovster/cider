@@ -34,7 +34,8 @@ use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::operator_routes::OperatorRoutes;
-use crate::ws::{EventHub, RootWalk, ScanRootView};
+use crate::scan_live::{RootWalk, ScanRootView};
+use crate::ws::EventHub;
 
 const ROUTE_HOME: &str = "/api/home";
 const ROUTE_DOWNLOADS: &str = "/api/downloads";

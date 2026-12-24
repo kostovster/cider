@@ -32,6 +32,7 @@ pub mod ready;
 pub mod request_routes;
 pub mod restart;
 pub mod router;
+mod scan_live;
 pub mod search_missing;
 pub mod search_routes;
 pub mod series_routes;
@@ -83,6 +84,7 @@ pub use openapi::ApiDoc;
 pub use request_routes::{BrowseError, BrowseProvider, RequestOps};
 pub use restart::RestartTrigger;
 pub use router::{RouterDeps, build_router};
+pub use scan_live::{RootWalk, ScanDeferral, ScanRootProgress, ScanRootView};
 pub use search_missing::{SearchMissingSummary, SearchMissingView};
 pub use series_routes::{
     AddSeries, SeasonMonitor, SeriesDetail, SeriesLibrary, SeriesPatch, SeriesSource,
@@ -91,7 +93,4 @@ pub use spa::spa_embedded;
 pub use state::{ApiKeyVerifier, ApiState, SecurityStatus};
 pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
-pub use ws::{
-    EventHub, RootWalk, ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView,
-    ServerEvent,
-};
+pub use ws::{EventHub, ScanProgressPayload, ServerEvent};
