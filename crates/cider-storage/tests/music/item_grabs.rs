@@ -1,12 +1,10 @@
 use cider_core::{FailureReason, GrabStatus, TrackHistoryKind};
-use cider_storage::repo::{
-    ActivityFilter, ActivityKind, ActivityKinds, NewTrackFile, NewTrackHistory,
-};
 use cider_storage::test_util::{self, TestStorage, at, grab_rows, storage};
 use cider_storage::{
-    AlbumEntry, AlbumMerge, AlbumTracks, BlocklistEntry, BlocklistKind, ConsecutiveFailures,
-    Coverage, CoveredFile, EntryGrab, GrabRecord, NewBlocklistEntry, NewGrab, NewGrabTrack,
-    OnDelete, Storage,
+    ActivityFilter, ActivityKind, ActivityKinds, AlbumEntry, AlbumMerge, AlbumTracks,
+    BlocklistEntry, BlocklistKind, ConsecutiveFailures, Coverage, CoveredFile, EntryGrab,
+    GrabRecord, NewBlocklistEntry, NewGrab, NewGrabTrack, NewTrackFile, NewTrackHistory, OnDelete,
+    Storage,
 };
 
 use crate::common::{

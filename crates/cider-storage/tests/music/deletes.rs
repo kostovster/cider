@@ -1,7 +1,6 @@
 use cider_core::{GrabTargetKind, MbId};
-use cider_storage::repo::NewAlbum;
 use cider_storage::test_util::{TestStorage, grab_rows, storage};
-use cider_storage::{AlbumMerge, GrabTarget, Storage};
+use cider_storage::{AlbumMerge, GrabTarget, NewAlbum, Storage};
 
 use crate::common::{
     ALBUM_MB, ARTIST_MB, SECOND_ALBUM_MB, SECOND_ARTIST_MB, THIRD_ALBUM_MB, add_artist,

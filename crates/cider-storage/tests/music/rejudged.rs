@@ -2,11 +2,11 @@ use cider_core::{
     GrabStatus, GrabTargetKind, MediaType, QualityTier, ReleaseType, Track, TrackFile,
     TrackHistoryKind,
 };
-use cider_storage::repo::{NewAlbum, NewTrack, NewTrackFile};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, AlbumEvent, AutoUnmonitorReason, CopySettled, GrabTarget, NewGrabTrack,
-    Refile, RejudgedSet, Replacement, SetAsideFile, Storage, StorageError,
+    ActivitySubject, AlbumEvent, AutoUnmonitorReason, CopySettled, GrabTarget, NewAlbum,
+    NewGrabTrack, NewTrack, NewTrackFile, Refile, RejudgedSet, Replacement, SetAsideFile, Storage,
+    StorageError,
 };
 
 const MIGRATION: i64 = 128;
