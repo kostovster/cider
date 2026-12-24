@@ -195,23 +195,13 @@ pub struct TitledAlbum<'album> {
     pub release_type: ReleaseType,
 }
 
-/// Whether `release_name` names `album` — the artist and this album — rather
-/// than another album of the artist or another artist's album that shares the
-/// searched words.
+/// Whether `release_name` names `album`, not another album of the artist or
+/// another artist's album that shares its words.
 ///
-/// The name names the album when
-///
-/// - it **opens with** the artist — behind nothing but years — and the album
-///   title follows it, with nothing between the two but years.
-/// - everything after the title is a **qualifier**.
-/// - a **bracketed group** is a qualifier wherever it sits, unless
-///   it follows the title and holds one of the `OTHER_RELEASE_TOKENS`
-///   the album does not own: that is
-///   another recording.
-/// - the qualifiers may end in the **scene group** a hyphen glues on.
-///
-/// A name longer than `MAX_RELEASE_NAME_BYTES`, as written or with its accents
-/// folded, names nothing.
+/// Brackets aside, it opens with the artist, then the title, only years before
+/// either, and nothing follows but words that describe a copy (a format, an
+/// edition, a scene group). A bracket after the title that names another
+/// recording (`Live`) than the album's refuses it; a name over 4 KiB names none.
 #[must_use]
 pub fn release_names_the_album(album: TitledAlbum<'_>, release_name: &str) -> bool {
     // One character can fold to 18 (U+FDFA), so the folded length is bounded too, or a short name would cost the work of a long one.

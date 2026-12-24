@@ -110,22 +110,10 @@ pub struct TitledWork<'work> {
 /// Whether `release` names something other than `library` by carrying extra
 /// title words around it.
 ///
-/// The rule is **positional**, and position is the whole of its precision.
-///
-/// - the release title must **open with** the library title's token run, or
-///   with a run of `PREFIX_SAFE_TITLE_TOKENS` (articles and a year) followed
-///   by it.
-/// - **a leading language tag is rejected by design.**
-/// - only the **residual** after that prefix may be ignorable.
-/// - a residual that opens `AKA …` is the same feature under its alternate or
-///   original-language title when the years corroborate within
-///   `RERELEASE_YEAR_TOLERANCE`, the run after the marker does not
-///   re-contain the library title, and it carries no `SEQUEL_MARKER_TOKENS`.
-/// - a release sharing no run at all answers `false` — the caller cannot tell an
-///   unrelated title from a localised one, so it must not guess.
-///
-/// Both sides run through [`clean_title`](super::clean_title) and lowercase
-/// first, so punctuation and case cannot hide the relationship.
+/// Case and punctuation aside, only articles and a year may stand before the
+/// library's title, and after it only edition, language and dub words, a year, or
+/// `AKA` and a name of no sequel when both years are known and agree. A release
+/// that does not hold the title answers `false`: it may be a localised name.
 #[must_use]
 pub fn title_carries_extra_tokens(library: TitledWork<'_>, release: TitledWork<'_>) -> bool {
     let library_tokens = super::title_tokens(library.title);

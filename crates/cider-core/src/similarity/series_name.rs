@@ -194,23 +194,13 @@ impl TryFrom<SeriesAliasFields> for SeriesAlias {
     }
 }
 
-/// Whether `release_name` names `series` rather than another show.
+/// Whether `release_name`, the run a TV release carries before its season
+/// marker, names `series` rather than another show.
 ///
-/// `release_name` is the run a TV release carries **before** its season marker,
-/// qualifiers included.
-///
-/// The run names the series when
-///
-/// - it **opens with** one of the series' titles — the display title, the
-///   original-language title or an alias — behind nothing but articles.
-/// - and everything after that title is a **qualifier**, never a word: a
-///   four-digit year that [`series_years_agree`] with the first-air year (an
-///   alias's own year), or a country code (`SERIES_COUNTRY_TOKENS`).
-/// - a qualifier the library title carries in parentheses pins that dimension.
-///
-/// A RuTracker-style run lists several names of one series separated by ` / `
-/// (`Очень странные дела / Stranger Things`); it names the series when any one
-/// of them does.
+/// It opens with one of the series' titles or aliases, behind articles only, and
+/// nothing follows but a year agreeing with the first-air year (an alias's own)
+/// or a country code, which must be the title's where that has one in brackets.
+/// Of several names separated by ` / `, one naming the series is enough.
 #[must_use]
 pub fn release_names_the_series(series: TitledSeries<'_>, release_name: &str) -> bool {
     let titles = series.titles();

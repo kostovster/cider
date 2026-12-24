@@ -37,18 +37,13 @@ const PROMO_WORD_MARKERS: &[&str] = &[
     "interviews",
 ];
 
-/// Whether `release_title` advertises promo or companion content
-/// — the check for a caller that knows what it is
-/// acquiring.
+/// Whether `release_title` advertises promo or companion content, for a caller
+/// that knows what it is acquiring.
 ///
-/// A word marker *inside an occurrence of* the target's own title never fires.
-/// Phrase markers fire wherever they
-/// appear — no feature is called "the making of".
-///
-/// `targets` is every title the release may legitimately be named after: the
-/// library/movie/series title, plus the episode or track titles a file name can
-/// carry. An empty [`TargetTitles`] makes this the
-/// position rule alone.
+/// A phrase (`making of`) fires wherever it stands; a single word (`trailer`)
+/// only past the name's first word and outside every occurrence of a title in
+/// `targets`: every title the release may be named after, the episode or track
+/// titles a file name can carry included.
 #[must_use]
 pub fn is_promo_content_for_target(release_title: &str, targets: &TargetTitles) -> bool {
     let tokens = super::title_tokens(release_title);
@@ -127,15 +122,9 @@ fn owned_by(targets: &[Vec<String>], release: &[String]) -> Vec<bool> {
 /// Whether `release_title` advertises promo or companion content, for a caller
 /// with no known target.
 ///
-/// A word marker fires only *past* `parsed_title` — the leading run of the
-/// release name that reads as its title, which the caller recovers with
-/// `cider_parser::title_of`. That run ends at the **year or the first quality
-/// tag**, and at nothing else: a `SxxEyy` marker does **not** end it.
-/// Phrase markers
-/// still fire anywhere.
-///
-/// **Accepted residual: a name with neither a year nor a quality tag has no
-/// boundary, so this rule is a no-op for it.**
+/// A phrase (`making of`) fires wherever it stands; a single word (`trailer`)
+/// only past `parsed_title`, the release's own title run, which ends at the year
+/// or the first quality tag. In a name with neither, no single word fires.
 #[must_use]
 pub fn is_promo_content_past_title(release_title: &str, parsed_title: &str) -> bool {
     let tokens = super::title_tokens(release_title);
