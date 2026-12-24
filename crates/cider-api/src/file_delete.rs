@@ -18,7 +18,7 @@ use cider_storage::{OnDelete, Rejection, Storage, StorageError};
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::movie_routes::error;
+use crate::import_error;
 
 // The size every file the route tests seed records.
 #[cfg(test)]
@@ -289,7 +289,7 @@ async fn remove_from_disk(
     let roots = storage.root_folders().paths_for(media).await?;
     cider_import::delete_from_library(TitleLevel::of_file(media), roots, vec![PathBuf::from(path)])
         .await
-        .map_err(|err| error::map_import_error(ImportError::from(err)))
+        .map_err(|err| import_error::map_import_error(ImportError::from(err)))
 }
 
 /// Log a committed manual file delete.

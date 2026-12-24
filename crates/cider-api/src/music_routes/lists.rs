@@ -8,8 +8,8 @@ use cider_storage::{ActivitySubjectKind, AlbumWithArtist, Storage};
 use jiff::Timestamp;
 
 use crate::acquisition_routes::view::LastSearchOutcomeView;
+use crate::import_error::map_import_error;
 use crate::library_state::InFlight;
-use crate::movie_routes::error::map_import_error;
 use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::shelf::{self, ShelvedAlbum};
 use crate::music_routes::view::{
