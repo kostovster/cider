@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { SaveBar, type SaveBarProps } from "@/components/blocks/save-bar";
 
 function renderBar(props: Partial<SaveBarProps> = {}) {
-  const onSubmit = vi.fn((event: React.FormEvent) => event.preventDefault());
+  const onSubmit = vi.fn((event: React.SubmitEvent) => event.preventDefault());
   const onDiscard = vi.fn();
   render(
     <form onSubmit={onSubmit}>

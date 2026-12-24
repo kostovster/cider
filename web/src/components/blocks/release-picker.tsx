@@ -272,7 +272,7 @@ function ReleaseResults({
   const failures = outcome?.failures ?? [];
   const skipped = outcome?.skipped ?? [];
   const noIndexersConfigured =
-    indexersQuery.isSuccess && (indexersQuery.data ?? []).filter((i) => i.enabled).length === 0;
+    indexersQuery.isSuccess && indexersQuery.data.filter((i) => i.enabled).length === 0;
   const rows = outcome?.releases ?? [];
 
   return (

@@ -386,12 +386,18 @@ const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> }
   titles_got_nothing: { place: "library", line: titlesGotNothing },
 };
 
-function rowsOf<K extends AttentionKind>(kind: K, attention: AttentionView): AttentionItem[] {
+function rowsOf<K extends AttentionKind>(
+  kind: K,
+  attention: Pick<AttentionView, K>,
+): AttentionItem[] {
   const condition: Condition<AttentionView[K]> = CONDITIONS[kind];
   return condition.place === "needs_you" ? condition.rows(attention[kind]) : [];
 }
 
-function lineOf<K extends AttentionKind>(kind: K, attention: AttentionView): LibraryLine[] {
+function lineOf<K extends AttentionKind>(
+  kind: K,
+  attention: Pick<AttentionView, K>,
+): LibraryLine[] {
   const condition: Condition<AttentionView[K]> = CONDITIONS[kind];
   const line = condition.place === "library" ? condition.line(attention[kind]) : null;
   return line ? [line] : [];

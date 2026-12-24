@@ -19,10 +19,10 @@ import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/r
 import {
   apiError,
   makeAlbum,
-  makeArtistPageMockup,
   makeQueueItem,
   makeSearchMissingView as tally,
 } from "@/test/fixtures";
+import { makeArtistPageMockup } from "@/test/mockups/artist-album";
 import { renderMusicInShell, stubDesktop } from "@/test/music";
 import { layOutText } from "@/test/text-layout";
 import { Where } from "@/test/where";
@@ -79,7 +79,7 @@ function renderArtist({
 }
 
 function address() {
-  const [search = "", how] = (screen.getByTestId("where").textContent ?? "").split(" ");
+  const [search = "", how] = screen.getByTestId("where").textContent.split(" ");
   const params = new URLSearchParams(search);
   return { open: params.get("open"), from: params.get("from"), how };
 }
@@ -110,9 +110,7 @@ function cards(group: string): string[][] {
   return within(list)
     .getAllByRole("listitem")
     .map((card) =>
-      [...card.querySelectorAll("a > span:not([aria-hidden])")].map(
-        (part) => part.textContent ?? "",
-      ),
+      [...card.querySelectorAll("a > span:not([aria-hidden])")].map((part) => part.textContent),
     );
 }
 
@@ -436,7 +434,7 @@ function historyLines(): string[][] {
   }
   return within(list)
     .getAllByRole("listitem")
-    .map((line) => [...line.children].map((part) => part.textContent ?? ""));
+    .map((line) => [...line.children].map((part) => part.textContent));
 }
 
 describe("ArtistDetail history", () => {

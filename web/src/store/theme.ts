@@ -22,9 +22,7 @@ function prefersDark(): boolean {
 }
 
 function isTheme(s: string): s is Theme {
-  // `.includes` is invariant in its arg type; the readonly-string cast is the
-  // sanctioned workaround so a plain string can be tested against the union.
-  return (VALID as readonly string[]).includes(s);
+  return VALID.some((theme) => theme === s);
 }
 
 function readStoredTheme(): Theme {
@@ -79,12 +77,13 @@ export const createThemeSlice: StateCreator<ThemeSlice, [], [], ThemeSlice> = (s
         applyTheme(e.matches ? "dark" : "light");
       }
     };
-    // addEventListener is the modern API; older Safari only has addListener.
+    /* eslint-disable @typescript-eslint/no-deprecated -- older Safari only has addListener */
     if (typeof mql.addEventListener === "function") {
       mql.addEventListener("change", onChange);
     } else if (typeof mql.addListener === "function") {
       mql.addListener(onChange);
     }
+    /* eslint-enable @typescript-eslint/no-deprecated */
   }
 
   return {

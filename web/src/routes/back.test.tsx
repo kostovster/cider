@@ -7,9 +7,6 @@ import { http, HttpResponse, type JsonBodyType } from "msw";
 import { App } from "@/App";
 import {
   makeAcquisitionStatus,
-  makeAlbumPageMockup,
-  makeArtistPageMockup,
-  makeDownloadsMockup,
   makeMeResponse,
   makeMovieBrowseDetail,
   makeMovieCard,
@@ -17,9 +14,11 @@ import {
   makeScanIdle,
   makeSetupStatus,
   makeTitleDay,
-  makeWildwoodMockup,
 } from "@/test/fixtures";
 import { homeToday, renderHome, serveHome } from "@/test/home";
+import { makeAlbumPageMockup, makeArtistPageMockup } from "@/test/mockups/artist-album";
+import { makeDownloadsMockup } from "@/test/mockups/downloads";
+import { makeWildwoodMockup } from "@/test/mockups/movies";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { Location } from "@/test/where";

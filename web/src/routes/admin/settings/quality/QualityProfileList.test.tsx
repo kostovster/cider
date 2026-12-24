@@ -76,7 +76,7 @@ async function openEdit(user: UserEvent, editLabel: string): Promise<HTMLElement
 function gridBoxes(dialog: HTMLElement): string[] {
   return within(dialog)
     .getAllByRole("checkbox")
-    .map((box) => `${box.getAttribute("aria-label")}:${box.getAttribute("aria-checked")}`);
+    .map((box) => [box.getAttribute("aria-label"), box.getAttribute("aria-checked")].join(":"));
 }
 
 afterEach(() => {

@@ -8,7 +8,8 @@ import { http, HttpResponse } from "msw";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { stubDesktop } from "@/test/music";
-import { makeHomeView, makeHomeMockup } from "@/test/fixtures";
+import { makeHomeView } from "@/test/fixtures";
+import { makeHomeMockup } from "@/test/mockups/home";
 import { useDirtyRegistration } from "@/components/primitives/unsaved-changes";
 import { PageHeader } from "@/components/primitives/page-header";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
@@ -157,7 +158,7 @@ describe("SettingsLayout from lg", () => {
     ).toBeInTheDocument();
     const dotted = within(nav)
       .getAllByRole("link")
-      .filter((link) => /\((failing|needs attention)\)/.test(link.textContent ?? ""))
+      .filter((link) => /\((failing|needs attention)\)/.test(link.textContent))
       .map((link) => link.getAttribute("href"));
     expect(dotted).toEqual([
       "/admin/settings/sources",
@@ -190,7 +191,7 @@ describe("SettingsLayout from lg", () => {
     expect(plex).toHaveAccessibleName("Media servers (unsaved changes)");
     const dotted = within(sectionNav())
       .getAllByRole("link")
-      .filter((link) => /unsaved changes/.test(link.textContent ?? ""));
+      .filter((link) => /unsaved changes/.test(link.textContent));
     expect(dotted).toEqual([plex]);
   });
 

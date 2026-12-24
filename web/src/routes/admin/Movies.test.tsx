@@ -8,12 +8,8 @@ import type { MovieView } from "@/lib/api";
 import { formatDayMonth } from "@/lib/format";
 import { server, serveList } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import {
-  apiError,
-  makeMovie,
-  makeMoviesMockup,
-  makeSearchMissingView as tally,
-} from "@/test/fixtures";
+import { apiError, makeMovie, makeSearchMissingView as tally } from "@/test/fixtures";
+import { makeMoviesMockup } from "@/test/mockups/movies";
 import { cellTexts, chipNames, htmlElement, stubDesktop, stubWidth } from "@/test/music";
 import { Where } from "@/test/where";
 import { Movies } from "@/routes/admin/Movies";
@@ -220,7 +216,9 @@ describe("Movies list", () => {
     const wildwood = await screen.findByRole("link", { name: /Wildwood/ });
     const before = wildwood.textContent;
 
-    act(() => vi.advanceTimersByTime(30_000));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
 
     expect([before, wildwood.textContent]).toEqual([
       "WildwoodNext search 14:12",

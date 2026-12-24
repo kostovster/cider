@@ -56,7 +56,7 @@ function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
       return;
     }
     onLeave();
-    navigate(held);
+    void navigate(held);
   };
   return (
     <>

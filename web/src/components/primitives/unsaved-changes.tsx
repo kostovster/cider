@@ -76,7 +76,7 @@ function dirtySources(registrations: ReadonlyMap<GuardId, Registration>): DirtyS
 function sameSources(a: readonly DirtySource[], b: readonly DirtySource[]): boolean {
   return (
     a.length === b.length &&
-    a.every((source, i) => source.id === b[i]?.id && source.label === b[i]?.label)
+    a.every((source, i) => source.id === b[i]?.id && source.label === b[i].label)
   );
 }
 

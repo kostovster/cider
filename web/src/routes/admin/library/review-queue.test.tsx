@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { screen, within } from "@testing-library/react";
 
 import { renderWithProviders } from "@/test/render";
-import { makeReviewItem, makeScanReviewMockup } from "@/test/fixtures";
+import { makeReviewItem } from "@/test/fixtures";
+import { makeScanReviewMockup } from "@/test/mockups/scan-review";
 import { ReviewQueue } from "@/routes/admin/library/review-queue";
 import { SCAN_REVIEW_PATH } from "@/lib/pages";
 

@@ -12,10 +12,10 @@ type Operation<M extends Method, P extends PathOf<M>> = NonNullable<paths[P][M]>
 type SuccessStatus = 200 | 201 | 202 | 204;
 
 type AnswerOf<R> = {
-  [S in keyof R & SuccessStatus]: R[S] extends { content: infer C } ? C[keyof C] : void;
+  [S in keyof R & SuccessStatus]: R[S] extends { content: infer C } ? C[keyof C] : undefined;
 }[keyof R & SuccessStatus];
 
-/** What a request answers when it succeeds; `void` where the server sends no body. */
+/** What a request answers when it succeeds; `undefined` where the server sends no body. */
 export type Answer<M extends Method, P extends PathOf<M>> =
   Operation<M, P> extends { responses: infer R } ? AnswerOf<R> : never;
 

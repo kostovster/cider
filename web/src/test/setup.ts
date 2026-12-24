@@ -7,16 +7,16 @@ import { recordUnhandledRequest, server, takeUnhandledRequests } from "./server"
 
 // Radix UI primitives (Select, etc.) call DOM APIs jsdom does not implement.
 // Stub them so portal-based components can open under the test environment.
-if (!Element.prototype.hasPointerCapture) {
+if (typeof Element.prototype.hasPointerCapture === "undefined") {
   Element.prototype.hasPointerCapture = () => false;
 }
-if (!Element.prototype.setPointerCapture) {
+if (typeof Element.prototype.setPointerCapture === "undefined") {
   Element.prototype.setPointerCapture = () => undefined;
 }
-if (!Element.prototype.releasePointerCapture) {
+if (typeof Element.prototype.releasePointerCapture === "undefined") {
   Element.prototype.releasePointerCapture = () => undefined;
 }
-if (!Element.prototype.scrollIntoView) {
+if (typeof Element.prototype.scrollIntoView === "undefined") {
   Element.prototype.scrollIntoView = () => undefined;
 }
 // jsdom has the function, which only reports that it is not implemented.
@@ -81,7 +81,7 @@ const TEARDOWN_STEPS: readonly TeardownStep[] = [
 async function tearDownTest(): Promise<void> {
   const outcomes = await Promise.allSettled(TEARDOWN_STEPS.map(async (step) => step()));
   const failures: unknown[] = outcomes.flatMap((outcome) =>
-    outcome.status === "rejected" ? [outcome.reason] : [],
+    outcome.status === "rejected" ? [outcome.reason as unknown] : [],
   );
   if (failures.length > 0) {
     throw new AggregateError(failures, "the test teardown failed");

@@ -323,8 +323,14 @@ function operatorLine({
         : approvedEpisodesLine(progress);
     case "gone":
       return line(GONE);
-    default:
+    case "downloading":
+    case "waiting_for_release":
+    case "in_cinemas":
+    case "waiting_to_air":
+    case "searching":
       return line(reading({ progress, year: request.year, nowMs }));
+    default:
+      return unreachable(progress, `Unhandled request progress: ${JSON.stringify(progress)}`);
   }
 }
 
@@ -348,10 +354,16 @@ function portalLine({
       return portalEpisodesLine({ progress, status: request.status, nowMs });
     case "gone":
       return line(GONE);
-    default: {
+    case "downloading":
+    case "waiting_for_release":
+    case "in_cinemas":
+    case "waiting_to_air":
+    case "searching": {
       const read = reading({ progress, year: request.year, nowMs });
       return line({ ...read, word: read.sentence });
     }
+    default:
+      return unreachable(progress, `Unhandled request progress: ${JSON.stringify(progress)}`);
   }
 }
 

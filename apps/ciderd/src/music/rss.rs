@@ -29,7 +29,7 @@ use cider_import::ImportError;
 use cider_import::music::NameRule;
 use cider_import::reference;
 use cider_search::{
-    AlbumCandidates, CandidatesFor, ClientRouter, Diagnosed, JudgedReleases, PushTarget,
+    AlbumCandidates, CandidatesFor, ClientRouter, Diagnosed, GrabFiles, JudgedReleases, PushTarget,
     ReleaseView, SearchService,
 };
 use cider_storage::{
@@ -180,7 +180,7 @@ impl<'a> MusicAcquisition<'a> {
     ) -> Result<Vec<ReleaseView>, ImportError> {
         if candidates
             .iter()
-            .all(|candidate| candidate.audio_extensions.is_none())
+            .all(|candidate| !matches!(candidate.files, GrabFiles::AlbumFolder { .. }))
         {
             return Ok(candidates);
         }
@@ -214,13 +214,13 @@ impl<'a> MusicAcquisition<'a> {
         let mut kept = Vec::with_capacity(candidates.len());
         let mut a_folder_lands = false;
         for candidate in candidates {
-            let lands = match &candidate.audio_extensions {
-                Some(extensions) => {
+            let lands = match &candidate.files {
+                GrabFiles::AlbumFolder { extensions } => {
                     let free = names.any_free(missing, extensions).await?;
                     a_folder_lands |= free;
                     free
                 }
-                None => true,
+                GrabFiles::Whole | GrabFiles::Pack(_) | GrabFiles::Track(_) => true,
             };
             if lands {
                 kept.push(candidate);
@@ -647,10 +647,12 @@ async fn grab_for_album(
             kind: GrabTargetKind::Album,
             id: album.id,
         },
-        pack: release
-            .pack_files
-            .clone()
-            .map_or(FileSelection::Whole, FileSelection::Only),
+        pack: match &release.files {
+            GrabFiles::Pack(selection) => selection.clone(),
+            GrabFiles::Whole | GrabFiles::AlbumFolder { .. } | GrabFiles::Track(_) => {
+                FileSelection::Whole
+            }
+        },
     };
     super::push_music_release(search, clients, release, target, now).await?;
     super::record_and_announce_album_grab(storage, events, album, &release.title, now).await;

@@ -152,7 +152,7 @@ pub fn pack_candidate(release_id: &str, title: &str, blocklisted: bool) -> Relea
         size_bytes: 1,
         seeders: Some(1),
         leechers: None,
-        quality: "web-dl-1080p".to_owned(),
+        quality: QualityTier::WebDl1080p,
         published_at: 0,
         categories: vec![5040],
         served_by: "primary".to_owned(),

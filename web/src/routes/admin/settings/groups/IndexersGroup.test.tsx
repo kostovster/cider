@@ -42,7 +42,7 @@ function listAll(opts?: { indexers?: IndexerView[] }): void {
   server.use(http.get("/api/indexers", () => HttpResponse.json(opts?.indexers ?? [])));
 }
 
-function gate<T>(): { wait: Promise<T>; open: (value: T) => void } {
+function gate<T = void>(): { wait: Promise<T>; open: (value: T) => void } {
   let open: (value: T) => void = () => {};
   const wait = new Promise<T>((resolve) => {
     open = resolve;
@@ -1002,7 +1002,7 @@ describe("IndexersGroup", () => {
   it("shows a delete that fails after another confirm has replaced its dialog under its row", async () => {
     const user = userEvent.setup();
     serveIndexers([INDEXER, { ...INDEXER, id: 2, name: "Backup Indexer" }]);
-    const firstDelete = gate<void>();
+    const firstDelete = gate();
     server.use(
       http.delete("/api/indexers/1", async () => {
         await firstDelete.wait;
@@ -1055,7 +1055,7 @@ describe("IndexersGroup", () => {
   it("holds the row's Test while the probe runs, and toasts a pass", async () => {
     const user = userEvent.setup();
     serveIndexers([sittingOut("unreachable", { id: 1, name: "My Indexer" })]);
-    const probe = gate<void>();
+    const probe = gate();
     server.use(
       http.post("/api/indexers/1/test", async () => {
         await probe.wait;

@@ -8,7 +8,8 @@ import type { ArtistView } from "@/lib/api";
 import { App } from "@/App";
 import { serveList, server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { makeHomeView, makeIdentity, makeMusicMockup, makeSetupStatus } from "@/test/fixtures";
+import { makeHomeView, makeIdentity, makeSetupStatus } from "@/test/fixtures";
+import { makeMusicMockup } from "@/test/mockups/artists";
 import { Artists } from "@/routes/admin/Artists";
 import { Where } from "@/test/where";
 
@@ -87,7 +88,7 @@ export function cellTexts(row: HTMLElement): string[] {
     .map((cell) => {
       const copy = cell.cloneNode(true) as HTMLElement;
       copy.querySelectorAll("[aria-hidden]").forEach((hidden) => hidden.remove());
-      return copy.textContent ?? "";
+      return copy.textContent;
     });
 }
 
@@ -103,5 +104,5 @@ export function inPageOrder(names: readonly string[]): string[] {
 export function chipNames(): string[] {
   return within(screen.getByRole("radiogroup", { name: "Show" }))
     .getAllByRole("radio")
-    .map((chip) => chip.textContent ?? "");
+    .map((chip) => chip.textContent);
 }

@@ -64,7 +64,8 @@ export function KeyDialog({ user, onClose }: { user: UserView; onClose: () => vo
             <form
               noValidate
               className="flex flex-col gap-4"
-              onSubmit={form.handleSubmit((values) => create.mutate(values))}
+              // create.mutate shows its own failure in the dialog, so handleSubmit never rejects.
+              onSubmit={(event) => void form.handleSubmit((values) => create.mutate(values))(event)}
             >
               <TextField
                 control={form.control}

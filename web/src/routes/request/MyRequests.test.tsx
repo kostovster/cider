@@ -7,7 +7,8 @@ import { Toaster } from "sonner";
 
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { apiError, makeEpisodesReady, makePortalRequests, makeRequestView } from "@/test/fixtures";
+import { apiError, makeEpisodesReady, makeRequestView } from "@/test/fixtures";
+import { makePortalRequests } from "@/test/mockups/portal";
 import type { RequestView } from "@/lib/requestApi";
 import { MyRequests } from "@/routes/request/MyRequests";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";

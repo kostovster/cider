@@ -11,13 +11,11 @@ import {
   makeCalendarEntry,
   makeCalendarMovie,
   makeEpisodeView,
-  makeHomeMockup,
   makeHomeView,
   makeMovie,
   makeQueueItem,
   makeReleaseSearch,
   makeSeriesView,
-  makeUpcomingMockup,
 } from "@/test/fixtures";
 import {
   homeToday,
@@ -27,6 +25,8 @@ import {
   renderHome,
   serveHome,
 } from "@/test/home";
+import { makeHomeMockup } from "@/test/mockups/home";
+import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 
@@ -224,7 +224,7 @@ describe("Home's list", () => {
     return waitFor(() => {
       const row = within(region)
         .getAllByRole("listitem")
-        .find((item) => line.test(item.textContent ?? ""));
+        .find((item) => line.test(item.textContent));
       if (row === undefined) throw new Error(`no row reads ${String(line)}`);
       return within(row).getByRole("button", { name: "Find releases" });
     });

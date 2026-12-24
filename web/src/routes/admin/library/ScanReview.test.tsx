@@ -21,16 +21,15 @@ import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";
 import {
   apiError,
-  makeHomeMockup,
   makeIdentity,
   makeReviewCandidate,
   makeReviewItem,
   makeReviewPage,
   makeScanIdle,
-  makeScanReviewMockup,
-  makeScanRunningMockup,
   makeSetupStatus,
 } from "@/test/fixtures";
+import { makeHomeMockup } from "@/test/mockups/home";
+import { makeScanReviewMockup, makeScanRunningMockup } from "@/test/mockups/scan-review";
 import { ScanReview } from "@/routes/admin/library/ScanReview";
 
 const MOCKUP = makeScanReviewMockup(Date.now());

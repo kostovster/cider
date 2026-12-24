@@ -1,5 +1,5 @@
 use cider_core::{IndexerAuth, TrackerKind};
-use cider_download::WantedFiles;
+use cider_download::{FileSelection, WantedFiles};
 use cider_storage::NewIndexer;
 use cider_storage::test_util::{self, TestStorage, storage};
 use jiff::Timestamp;
@@ -12,7 +12,7 @@ use crate::fixtures::{
     pack_torrent_bytes, verified_at,
 };
 use crate::service::fixtures::{album_candidate, usenet_candidate};
-use crate::service::{ReleaseView, SearchService};
+use crate::service::{GrabFiles, ReleaseView, SearchService};
 
 use super::VerifyFor;
 
@@ -197,14 +197,13 @@ async fn the_track_search_keeps_no_torrent_whose_track_file_its_retag_cannot_wri
     let (ogg, flac) = (track_search("ogg").await, track_search("flac").await);
 
     assert_eq!(
-        (Vec::new(), vec![Some("02 - Track 2.flac".to_owned())]),
         (
-            ogg.into_iter()
-                .map(|kept| kept.track_file)
-                .collect::<Vec<_>>(),
-            flac.into_iter()
-                .map(|kept| kept.track_file)
-                .collect::<Vec<_>>(),
+            Vec::new(),
+            vec![GrabFiles::Track("02 - Track 2.flac".to_owned())]
+        ),
+        (
+            ogg.into_iter().map(|kept| kept.files).collect::<Vec<_>>(),
+            flac.into_iter().map(|kept| kept.files).collect::<Vec<_>>(),
         ),
         "the Ogg copy is not kept; the FLAC copy is, with its track file",
     );
@@ -355,11 +354,13 @@ async fn verify_pack_candidates_keeps_only_packs_containing_the_album() {
 
     assert_eq!(
         vec![ReleaseView {
-            pack: true,
-            pack_files: WantedFiles::new(vec![
-                "Animals/01 - Track 1.flac".to_owned(),
-                "Animals/02 - Track 2.flac".to_owned(),
-            ]),
+            files: GrabFiles::Pack(FileSelection::Only(
+                WantedFiles::new(vec![
+                    "Animals/01 - Track 1.flac".to_owned(),
+                    "Animals/02 - Track 2.flac".to_owned(),
+                ])
+                .expect("the pack has files"),
+            )),
             ..pack
         }],
         kept,

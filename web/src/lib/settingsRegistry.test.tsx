@@ -41,7 +41,7 @@ describe("settings registry", () => {
         body
       </SettingsGroup>
     );
-    expect(group.props.anchor).toBe("nowhere");
+    expect(group.props).toHaveProperty("anchor", "nowhere");
   });
 
   it("refuses an entry naming another page's anchor, at compile time", () => {

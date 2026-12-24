@@ -8,16 +8,13 @@ import { App } from "@/App";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { stubDesktop } from "@/test/music";
+import { apiError, makeIdentity, makeQueueItem, makeSetupStatus } from "@/test/fixtures";
 import {
-  apiError,
   makeDownloadsMockup,
   makeDownloadsQueueMockup,
   makeHistoryMockup,
-  makeHomeMockup,
-  makeIdentity,
-  makeQueueItem,
-  makeSetupStatus,
-} from "@/test/fixtures";
+} from "@/test/mockups/downloads";
+import { makeHomeMockup } from "@/test/mockups/home";
 
 const queueSocket = ws.link(/\/ws$/);
 
@@ -72,7 +69,7 @@ function section(name: string): Promise<HTMLElement> {
 function rowOf(list: HTMLElement, text: string): HTMLElement {
   const row = within(list)
     .getAllByRole("listitem")
-    .find((item) => item.textContent?.includes(text));
+    .find((item) => item.textContent.includes(text));
   if (row === undefined) {
     throw new Error(`expected a row naming "${text}"`);
   }

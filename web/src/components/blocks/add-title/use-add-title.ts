@@ -109,7 +109,7 @@ export function useAddTitle(
       }
       if (shown.current) {
         onAdded();
-        navigate(titlePath(outcome.place.kind, outcome.place.id));
+        void navigate(titlePath(outcome.place.kind, outcome.place.id));
       }
     },
     onError: (error) => {

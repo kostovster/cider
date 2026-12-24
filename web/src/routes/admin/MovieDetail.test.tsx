@@ -12,16 +12,18 @@ import { server } from "@/test/server";
 import { clientHoldingHome, renderWithProviders, staleHomeReads } from "@/test/render";
 import {
   HD_ENGLISH,
-  MOVIES_ROOT_FOLDER,
   apiError,
   makeAcquisitionStatus,
   makeMovie,
   makeReleaseSearch,
   makeReleaseView,
   makeSearchMissingView as tally,
+} from "@/test/fixtures";
+import {
+  MOVIES_ROOT_FOLDER,
   makeWildHorseNineMockup,
   makeWildwoodMockup,
-} from "@/test/fixtures";
+} from "@/test/mockups/movies";
 import { htmlElement, renderMusicInShell, stubDesktop } from "@/test/music";
 import { layOutText } from "@/test/text-layout";
 import { Where } from "@/test/where";
@@ -92,7 +94,7 @@ async function loaded(title = WILDWOOD.movie.title) {
 function rowButtons(): string[] {
   return within(screen.getByRole("banner"))
     .getAllByRole("button")
-    .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent);
 }
 
 const HELD = {

@@ -1,5 +1,6 @@
 /** Whether the page may write to the clipboard; a page opened over plain HTTP may not. */
 export function canCopy(): boolean {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- the DOM types say it is always there; over plain HTTP the browser leaves it out
   return typeof navigator.clipboard?.writeText === "function";
 }
 

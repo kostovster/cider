@@ -102,7 +102,8 @@ export function ProfileDialog<T extends FieldValues>({
           <form
             noValidate
             className="gap-4"
-            onSubmit={form.handleSubmit((values) => save.mutate(values))}
+            // save.mutate shows its own failure in the dialog, so handleSubmit never rejects.
+            onSubmit={(event) => void form.handleSubmit((values) => save.mutate(values))(event)}
           >
             <DialogBody className="flex flex-col gap-4">
               <div className="flex flex-col gap-1.5">

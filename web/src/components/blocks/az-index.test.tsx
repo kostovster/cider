@@ -76,7 +76,7 @@ describe("LetterSections", () => {
   it("heads each letter's rows and scrolls to a letter from the strip", async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-      scrolled.push(this.textContent ?? "");
+      scrolled.push(this.textContent);
     });
     render(
       <LetterSections label="Artists" groups={groups} renderRow={(n) => <li key={n}>{n}</li>} />,
