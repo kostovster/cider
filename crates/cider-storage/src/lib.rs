@@ -9,6 +9,8 @@
 #[cfg(feature = "auth")]
 pub mod auth;
 pub mod config;
+#[cfg(feature = "auth")]
+mod credential;
 pub mod error;
 mod grab_gate;
 pub mod migrate;

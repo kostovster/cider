@@ -56,8 +56,6 @@ pub mod browse_settings;
 pub mod calendar_token;
 pub mod cleanup;
 pub(crate) mod convert;
-#[cfg(feature = "auth")]
-pub(crate) mod credential;
 pub mod cutoff;
 #[cfg(feature = "crypto")]
 pub mod download_client;
