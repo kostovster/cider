@@ -9,8 +9,8 @@ use std::time::Duration;
 use cider_api::movie_routes::test_fake::{BAD_REFERENCE_ID, FakeMovieLibrary};
 use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{
-    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, MovieLibrary, RouterDeps, ServerEvent,
-    build_router,
+    ClientQueue, EventHub, HardlinkCheck, HardlinkVerdict, Hardlinks, MovieLibrary, RouterDeps,
+    ServerEvent, build_router,
 };
 use cider_core::{
     GrabTargetKind, ImdbId, MediaType, Movie, MovieCandidate, MovieDetail, MovieHistory,
@@ -40,6 +40,7 @@ struct Harness {
     key: String,
     storage: Storage,
     hub: EventHub,
+    hardlinks: Hardlinks,
     _dir: TempDir,
     _dispatcher: tokio::task::JoinHandle<()>,
 }
@@ -91,9 +92,11 @@ async fn build_harness(
     )
     .expect("event bus");
     let hub = EventHub::new();
+    let hardlinks = Hardlinks::default();
     let (router, _token) = build_router(RouterDeps {
         event_bus: Arc::new(event_bus),
         events: hub.clone(),
+        hardlinks: hardlinks.clone(),
         movies: library,
         egress: EgressPolicy::new(allow_private),
         ..RouterDeps::for_tests(storage.clone())
@@ -103,6 +106,7 @@ async fn build_harness(
         key,
         storage,
         hub,
+        hardlinks,
         _dir: dir,
         _dispatcher: dispatcher,
     }
@@ -1711,7 +1715,7 @@ async fn a_root_folders_hardlink_checks_say_how_each_client_imports_into_it() {
     let h = harness(Arc::new(FakeMovieLibrary::default()), Vec::new()).await;
     let movies = test_util::seed_root_folder(&h.storage, "/movies", MediaType::Movies).await;
     let music = test_util::seed_root_folder(&h.storage, "/music", MediaType::Music).await;
-    h.hub.set_hardlinks(vec![
+    h.hardlinks.record(vec![
         hardlink_check(
             "qBittorrent",
             movies,
@@ -1791,7 +1795,7 @@ async fn a_root_folder_says_when_the_hardlink_checks_last_ran() {
 
     let (_, before) = h.send("GET", "/api/root-folders", None).await;
     let start = Timestamp::now().as_second();
-    h.hub.set_hardlinks(Vec::new());
+    h.hardlinks.record(Vec::new());
     let (_, after) = h.send("GET", "/api/root-folders", None).await;
     let (_, one) = h
         .send("GET", &format!("/api/root-folders/{root}"), None)
@@ -1826,7 +1830,7 @@ async fn one_root_folders_answers_carry_its_free_space_and_hardlink_checks() {
     let root = created["id"].as_i64().expect("id");
     let missing =
         test_util::seed_root_folder(&h.storage, "/nonexistent/cider-one-root", MediaType::Tv).await;
-    h.hub.set_hardlinks(vec![hardlink_check(
+    h.hardlinks.record(vec![hardlink_check(
         "qBittorrent",
         root,
         "/library/downloads",

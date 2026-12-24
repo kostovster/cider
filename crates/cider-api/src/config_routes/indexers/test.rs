@@ -1393,6 +1393,7 @@ async fn home(storage: &Storage) -> HomeView {
     home_routes::home(
         State(storage.clone()),
         State(EventHub::new()),
+        State(Hardlinks::default()),
         State(ScanLive::default()),
     )
     .await

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use cider_api::{EventHub, ScanLive};
+use cider_api::{EventHub, Hardlinks, ScanLive};
 use cider_core::GrabTargetKind;
 use cider_events::LibraryPublisher;
 
@@ -27,6 +27,7 @@ use crate::{
 pub fn start_shared(
     shared: &SharedParts,
     hub: &EventHub,
+    hardlinks: Hardlinks,
     library: &Arc<dyn LibraryPublisher>,
     wakes: &SearchWakes,
     requests: Arc<RequestCollaborators>,
@@ -35,7 +36,7 @@ pub fn start_shared(
     tokio::spawn(hardlink_probe::run(
         shared.storage.clone(),
         shared.adapter_cache.clone(),
-        hub.clone(),
+        hardlinks,
     ));
     tokio::spawn(queue_poll::run(
         shared.storage.clone(),
@@ -69,12 +70,12 @@ pub fn start_shared(
 pub fn start_scan(
     shared: &SharedParts,
     hub: &EventHub,
-    live: &ScanLive,
+    live: ScanLive,
     scan: Arc<CiderScanPipeline>,
 ) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
     tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
-        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live.clone(), scan_seam),
+        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live, scan_seam),
     )));
     tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
 }

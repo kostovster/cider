@@ -37,6 +37,7 @@ use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
 use crate::fs_routes;
+use crate::hardlinks::Hardlinks;
 use crate::home_routes;
 use crate::library_search_routes;
 use crate::me_routes::me;
@@ -100,6 +101,10 @@ pub struct RouterDeps {
     pub version: &'static str,
     /// Live-event hub the routes publish to and `/ws` streams from.
     pub events: EventHub,
+    /// The hard-link checks the checker records, which the root-folder routes
+    /// and Home serve; a route that changes a client or root folder asks for
+    /// another round.
+    pub hardlinks: Hardlinks,
     /// The live state the scan engine records into, which the scan status and
     /// Home serve.
     pub scan_live: ScanLive,
@@ -164,6 +169,7 @@ impl RouterDeps {
             service_name: "cider-test",
             version: "0.0.0",
             events: EventHub::new(),
+            hardlinks: Hardlinks::default(),
             scan_live: ScanLive::default(),
             adapter_cache: AdapterCache::default(),
             movies: Some(Arc::new(FakeMovieLibrary::default())),

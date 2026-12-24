@@ -29,7 +29,7 @@ use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::config_routes::time;
-use crate::hardlinks::{HardlinkCheck, HardlinkVerdict};
+use crate::hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
 use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
@@ -442,6 +442,7 @@ pub fn operator_routes() -> OperatorRoutes {
 pub async fn home(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     State(scan_live): State<ScanLive>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
@@ -465,7 +466,7 @@ pub async fn home(
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
         titles_got_nothing: NonZeroU32::new(titles_got_nothing(&storage, now).await?)
             .map(|count| TitlesGotNothingView { count }),
-        hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hub.hardlinks()),
+        hardlinks_unavailable: hardlinks_unavailable(&root_folders, &hardlinks.checks()),
         movies_missing: movies_missing(&movies, &in_flight, now),
         albums_missing: albums_missing(&storage, &in_flight, now).await?,
     };

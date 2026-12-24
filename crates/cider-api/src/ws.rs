@@ -12,7 +12,6 @@ use tokio::sync::broadcast;
 
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
-use crate::hardlinks::{HardlinkCheck, Hardlinks};
 use crate::scan_live::ScanRootView;
 use crate::search_missing::MissingSearchProgress;
 
@@ -128,7 +127,6 @@ impl LibraryChange {
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
-    hardlinks: Hardlinks,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
     folders: FolderJudge,
 }
@@ -147,7 +145,6 @@ impl EventHub {
         Self {
             sender,
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
-            hardlinks: Hardlinks::default(),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
             folders: FolderJudge::default(),
         }
@@ -201,33 +198,6 @@ impl EventHub {
     #[must_use]
     pub const fn folders(&self) -> &FolderJudge {
         &self.folders
-    }
-
-    /// Record a round of hard-link checks, run now, replacing what was there.
-    pub fn set_hardlinks(&self, checks: Vec<HardlinkCheck>) {
-        self.hardlinks.record(checks);
-    }
-
-    /// The hard-link checks as last recorded; empty until the first check.
-    #[must_use]
-    pub fn hardlinks(&self) -> Vec<HardlinkCheck> {
-        self.hardlinks.checks()
-    }
-
-    pub(crate) const fn hardlink_record(&self) -> &Hardlinks {
-        &self.hardlinks
-    }
-
-    /// Ask for the hard-link checks to run again: a download client or root
-    /// folder changed. Requests made before the checker waits again collapse
-    /// into one.
-    pub fn request_hardlink_probe(&self) {
-        self.hardlinks.request_check();
-    }
-
-    /// Wait until the hard-link checks are asked to run again.
-    pub async fn hardlink_probe_requested(&self) {
-        self.hardlinks.check_requested().await;
     }
 
     /// Start a search of every missing album at `progress` and broadcast it,

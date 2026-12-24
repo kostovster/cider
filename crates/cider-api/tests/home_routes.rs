@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
-use cider_api::{EventHub, RouterDeps, ScanLive, build_router};
+use cider_api::{Hardlinks, RouterDeps, ScanLive, build_router};
 use cider_core::{
     DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
     TrackerKind,
@@ -26,24 +26,24 @@ use tower::ServiceExt as _;
 struct Harness {
     router: axum::Router,
     storage: Storage,
-    hub: EventHub,
+    hardlinks: Hardlinks,
     scan_live: ScanLive,
     _dir: TempDir,
 }
 
 async fn harness() -> Harness {
     let TestStorage { storage, dir } = storage().await;
-    let hub = EventHub::new();
+    let hardlinks = Hardlinks::default();
     let scan_live = ScanLive::default();
     let (router, _token) = build_router(RouterDeps {
-        events: hub.clone(),
+        hardlinks: hardlinks.clone(),
         scan_live: scan_live.clone(),
         ..RouterDeps::for_tests(storage.clone())
     });
     Harness {
         router,
         storage,
-        hub,
+        hardlinks,
         scan_live,
         _dir: dir,
     }
@@ -568,7 +568,7 @@ async fn each_attention_condition_shows_when_it_holds() {
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
     let root = seed_missing_movie(&h, &path).await.root;
-    h.hub.set_hardlinks(vec![
+    h.hardlinks.record(vec![
         HardlinkCheck {
             client: "qBittorrent".to_owned(),
             root_folder_id: root,
@@ -1375,7 +1375,7 @@ async fn home_leaves_out_a_root_folder_whose_copies_were_accepted() {
     let library = TempDir::new().expect("library dir");
     let path = library.path().to_string_lossy().into_owned();
     let root = seed_missing_movie(&h, &path).await.root;
-    h.hub.set_hardlinks(vec![HardlinkCheck {
+    h.hardlinks.record(vec![HardlinkCheck {
         client: "qBittorrent".to_owned(),
         root_folder_id: root,
         root: path.clone(),
@@ -1535,7 +1535,7 @@ async fn an_unmounted_root_folder_has_one_row_and_adds_no_free_space() {
         ))
         .await
         .expect("movie file");
-    h.hub.set_hardlinks(vec![HardlinkCheck {
+    h.hardlinks.record(vec![HardlinkCheck {
         client: "qBittorrent".to_owned(),
         root_folder_id: movie.root,
         root: path.clone(),
