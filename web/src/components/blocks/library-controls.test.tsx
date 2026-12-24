@@ -6,8 +6,9 @@ import { HttpResponse } from "msw";
 
 import type { AddTitleKind } from "@/store/add-title";
 import { useUiStore } from "@/store";
-import { apiError, makeSeriesListMockup } from "@/test/fixtures";
+import { apiError } from "@/test/fixtures";
 import { makeMoviesMockup } from "@/test/mockups/movies";
+import { makeSeriesListMockup } from "@/test/mockups/series";
 import { MUSIC_MOCKUP, htmlElement, mockupArtists, serveArtists, stubDesktop } from "@/test/music";
 import { renderWithProviders } from "@/test/render";
 import { serveList } from "@/test/server";
