@@ -59,7 +59,8 @@ use crate::ready::ready_handler;
 use crate::spa::{self, spa_handler};
 use crate::title_writes;
 use crate::version::version_handler;
-use crate::ws::{EventHub, ws_handler};
+use crate::ws::EventHub;
+use crate::ws::socket::ws_handler;
 #[cfg(feature = "test-util")]
 use crate::{
     config_routes::cleanup::NullCleanup, config_routes::library_scan::port::NullScanReviewExecutor,

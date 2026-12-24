@@ -2,24 +2,13 @@ use std::collections::BTreeSet;
 
 use super::{
     EventHub, LibraryAction, LibraryChange, MissingSearchProgress, ScanProgressPayload,
-    ServerEvent, extract_subprotocol_key, joining_frames,
+    ServerEvent, joining_frames,
 };
-use axum::http::HeaderMap;
-use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
 use cider_search::{QueueItemView, QueueStateView};
 use jiff::Timestamp;
 
 use crate::client_queues::ClientQueue;
 use crate::search_missing::SearchMissingSummary;
-
-fn headers_with_protocol(value: &str) -> HeaderMap {
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        SEC_WEBSOCKET_PROTOCOL,
-        value.parse().expect("valid header value"),
-    );
-    headers
-}
 
 fn sample_item() -> QueueItemView {
     QueueItemView {
@@ -43,35 +32,6 @@ fn sample_item() -> QueueItemView {
         title: None,
         artist: None,
     }
-}
-
-#[test]
-fn extracts_api_key_from_subprotocol_after_marker() {
-    let headers = headers_with_protocol("cider.v1, ck_the-key");
-    assert_eq!(
-        Some("ck_the-key".to_owned()),
-        extract_subprotocol_key(&headers)
-    );
-}
-
-#[test]
-fn extracts_api_key_when_marker_follows_key() {
-    let headers = headers_with_protocol("ck_the-key, cider.v1");
-    assert_eq!(
-        Some("ck_the-key".to_owned()),
-        extract_subprotocol_key(&headers)
-    );
-}
-
-#[test]
-fn marker_only_yields_no_key() {
-    let headers = headers_with_protocol("cider.v1");
-    assert_eq!(None, extract_subprotocol_key(&headers));
-}
-
-#[test]
-fn missing_header_yields_no_key() {
-    assert_eq!(None, extract_subprotocol_key(&HeaderMap::new()));
 }
 
 #[test]
