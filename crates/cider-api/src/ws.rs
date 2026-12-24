@@ -14,6 +14,7 @@ use utoipa::ToSchema;
 
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
+use crate::hardlinks::{HardlinkCheck, HardlinkRound};
 use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::search_missing::MissingSearchProgress;
 
@@ -134,42 +135,6 @@ pub struct ScanRootProgress {
     pub folder: RootFolderKey,
     /// Its progress as it is served.
     pub view: ScanRootView,
-}
-
-/// Whether imports from one download client into one root folder hard-link.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HardlinkVerdict {
-    /// A real hard link from the client's downloads folder succeeded.
-    Linked,
-    /// The link was refused across devices: imports into the root copy.
-    Copies,
-    /// The pair could not be tested, and why.
-    Untested {
-        /// What kept the pair from being tested.
-        reason: String,
-    },
-}
-
-/// One (download client, root folder) hard-link check.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HardlinkCheck {
-    /// The download client's name.
-    pub client: String,
-    /// The root folder's row id.
-    pub root_folder_id: i64,
-    /// The root folder's path.
-    pub root: String,
-    /// The client's downloads folder as cider reads it, or `None` when the
-    /// client could not say.
-    pub downloads: Option<String>,
-    /// Whether imports from the client into the root hard-link.
-    pub verdict: HardlinkVerdict,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HardlinkRound {
-    pub(crate) checked_at: Option<i64>,
-    pub(crate) checks: Vec<HardlinkCheck>,
 }
 
 /// What action a [`ServerEvent::LibraryUpdate`] reports.
