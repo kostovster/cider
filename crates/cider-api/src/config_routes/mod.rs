@@ -22,7 +22,6 @@ pub mod security_status;
 pub mod settings;
 pub mod setup_status;
 mod slskd;
-pub mod time;
 pub mod view;
 pub mod webhooks;
 pub mod webhooks_settings;
@@ -35,8 +34,30 @@ use futures_util::FutureExt as _;
 
 use crate::config_routes::view::{ProbeResult, ProbeStatusView};
 use crate::credential_probe::ProbeError;
+use crate::operator_routes::OperatorRoutes;
 #[cfg(test)]
 use crate::ws::EventHub;
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .merge(cleanup::operator_routes())
+        .merge(library_scan::operator_routes())
+        .merge(download_settings::operator_routes())
+        .merge(setup_status::operator_routes())
+        .merge(metadata_settings::operator_routes())
+        .merge(plex_settings::operator_routes())
+        .merge(jellyfin_settings::operator_routes())
+        .merge(security_status::operator_routes())
+        .merge(webhooks_settings::operator_routes())
+        .merge(reconcile_settings::operator_routes())
+        .merge(indexer_settings::operator_routes())
+        .merge(browse_settings::operator_routes())
+        .merge(indexers::operator_routes())
+        .merge(download_clients::operator_routes())
+        .merge(root_folders::operator_routes())
+        .merge(quality_profiles::operator_routes())
+        .merge(webhooks::operator_routes())
+}
 
 /// Render a candidate-credential probe outcome onto the shared `/test` wire
 /// result. A passing

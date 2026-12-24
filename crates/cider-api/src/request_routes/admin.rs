@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
+use axum::routing::{get, post};
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::{Request, RequestStatus, RequestTarget};
@@ -18,12 +19,17 @@ use cider_requests::Approver;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use crate::config_routes::time;
+use crate::operator_routes::OperatorRoutes;
+use crate::time;
 use crate::ws::EventHub;
 
 use super::ops::{self, RequestOps, require_request_ops};
 use super::progress::{ProgressReads, RequestProgressView};
 use super::requests::{self, RequestKindView, RequestStatusView, TargetIds};
+
+const ROUTE_ADMIN_REQUESTS: &str = "/api/admin/requests";
+const ROUTE_ADMIN_REQUEST_APPROVE: &str = "/api/admin/requests/{id}/approve";
+const ROUTE_ADMIN_REQUEST_DECLINE: &str = "/api/admin/requests/{id}/decline";
 
 /// Query parameters for `GET /api/admin/requests`.
 #[derive(Debug, Deserialize, IntoParams)]
@@ -180,6 +186,13 @@ fn parse_status(status: Option<&str>) -> Result<Option<RequestStatus>, CiderErro
                 .ok_or_else(|| CiderError::BadRequest(format!("unknown request status {raw:?}")))
         })
         .transpose()
+}
+
+pub(crate) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_ADMIN_REQUESTS, get(list_requests))
+        .route(ROUTE_ADMIN_REQUEST_APPROVE, post(approve_request))
+        .route(ROUTE_ADMIN_REQUEST_DECLINE, post(decline_request))
 }
 
 /// `GET /api/admin/requests` — the review queue, optionally filtered by status

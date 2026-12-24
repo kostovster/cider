@@ -1,6 +1,7 @@
 //! `/api/albums/{album_id}/files` — the imported-file surface for the music
 //! library.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
@@ -10,12 +11,12 @@ use cider_common::error::CiderError;
 use cider_core::{EditionExtra, MediaType, Track, TrackHistoryKind};
 use cider_storage::{NewTrackHistory, Storage};
 
-use crate::config_routes::time;
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
 use crate::music_routes::handlers;
 use crate::music_routes::port::ArtistLibrary;
 use crate::music_routes::view::TrackFileView;
 use crate::search_missing;
+use crate::time;
 use crate::ws::{EventHub, LibraryAction, LibraryChange};
 
 /// `GET /api/albums/{album_id}/files` — list every imported file backing the
@@ -38,23 +39,23 @@ pub async fn list_album_files(
     if storage.albums().by_id(album_id).await?.is_none() {
         return Err(CiderError::NotFound);
     }
-    let tracks = storage.tracks().by_album(album_id).await?;
-    let mut files = Vec::new();
-    for track in &tracks {
-        for file in storage.track_files().by_track(track.id).await? {
-            files.push((track, file));
-        }
-    }
-    let grabs: Vec<i64> = files
-        .iter()
-        .filter_map(|(_track, file)| file.grab_id)
+    let tracks: HashMap<i64, Track> = storage
+        .tracks()
+        .by_album(album_id)
+        .await?
+        .into_iter()
+        .map(|track| (track.id, track))
         .collect();
+    let files = storage.track_files().by_album(album_id).await?;
+    let grabs: Vec<i64> = files.iter().filter_map(|file| file.grab_id).collect();
     let item_grabs = storage.grab_tracks().item_grabs_among(&grabs).await?;
     let views = files
         .into_iter()
-        .map(|(track, file)| {
+        .filter_map(|file| {
+            // A track added between the two reads is not listed yet.
+            let track = tracks.get(&file.track_id)?;
             let grabbed_alone = file.grab_id.is_some_and(|grab| item_grabs.contains(&grab));
-            TrackFileView::new(file, track, grabbed_alone)
+            Some(TrackFileView::new(file, track, grabbed_alone))
         })
         .collect();
     Ok(Json(views))

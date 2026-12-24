@@ -14,7 +14,9 @@ use cider_storage::{
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, Move, PendingReplacement};
+use crate::fs;
+use crate::fs::delete::Duplicate;
+use crate::fs::moves::{Move, PendingReplacement};
 use crate::landing;
 use crate::place::TitleFolder;
 use crate::reference;
@@ -197,14 +199,11 @@ enum Rank {
 impl Side {
     async fn read(storage: &Storage, album: Album) -> Result<Self, ImportError> {
         let tracks = storage.tracks().by_album(album.id).await?;
-        let mut files = BTreeMap::new();
-        for track in &tracks {
-            files.insert(track.id, storage.track_files().by_track(track.id).await?);
-        }
+        let files = storage.track_files().by_album(album.id).await?;
         Ok(Self {
             album,
             tracks,
-            files,
+            files: duplicates::files_by_track(files),
         })
     }
 
@@ -540,7 +539,7 @@ impl Merging<'_> {
                 removed,
             })
             .await?;
-        let renamed_over = match fs::commit_replacements(pending).await {
+        let renamed_over = match fs::moves::commit_replacements(pending).await {
             Ok(()) => true,
             Err(err) => {
                 tracing::warn!(album_id = self.album.id, error = %err, "a better copy could not take its replaced file's name; its source stays");

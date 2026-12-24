@@ -70,7 +70,10 @@ export default [
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/consistent-type-assertions": ["error", { assertionStyle: "never" }],
-      "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+      "@typescript-eslint/consistent-type-imports": [
+        "error",
+        { fixStyle: "separate-type-imports" },
+      ],
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       // `onClick={() => setOpen(true)}` returns nothing anyone reads.
       "@typescript-eslint/no-confusing-void-expression": ["error", { ignoreArrowShorthand: true }],
@@ -90,6 +93,8 @@ export default [
       "no-console": ["error", { allow: ["warn", "error"] }],
       "no-var": "error",
       "prefer-const": "error",
+      "prefer-rest-params": "error",
+      "prefer-spread": "error",
     },
   },
   {
@@ -105,8 +110,10 @@ export default [
     },
   },
   {
-    // Generated shadcn primitives, kept as the CLI writes them: they co-export variant
-    // helpers (`buttonVariants`, `useFormField`) alongside components.
+    // shadcn primitives: the CLI wrote them, and most were changed by hand since (their
+    // `[kit-shadcn]` comments say how), so running it again would undo those changes. The
+    // rules are off for the code it wrote: helpers exported beside components
+    // (`buttonVariants`, `useFormField`), type assertions, checks the types make unneeded.
     files: ["src/components/ui/**"],
     rules: {
       "react-refresh/only-export-components": "off",

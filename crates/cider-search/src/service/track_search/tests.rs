@@ -17,7 +17,7 @@ use crate::fixtures::{
     newznab_search_mock, nzb_naming, profile, seed_soulseek_indexer_with, throttle,
 };
 use crate::orchestrator::SearchTarget;
-use crate::service::SearchService;
+use crate::service::{GrabFiles, SearchService};
 
 use super::TrackRequest;
 
@@ -135,13 +135,13 @@ async fn the_item_search_keeps_a_usenet_copy_naming_the_track() {
     assert_eq!(
         vec![(
             ReleaseProtocol::Usenet,
-            Some("02 - Pigs.flac".to_owned()),
+            GrabFiles::Track("02 - Pigs.flac".to_owned()),
             Some(bytes::Bytes::from(body)),
         )],
         found
             .kept
             .iter()
-            .map(|view| (view.protocol, view.track_file.clone(), view.nzb.clone()))
+            .map(|view| (view.protocol, view.files.clone(), view.nzb.clone()))
             .collect::<Vec<_>>(),
         "the Usenet post naming the track's file is kept with that file and the NZB its \
              check read",

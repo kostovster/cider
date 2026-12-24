@@ -25,11 +25,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
-use cider_api::config_routes::time;
 use cider_api::music_routes::port::{
     AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
     ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
+use cider_api::time;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
@@ -40,7 +40,7 @@ use cider_import::music::MusicImportPipeline;
 use cider_import::music::rejudge::RejudgeSources;
 use cider_import::settle::fingerprint::Program;
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, TitleLevel, reference};
-use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
+use cider_mediaserver::LibraryNotifier;
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup};
 use cider_search::{
@@ -59,6 +59,7 @@ use crate::config::CiderdConfig;
 use crate::library_publisher;
 use crate::library_scan::Unanswered;
 use crate::search_budget::{BUDGET_GRACE, SEARCH_MONITORED_BUDGET, gather_until_deadline};
+use crate::shared_parts::SharedParts;
 
 const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
@@ -157,8 +158,8 @@ pub struct MusicCollaborators {
     held_names: fill::HeldNames,
 }
 
-/// Build the music-library collaborators from config, or `None` when
-/// the MusicBrainz `user_agent` is unset.
+/// Build the music-library collaborators over the `shared` parts from config,
+/// or `None` when the MusicBrainz `user_agent` is unset.
 ///
 /// Keyless Wikimedia enrichment is optional: a build failure downgrades to "no
 /// enrichment" rather than failing the whole music surface.
@@ -166,12 +167,8 @@ pub struct MusicCollaborators {
 /// # Errors
 /// Returns an error string when a present User-Agent fails to build.
 pub fn build_collaborators(
-    storage: Storage,
+    shared: &SharedParts,
     config: &CiderdConfig,
-    events: Arc<EventBus>,
-    adapter_cache: AdapterCache,
-    plex: Option<Arc<PlexClient>>,
-    jellyfin: Option<Arc<JellyfinClient>>,
 ) -> Result<Option<MusicCollaborators>, String> {
     let Some(provider) = crate::adapters::build_musicbrainz(&config.metadata.music)? else {
         return Ok(None);
@@ -180,14 +177,7 @@ pub fn build_collaborators(
         provider = MusicMetadataProviderCore::name(&provider),
         "music-metadata provider configured",
     );
-    let collaborators = MusicCollaborators::new(
-        storage,
-        Box::new(provider),
-        events,
-        plex,
-        jellyfin,
-        adapter_cache,
-    );
+    let collaborators = MusicCollaborators::new(shared, Box::new(provider));
     Ok(Some(
         match crate::adapters::build_wikimedia(&config.metadata.music) {
             Ok(Some(client)) => {
@@ -204,28 +194,19 @@ pub fn build_collaborators(
 }
 
 impl MusicCollaborators {
-    /// Assemble the collaborators from the built music-metadata provider
-    /// (MusicBrainz in production; a fake in tests), the running webhook bus the
-    /// import pipeline publishes album-grain events on, and the optional Plex
-    /// and Jellyfin clients whose music libraries the import refreshes.
+    /// The music collaborators over the `shared` parts and the built
+    /// music-metadata provider (MusicBrainz in production; a fake in tests).
     #[must_use]
-    pub fn new(
-        storage: Storage,
-        metadata: Box<dyn MusicMetadataProviderCore>,
-        events: Arc<EventBus>,
-        plex: Option<Arc<PlexClient>>,
-        jellyfin: Option<Arc<JellyfinClient>>,
-        adapter_cache: AdapterCache,
-    ) -> Self {
+    pub fn new(shared: &SharedParts, metadata: Box<dyn MusicMetadataProviderCore>) -> Self {
         Self {
-            storage,
-            adapter_cache,
+            storage: shared.storage.clone(),
+            adapter_cache: shared.adapter_cache.clone(),
             metadata: Arc::from(metadata),
-            events,
-            notifiers: crate::adapters::media_servers(plex, jellyfin),
+            events: Arc::clone(&shared.events),
+            notifiers: shared.notifiers(),
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
-            adoptions: AdoptionLock::default(),
+            adoptions: shared.adoptions.clone(),
             held_names: fill::HeldNames::default(),
         }
     }
@@ -824,11 +805,8 @@ impl MusicCollaborators {
             .await?;
         let mut paths = Vec::new();
         for &album_id in album_ids {
-            for track in self.storage.tracks().by_album(album_id).await? {
-                for file in self.storage.track_files().by_track(track.id).await? {
-                    paths.push(PathBuf::from(file.path));
-                }
-            }
+            let files = self.storage.track_files().by_album(album_id).await?;
+            paths.extend(files.into_iter().map(|file| PathBuf::from(file.path)));
         }
         tracing::info!(
             album_ids = ?album_ids,

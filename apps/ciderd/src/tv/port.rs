@@ -37,6 +37,7 @@ use cider_storage::{
 
 use super::TvCollaborators;
 use super::acquisition::{self, release_matches_scope, tv_search_queries};
+use super::grab::{self, SeriesGrabs};
 use crate::acquire;
 use crate::acquire::query::AcquisitionQuery;
 use crate::acquire::{StoredClients, VIDEO_TRANSPORTS};
@@ -371,21 +372,18 @@ impl SeriesLibrary for TvCollaborators {
             .await?;
         // Coverage is derived from the release title since the manual request
         // carries no scope, and it names the files the grab downloads.
-        let coverage =
-            super::rss::release_coverage(self.storage(), series_id, &release.title).await?;
-        let router = StoredClients::new(self.storage().clone(), self.adapter_cache().clone());
-        let grab = super::rss::grab_series_release(
-            self.storage(),
-            self.events(),
-            self.adapter_cache(),
-            &router,
-            &series,
-            release,
-            GrabbedBy::Operator { episode_id },
-            now,
-            coverage,
-        )
-        .await?;
+        let coverage = grab::release_coverage(self.storage(), series_id, &release.title).await?;
+        let clients = StoredClients::new(self.storage().clone(), self.adapter_cache().clone());
+        let grab = self
+            .grabs_over(Arc::new(clients))
+            .grab(
+                &series,
+                release,
+                GrabbedBy::Operator { episode_id },
+                now,
+                coverage,
+            )
+            .await?;
         Ok(Some(grab.external_id.unwrap_or(grab.release_id)))
     }
 
@@ -457,20 +455,21 @@ impl SeriesLibrary for TvCollaborators {
         ));
         acquire::shared::egress_gate(&clients, &VIDEO_TRANSPORTS).await?;
         Ok(Some(
-            crate::tv::rss::search_series_missing_now(
-                self.storage(),
-                self.adapter_cache(),
-                self.events(),
-                clients,
-                &series,
-                now,
-            )
-            .await,
+            super::rss::search_series_missing_now(self.grabs_over(clients), &series, now).await,
         ))
     }
 }
 
 impl TvCollaborators {
+    fn grabs_over(&self, clients: Arc<StoredClients>) -> SeriesGrabs {
+        SeriesGrabs::new(
+            self.storage().clone(),
+            self.adapter_cache().clone(),
+            self.events().clone(),
+            clients,
+        )
+    }
+
     pub(crate) async fn refresh_series_from(
         &self,
         id: i64,

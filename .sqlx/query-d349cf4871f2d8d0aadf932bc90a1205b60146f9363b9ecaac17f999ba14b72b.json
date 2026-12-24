@@ -1,0 +1,59 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.album_id AS \"album_id!: i64\", tf.quality AS \"quality?: String\",\n                      COUNT(*) AS \"files!: i64\",\n                      COALESCE(SUM(tf.size_bytes), 0) AS \"size!: i64\",\n                      MAX(tf.imported_at) AS \"latest!: i64\"\n               FROM track_files tf\n               JOIN tracks t ON tf.track_id = t.id\n               WHERE t.album_id IN (SELECT value FROM json_each(?1))\n               GROUP BY t.album_id, tf.quality",
+  "describe": {
+    "columns": [
+      {
+        "name": "album_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "name": "quality?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "quality"
+          }
+        }
+      },
+      {
+        "name": "files!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "size!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "latest!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d349cf4871f2d8d0aadf932bc90a1205b60146f9363b9ecaac17f999ba14b72b"
+}

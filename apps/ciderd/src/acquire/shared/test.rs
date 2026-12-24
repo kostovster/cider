@@ -954,7 +954,7 @@ async fn a_detached_grab_runs_to_its_end_after_its_caller_is_dropped() {
     let caller = run_detached(async move {
         proceed_rx.await.expect("the test lets the grab proceed");
         finished.send(()).expect("the test awaits the grab's end");
-        Ok(())
+        Ok::<(), ImportError>(())
     });
 
     let cut = tokio::time::timeout(std::time::Duration::ZERO, caller).await;

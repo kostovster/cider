@@ -109,7 +109,7 @@ async fn cross_device_copy_does_not_starve_the_runtime() {
         return;
     }
     // Source on the local filesystem, destination on the separate tmpfs — the
-    // same two-mount pairing `fs/test.rs`'s EXDEV tests use. The source is sparse,
+    // same two-mount pairing `fs::staging`'s EXDEV tests use. The source is sparse,
     // so it allocates nothing; the destination is written for real, and that
     // write is the blocking work being measured.
     let src_dir = TempDir::new()
@@ -128,11 +128,7 @@ async fn cross_device_copy_does_not_starve_the_runtime() {
     let Measured {
         output: staged,
         run,
-    } = measure(crate::fs::stage_and_commit(vec![(
-        source.clone(),
-        destination.clone(),
-    )]))
-    .await;
+    } = measure(crate::fs::staging::stage_and_commit(&source, &destination)).await;
     let elapsed = run.elapsed;
 
     if matches!(&staged, Err(FileOpError::NoSpace { .. })) {

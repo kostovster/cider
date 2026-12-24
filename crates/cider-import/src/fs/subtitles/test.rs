@@ -1,0 +1,62 @@
+use std::fs;
+
+use tempfile::TempDir;
+
+use crate::fs::FileOpError;
+use crate::fs::test::{roots, write};
+
+use super::move_subtitles;
+
+#[tokio::test]
+async fn a_subtitle_follows_its_video_unless_its_new_name_holds_another_file() {
+    let root = TempDir::new().expect("root");
+    let from = root.path().join("copy/Heat.1995.mkv");
+    let to = root.path().join("Heat (1995)/Heat (1995).mkv");
+    write(&to, b"video");
+    write(&from.with_extension("en.srt"), b"english");
+    write(&from.with_extension("fr.srt"), b"same");
+    write(&to.with_extension("fr.srt"), b"same");
+    write(&from.with_extension("de.srt"), b"german");
+    write(&to.with_extension("de.srt"), b"another");
+    fs::create_dir_all(from.with_extension("es.srt")).expect("a folder named like one");
+
+    let settled = move_subtitles(roots(&[&root]), from.clone(), to.clone())
+        .await
+        .expect("the subtitles settle");
+
+    assert_eq!(
+        (false, b"english".to_vec(), false, true, true),
+        (
+            settled,
+            fs::read(to.with_extension("en.srt")).expect("the subtitle moved"),
+            from.with_extension("fr.srt").exists(),
+            from.with_extension("de.srt").exists(),
+            from.with_extension("es.srt").is_dir(),
+        ),
+        "a free name takes the subtitle, an identical one deletes it, another file keeps \
+             it where it is, and a folder is no subtitle",
+    );
+}
+
+#[tokio::test]
+async fn a_subtitle_named_outside_every_root_is_refused() {
+    let root = TempDir::new().expect("root");
+    let outside = TempDir::new().expect("outside");
+    let from = root.path().join("copy/Heat.1995.mkv");
+    let to = outside.path().join("Heat (1995)/Heat (1995).mkv");
+    write(&to, b"video");
+    write(&from.with_extension("en.srt"), b"english");
+
+    let refused = move_subtitles(roots(&[&root]), from.clone(), to)
+        .await
+        .expect_err("the destination lies outside every root");
+
+    assert_eq!(
+        (true, true),
+        (
+            matches!(refused, FileOpError::OutsideLibrary { .. }),
+            from.with_extension("en.srt").exists(),
+        ),
+        "an OutsideLibrary refusal, with the subtitle still where it lay",
+    );
+}

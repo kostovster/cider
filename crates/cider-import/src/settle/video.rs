@@ -452,7 +452,7 @@ where
                     replaced_gone: self.disk.unlink(replaced, at).await,
                     moved: self.disk.finish_move(file, at).await,
                 }),
-                Some(_) => match fs::commit_replacements(pending).await {
+                Some(_) => match fs::moves::commit_replacements(pending).await {
                     Ok(()) => Some(Finished {
                         replaced_gone: true,
                         moved: self.disk.finish_move(file, at).await,

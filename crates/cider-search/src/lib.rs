@@ -59,9 +59,10 @@ pub use scoring::{
 pub use service::ReleaseViewParts;
 pub use service::{
     AlbumCandidates, AlbumRequest, CandidatesFor, Diagnosed, ErrorCause, FailedLeg, GrabAck,
-    GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget, PeerFolder,
-    PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView, ReleaseOrigin,
-    ReleaseSearchView, ReleaseView, ScoreView, SearchService, SkippedSourceView, SourceCauseView,
-    TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor, default_profile,
-    joins_torrent_fan_out, peer_file_folder, peer_folder, rank_releases, searched_for,
+    GrabFiles, GrabRelease, IndexerFailureView, IndexerFailures, JudgedReleases, MediaTarget,
+    PeerFolder, PushError, PushRequest, PushTarget, Pushed, QueueItemView, QueueStateView,
+    ReleaseOrigin, ReleaseSearchView, ReleaseView, ScoreView, SearchService, SkippedSourceView,
+    SourceCauseView, TargetedSearch, TrackRequest, TrackSearch, UnmatchedRelease, VerifyFor,
+    default_profile, joins_torrent_fan_out, peer_file_folder, peer_folder, rank_releases,
+    searched_for,
 };

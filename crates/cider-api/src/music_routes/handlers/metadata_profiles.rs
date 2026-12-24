@@ -8,9 +8,9 @@ use cider_common::error::CiderError;
 use cider_core::MetadataProfile;
 use cider_storage::{NewMetadataProfile, Storage};
 
-use crate::config_routes::time;
 use crate::music_routes::request::MetadataProfileRequest;
 use crate::music_routes::view::MetadataProfileView;
+use crate::time;
 
 /// The ids of the three first seeded metadata profiles (Standard / None /
 /// Compilations). They may be edited but not deleted.

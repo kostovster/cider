@@ -16,7 +16,7 @@ publish = false
 test-util = []
 
 [dependencies]
-cider-core = { path = "../cider-core" }
+cider-core = { path = "../cider-core", features = ["serde"] }
 cider-common = { path = "../cider-common" }
 cider-download = { path = "../cider-download" }
 cider-events = { path = "../cider-events" }

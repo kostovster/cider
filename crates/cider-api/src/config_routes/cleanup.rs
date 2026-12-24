@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::routing::get;
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_core::WatchQuorumRule;
@@ -20,6 +21,12 @@ use std::sync::Arc;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::config_routes::settings;
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_CLEANUP: &str = "/api/cleanup";
+const ROUTE_CLEANUP_RUNS: &str = "/api/cleanup/runs";
+const ROUTE_CLEANUP_RUN: &str = "/api/cleanup/run";
+const ROUTE_CLEANUP_ACCOUNTS: &str = "/api/cleanup/accounts";
 
 const CADENCE_DAILY: &str = "daily";
 const CADENCE_WEEKLY: &str = "weekly";
@@ -406,6 +413,17 @@ fn to_view(settings: CleanupSettings) -> CleanupSettingsView {
         watch_quorum_rule: settings.watch_quorum_rule.into(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_CLEANUP,
+            get(get_cleanup_settings).put(update_cleanup_settings),
+        )
+        .route(ROUTE_CLEANUP_RUNS, get(list_cleanup_runs))
+        .route(ROUTE_CLEANUP_RUN, get(get_cleanup_run).post(run_cleanup))
+        .route(ROUTE_CLEANUP_ACCOUNTS, get(list_cleanup_accounts))
 }
 
 /// Read the cleanup policy.

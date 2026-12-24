@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use cider_core::{MediaType, QualityTier};
 
 use crate::error::ImportError;
-use crate::fs::{self, Duplicate, FileIdentity, Move, PendingReplacement};
+use crate::fs::delete::Duplicate;
+use crate::fs::moves::{Move, PendingReplacement};
+use crate::fs::{self, FileIdentity};
 use crate::landing;
 use crate::place::{self, Destination, TitleFolder, TitleLevel};
 use crate::settle::{self, Claim, SlotCopy};
@@ -95,7 +97,7 @@ impl Disk {
             Some(replaced) => staged.replacing(replaced),
             None => staged,
         };
-        fs::stage_moves(self.roots.clone(), vec![staged])
+        fs::moves::stage_moves(self.roots.clone(), vec![staged])
             .await
             .inspect_err(|err| {
                 tracing::warn!(path = %from.display(), error = %err, "a kept copy stays where it is: it could not be placed");
@@ -108,7 +110,7 @@ impl Disk {
             copy: copy.to_path_buf(),
             kept: kept.to_path_buf(),
         };
-        fs::delete_copy_within_roots(self.roots.clone(), duplicate)
+        fs::delete::delete_copy_within_roots(self.roots.clone(), duplicate)
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(copy = %copy.display(), error = %err, "a copy stays: it could not be deleted");
@@ -127,7 +129,7 @@ impl Disk {
     }
 
     pub async fn subtitles_follow(&self, from: &Path, to: &Path) -> bool {
-        fs::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
+        fs::subtitles::move_subtitles(self.roots.clone(), from.to_path_buf(), to.to_path_buf())
             .await
             .unwrap_or_else(|err| {
                 tracing::warn!(path = %from.display(), error = %err, "a subtitle of a settled video stays");
@@ -143,7 +145,7 @@ impl Disk {
         let Some(Staged { target, pending }) = staged else {
             return;
         };
-        if let Err(err) = fs::discard_replacements(pending).await {
+        if let Err(err) = fs::moves::discard_replacements(pending).await {
             tracing::warn!(path = %target.path.display(), error = %err, "a staged copy stays for the orphan sweep");
         }
         if target.over.is_none() {
@@ -157,7 +159,8 @@ impl Disk {
         };
         let emptied = place::emptied_folders(TitleLevel::of_file(self.media), &self.roots, gone);
         if let Err(err) =
-            fs::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied).await
+            fs::prune::prune_emptied_folders(self.roots.clone(), home.path().to_path_buf(), emptied)
+                .await
         {
             tracing::warn!(error = %err, "a folder the settle emptied stays");
         }

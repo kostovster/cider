@@ -11,8 +11,8 @@ use cider_storage::{AlbumRelease, AlbumTrackFacets};
 use cider_storage::{MovieFilter, Storage, TrackedMovie};
 use jiff::Timestamp;
 
+use crate::import_error;
 use crate::library_state::InFlight;
-use crate::movie_routes::error;
 use crate::series_routes::port::{CalendarEntry, SeriesLibrary};
 use crate::ws::EventHub;
 
@@ -124,7 +124,7 @@ pub async fn in_window(
         Some(library) => library
             .calendar(window.start, window.end, monitored_only)
             .await
-            .map_err(error::map_import_error)?,
+            .map_err(import_error::map_import_error)?,
         None => Vec::new(),
     };
     let movies = storage

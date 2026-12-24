@@ -1,6 +1,7 @@
 use cider_core::{GrabStatus, GrabTargetKind};
 use cider_download::{DownloadClientKind, FileSelection, WantedFiles};
 use cider_events::{BusConfig, EventBus};
+use cider_search::GrabFiles;
 use cider_storage::MatcherVersion;
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_test_support::FakeDownloadClient;
@@ -41,7 +42,7 @@ async fn a_pack_grab_enqueues_only_the_wanted_files() {
         "Animals/02 - Track 2.flac".to_owned(),
     ])
     .expect("the pack has files");
-    release.pack_files = Some(wanted.clone());
+    release.files = GrabFiles::Pack(FileSelection::Only(wanted.clone()));
 
     super::super::grab_for_album(
         &cider_search::SearchService::new(
@@ -130,7 +131,7 @@ async fn search_album_surfaces_a_verified_pack_when_the_album_search_is_empty() 
         "the verified pack is surfaced: {releases:?}"
     );
     assert!(
-        releases[0].pack,
+        matches!(releases[0].files, GrabFiles::Pack(_)),
         "the surfaced pack is flagged for the badge"
     );
     assert!(
@@ -413,7 +414,10 @@ async fn the_picker_falls_back_to_the_artist_pack_when_every_album_release_is_an
             .expect("the picker search succeeds")
             .releases
             .into_iter()
-            .map(|release| (release.title, release.pack))
+            .map(|release| {
+                let pack = matches!(release.files, GrabFiles::Pack(_));
+                (release.title, pack)
+            })
             .collect();
 
     assert_eq!(

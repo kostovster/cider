@@ -2,7 +2,7 @@ use std::path::Path;
 
 use cider_core::QualityTier;
 
-use crate::fs::STAGING_SUFFIX_MAX_BYTES;
+use crate::fs::temp_name::STAGING_SUFFIX_MAX_BYTES;
 
 use super::{destination_path, scheme_tier};
 

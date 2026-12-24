@@ -10,7 +10,9 @@ use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
 use crate::error::ImportError;
-use crate::fs::{self, EmptiedFolder, FileOpError, Move};
+use crate::fs::moves::Move;
+use crate::fs::prune::EmptiedFolder;
+use crate::fs::{self, FileOpError};
 use crate::music::tags::TitleTags;
 use crate::{held, landing};
 
@@ -377,7 +379,7 @@ pub async fn place_one(
         Some(tags) => staged.retagged(tags),
         None => staged,
     };
-    fs::stage_moves(roots.clone(), vec![staged]).await?;
+    fs::moves::stage_moves(roots.clone(), vec![staged]).await?;
     let size_bytes = landing::file_size(&to).await?;
     match record(storage, &origin, &to, size_bytes, tier, now).await {
         Ok(true) => {
@@ -392,7 +394,7 @@ pub async fn place_one(
             })
         }
         unrecorded => {
-            if let Err(err) = fs::delete_within_roots(roots, vec![to.clone()]).await {
+            if let Err(err) = fs::delete::delete_within_roots(roots, vec![to.clone()]).await {
                 tracing::warn!(path = %to.display(), error = %err, "a placed file its row did not take stays");
             }
             unrecorded.map(|_moved| Placed::RowChanged)
@@ -415,8 +417,8 @@ pub async fn delete_from_library(
     paths: Vec<PathBuf>,
 ) -> Result<(), FileOpError> {
     let emptied = emptied_folders(level, &roots, &paths);
-    fs::delete_within_roots(roots.clone(), paths).await?;
-    if let Err(err) = fs::prune_empty_folders(roots, emptied).await {
+    fs::delete::delete_within_roots(roots.clone(), paths).await?;
+    if let Err(err) = fs::prune::prune_empty_folders(roots, emptied).await {
         tracing::warn!(error = %err, "a folder the delete emptied stays");
     }
     Ok(())
@@ -529,14 +531,14 @@ async fn finish_library_move(
     source: &Path,
     destination: &Destination,
 ) -> Result<(), ImportError> {
-    fs::delete_within_roots(roots.clone(), vec![source.to_path_buf()]).await?;
+    fs::delete::delete_within_roots(roots.clone(), vec![source.to_path_buf()]).await?;
     let emptied = source
         .parent()
         .zip(TitleFolder::of(MediaType::Music, source, &roots))
         .map(|(folder, top)| EmptiedFolder::new(folder.to_path_buf(), top.0));
     match emptied {
         Some(emptied) => {
-            fs::prune_emptied_folders(roots, destination.home.0.clone(), vec![emptied])
+            fs::prune::prune_emptied_folders(roots, destination.home.0.clone(), vec![emptied])
                 .await
                 .map_err(ImportError::from)
         }

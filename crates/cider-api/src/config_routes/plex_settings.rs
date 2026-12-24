@@ -12,6 +12,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_common::settings_validation::{self, PLEX_URL_CREDENTIALS_FIX, PLEX_URL_LABEL};
@@ -24,8 +25,13 @@ use crate::config_routes::render_probe_result;
 use crate::config_routes::settings::{self, SecretUpdate, merge_secret, validate_plex_url};
 use crate::config_routes::view::ProbeResult;
 use crate::credential_probe::{CredentialProbe, ProbeError};
+use crate::operator_routes::OperatorRoutes;
 use crate::restart::RestartTrigger;
 use crate::state::WebhookPolicy;
+
+const ROUTE_PLEX_SETTINGS: &str = "/api/plex-settings";
+const ROUTE_PLEX_SETTINGS_TEST: &str = "/api/plex-settings/test";
+const ROUTE_PLEX_SETTINGS_SECTIONS: &str = "/api/plex-settings/sections";
 
 const ADDRESS_MISSING: &str = "Enter the Plex server address.";
 const TOKEN_MISSING: &str = "Enter the Plex token.";
@@ -108,6 +114,16 @@ fn to_view(settings: &PlexSettings) -> PlexSettingsView {
         music_section: settings.music_section.clone(),
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_PLEX_SETTINGS,
+            get(get_plex_settings).put(update_plex_settings),
+        )
+        .route(ROUTE_PLEX_SETTINGS_TEST, post(test_plex_settings))
+        .route(ROUTE_PLEX_SETTINGS_SECTIONS, post(list_plex_sections))
 }
 
 /// Read the Plex settings. The token is exposed as a presence flag only.

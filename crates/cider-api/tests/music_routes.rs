@@ -114,7 +114,7 @@ fn release(id: &str, score: i32) -> ReleaseView {
         size_bytes: 1_000,
         seeders: Some(10),
         leechers: Some(1),
-        quality: "Flac".to_owned(),
+        quality: QualityTier::Flac,
         published_at: 2_000,
         categories: vec![3040],
         served_by: "idx".to_owned(),

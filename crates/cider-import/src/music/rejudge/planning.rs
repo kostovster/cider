@@ -469,14 +469,21 @@ impl Planning<'_> {
         }
         let mut seen = BTreeSet::new();
         let mut related = Vec::new();
+        let mut by_album = BTreeMap::<i64, Vec<TrackFile>>::new();
         for track in tracks {
             if track.id == recorded.track.id || !seen.insert(track.id) {
                 continue;
             }
-            for file in self.storage.track_files().by_track(track.id).await? {
-                if self.refused_index(&file).is_none() {
+            let in_album = match by_album.entry(track.album_id) {
+                Entry::Occupied(read) => read.into_mut(),
+                Entry::Vacant(unread) => {
+                    unread.insert(self.storage.track_files().by_album(track.album_id).await?)
+                }
+            };
+            for file in in_album.iter().filter(|file| file.track_id == track.id) {
+                if self.refused_index(file).is_none() {
                     related.push(Held {
-                        file,
+                        file: file.clone(),
                         album: reference::album(self.storage, track.album_id).await?,
                         track: track.clone(),
                     });

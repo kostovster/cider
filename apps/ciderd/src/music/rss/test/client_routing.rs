@@ -200,7 +200,8 @@ async fn a_music_grab_no_enabled_client_takes_is_no_capable_client() {
     let err = strategy
         .record_grab(sub, &pack_release("magnet", RELEASE_MAGNET), at(10_000))
         .await
-        .expect_err("no client takes a magnet");
+        .expect_err("no client takes a magnet")
+        .error;
 
     assert!(
         matches!(err, cider_import::ImportError::NoCapableClient { .. }),

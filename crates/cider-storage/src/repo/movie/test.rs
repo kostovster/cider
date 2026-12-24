@@ -8,6 +8,7 @@ use cider_core::{
     QualityTier, TmdbId,
 };
 use jiff::Timestamp;
+use std::collections::HashMap;
 use url::Url;
 
 // Every movie needs both to satisfy its foreign keys.
@@ -1078,6 +1079,36 @@ async fn a_movie_delete_that_fails_leaves_its_grabs_and_blocklist_rows_as_they_w
         (failed, after_failure, grab_rows::read_back(&storage).await),
         "a movie delete whose row delete fails retires and detaches nothing, in one \
              transaction with the delete; the retry does both",
+    );
+}
+
+#[tokio::test]
+async fn titles_for_names_only_the_movies_asked_for() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let (root, profile) = fixtures(&storage).await;
+    let repo = storage.movies();
+    let mut ids = Vec::new();
+    for (tmdb_id, title) in [
+        (550, "Fight Club"),
+        (603, "The Matrix"),
+        (680, "Pulp Fiction"),
+    ] {
+        let movie = repo.create(&sample(tmdb_id, title, root, profile)).await;
+        ids.push(movie.expect("movie").id);
+    }
+
+    let titles = repo
+        .titles_for(&[ids[2], ids[0], 9_999])
+        .await
+        .expect("titles_for");
+
+    assert_eq!(
+        HashMap::from([
+            (ids[0], "Fight Club".to_owned()),
+            (ids[2], "Pulp Fiction".to_owned()),
+        ]),
+        titles,
+        "a movie not asked for and an id of no movie have no entry",
     );
 }
 

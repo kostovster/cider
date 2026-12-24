@@ -55,6 +55,7 @@ use crate::library_scan::{
 };
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
+use crate::shared_parts::SharedParts;
 use crate::tv::TvCollaborators;
 
 mod albums;
@@ -852,14 +853,8 @@ async fn music_harness_telling(
     library: Arc<dyn LibraryPublisher>,
 ) -> (CiderScanPipeline, Storage, TempDir) {
     scan_harness(Some(MediaType::Music), library, |storage, events| {
-        let bundle = Arc::new(MusicCollaborators::new(
-            storage.clone(),
-            provider,
-            events.clone(),
-            None,
-            None,
-            cider_search::AdapterCache::default(),
-        ));
+        let shared = SharedParts::for_tests(storage.clone(), events.clone());
+        let bundle = Arc::new(MusicCollaborators::new(&shared, provider));
         scan_collaborators(None, None, Some(bundle))
     })
     .await
@@ -1251,48 +1246,35 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let live_jellyfin = crate::adapters::build_jellyfin(&config.jellyfin, egress)
         .expect("the boot Jellyfin block builds")
         .map(Arc::new);
-    let cache = cider_search::AdapterCache::default();
+    let shared = SharedParts {
+        plex: live_plex,
+        jellyfin: live_jellyfin,
+        ..SharedParts::for_tests(storage.clone(), events.clone())
+    };
     let movie = Some(Arc::new(MovieCollaborators::build(
-        storage.clone(),
+        &shared,
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(Arc::new)
             .expect("a TMDB key builds the provider"),
-        events.clone(),
-        cache.clone(),
-        live_plex.clone(),
-        live_jellyfin.clone(),
-        AdoptionLock::default(),
     )));
     let tv = Some(Arc::new(TvCollaborators::build(
-        storage.clone(),
+        &shared,
         crate::adapters::build_tmdb(&config.metadata.tmdb)
             .expect("the TMDB block builds")
             .map(|tmdb| -> Arc<dyn cider_metadata::SeriesMetadataProviderCore> { Arc::new(tmdb) })
             .expect("a TMDB key builds the provider"),
-        events.clone(),
-        cache.clone(),
-        live_plex.clone(),
-        live_jellyfin.clone(),
-        AdoptionLock::default(),
     )));
-    let music = crate::music::build_collaborators(
-        storage.clone(),
-        &config,
-        events.clone(),
-        cache,
-        live_plex,
-        live_jellyfin,
-    )
-    .expect("build the music bundle")
-    .map(Arc::new);
+    let music = crate::music::build_collaborators(&shared, &config)
+        .expect("build the music bundle")
+        .map(Arc::new);
 
     CiderScanPipeline::new(
         storage.clone(),
         events,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie, tv, music),
-        AdoptionLock::default(),
+        shared.adoptions.clone(),
         ReviewDecisionLock::default(),
     )
     .finalize()

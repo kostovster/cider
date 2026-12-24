@@ -15,6 +15,7 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::routing::{get, post};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_common::rfc3339;
@@ -29,9 +30,15 @@ use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
 use crate::config_routes::settings::{self, CredentialRequest, SecretUpdate, StoredCredential};
-use crate::config_routes::time;
+use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
+use crate::time;
 use crate::webhook_bus;
+
+const ROUTE_WEBHOOKS: &str = "/api/webhooks";
+const ROUTE_WEBHOOK_BY_ID: &str = "/api/webhooks/{id}";
+const ROUTE_WEBHOOK_TEST: &str = "/api/webhooks/{id}/test";
+const ROUTE_WEBHOOK_RECENT: &str = "/api/webhooks/{id}/recent";
 
 const TEST_EVENT_INDEXER: &str = "cider";
 const TEST_EVENT_REASON: &str = "webhook test delivery";
@@ -212,6 +219,19 @@ async fn reject_duplicate_name(
                 Ok(())
             }
         })
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(ROUTE_WEBHOOKS, get(list_webhooks).post(create_webhook))
+        .route(
+            ROUTE_WEBHOOK_BY_ID,
+            get(get_webhook)
+                .patch(update_webhook)
+                .delete(delete_webhook),
+        )
+        .route(ROUTE_WEBHOOK_TEST, post(test_webhook))
+        .route(ROUTE_WEBHOOK_RECENT, get(recent_webhook))
 }
 
 /// `GET /api/webhooks` — list every webhook subscriber.

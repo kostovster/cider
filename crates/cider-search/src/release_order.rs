@@ -42,7 +42,7 @@ impl ReleaseOrder {
 
     pub fn of_view(view: &ReleaseView) -> Self {
         let tier = TierScore {
-            tier: QualityTier::parse(&view.quality),
+            tier: Some(view.quality),
             component: view.score.components.get(scoring::COMPONENT_TIER).copied(),
             total: view.score.total,
         };

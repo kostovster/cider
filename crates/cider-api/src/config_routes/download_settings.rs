@@ -2,6 +2,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use axum::routing::{get, post};
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
 use cider_storage::{
@@ -10,6 +11,11 @@ use cider_storage::{
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
+
+use crate::operator_routes::OperatorRoutes;
+
+const ROUTE_DOWNLOAD_SETTINGS: &str = "/api/download-settings";
+const ROUTE_APPLY_CUTOFF: &str = "/api/download-settings/apply-cutoff";
 
 /// The download policy as the UI reads it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -85,6 +91,15 @@ fn to_view(settings: &DownloadSettings) -> DownloadSettingsView {
         unmonitor_at_cutoff: settings.unmonitor_at_cutoff,
         updated_at: settings.updated_at,
     }
+}
+
+pub(super) fn operator_routes() -> OperatorRoutes {
+    OperatorRoutes::default()
+        .route(
+            ROUTE_DOWNLOAD_SETTINGS,
+            get(get_download_settings).put(update_download_settings),
+        )
+        .route(ROUTE_APPLY_CUTOFF, post(apply_cutoff))
 }
 
 /// Read the download policy.
