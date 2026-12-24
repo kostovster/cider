@@ -284,7 +284,7 @@ pub fn build_router(deps: RouterDeps) -> (Router, Arc<String>) {
     // `/api/me` accepts EITHER a valid session cookie OR a valid api
     // key, so both the browser (post-login) and automation reach the identity
     // endpoint. It sits on its own `require_either` layer, distinct from the
-    // api-key-only `authed` surface (where a non-admin key is now rejected).
+    // `authed` surface, which takes an administrator's key or session alone.
     let me_either = Router::new()
         .route(ROUTE_ME, get(me))
         // The artwork proxy shares the `require_either` tier: reachable by the

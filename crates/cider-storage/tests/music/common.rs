@@ -15,7 +15,6 @@ pub const ALBUM_MB: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 pub const TRACK_MB: &str = "c5e2f0e7-7e2a-4b1e-9f1a-2c3d4e5f6a7b";
 // A further MusicBrainz recording id for the track-refill repo tests.
 pub const RECORDING_2: &str = "c5e2f0e7-7e2a-4b1e-9f1a-000000000002";
-// Two more release-group ids for the title-delete tests' extra albums.
 pub const SECOND_ALBUM_MB: &str = "1dc4c347-a1db-32aa-b14f-bc9cc507b843";
 pub const SECOND_ARTIST_MB: &str = "6e3c1a6d-6b9f-4a59-9b0a-3f0c2f1d4e02";
 pub const THIRD_ALBUM_MB: &str = "b1392450-e666-3926-a536-22c65f834433";

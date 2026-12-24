@@ -168,8 +168,9 @@ pub struct KeptRefusal {
     pub answer: CiderError,
 }
 
-/// The one review action that needs the metadata providers: adopt a picked
-/// candidate for a review row in place.
+/// What the scan review asks of the scan engine for its rows: adopt a picked
+/// candidate in place, search the metadata provider for a title, and read the
+/// folders and their files.
 #[async_trait]
 pub trait ScanReviewExecutor: Send + Sync {
     /// Adopt the review `item`'s unit in place under the operator-picked

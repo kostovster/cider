@@ -7,10 +7,11 @@
 //! The walk is confined to the configured root folders server-side, so **no
 //! request DTO carries a filesystem path**.
 //!
-//! A review `adopt` needs the metadata providers, which the API may not name,
-//! so that one action routes through the
+//! A review `adopt` and a search for another title need the metadata providers,
+//! which the API may not name, so they go through the
 //! [`ScanReviewExecutor`](port::ScanReviewExecutor) port the composition root
-//! implements. `skip` is storage-only and never touches the port.
+//! implements, and so does each read of a row's folder. `skip` is storage-only
+//! and never touches the port.
 
 pub(crate) mod decision;
 pub(crate) mod handlers;

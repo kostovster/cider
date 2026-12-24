@@ -34,7 +34,7 @@ use super::{LOOP_KIND, MovieCollaborators};
 /// Run the movie search/grab loop forever, a cycle at once whenever `wake` is
 /// notified.
 ///
-/// Each cycle re-reads its cadence and per-series re-search floor from the
+/// Each cycle re-reads its cadence and per-movie re-search floor from the
 /// `webhooks_settings` row (`rss_sync_secs` / `rss_min_recheck_secs`), so a
 /// change applies without a restart.
 pub async fn run_search_loop(collaborators: Arc<MovieCollaborators>, wake: Arc<Notify>) {

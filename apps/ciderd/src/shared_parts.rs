@@ -18,10 +18,8 @@ pub struct SharedParts {
     pub adapter_cache: AdapterCache,
     pub plex: Option<Arc<PlexClient>>,
     pub jellyfin: Option<Arc<JellyfinClient>>,
-    /// The turn taken by every adoption, album rescan and merge, movie or TV
-    /// landing and music replacement, and at boot by the episode re-file, the
-    /// album folder split, each set of files the re-judge carries out and each
-    /// album whose unrecorded files are judged.
+    /// The process's one adoption lock. A second one would let two settles judge
+    /// the same copies at once.
     pub adoptions: AdoptionLock,
     /// The binary a video's length and a song's fingerprint are read through.
     /// With none, no movie or episode download whose length must be known lands
