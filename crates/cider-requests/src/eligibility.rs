@@ -7,8 +7,7 @@ use jiff::Timestamp;
 use cider_core::{
     GrabTargetKind, RequestTarget, SPECIALS_SEASON_NUMBER, SeasonDelivery, SeasonPartial,
 };
-use cider_storage::repo::ActiveRequest;
-use cider_storage::{Storage, StorageError};
+use cider_storage::{ActiveRequest, Storage, StorageError};
 
 /// A title's portal standing; the first that holds wins, in declaration order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -320,7 +319,7 @@ mod test {
     use jiff::Timestamp;
 
     use cider_core::{EpisodeAiring, SeasonDelivery, SeasonPartial};
-    use cider_storage::repo::ActiveRequest;
+    use cider_storage::ActiveRequest;
 
     use super::{Eligibility, Standing};
 

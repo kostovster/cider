@@ -4,8 +4,7 @@ use std::time::Duration;
 use cider_common::slsk::SlskAddress;
 use cider_core::{IndexerCategory, QualityProfile, ReleaseProtocol, TitledAlbum, TrackerKind};
 use cider_download::{AlbumFolder, PeerFile, ReleaseUrl};
-use cider_storage::repo::search_outcome::SAMPLE_TITLES;
-use cider_storage::{JudgedRelease, Storage, StorageError};
+use cider_storage::{JudgedRelease, SAMPLE_TITLES, Storage, StorageError};
 use jiff::Timestamp;
 use tokio::time::Instant;
 

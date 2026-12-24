@@ -15,11 +15,11 @@ use cider_events::{
     BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher,
     NoopLibraryPublisher, Subscriber,
 };
-use cider_storage::repo::{ApprovedTitle, LeftDownload, NewRequest, RequestDecision, TakenBack};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    GrabTarget, NewEpisode, NewGrab, NewMovie, NewQualityProfile, NewRootFolder, NewSeason,
-    NewSeries, Storage, UserUpdate,
+    ApprovedTitle, GrabTarget, LeftDownload, NewEpisode, NewGrab, NewMovie, NewQualityProfile,
+    NewRequest, NewRootFolder, NewSeason, NewSeries, RequestDecision, Storage, TakenBack,
+    UserUpdate,
 };
 use cider_test_support::fault;
 
