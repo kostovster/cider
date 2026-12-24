@@ -27,7 +27,7 @@ function Harness({ onResult, icon }: { onResult: (result: unknown) => void; icon
             ...(icon ? { icon } : {}),
           }).then(
             () => onResult({ ok: true }),
-            (error) => onResult({ ok: false, error: String(error) }),
+            (error: unknown) => onResult({ ok: false, error: String(error) }),
           );
         }}
       >
@@ -70,7 +70,11 @@ function ExposedHarness({ expose }: { expose: (confirm: UseConfirmDialog["confir
   return dialog;
 }
 
-function gate<T>(): { wait: Promise<T>; open: (value: T) => void; fail: (error: Error) => void } {
+function gate<T = void>(): {
+  wait: Promise<T>;
+  open: (value: T) => void;
+  fail: (error: Error) => void;
+} {
   let open: (value: T) => void = () => {};
   let fail: (error: Error) => void = () => {};
   const wait = new Promise<T>((resolve, reject) => {
@@ -337,7 +341,7 @@ describe("useConfirmDialog", () => {
     it("runs the action with the dialog open and the confirm pending, then resolves", async () => {
       const user = userEvent.setup();
       const onResult = vi.fn();
-      const write = gate<void>();
+      const write = gate();
       render(
         <RequestHarness
           onResult={onResult}
@@ -398,7 +402,7 @@ describe("useConfirmDialog", () => {
       await waitFor(() =>
         expect(onResult).toHaveBeenCalledWith({
           ok: false,
-          error: expect.any(ConfirmCancelledError),
+          error: expect.any(ConfirmCancelledError) as unknown,
         }),
       );
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -406,7 +410,7 @@ describe("useConfirmDialog", () => {
 
     it("keeps focus on the pending confirm while the action runs, and runs it once", async () => {
       const user = userEvent.setup();
-      const write = gate<void>();
+      const write = gate();
       const action = vi.fn(() => write.wait);
       render(
         <RequestHarness
@@ -459,7 +463,7 @@ describe("useConfirmDialog", () => {
 
     it("keeps focus on a delete's pending confirm, then moves it to Close when refused", async () => {
       const user = userEvent.setup();
-      const write = gate<void>();
+      const write = gate();
       render(
         <RequestHarness
           onResult={vi.fn()}
@@ -529,7 +533,7 @@ describe("useConfirmDialog", () => {
       await waitFor(() =>
         expect(onResult).toHaveBeenCalledWith({
           ok: false,
-          error: expect.any(ConfirmCancelledError),
+          error: expect.any(ConfirmCancelledError) as unknown,
         }),
       );
     });
@@ -571,7 +575,7 @@ describe("useConfirmDialog", () => {
         }
         return confirm(request);
       };
-      const write = gate<void>();
+      const write = gate();
       const failure = new ApiError(500, "error", "boom");
 
       let first: Promise<unknown> = Promise.resolve();
@@ -605,7 +609,7 @@ describe("useConfirmDialog", () => {
     it("ignores Escape while the action runs", async () => {
       const user = userEvent.setup();
       const onResult = vi.fn();
-      const write = gate<void>();
+      const write = gate();
       render(
         <RequestHarness
           onResult={onResult}
@@ -823,7 +827,7 @@ describe("useConfirmDialog", () => {
       await waitFor(() =>
         expect(onResult).toHaveBeenCalledWith({
           ok: false,
-          error: expect.any(ConfirmCancelledError),
+          error: expect.any(ConfirmCancelledError) as unknown,
         }),
       );
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

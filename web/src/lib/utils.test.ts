@@ -52,7 +52,7 @@ function lightWord(light: Light): string {
 describe("unreachable", () => {
   it("throws an Error carrying exactly its message for a value the types ruled out", () => {
     // A served value outside the union, as untyped JSON can carry one.
-    const served: Light = JSON.parse('"dim"');
+    const served = JSON.parse('"dim"') as Light;
     expect(() => lightWord(served)).toThrow(new Error("Unhandled light: dim"));
   });
 });

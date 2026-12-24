@@ -37,7 +37,7 @@ describe("what a request takes and answers", () => {
 
   it("answers the served view, or nothing where no body is sent", () => {
     expectTypeOf<Answer<"get", "/api/movies/{id}">>().toEqualTypeOf<MovieView>();
-    expectTypeOf<Answer<"delete", "/api/movies/{id}">>().toEqualTypeOf<void>();
+    expectTypeOf<Answer<"delete", "/api/movies/{id}">>().toEqualTypeOf<undefined>();
   });
 
   it("takes the options of its operation alone, and requires the ones it needs", () => {

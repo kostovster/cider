@@ -220,7 +220,9 @@ describe("Movies list", () => {
     const wildwood = await screen.findByRole("link", { name: /Wildwood/ });
     const before = wildwood.textContent;
 
-    act(() => vi.advanceTimersByTime(30_000));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
 
     expect([before, wildwood.textContent]).toEqual([
       "WildwoodNext search 14:12",

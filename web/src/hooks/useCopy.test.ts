@@ -13,7 +13,9 @@ it("says a value is copied for two seconds after the last copy", async () => {
   vi.stubGlobal("navigator", { clipboard: { writeText: () => Promise.resolve() } });
   const { result } = renderHook(() => useCopy("tok_abc123"));
   const copiedAfter = (ms: number) => {
-    act(() => vi.advanceTimersByTime(ms));
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
     return result.current.copied;
   };
 

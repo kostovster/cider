@@ -67,7 +67,7 @@ export function UserBlock() {
           align="start"
           className="w-(--radix-dropdown-menu-trigger-width)"
         >
-          <DropdownMenuItem onSelect={() => navigate(settingsSection("account").path)}>
+          <DropdownMenuItem onSelect={() => void navigate(settingsSection("account").path)}>
             <User aria-hidden />
             Account
           </DropdownMenuItem>

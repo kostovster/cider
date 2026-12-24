@@ -49,7 +49,7 @@ async function rows(): Promise<HTMLElement[]> {
 }
 
 async function rowTexts(): Promise<string[]> {
-  return (await rows()).map((row) => row.textContent ?? "");
+  return (await rows()).map((row) => row.textContent);
 }
 
 describe("ActivityHistory", () => {

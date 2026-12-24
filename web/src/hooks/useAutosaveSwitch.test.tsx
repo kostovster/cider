@@ -263,7 +263,7 @@ describe("useAutosaveSwitch", () => {
     const status = screen.getByRole("status");
     const seen: string[] = [];
     const observer = new MutationObserver(() => {
-      seen.push(`${toggle.getAttribute("aria-checked") ?? ""}|${status.textContent ?? ""}`);
+      seen.push(`${toggle.getAttribute("aria-checked") ?? ""}|${status.textContent}`);
     });
     observer.observe(toggle, { attributes: true, attributeFilter: ["aria-checked"] });
     observer.observe(status, { childList: true, characterData: true, subtree: true });
@@ -308,7 +308,7 @@ describe("useAutosaveSwitch", () => {
     const status = screen.getByRole("status");
     const seen: string[] = [];
     const observer = new MutationObserver(() => {
-      seen.push(`${toggle.getAttribute("aria-checked") ?? ""}|${status.textContent ?? ""}`);
+      seen.push(`${toggle.getAttribute("aria-checked") ?? ""}|${status.textContent}`);
     });
     observer.observe(toggle, { attributes: true, attributeFilter: ["aria-checked"] });
     observer.observe(status, { childList: true, characterData: true, subtree: true });

@@ -56,7 +56,7 @@ describe("SecretField", () => {
       );
     }
     render(<Harness />);
-    const input = screen.getByLabelText("API key") as HTMLInputElement;
+    const input = screen.getByLabelText<HTMLInputElement>("API key");
     expect(input.type).toBe("password");
     expect(input).not.toHaveClass("font-mono");
 
@@ -80,7 +80,7 @@ describe("SecretField", () => {
       );
     }
     render(<Harness />);
-    const input = screen.getByLabelText("API key") as HTMLInputElement;
+    const input = screen.getByLabelText<HTMLInputElement>("API key");
     const toggle = screen.getByRole("button", { name: "Reveal" });
     expect(toggle).toBeDisabled();
     expect(input.type).toBe("password");

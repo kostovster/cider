@@ -87,7 +87,7 @@ describe("Music lists", () => {
   it("files the phone artists under letter headers, # first, with the A–Z strip", async () => {
     const scrolled: string[] = [];
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
-      scrolled.push(this.textContent ?? "");
+      scrolled.push(this.textContent);
     });
     serveArtists(mockupArtists("The 2 Bears", "Actraiser", "Blu", "Sun Ra"));
     renderMusic();
@@ -96,7 +96,7 @@ describe("Music lists", () => {
     const headers = within(screen.getByRole("region", { name: "Artists" })).getAllByRole("heading");
     expect(headers.slice(0, 3).map((h) => h.textContent)).toEqual(["#", "A", "B"]);
     const first = screen.getAllByRole("link").map((link) => link.getAttribute("href"));
-    expect(first[0]).toBe(`/admin/artists/${MUSIC_MOCKUP[0]?.id}`);
+    expect(first[0]).toBe(`/admin/artists/${MUSIC_MOCKUP[0]!.id}`);
 
     await userEvent.click(screen.getByRole("button", { name: "S" }));
     expect(scrolled).toEqual(["S"]);

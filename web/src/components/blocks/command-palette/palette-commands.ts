@@ -23,7 +23,7 @@ export function usePaletteCommands({ words, onClose }: { words: string; onClose:
 
   const go = (to: string) => {
     onClose();
-    navigate(to);
+    void navigate(to);
   };
   const add = (kind: AddTitleKind) => () => {
     onClose();

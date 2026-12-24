@@ -21,7 +21,7 @@ export interface CatalogSearch extends LookupFailure {
 
 // The last answer stays while the next one loads, but an empty one says nothing of new words.
 function isFirstLoad({ isLoading, isPlaceholderData, data }: UseQueryResult<unknown[]>): boolean {
-  return isLoading || (isPlaceholderData && data?.length === 0);
+  return isLoading || (isPlaceholderData && data.length === 0);
 }
 
 /** What the kind's provider has under `words`, best named first; nothing is asked for no words. */

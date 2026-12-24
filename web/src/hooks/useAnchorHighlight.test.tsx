@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { act, screen, waitFor } from "@testing-library/react";
 import { useQuery } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
@@ -69,18 +69,26 @@ function RetryingPage({ load }: { load: () => Promise<string> }) {
   );
 }
 
-function scrolledElements(spy: ReturnType<typeof vi.spyOn>): Element[] {
+type ScrollSpy = MockInstance<Element["scrollIntoView"]>;
+
+function scrolledElements(spy: ScrollSpy): Element[] {
   return spy.mock.contexts as Element[];
+}
+
+function advance(ms: number): void {
+  act(() => {
+    vi.advanceTimersByTime(ms);
+  });
 }
 
 // Advances the fake clock by one animation frame (16ms).
 function nextFrame(): void {
-  act(() => vi.advanceTimersByTime(16));
+  advance(16);
 }
 
 // sonner renders a new toast on a deferred timer of its own, which a fake clock fires 1ms on.
 function flushToasts(): void {
-  act(() => vi.advanceTimersByTime(1));
+  advance(1);
 }
 
 function preferReducedMotion(): void {
@@ -97,7 +105,7 @@ function preferReducedMotion(): void {
 }
 
 describe("useAnchorHighlight", () => {
-  let scrollSpy: ReturnType<typeof vi.spyOn>;
+  let scrollSpy: ScrollSpy;
 
   beforeEach(() => {
     scrollSpy = vi.spyOn(Element.prototype, "scrollIntoView");
@@ -126,9 +134,9 @@ describe("useAnchorHighlight", () => {
       expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
       expect(first).toHaveAttribute("data-highlighted");
 
-      act(() => vi.advanceTimersByTime(1599));
+      advance(1599);
       expect(first).toHaveAttribute("data-highlighted");
-      act(() => vi.advanceTimersByTime(1));
+      advance(1);
       expect(first).not.toHaveAttribute("data-highlighted");
     });
 
@@ -141,19 +149,19 @@ describe("useAnchorHighlight", () => {
       renderWithProviders(<LoadingPage load={load} />, ["/settings#below"]);
       const below = screen.getByRole("region", { name: "Below" });
 
-      act(() => vi.advanceTimersByTime(500));
+      advance(500);
       expect(scrollSpy).not.toHaveBeenCalled();
       expect(below).not.toHaveFocus();
 
       await act(async () => resolveLoad("Loaded"));
-      act(() => vi.advanceTimersByTime(50));
+      advance(50);
 
       expect(screen.getByRole("region", { name: "Loading card" })).toHaveTextContent("Loaded");
       expect(scrolledElements(scrollSpy)).toEqual([below]);
       expect(below).toHaveFocus();
       expect(below).toHaveAttribute("data-highlighted");
 
-      act(() => vi.advanceTimersByTime(2000));
+      advance(2000);
       flushToasts();
       expect(scrollSpy).toHaveBeenCalledTimes(1);
       expect(screen.queryByText("That setting isn't on this page")).not.toBeInTheDocument();
@@ -168,11 +176,11 @@ describe("useAnchorHighlight", () => {
       renderWithProviders(<RetryingPage load={load} />, ["/settings#below"]);
       const below = screen.getByRole("region", { name: "Below" });
 
-      act(() => vi.advanceTimersByTime(100));
+      advance(100);
       expect(scrollSpy, "no reveal while the first attempt is in flight").not.toHaveBeenCalled();
 
       await act(async () => rejectLoad(new Error("unreachable")));
-      act(() => vi.advanceTimersByTime(50));
+      advance(50);
 
       expect(
         scrolledElements(scrollSpy),
@@ -185,16 +193,16 @@ describe("useAnchorHighlight", () => {
       renderWithProviders(<Page lateMs={900} />, ["/settings#late"]);
       expect(scrollSpy).not.toHaveBeenCalled();
 
-      act(() => vi.advanceTimersByTime(900));
+      advance(900);
       expect(scrollSpy).not.toHaveBeenCalled();
-      act(() => vi.advanceTimersByTime(50));
+      advance(50);
 
       const late = screen.getByRole("region", { name: "Late" });
       expect(scrolledElements(scrollSpy)).toEqual([late]);
       expect(late).toHaveFocus();
       expect(late).toHaveAttribute("data-highlighted");
 
-      act(() => vi.advanceTimersByTime(2000));
+      advance(2000);
       flushToasts();
       expect(screen.queryByText("That setting isn't on this page")).not.toBeInTheDocument();
     });
@@ -203,9 +211,9 @@ describe("useAnchorHighlight", () => {
       vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
       renderWithProviders(<Page lateMs={900} />, ["/settings#late"]);
 
-      act(() => vi.advanceTimersByTime(1999));
+      advance(1999);
       expect(scrollSpy).not.toHaveBeenCalled();
-      act(() => vi.advanceTimersByTime(1));
+      advance(1);
 
       const late = screen.getByRole("region", { name: "Late" });
       expect(scrolledElements(scrollSpy)).toEqual([late]);
@@ -229,11 +237,11 @@ describe("useAnchorHighlight", () => {
     it("toasts an error and does not scroll when the target never appears", () => {
       renderWithProviders(<Page />, ["/settings#nowhere"]);
 
-      act(() => vi.advanceTimersByTime(1998));
+      advance(1998);
       flushToasts();
       expect(screen.queryByText("That setting isn't on this page")).not.toBeInTheDocument();
 
-      act(() => vi.advanceTimersByTime(1));
+      advance(1);
       flushToasts();
       expect(screen.getByText("That setting isn't on this page")).toBeInTheDocument();
       expect(scrollSpy).not.toHaveBeenCalled();
@@ -241,7 +249,7 @@ describe("useAnchorHighlight", () => {
 
     it("does nothing without a hash", () => {
       renderWithProviders(<Page />, ["/settings"]);
-      act(() => vi.advanceTimersByTime(2000));
+      advance(2000);
       flushToasts();
 
       expect(scrollSpy).not.toHaveBeenCalled();

@@ -138,7 +138,9 @@ describe("useQueueSocket", () => {
 
     act(() => sockets[0]?.onopen?.());
     act(() => sockets[0]?.onclose?.());
-    act(() => vi.runOnlyPendingTimers());
+    act(() => {
+      vi.runOnlyPendingTimers();
+    });
     act(() => sockets[1]?.onopen?.());
     act(() => sockets[1]?.onmessage?.({ data: '{"type":"queue.update","payload":[]}' }));
 
@@ -148,7 +150,7 @@ describe("useQueueSocket", () => {
   it("constructs a WebSocket with the marker subprotocol only, no api key", () => {
     renderSocket();
     expect(ctor).toHaveBeenCalledOnce();
-    const protocols = ctor.mock.calls[0]?.[1];
+    const protocols: unknown = ctor.mock.calls[0]?.[1];
     expect(protocols).toEqual(["cider.v1"]);
   });
 

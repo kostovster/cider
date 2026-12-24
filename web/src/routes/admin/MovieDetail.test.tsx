@@ -92,7 +92,7 @@ async function loaded(title = WILDWOOD.movie.title) {
 function rowButtons(): string[] {
   return within(screen.getByRole("banner"))
     .getAllByRole("button")
-    .map((button) => button.getAttribute("aria-label") ?? button.textContent ?? "");
+    .map((button) => button.getAttribute("aria-label") ?? button.textContent);
 }
 
 const HELD = {

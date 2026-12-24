@@ -72,7 +72,7 @@ function section(name: string): Promise<HTMLElement> {
 function rowOf(list: HTMLElement, text: string): HTMLElement {
   const row = within(list)
     .getAllByRole("listitem")
-    .find((item) => item.textContent?.includes(text));
+    .find((item) => item.textContent.includes(text));
   if (row === undefined) {
     throw new Error(`expected a row naming "${text}"`);
   }

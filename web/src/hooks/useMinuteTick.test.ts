@@ -12,9 +12,13 @@ it("words a time that has passed as the minute it names begins, and stops once u
     return nextSearchWords(at);
   });
 
-  act(() => vi.advanceTimersByTime(89_999));
+  act(() => {
+    vi.advanceTimersByTime(89_999);
+  });
   const before = result.current;
-  act(() => vi.advanceTimersByTime(1));
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
   const after = result.current;
   unmount();
 

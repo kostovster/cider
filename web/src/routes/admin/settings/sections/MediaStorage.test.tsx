@@ -13,7 +13,7 @@ const NOW = new Date(2026, 10, 13, 18, 0);
 
 // A row's text: its title line, then its facts line.
 function rowText(element: HTMLElement): string {
-  return (element.closest("[data-slot=settings-row]") as HTMLElement).textContent ?? "";
+  return (element.closest("[data-slot=settings-row]") as HTMLElement).textContent;
 }
 
 describe("Library section from lg", () => {

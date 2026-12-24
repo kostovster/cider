@@ -41,7 +41,7 @@ export const metadataProfileSchema = z.object({
 export type MetadataProfileValues = z.infer<typeof metadataProfileSchema>;
 
 function isReleaseType(value: string): value is ReleaseType {
-  return (RELEASE_TYPES as readonly string[]).includes(value);
+  return RELEASE_TYPES.some((type) => type === value);
 }
 
 function inReleaseOrder(types: readonly string[]): ReleaseType[] {

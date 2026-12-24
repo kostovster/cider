@@ -49,7 +49,7 @@ function Probe({ searched = true }: { searched?: boolean }) {
     <div>
       <p>lens {list.lens}</p>
       <p>sort {sort}</p>
-      <p>chips {list.chips.map((c) => `${c.label} ${c.count}`).join(", ")}</p>
+      <p>chips {list.chips.map((c) => `${c.label} ${String(c.count)}`).join(", ")}</p>
       <p>visible {list.visible.map((i) => i.name).join(", ")}</p>
       <p>url {location.search}</p>
       <p>navigation {navigation}</p>

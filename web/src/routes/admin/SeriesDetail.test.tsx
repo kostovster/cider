@@ -725,7 +725,9 @@ describe("Series page", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Find releases" }));
     await screen.findByText("under an hour");
 
-    act(() => vi.advanceTimersByTime(60_000));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
 
     expect(screen.getByText("1 hour")).toBeInTheDocument();
   });
@@ -747,7 +749,9 @@ describe("Series page", () => {
     renderAtRoute();
     await screen.findByText("2 Jun");
 
-    act(() => vi.advanceTimersByTime(60_000));
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
 
     expect(screen.getByText("2 Jun 2026")).toBeInTheDocument();
   });

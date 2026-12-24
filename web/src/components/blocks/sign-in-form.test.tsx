@@ -124,6 +124,10 @@ describe("SignInForm", () => {
 
   it("counts a throttled sign-in down to zero, then lets it try again", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const advance = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
     const user = userEvent.setup();
     const bodies = answerLogin(() => loginRateLimited(240));
     renderForm();
@@ -134,11 +138,11 @@ describe("SignInForm", () => {
       "Too many attempts. Try again in 4 minutes.",
     );
     expect(screen.getByRole("button", { name: "Try again in 4:00" })).toBeDisabled();
-    act(() => vi.advanceTimersByTime(2_000));
+    advance(2_000);
     expect(screen.getByRole("button", { name: "Try again in 3:58" })).toBeDisabled();
-    act(() => vi.advanceTimersByTime(237_000));
+    advance(237_000);
     expect(screen.getByRole("button", { name: "Try again in 0:01" })).toBeDisabled();
-    act(() => vi.advanceTimersByTime(1_000));
+    advance(1_000);
 
     expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

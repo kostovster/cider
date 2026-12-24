@@ -74,6 +74,7 @@ export function UserKeysList({ id, user, revokedFocus }: UserKeysListProps) {
     }
     // A revoke that failed and was closed may still have changed the list (a
     // 404 for a key revoked elsewhere), and the user row shows the key count.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `action` sets it, which TypeScript does not follow
     if (attempted) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.userKeys(user.id) }),
