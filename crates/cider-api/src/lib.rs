@@ -18,6 +18,7 @@ pub mod folder;
 pub mod fs_routes;
 pub mod grab;
 mod home_routes;
+mod library_media;
 mod library_ref;
 mod library_search_routes;
 pub mod library_state;
@@ -71,6 +72,7 @@ pub use config_routes::security_status::{PepperStatusView, SecurityStatusView};
 pub use config_routes::setup_status::SetupStatusView;
 pub use config_routes::webhooks_settings::{UpdateWebhooksSettingsRequest, WebhooksSettingsView};
 pub use credential_probe::{CredentialProbe, NoopProbe, ProbeError};
+pub use library_media::{LibraryMediaView, MissingSetting};
 pub use library_state::LibraryStateView;
 pub use movie_routes::MovieLibrary;
 pub use music_routes::ArtistLibrary;
@@ -88,6 +90,6 @@ pub use state::{ApiKeyVerifier, ApiState, SecurityStatus};
 pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{
-    EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanDeferral, ScanProgressPayload, ScanRootProgress, ScanRootView, ServerEvent,
+    EventHub, HardlinkCheck, HardlinkVerdict, RootWalk, ScanDeferral, ScanProgressPayload,
+    ScanRootProgress, ScanRootView, ServerEvent,
 };

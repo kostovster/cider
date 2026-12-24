@@ -12,8 +12,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::library_media::MissingSetting;
 use crate::operator_routes::OperatorRoutes;
-use crate::ws::MissingSetting;
 
 const ROUTE_SETUP_STATUS: &str = "/api/setup/status";
 
@@ -204,7 +204,7 @@ pub async fn complete_setup(
 #[cfg(test)]
 mod tests {
     use super::{SetupFacts, SetupGapView, SetupStatusView, build_setup_status};
-    use crate::ws::MissingSetting;
+    use crate::library_media::MissingSetting;
     use cider_core::{DownloadClientKind, Health, MediaType, TrackerKind};
     use cider_storage::test_util::{self, TestStorage, storage};
     use cider_storage::{

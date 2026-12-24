@@ -21,8 +21,9 @@ use utoipa::ToSchema;
 
 use crate::config_routes::time;
 use crate::folder::{self, FolderAccess, FolderJudge};
+use crate::library_media::LibraryMediaView;
 use crate::operator_routes::OperatorRoutes;
-use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict, LibraryMediaView};
+use crate::ws::{EventHub, HardlinkCheck, HardlinkRound, HardlinkVerdict};
 
 const ROUTE_ROOT_FOLDERS: &str = "/api/root-folders";
 const ROUTE_ROOT_FOLDER_BY_ID: &str = "/api/root-folders/{id}";
@@ -523,7 +524,8 @@ mod test {
     use tempfile::TempDir;
 
     use crate::config_routes::hardlink_check_requested;
-    use crate::ws::{EventHub, LibraryMediaView};
+    use crate::library_media::LibraryMediaView;
+    use crate::ws::EventHub;
 
     use super::{
         CreateRootFolderRequest, create_root_folder, delete_root_folder, free_bytes,

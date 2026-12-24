@@ -1,40 +1,16 @@
 use std::collections::BTreeSet;
 
 use super::{
-    EventHub, LibraryAction, LibraryChange, LibraryMediaView, MissingSearchProgress,
-    ScanProgressPayload, ServerEvent, extract_subprotocol_key, joining_frames,
+    EventHub, LibraryAction, LibraryChange, MissingSearchProgress, ScanProgressPayload,
+    ServerEvent, extract_subprotocol_key, joining_frames,
 };
 use axum::http::HeaderMap;
 use axum::http::header::SEC_WEBSOCKET_PROTOCOL;
-use cider_core::MediaType;
 use cider_search::{QueueItemView, QueueStateView};
 use jiff::Timestamp;
-use serde_json::Value;
 
 use crate::client_queues::ClientQueue;
 use crate::search_missing::SearchMissingSummary;
-
-#[test]
-fn every_media_type_round_trips_through_its_library_view_and_serves_its_storage_string() {
-    let round_trips: Vec<(MediaType, Value)> = MediaType::ALL
-        .into_iter()
-        .map(|media| {
-            let view = LibraryMediaView::from(media);
-            (
-                MediaType::from(view),
-                serde_json::to_value(view).expect("serialises"),
-            )
-        })
-        .collect();
-    assert_eq!(
-        MediaType::ALL
-            .into_iter()
-            .map(|media| (media, Value::from(media.as_str())))
-            .collect::<Vec<_>>(),
-        round_trips,
-        "each library comes back as itself and is served as the string storage keeps",
-    );
-}
 
 fn headers_with_protocol(value: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();

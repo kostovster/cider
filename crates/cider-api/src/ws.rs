@@ -41,6 +41,7 @@ use cider_common::error::CiderError;
 use crate::auth::{self, Credential, Resolved};
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
+use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::search_missing::MissingSearchProgress;
 use crate::state::ApiKeyVerifier;
 
@@ -122,59 +123,6 @@ pub struct ScanProgressPayload {
     pub waiting_on: Option<String>,
     /// Each root folder's progress this run, in root-folder order.
     pub roots: Vec<ScanRootView>,
-}
-
-/// A setting the operator has not supplied, named as its settings field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MissingSetting {
-    /// The TMDB API key the movie and TV libraries need.
-    TmdbApiKey,
-    /// The MusicBrainz contact the music library needs.
-    MusicbrainzUserAgent,
-}
-
-impl MissingSetting {
-    /// The setting the metadata provider of `media` needs.
-    #[must_use]
-    pub const fn for_media(media: MediaType) -> Self {
-        match media {
-            MediaType::Movies | MediaType::Tv => Self::TmdbApiKey,
-            MediaType::Music => Self::MusicbrainzUserAgent,
-        }
-    }
-}
-
-/// The library a root folder or a quality profile holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum LibraryMediaView {
-    /// Movies.
-    Movies,
-    /// TV series.
-    Tv,
-    /// Music.
-    Music,
-}
-
-impl From<MediaType> for LibraryMediaView {
-    fn from(media: MediaType) -> Self {
-        match media {
-            MediaType::Movies => Self::Movies,
-            MediaType::Tv => Self::Tv,
-            MediaType::Music => Self::Music,
-        }
-    }
-}
-
-impl From<LibraryMediaView> for MediaType {
-    fn from(media: LibraryMediaView) -> Self {
-        match media {
-            LibraryMediaView::Movies => Self::Movies,
-            LibraryMediaView::Tv => Self::Tv,
-            LibraryMediaView::Music => Self::Music,
-        }
-    }
 }
 
 /// Where one root folder's walk stands this run.

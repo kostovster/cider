@@ -29,13 +29,11 @@ use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::config_routes::time;
+use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::operator_routes::OperatorRoutes;
-use crate::ws::{
-    EventHub, HardlinkCheck, HardlinkVerdict, LibraryMediaView, MissingSetting, RootWalk,
-    ScanRootView,
-};
+use crate::ws::{EventHub, HardlinkCheck, HardlinkVerdict, RootWalk, ScanRootView};
 
 const ROUTE_HOME: &str = "/api/home";
 const ROUTE_DOWNLOADS: &str = "/api/downloads";
