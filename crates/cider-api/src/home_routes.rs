@@ -29,6 +29,7 @@ use crate::activity_routes::ActivityMediaView;
 use crate::config_routes::root_folders::{self, ReadFolder, RootFolderStateView, RootStore};
 use crate::config_routes::setup_status::{SetupFacts, SetupGapView};
 use crate::config_routes::time;
+use crate::folder::FolderJudge;
 use crate::hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
 use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
@@ -444,6 +445,7 @@ pub async fn home(
     State(hub): State<EventHub>,
     State(hardlinks): State<Hardlinks>,
     State(scan_live): State<ScanLive>,
+    State(judge): State<FolderJudge>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
     let in_flight = InFlight::read(&storage, &hub).await?;
@@ -454,7 +456,7 @@ pub async fn home(
         failing_clients: failing_clients(&download_clients),
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
-    let root_folders = root_folders::read_all(&storage, &hub).await?;
+    let root_folders = root_folders::read_all(&storage, judge).await?;
     let scan_waiting = scan_waiting(&storage, &scan_live).await?;
     let attention = AttentionView {
         clients_not_answering: clients_not_answering(&download_clients),

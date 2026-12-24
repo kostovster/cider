@@ -18,6 +18,7 @@ use crate::config_routes::cleanup::CleanupPort;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
+use crate::folder::FolderJudge;
 use crate::hardlinks::Hardlinks;
 use crate::movie_routes::MovieLibrary;
 use crate::music_routes::ArtistLibrary;
@@ -174,6 +175,9 @@ pub struct ApiState {
     /// What the running library scan waits for and how far it got in each root
     /// folder, which the scan status and Home show.
     pub scan_live: ScanLive,
+    /// The judge of the library folders, which the root-folder routes, Home and
+    /// the scan engine share.
+    pub folder_judge: FolderJudge,
     /// Movie-library orchestrator port the `/api/movies` routes drive. Unwired
     /// when no TMDB key is configured (the routes then fail closed with a `503`).
     pub movies: Option<Arc<dyn MovieLibrary>>,
@@ -252,6 +256,7 @@ impl ApiState {
             events,
             hardlinks,
             scan_live,
+            folder_judge,
             adapter_cache,
             movies,
             cleanup,
@@ -276,6 +281,7 @@ impl ApiState {
             events,
             hardlinks,
             scan_live,
+            folder_judge,
             movies,
             cleanup,
             scan_review_executor,

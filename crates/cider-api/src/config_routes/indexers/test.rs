@@ -27,6 +27,7 @@ use crate::config_routes::view::{
     AuthInput, AuthUpdate, CreateIndexerRequest, HealthView, IndexerSitOutView,
     ProbeIndexerRequest, ProbeResult, ProbeStatusView, UpdateIndexerRequest,
 };
+use crate::folder::FolderJudge;
 use crate::hardlinks::Hardlinks;
 use crate::home_routes::{self, HomeView, SittingOutSourceView};
 use crate::router::test_harness::{authed_router, json, settings_req};
@@ -1395,6 +1396,7 @@ async fn home(storage: &Storage) -> HomeView {
         State(EventHub::new()),
         State(Hardlinks::default()),
         State(ScanLive::default()),
+        State(FolderJudge::default()),
     )
     .await
     .expect("home")

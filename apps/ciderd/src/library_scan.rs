@@ -9,7 +9,7 @@ use std::sync::atomic::{self, AtomicI64};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cider_api::folder::FolderAccess;
+use cider_api::folder::{FolderAccess, FolderJudge};
 use cider_api::{EventHub, ScanDeferral, ScanLive, ScanProgressPayload, ScanRootView};
 use cider_core::{MediaType, RootFolder};
 use cider_import::fs::FileOpError;
@@ -237,6 +237,7 @@ pub struct LibraryScanEngine {
     storage: Storage,
     hub: EventHub,
     live: ScanLive,
+    judge: FolderJudge,
     pipeline: Arc<dyn ScanPipeline>,
     waits: Arc<Waits>,
     waiting_probe_at: Arc<AtomicI64>,
@@ -244,13 +245,15 @@ pub struct LibraryScanEngine {
 
 impl LibraryScanEngine {
     /// Bind the engine to its storage, the event hub its progress frames go to,
-    /// the live state the API serves and the per-unit pipeline the composition
-    /// root wires (real collaborators) or a test substitutes.
+    /// the live state the API serves, the judge of the library folders and the
+    /// per-unit pipeline the composition root wires (real collaborators) or a
+    /// test substitutes.
     #[must_use]
     pub fn new(
         storage: Storage,
         hub: EventHub,
         live: ScanLive,
+        judge: FolderJudge,
         pipeline: Arc<dyn ScanPipeline>,
     ) -> Self {
         Self {
@@ -258,6 +261,7 @@ impl LibraryScanEngine {
             hub,
             waits: Arc::new(Waits::new(live.clone())),
             live,
+            judge,
             pipeline,
             waiting_probe_at: Arc::new(AtomicI64::new(i64::MIN)),
         }
@@ -525,7 +529,7 @@ impl LibraryScanEngine {
         roots: &[RootFolder],
         at: &RootPosition,
     ) -> Result<RootRead, ScanError> {
-        let judge = self.hub.folders().clone();
+        let judge = self.judge.clone();
         // A root the run saw units in is gone once it is empty, though none of them was recorded.
         let holds_files = 0 < held.file_bytes || at.held_units();
         let after = at.after().to_path_buf();

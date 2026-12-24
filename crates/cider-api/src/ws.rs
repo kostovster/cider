@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::client_queues::{ClientQueue, ClientQueues};
-use crate::folder::FolderJudge;
 use crate::scan_live::ScanRootView;
 use crate::search_missing::MissingSearchProgress;
 
@@ -122,13 +121,12 @@ impl LibraryChange {
 
 /// In-process fan-out hub for [`ServerEvent`]s.
 ///
-/// Cheap to clone (the inner channel + a shared lock).
+/// Clones share the channel, the downloads as last read and the running search.
 #[derive(Clone)]
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
-    folders: FolderJudge,
 }
 
 impl Default for EventHub {
@@ -146,7 +144,6 @@ impl EventHub {
             sender,
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
-            folders: FolderJudge::default(),
         }
     }
 
@@ -192,12 +189,6 @@ impl EventHub {
     /// receivers is a no-op, not an error.
     pub fn publish_scan_progress(&self, progress: ScanProgressPayload) {
         let _ = self.sender.send(ServerEvent::ScanProgress(progress));
-    }
-
-    /// The judge of the library folders every surface shares.
-    #[must_use]
-    pub const fn folders(&self) -> &FolderJudge {
-        &self.folders
     }
 
     /// Start a search of every missing album at `progress` and broadcast it,

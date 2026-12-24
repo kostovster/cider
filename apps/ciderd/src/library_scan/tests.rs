@@ -17,6 +17,7 @@ use cider_storage::{NewMovieFile, NewRootFolder, Storage};
 use cider_test_support::{FakeFailure, as_plain_user};
 use tempfile::TempDir;
 
+use cider_api::folder::FolderJudge;
 use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanLive, ScanRootView};
 
 use super::waits::MAX_CONSECUTIVE_DEFERRALS;
@@ -166,7 +167,13 @@ async fn engine_with(
 }
 
 fn engine_over(storage: Storage, pipeline: Arc<dyn ScanPipeline>) -> LibraryScanEngine {
-    LibraryScanEngine::new(storage, EventHub::new(), ScanLive::default(), pipeline)
+    LibraryScanEngine::new(
+        storage,
+        EventHub::new(),
+        ScanLive::default(),
+        FolderJudge::default(),
+        pipeline,
+    )
 }
 
 async fn add_root(storage: &Storage, path: &Path, media: MediaType) {

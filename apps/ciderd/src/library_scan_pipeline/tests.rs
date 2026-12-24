@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 
 use axum::http::StatusCode;
 use cider_api::config_routes::library_scan::{ReviewDecisionLock, ReviewQuery, adopt_review_item};
+use cider_api::folder::FolderJudge;
 use cider_api::{
     AdoptionOutcome, Agreement, EventHub, FolderView, MatchWhy, ReviewCandidate, ScanLive,
     ScanReviewError, ScanReviewExecutor as _, UnrecordedFile, YearAgreement,

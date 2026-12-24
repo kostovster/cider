@@ -36,6 +36,7 @@ use crate::config_routes::cleanup::CleanupPort;
 use crate::config_routes::library_scan::decision::ReviewDecisionLock;
 use crate::config_routes::library_scan::port::ScanReviewExecutor;
 use crate::credential_probe::CredentialProbe;
+use crate::folder::FolderJudge;
 use crate::fs_routes;
 use crate::hardlinks::Hardlinks;
 use crate::home_routes;
@@ -108,6 +109,9 @@ pub struct RouterDeps {
     /// The live state the scan engine records into, which the scan status and
     /// Home serve.
     pub scan_live: ScanLive,
+    /// The judge of the library folders the root-folder routes and Home ask,
+    /// shared with the scan engine.
+    pub folder_judge: FolderJudge,
     /// Shared cache of indexer and download-client adapters.
     pub adapter_cache: AdapterCache,
     /// Port the `/api/movies` routes other than the file routes drive; `None`
@@ -171,6 +175,7 @@ impl RouterDeps {
             events: EventHub::new(),
             hardlinks: Hardlinks::default(),
             scan_live: ScanLive::default(),
+            folder_judge: FolderJudge::default(),
             adapter_cache: AdapterCache::default(),
             movies: Some(Arc::new(FakeMovieLibrary::default())),
             cleanup: Arc::new(NullCleanup),

@@ -653,6 +653,7 @@ async fn the_scan_walk_settles_a_pending_row_whose_files_are_all_recorded() {
         storage.clone(),
         EventHub::new(),
         ScanLive::default(),
+        FolderJudge::default(),
         Arc::new(pipeline),
     );
     assert!(

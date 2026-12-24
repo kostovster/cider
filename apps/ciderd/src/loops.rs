@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cider_api::folder::FolderJudge;
 use cider_api::{EventHub, Hardlinks, ScanLive};
 use cider_core::GrabTargetKind;
 use cider_events::LibraryPublisher;
@@ -71,11 +72,12 @@ pub fn start_scan(
     shared: &SharedParts,
     hub: &EventHub,
     live: ScanLive,
+    judge: FolderJudge,
     scan: Arc<CiderScanPipeline>,
 ) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
     tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
-        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live, scan_seam),
+        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live, judge, scan_seam),
     )));
     tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
 }
