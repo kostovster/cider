@@ -1,20 +1,9 @@
 //! The `/ws` socket: who may open it, and what it is sent.
 //!
-//! ## Auth
-//!
-//! Browsers cannot set an `Authorization` header on a `WebSocket`, and a query
-//! parameter would leak the key into access logs, browser history, and the
-//! `Referer` header. A browser rides its `cider_session` cookie; an api key is
-//! instead carried in the `Sec-WebSocket-Protocol` request header: a client
-//! connects as `new WebSocket(url, ["cider.v1", "<api-key>"])`, which sends
-//! `Sec-WebSocket-Protocol: cider.v1, <api-key>`. On success the server
-//! negotiates ONLY the `cider.v1` marker back (the key is never echoed). A
-//! handshake whose cookie and key both name no live account fails closed with
-//! `401`. The key never appears in a URL.
-//!
-//! An open socket re-checks its credential every `CREDENTIAL_RECHECK_INTERVAL`
-//! through the same lookups, and closes with `1008` (policy) once it no longer
-//! admits an admin, or `1011` (internal error) when the recheck itself fails.
+//! A browser opens it with its `cider_session` cookie, any other client with an
+//! api key offered as a subprotocol beside `cider.v1`, never in the URL. An open
+//! socket closes with `1008` once its credential no longer admits an admin, and
+//! with `1011` when that cannot be checked.
 
 use std::time::Duration;
 
@@ -58,11 +47,10 @@ fn extract_subprotocol_key(headers: &HeaderMap) -> Option<String> {
 /// `GET /ws` — authenticate, then upgrade to a WebSocket that streams
 /// [`ServerEvent`]s.
 ///
-/// Auth runs before the upgrade on a `cider_session` cookie (browser), read
-/// first, or an api key in the `Sec-WebSocket-Protocol` header (automation); a
-/// cookie naming no account falls through to the key. The feed is admin data:
-/// a credential naming a non-admin is `403`, none naming an account `401`, and
-/// neither upgrades.
+/// The `cider_session` cookie is read first, then an api key in the
+/// `Sec-WebSocket-Protocol` header; a cookie naming no account falls through to
+/// the key. A credential naming a non-admin is `403`, none naming an account
+/// `401`.
 pub async fn ws_handler(
     upgrade: WebSocketUpgrade,
     State(verifier): State<ApiKeyVerifier>,
