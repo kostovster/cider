@@ -59,6 +59,7 @@ import type { ArrivedSeries } from "@/lib/arrived";
 import { addDays, dayKey } from "@/lib/calendarDates";
 import type { components } from "@/types/api.gen";
 import type { ReviewCandidate } from "@/lib/scanReview";
+import { DAY_SECS, GB, localDay, unixDaysFrom } from "@/test/mockups/measures";
 
 type Schemas = components["schemas"];
 
@@ -654,19 +655,6 @@ export interface UpcomingMockup {
   readonly next: CalendarItemView[];
   // The 4 weeks after.
   readonly after: CalendarItemView[];
-}
-
-function localDay(
-  now: Date,
-  { days, hours = 0, minutes = 0 }: { days: number; hours?: number; minutes?: number },
-): string {
-  return new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate() + days,
-    hours,
-    minutes,
-  ).toISOString();
 }
 
 const GIGABYTE = 1_000_000_000;
@@ -1582,12 +1570,7 @@ export function makeQueueItem(overrides: Partial<QueueItemView> = {}): QueueItem
   };
 }
 
-const DAY_SECS = 86_400;
 const MEGABYTE = 1_000_000;
-
-function unixDaysFrom(now: Date, days: number): number {
-  return Math.floor(now.getTime() / 1000) + days * DAY_SECS;
-}
 
 export function makeStuckGrab(overrides: Partial<StuckGrabView> = {}): StuckGrabView {
   return {
@@ -1938,8 +1921,6 @@ export function makeManualImportFiles(): ManualImportFileView[] {
     };
   });
 }
-
-const GB = 1_000_000_000;
 
 // The use fields of an indexer with no imported grab, no search and no run of failures.
 export const NO_INDEXER_USE = {
