@@ -17,9 +17,9 @@ import {
   makeScanIdle,
   makeSetupStatus,
   makeTitleDay,
-  makeWildwoodMockup,
 } from "@/test/fixtures";
 import { homeToday, renderHome, serveHome } from "@/test/home";
+import { makeWildwoodMockup } from "@/test/mockups/movies";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
 import { Location } from "@/test/where";
