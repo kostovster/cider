@@ -48,7 +48,7 @@ use cider_api::config_routes::library_scan::ReviewDecisionLock;
 use cider_api::movie_routes::handlers::MOVIES_DISABLED;
 use cider_api::music_routes::handlers::MUSIC_DISABLED;
 use cider_api::series_routes::handlers::SERIES_DISABLED;
-use cider_api::{ApiKeyVerifier, EventHub, RouterDeps, TrustConfig};
+use cider_api::{ApiKeyVerifier, EventHub, RouterDeps, ScanLive, TrustConfig};
 use cider_common::config::CookieSecureMode;
 use cider_common::settings_validation::EgressPolicy;
 use cider_common::{config::load_toml, signal::shutdown_signal, tracing as cider_tracing};
@@ -312,6 +312,9 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         api_key_pepper_source: pepper::source_label(pepper_source).to_owned(),
     };
     let events = EventHub::new();
+    // What a loop records and the routes serve: made once and handed to both
+    // sides, since with two of them the pages would show nothing.
+    let scan_live = ScanLive::default();
     let restart = cider_api::RestartTrigger::new();
     // The `library.update` publish port the loops tell open pages through, over
     // the `/ws` hub: a broadcast sender, of which the router keeps its own clone.
@@ -497,6 +500,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         service_name: SERVICE_NAME,
         version: CRATE_VERSION,
         events: events.clone(),
+        scan_live: scan_live.clone(),
         adapter_cache: shared.adapter_cache.clone(),
         movies: movie_library,
         cleanup: cleanup_port,
@@ -542,8 +546,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         &search_wakes,
         request_collaborators,
         cleanup_engine,
-        scan_pipeline,
     );
+    loops::start_scan(&shared, &events, &scan_live, scan_pipeline);
     let boot_passes = BootPasses::start(
         tv_collaborators.as_ref(),
         music_collaborators.as_ref(),

@@ -17,7 +17,7 @@ use cider_storage::{NewMovieFile, NewRootFolder, Storage};
 use cider_test_support::{FakeFailure, as_plain_user};
 use tempfile::TempDir;
 
-use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanRootView};
+use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanLive, ScanRootView};
 
 use super::waits::MAX_CONSECUTIVE_DEFERRALS;
 use super::walk::ScanUnit;
@@ -161,22 +161,12 @@ async fn engine() -> (LibraryScanEngine, TempDir) {
 async fn engine_with(
     pipeline: Arc<FakePipeline>,
 ) -> (LibraryScanEngine, TempDir, Arc<FakePipeline>) {
-    let (engine, dir, pipeline, _hub) = engine_and_hub(pipeline).await;
-    (engine, dir, pipeline)
+    let TestStorage { storage, dir } = storage().await;
+    (engine_over(storage, pipeline.clone()), dir, pipeline)
 }
 
-async fn engine_and_hub(
-    pipeline: Arc<FakePipeline>,
-) -> (LibraryScanEngine, TempDir, Arc<FakePipeline>, EventHub) {
-    let TestStorage { storage, dir } = storage().await;
-    let seam: Arc<dyn ScanPipeline> = pipeline.clone();
-    let hub = EventHub::new();
-    (
-        LibraryScanEngine::new(storage, hub.clone(), seam),
-        dir,
-        pipeline,
-        hub,
-    )
+fn engine_over(storage: Storage, pipeline: Arc<dyn ScanPipeline>) -> LibraryScanEngine {
+    LibraryScanEngine::new(storage, EventHub::new(), ScanLive::default(), pipeline)
 }
 
 async fn add_root(storage: &Storage, path: &Path, media: MediaType) {
@@ -750,20 +740,20 @@ async fn the_tick_after_an_unanswered_deferral_processes_no_units() {
 #[tokio::test]
 async fn a_deferring_unit_is_reported_on_the_live_status_surface() {
     // A scan whose provider went silent must look different from a hung
-    // one. The engine mirrors the streak + what it is waiting on onto the hub
-    // the status route and the `scan.progress` frame both read.
+    // one. The engine mirrors the streak + what it is waiting on onto the live
+    // state the status route and the `scan.progress` frame both read.
     let pipeline = Arc::new(FakePipeline {
         defer_first: AtomicUsize::new(1),
         ..FakePipeline::default()
     });
-    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let (engine, _dir, _pipeline) = engine_with(pipeline).await;
     let lib = TempDir::new().expect("tempdir");
     write_movie_files(lib.path(), 2);
     add_root(&engine.storage, lib.path(), MediaType::Movies).await;
     start_scan(&engine.storage).await;
 
     engine.scan_tick(1_100).await.expect("deferring tick");
-    let waiting = hub.scan_deferral();
+    let waiting = engine.live.deferral();
     assert_eq!(1, waiting.deferred, "the first deferral is visible as one");
     assert_eq!(
         Some(DEFERRAL_REASON.to_owned()),
@@ -774,7 +764,7 @@ async fn a_deferring_unit_is_reported_on_the_live_status_surface() {
     engine.scan_tick(1_200).await.expect("answering tick");
     assert_eq!(
         cider_api::ScanDeferral::default(),
-        hub.scan_deferral(),
+        engine.live.deferral(),
         "the wait is cleared once the unit reaches a verdict",
     );
 }
@@ -787,12 +777,12 @@ async fn the_scan_progress_frame_carries_the_deferral() {
         defer_first: AtomicUsize::new(1),
         ..FakePipeline::default()
     });
-    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let (engine, _dir, _pipeline) = engine_with(pipeline).await;
     let lib = TempDir::new().expect("tempdir");
     write_movie_files(lib.path(), 2);
     add_root(&engine.storage, lib.path(), MediaType::Movies).await;
     start_scan(&engine.storage).await;
-    let mut frames = hub.subscribe();
+    let mut frames = engine.hub.subscribe();
 
     engine.scan_tick(1_100).await.expect("deferring tick");
 
@@ -827,7 +817,7 @@ async fn the_scan_progress_frame_carries_each_root_s_progress() {
         .list()
         .await
         .expect("roots");
-    let mut frames = staged.hub.subscribe();
+    let mut frames = staged.engine.hub.subscribe();
 
     staged.engine.scan_tick(1_100).await.expect("tick");
 
@@ -967,7 +957,7 @@ async fn a_root_that_disappears_partway_keeps_the_count_it_had() {
         }
 
         staged.engine.scan_tick(1_200).await.expect("second tick");
-        let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+        let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
         resumed.recall().await.expect("the last run");
 
         let movies = ScanRootView {
@@ -1005,7 +995,7 @@ async fn a_root_added_after_the_run_is_never_named_in_place_of_a_removed_one() {
         .expect("the operator removes the root");
     let there = TempDir::new().expect("tempdir");
     add_root(&staged.engine.storage, there.path(), MediaType::Music).await;
-    let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+    let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
 
     resumed.recall().await.expect("the last run");
 
@@ -1043,7 +1033,7 @@ async fn a_failed_run_lists_the_root_it_never_reached_and_none_added_since() {
     let before = shown(&staged.engine).await;
     let since = TempDir::new().expect("tempdir");
     add_root(&staged.engine.storage, since.path(), MediaType::Music).await;
-    let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+    let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
 
     resumed.recall().await.expect("the last run");
 
@@ -1145,7 +1135,7 @@ async fn a_root_passed_over_is_scanned_once_it_comes_back_while_the_run_lasts() 
         let passed = walks(&staged.engine).await;
         write_series_dirs(staged.tv.path(), 2);
         let engine = if restart {
-            restarted(&staged.engine, Arc::clone(&staged.pipeline)).0
+            restarted(&staged.engine, Arc::clone(&staged.pipeline))
         } else {
             staged.engine.clone()
         };
@@ -1206,7 +1196,7 @@ async fn a_root_that_came_back_owes_its_units_while_its_provider_is_silent() {
 async fn a_restart_reads_a_root_the_run_passed_over_as_not_found_whatever_is_there_now() {
     let staged = gone_then_movies(FakePipeline::default(), SCAN_MAX_UNITS_PER_TICK + 1).await;
     staged.engine.scan_tick(1_100).await.expect("first tick");
-    let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+    let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
     resumed.mark_waiting_probe(1_200);
     write_series_dirs(staged.tv.path(), 2);
 
@@ -1233,7 +1223,7 @@ async fn a_root_the_run_scanned_stays_finished_once_it_disappears() {
     };
 
     staged.engine.scan_tick(1_200).await.expect("second tick");
-    let (resumed, _hub) = restarted(
+    let resumed = restarted(
         &staged.engine,
         Arc::new(FakePipeline::unconfigured(&[MediaType::Tv])),
     );
@@ -1254,7 +1244,7 @@ async fn a_restart_after_the_run_still_names_the_roots_it_passed_over() {
     let staged = gone_then_movies(FakePipeline::default(), 1).await;
     staged.engine.scan_tick(1_100).await.expect("the one tick");
     write_series_dirs(staged.tv.path(), 1);
-    let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+    let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
 
     resumed.recall().await.expect("the last run");
 
@@ -1313,7 +1303,7 @@ async fn a_vanished_unit_stops_being_reported_as_waiting() {
         defer_last: AtomicUsize::new(1),
         ..FakePipeline::default()
     });
-    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let (engine, _dir, _pipeline) = engine_with(pipeline).await;
     let lib = TempDir::new().expect("tempdir");
     // More units than one tick's cap, so the next tick ends mid-walk: the
     // clear has to come from "this tick deferred nothing", not from the
@@ -1322,7 +1312,7 @@ async fn a_vanished_unit_stops_being_reported_as_waiting() {
     add_root(&engine.storage, lib.path(), MediaType::Movies).await;
     start_scan(&engine.storage).await;
     engine.scan_tick(1_100).await.expect("deferring tick");
-    assert_eq!(1, hub.scan_deferral().deferred, "the wait is live");
+    assert_eq!(1, engine.live.deferral().deferred, "the wait is live");
 
     fs::remove_dir_all(lib.path().join("Film 02")).expect("remove wedged unit");
     engine
@@ -1343,7 +1333,7 @@ async fn a_vanished_unit_stops_being_reported_as_waiting() {
     );
     assert_eq!(
         cider_api::ScanDeferral::default(),
-        hub.scan_deferral(),
+        engine.live.deferral(),
         "a tick that deferred nothing reports no wait",
     );
 }
@@ -1356,20 +1346,20 @@ async fn an_ended_scan_stops_reporting_a_deferral() {
         defer_first: AtomicUsize::new(2),
         ..FakePipeline::default()
     });
-    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let (engine, _dir, _pipeline) = engine_with(pipeline).await;
     let lib = TempDir::new().expect("tempdir");
     write_movie_files(lib.path(), 2);
     add_root(&engine.storage, lib.path(), MediaType::Movies).await;
     start_scan(&engine.storage).await;
     engine.scan_tick(1_100).await.expect("deferring tick");
-    assert_eq!(1, hub.scan_deferral().deferred, "the wait is live");
+    assert_eq!(1, engine.live.deferral().deferred, "the wait is live");
 
     end_scan(&engine.storage).await;
     engine.scan_tick(1_600).await.expect("tick after the end");
 
     assert_eq!(
         cider_api::ScanDeferral::default(),
-        hub.scan_deferral(),
+        engine.live.deferral(),
         "an ended scan is not waiting on anything",
     );
 }
@@ -1488,7 +1478,7 @@ async fn an_unanswered_wait_counts_the_ticks_of_one_unit_alone() {
         defer_first: AtomicUsize::new(3),
         ..FakePipeline::default()
     });
-    let (engine, _dir, _pipeline, hub) = engine_and_hub(pipeline).await;
+    let (engine, _dir, _pipeline) = engine_with(pipeline).await;
     let lib = TempDir::new().expect("tempdir");
     write_movie_files(lib.path(), 2);
     add_root(&engine.storage, lib.path(), MediaType::Movies).await;
@@ -1496,7 +1486,7 @@ async fn an_unanswered_wait_counts_the_ticks_of_one_unit_alone() {
 
     engine.scan_tick(1_100).await.expect("the first film waits");
     engine.scan_tick(1_200).await.expect("it waits again");
-    let first = hub.scan_deferral().deferred;
+    let first = engine.live.deferral().deferred;
     fs::remove_dir_all(lib.path().join("Film 00")).expect("the first film goes away");
     engine
         .scan_tick(1_300)
@@ -1505,7 +1495,7 @@ async fn an_unanswered_wait_counts_the_ticks_of_one_unit_alone() {
 
     assert_eq!(
         (2, 1),
-        (first, hub.scan_deferral().deferred),
+        (first, engine.live.deferral().deferred),
         "the second film's wait takes over nothing of the first one's",
     );
 }
@@ -1522,7 +1512,7 @@ async fn a_wait_for_a_setting_counts_from_one_once_its_words_change() {
     let mut counts = Vec::new();
     for now in 1_100..1_104 {
         staged.engine.scan_tick(now).await.expect("tick");
-        counts.push(staged.hub.scan_deferral().deferred);
+        counts.push(staged.engine.live.deferral().deferred);
     }
 
     assert_eq!(
@@ -1657,7 +1647,7 @@ async fn a_restart_resumes_the_waiting_root_without_re_scanning_the_finished_one
     staged.engine.scan_tick(1_100).await.expect("first tick");
 
     let resumed_pipeline = Arc::new(FakePipeline::default());
-    let (resumed, _hub) = restarted(&staged.engine, Arc::clone(&resumed_pipeline));
+    let resumed = restarted(&staged.engine, Arc::clone(&resumed_pipeline));
     resumed.scan_tick(1_200).await.expect("post-restart tick");
 
     let keys = resumed_pipeline
@@ -1691,8 +1681,9 @@ async fn the_waiting_status_reports_whether_the_rest_of_the_scan_is_moving() {
 
     staged.engine.scan_tick(1_100).await.expect("first tick");
     let mid_walk = staged
-        .hub
-        .scan_deferral()
+        .engine
+        .live
+        .deferral()
         .waiting_on
         .expect("a wait is reported");
     assert!(
@@ -1703,8 +1694,9 @@ async fn the_waiting_status_reports_whether_the_rest_of_the_scan_is_moving() {
 
     staged.engine.scan_tick(1_200).await.expect("draining tick");
     let drained = staged
-        .hub
-        .scan_deferral()
+        .engine
+        .live
+        .deferral()
         .waiting_on
         .expect("the wait is still on");
     assert!(
@@ -1741,7 +1733,7 @@ async fn a_wired_provider_answering_does_not_reset_the_wait_on_a_missing_setting
         .await
         .expect("answering tick");
 
-    let waiting = staged.hub.scan_deferral();
+    let waiting = staged.engine.live.deferral();
     assert_eq!(
         2, waiting.deferred,
         "the wait on the missing key kept its count across the answered deferral",
@@ -1780,7 +1772,7 @@ async fn a_waiting_root_is_not_re_probed_on_every_drain_tick() {
         "while the configured root drains a full page at the fast cadence",
     );
     assert!(
-        staged.hub.scan_deferral().waiting_on.is_some(),
+        staged.engine.live.deferral().waiting_on.is_some(),
         "and the status still names the wait, which a skipped probe does not end",
     );
 
@@ -1890,8 +1882,9 @@ async fn the_waiting_status_reports_every_root_waiting_when_none_can_be_scanned(
         "each waiting root is probed once per tick, and only once",
     );
     let waiting = staged
-        .hub
-        .scan_deferral()
+        .engine
+        .live
+        .deferral()
         .waiting_on
         .expect("a wait is reported");
     assert!(
@@ -1905,7 +1898,6 @@ async fn the_waiting_status_reports_every_root_waiting_when_none_can_be_scanned(
 // The tempdirs are held because the run must outlive them.
 struct StagedScan {
     engine: LibraryScanEngine,
-    hub: EventHub,
     pipeline: Arc<FakePipeline>,
     movies: TempDir,
     tv: TempDir,
@@ -1917,7 +1909,7 @@ async fn two_root_scan(
     movie_units: usize,
     series_units: usize,
 ) -> StagedScan {
-    let (engine, db, pipeline, hub) = engine_and_hub(Arc::new(pipeline)).await;
+    let (engine, db, pipeline) = engine_with(Arc::new(pipeline)).await;
     let movies = TempDir::new().expect("tempdir");
     let tv = TempDir::new().expect("tempdir");
     write_movie_files(movies.path(), movie_units);
@@ -1927,7 +1919,6 @@ async fn two_root_scan(
     start_scan(&engine.storage).await;
     StagedScan {
         engine,
-        hub,
         pipeline,
         movies,
         tv,
@@ -1935,15 +1926,10 @@ async fn two_root_scan(
     }
 }
 
-// A second engine over the same database with a fresh hub and no waits: what a
+// A second engine over the same database with no live state and no waits: what a
 // restart mid-run leaves behind, the durable cursor being all that survives.
-fn restarted(
-    engine: &LibraryScanEngine,
-    pipeline: Arc<FakePipeline>,
-) -> (LibraryScanEngine, EventHub) {
-    let hub = EventHub::new();
-    let engine = LibraryScanEngine::new(engine.storage.clone(), hub.clone(), pipeline);
-    (engine, hub)
+fn restarted(engine: &LibraryScanEngine, pipeline: Arc<FakePipeline>) -> LibraryScanEngine {
+    engine_over(engine.storage.clone(), pipeline)
 }
 
 // The engine's idle cadence, in whole seconds.
@@ -2320,8 +2306,8 @@ async fn a_skipped_non_utf8_file_is_warned_once_while_a_later_root_waits() {
     // on every 50 ms drain tick while a later root waits on a missing setting.
     let warns = Arc::new(AtomicUsize::new(0));
     let _guard = tracing::subscriber::set_default(NonUtf8WarnCounter(warns.clone()));
-    let (engine, _db, _pipeline, _hub) =
-        engine_and_hub(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
+    let (engine, _db, _pipeline) =
+        engine_with(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
     let movies = TempDir::new().expect("tempdir");
     let tv = TempDir::new().expect("tempdir");
     write_movie_files(movies.path(), 1);
@@ -2351,8 +2337,8 @@ async fn a_root_holding_only_non_utf8_files_names_each_once() {
     // it on every tick while a later root waits; it names the file once.
     let warns = Arc::new(AtomicUsize::new(0));
     let _guard = tracing::subscriber::set_default(NonUtf8WarnCounter(warns.clone()));
-    let (engine, _db, _pipeline, _hub) =
-        engine_and_hub(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
+    let (engine, _db, _pipeline) =
+        engine_with(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
     let movies = TempDir::new().expect("tempdir");
     let tv = TempDir::new().expect("tempdir");
     write_non_utf8_movie(movies.path());
@@ -2387,8 +2373,8 @@ async fn a_root_given_a_deleted_roots_id_names_its_own_non_utf8_files() {
     // finished mark left behind would silence the new root for the run.
     let warns = Arc::new(AtomicUsize::new(0));
     let _guard = tracing::subscriber::set_default(NonUtf8WarnCounter(warns.clone()));
-    let (engine, _db, _pipeline, _hub) =
-        engine_and_hub(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
+    let (engine, _db, _pipeline) =
+        engine_with(Arc::new(FakePipeline::unconfigured(&[MediaType::Tv]))).await;
     let tv = TempDir::new().expect("tempdir");
     let deleted = TempDir::new().expect("tempdir");
     let added = TempDir::new().expect("tempdir");
@@ -2436,7 +2422,7 @@ async fn a_restart_keeps_a_root_the_run_already_finished_finished() {
     staged.engine.scan_tick(1_100).await.expect("first tick");
     let before = walks(&staged.engine).await;
 
-    let (resumed, _hub) = restarted(&staged.engine, Arc::new(FakePipeline::default()));
+    let resumed = restarted(&staged.engine, Arc::new(FakePipeline::default()));
     resumed.scan_tick(1_200).await.expect("post-restart tick");
 
     let tv_units = SCAN_MAX_UNITS_PER_TICK + 2;
@@ -2470,7 +2456,7 @@ async fn a_restart_reads_a_root_stepped_over_for_a_setting_as_waiting_past_its_r
     // After a restart, a tick that defers before it reaches a root stepped
     // over for a missing setting probes nothing more; the next tick, the
     // probe not yet due, skips that root.
-    let (engine, _db, pipeline, _hub) = engine_and_hub(Arc::new(FakePipeline::unconfigured(&[
+    let (engine, _db, pipeline) = engine_with(Arc::new(FakePipeline::unconfigured(&[
         MediaType::Tv,
         MediaType::Movies,
     ])))
@@ -2496,7 +2482,7 @@ async fn a_restart_reads_a_root_stepped_over_for_a_setting_as_waiting_past_its_r
 
     let answering_late = FakePipeline::default();
     answering_late.defer_first.store(1, Ordering::SeqCst);
-    let (resumed, _hub) = restarted(&engine, Arc::new(answering_late));
+    let resumed = restarted(&engine, Arc::new(answering_late));
     resumed
         .scan_tick(1_200)
         .await
@@ -2537,7 +2523,7 @@ async fn shown(engine: &LibraryScanEngine) -> Vec<ScanRootView> {
         .list()
         .await
         .expect("root folders");
-    engine.hub.scan_roots(Some(RUN_START), &folders)
+    engine.live.roots(Some(RUN_START), &folders)
 }
 
 async fn walks(engine: &LibraryScanEngine) -> Vec<RootWalk> {

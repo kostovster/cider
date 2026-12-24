@@ -3,7 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use cider_api::{EventHub, ScanDeferral};
+use cider_api::{ScanDeferral, ScanLive};
 
 use super::position::ScanPosition;
 use super::{ScanError, Unanswered};
@@ -18,7 +18,7 @@ const DEFERRAL_LOG_EVERY: usize = 10;
 
 // Lives in the engine (not the DB): it describes this process's retry loop, and a restart legitimately starts the counts over.
 pub struct Waits {
-    hub: EventHub,
+    live: ScanLive,
     unanswered: Mutex<Option<UnansweredWait>>,
     unconfigured: Mutex<Option<UnconfiguredWait>>,
 }
@@ -61,9 +61,9 @@ pub fn waiting_message(reasons: &[&str], rest: RestOfScan) -> String {
 }
 
 impl Waits {
-    pub const fn new(hub: EventHub) -> Self {
+    pub const fn new(live: ScanLive) -> Self {
         Self {
-            hub,
+            live,
             unanswered: Mutex::new(None),
             unconfigured: Mutex::new(None),
         }
@@ -83,7 +83,7 @@ impl Waits {
         drop(wait);
 
         let reason = reason.as_str();
-        self.hub.set_scan_deferral(ScanDeferral {
+        self.live.set_deferral(ScanDeferral {
             deferred: i64::try_from(attempts).unwrap_or(i64::MAX),
             waiting_on: Some(reason.to_owned()),
         });
@@ -144,13 +144,13 @@ impl Waits {
     pub fn clear_deferral(&self) {
         self.clear_unconfigured();
         self.clear_unanswered();
-        self.hub.set_scan_deferral(ScanDeferral::default());
+        self.live.set_deferral(ScanDeferral::default());
     }
 
     // Deliberately not [`Self::clear_deferral`]: the wait on a missing setting belongs to another root and is not this unit's to end, and tearing it down here would make the status leave and re-enter it every tick.
     fn clear_unanswered_wait(&self) {
         self.clear_unanswered();
-        self.hub.set_scan_deferral(ScanDeferral::default());
+        self.live.set_deferral(ScanDeferral::default());
     }
 
     pub fn clear_unanswered(&self) {

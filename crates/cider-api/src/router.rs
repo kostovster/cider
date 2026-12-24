@@ -45,6 +45,7 @@ use crate::music_routes::{self, ArtistLibrary};
 use crate::operator_routes::OperatorRoutes;
 use crate::request_routes::{self, BrowseProvider, RequestOps};
 use crate::restart::RestartTrigger;
+use crate::scan_live::ScanLive;
 use crate::search_routes;
 use crate::series_routes::{self, SeriesLibrary};
 use crate::state::{ApiKeyVerifier, ApiState, SecurityStatus};
@@ -99,6 +100,9 @@ pub struct RouterDeps {
     pub version: &'static str,
     /// Live-event hub the routes publish to and `/ws` streams from.
     pub events: EventHub,
+    /// The live state the scan engine records into, which the scan status and
+    /// Home serve.
+    pub scan_live: ScanLive,
     /// Shared cache of indexer and download-client adapters.
     pub adapter_cache: AdapterCache,
     /// Port the `/api/movies` routes other than the file routes drive; `None`
@@ -160,6 +164,7 @@ impl RouterDeps {
             service_name: "cider-test",
             version: "0.0.0",
             events: EventHub::new(),
+            scan_live: ScanLive::default(),
             adapter_cache: AdapterCache::default(),
             movies: Some(Arc::new(FakeMovieLibrary::default())),
             cleanup: Arc::new(NullCleanup),

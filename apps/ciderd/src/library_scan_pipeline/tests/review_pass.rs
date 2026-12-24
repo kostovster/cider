@@ -649,7 +649,12 @@ async fn the_scan_walk_settles_a_pending_row_whose_files_are_all_recorded() {
     let track = store_first_release_group(&storage, "Track").await;
     record_on(&storage, &track, Path::new(&unit.files[0])).await;
     let row = twin_review_row(&storage, &unit).await;
-    let engine = LibraryScanEngine::new(storage.clone(), EventHub::new(), Arc::new(pipeline));
+    let engine = LibraryScanEngine::new(
+        storage.clone(),
+        EventHub::new(),
+        ScanLive::default(),
+        Arc::new(pipeline),
+    );
     assert!(
         storage.scan_run().try_start(1_000).await.expect("start"),
         "a scan starts",

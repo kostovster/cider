@@ -6,7 +6,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
-use cider_api::{EventHub, RouterDeps, build_router};
+use cider_api::{EventHub, RouterDeps, ScanLive, build_router};
 use cider_core::{
     DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
     TrackerKind,
@@ -27,20 +27,24 @@ struct Harness {
     router: axum::Router,
     storage: Storage,
     hub: EventHub,
+    scan_live: ScanLive,
     _dir: TempDir,
 }
 
 async fn harness() -> Harness {
     let TestStorage { storage, dir } = storage().await;
     let hub = EventHub::new();
+    let scan_live = ScanLive::default();
     let (router, _token) = build_router(RouterDeps {
         events: hub.clone(),
+        scan_live: scan_live.clone(),
         ..RouterDeps::for_tests(storage.clone())
     });
     Harness {
         router,
         storage,
         hub,
+        scan_live,
         _dir: dir,
     }
 }
@@ -1453,7 +1457,7 @@ async fn a_scan_that_just_started_shows_no_progress_of_the_last_one() {
         .try_start(started - 60)
         .await
         .expect("start a scan");
-    h.hub.set_scan_roots(
+    h.scan_live.set_roots(
         Some(started - 60),
         vec![ScanRootProgress {
             folder: folder.key(),

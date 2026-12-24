@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, PoisonError};
 
-use cider_core::{MediaType, RootFolder};
+use cider_core::MediaType;
 use cider_search::QueueItemView;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
 use crate::hardlinks::{HardlinkCheck, Hardlinks};
-use crate::scan_live::{ScanDeferral, ScanLive, ScanRootProgress, ScanRootView};
+use crate::scan_live::ScanRootView;
 use crate::search_missing::MissingSearchProgress;
 
 pub(crate) mod socket;
@@ -128,7 +128,6 @@ impl LibraryChange {
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
-    scan_live: ScanLive,
     hardlinks: Hardlinks,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
     folders: FolderJudge,
@@ -148,7 +147,6 @@ impl EventHub {
         Self {
             sender,
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
-            scan_live: ScanLive::default(),
             hardlinks: Hardlinks::default(),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
             folders: FolderJudge::default(),
@@ -197,40 +195,6 @@ impl EventHub {
     /// receivers is a no-op, not an error.
     pub fn publish_scan_progress(&self, progress: ScanProgressPayload) {
         let _ = self.sender.send(ServerEvent::ScanProgress(progress));
-    }
-
-    /// Record the scan's live deferral state, replacing whatever was there.
-    pub fn set_scan_deferral(&self, deferral: ScanDeferral) {
-        self.scan_live.set_deferral(deferral);
-    }
-
-    /// The scan's live deferral state — default (`0`, `None`) when the scan is
-    /// not waiting on a provider.
-    #[must_use]
-    pub fn scan_deferral(&self) -> ScanDeferral {
-        self.scan_live.deferral()
-    }
-
-    pub(crate) const fn scan_live(&self) -> &ScanLive {
-        &self.scan_live
-    }
-
-    /// Record each root folder's progress in the scan run that started at
-    /// `run_started_at`, replacing what was there.
-    pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
-        self.scan_live.set_roots(run_started_at, roots);
-    }
-
-    /// The progress the scan run that started at `run_started_at` recorded for
-    /// those of `folders` it knew, in their order; empty when the last record
-    /// belongs to another run.
-    #[must_use]
-    pub fn scan_roots(
-        &self,
-        run_started_at: Option<i64>,
-        folders: &[RootFolder],
-    ) -> Vec<ScanRootView> {
-        self.scan_live.roots(run_started_at, folders)
     }
 
     /// The judge of the library folders every surface shares.
