@@ -1,7 +1,9 @@
 //! What the library scan says of itself while it runs: where it stands in each
 //! root folder, and what it waits for.
 
-use cider_core::RootFolderKey;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cider_core::{RootFolder, RootFolderKey};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -71,4 +73,69 @@ pub struct ScanDeferral {
     /// missing setting plus whether the other roots are still scanning, have
     /// nothing left to scan, or are waiting too. `None` when it is not waiting.
     pub waiting_on: Option<String>,
+}
+
+/// What the library scan last said of itself. Clones share it.
+#[derive(Debug, Clone, Default)]
+pub struct ScanLive {
+    deferral: Arc<Mutex<ScanDeferral>>,
+    roots: Arc<Mutex<RunRoots>>,
+}
+
+impl ScanLive {
+    /// Record the scan's live deferral state, replacing whatever was there.
+    pub fn set_deferral(&self, deferral: ScanDeferral) {
+        *self.deferral.lock().unwrap_or_else(PoisonError::into_inner) = deferral;
+    }
+
+    /// The scan's live deferral state — default (`0`, `None`) when the scan is
+    /// not waiting on a provider.
+    #[must_use]
+    pub fn deferral(&self) -> ScanDeferral {
+        self.deferral
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Record each root folder's progress in the scan run that started at
+    /// `run_started_at`, replacing what was there.
+    pub fn set_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
+        *self.roots.lock().unwrap_or_else(PoisonError::into_inner) = RunRoots {
+            run_started_at,
+            roots,
+        };
+    }
+
+    /// The progress the scan run that started at `run_started_at` recorded for
+    /// those of `folders` it knew, in their order; empty when the last record
+    /// belongs to another run.
+    #[must_use]
+    pub fn roots(&self, run_started_at: Option<i64>, folders: &[RootFolder]) -> Vec<ScanRootView> {
+        let kept = self
+            .roots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if kept.run_started_at == run_started_at {
+            folders
+                .iter()
+                .filter_map(|folder| {
+                    let named = folder.key();
+                    kept.roots
+                        .iter()
+                        .find(|root| root.folder == named)
+                        .map(|root| root.view.clone())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct RunRoots {
+    run_started_at: Option<i64>,
+    roots: Vec<ScanRootProgress>,
 }

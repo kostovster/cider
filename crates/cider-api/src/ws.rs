@@ -13,7 +13,7 @@ use tokio::sync::broadcast;
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
 use crate::hardlinks::{HardlinkCheck, Hardlinks};
-use crate::scan_live::{ScanDeferral, ScanRootProgress, ScanRootView};
+use crate::scan_live::{ScanDeferral, ScanLive, ScanRootProgress, ScanRootView};
 use crate::search_missing::MissingSearchProgress;
 
 pub(crate) mod socket;
@@ -128,8 +128,7 @@ impl LibraryChange {
 pub struct EventHub {
     sender: broadcast::Sender<ServerEvent>,
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
-    scan_deferral: Arc<std::sync::Mutex<ScanDeferral>>,
-    scan_roots: Arc<std::sync::Mutex<RunRoots>>,
+    scan_live: ScanLive,
     hardlinks: Hardlinks,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
     folders: FolderJudge,
@@ -149,8 +148,7 @@ impl EventHub {
         Self {
             sender,
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
-            scan_deferral: Arc::new(std::sync::Mutex::new(ScanDeferral::default())),
-            scan_roots: Arc::new(std::sync::Mutex::new(RunRoots::default())),
+            scan_live: ScanLive::default(),
             hardlinks: Hardlinks::default(),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
             folders: FolderJudge::default(),
@@ -203,33 +201,24 @@ impl EventHub {
 
     /// Record the scan's live deferral state, replacing whatever was there.
     pub fn set_scan_deferral(&self, deferral: ScanDeferral) {
-        match self.scan_deferral.lock() {
-            Ok(mut guard) => *guard = deferral,
-            Err(poisoned) => *poisoned.into_inner() = deferral,
-        }
+        self.scan_live.set_deferral(deferral);
     }
 
     /// The scan's live deferral state — default (`0`, `None`) when the scan is
     /// not waiting on a provider.
     #[must_use]
     pub fn scan_deferral(&self) -> ScanDeferral {
-        match self.scan_deferral.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+        self.scan_live.deferral()
+    }
+
+    pub(crate) const fn scan_live(&self) -> &ScanLive {
+        &self.scan_live
     }
 
     /// Record each root folder's progress in the scan run that started at
     /// `run_started_at`, replacing what was there.
     pub fn set_scan_roots(&self, run_started_at: Option<i64>, roots: Vec<ScanRootProgress>) {
-        let kept = RunRoots {
-            run_started_at,
-            roots,
-        };
-        match self.scan_roots.lock() {
-            Ok(mut guard) => *guard = kept,
-            Err(poisoned) => *poisoned.into_inner() = kept,
-        }
+        self.scan_live.set_roots(run_started_at, roots);
     }
 
     /// The progress the scan run that started at `run_started_at` recorded for
@@ -241,24 +230,7 @@ impl EventHub {
         run_started_at: Option<i64>,
         folders: &[RootFolder],
     ) -> Vec<ScanRootView> {
-        let kept = match self.scan_roots.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        };
-        if kept.run_started_at == run_started_at {
-            folders
-                .iter()
-                .filter_map(|folder| {
-                    let named = folder.key();
-                    kept.roots
-                        .iter()
-                        .find(|root| root.folder == named)
-                        .map(|root| root.view.clone())
-                })
-                .collect()
-        } else {
-            Vec::new()
-        }
+        self.scan_live.roots(run_started_at, folders)
     }
 
     /// The judge of the library folders every surface shares.
@@ -357,12 +329,6 @@ fn joining_frames(hub: &EventHub) -> Vec<ServerEvent> {
         .into_iter()
         .chain(hub.missing_search().map(ServerEvent::MissingSearchProgress))
         .collect()
-}
-
-#[derive(Debug, Clone, Default)]
-struct RunRoots {
-    run_started_at: Option<i64>,
-    roots: Vec<ScanRootProgress>,
 }
 
 #[cfg(test)]

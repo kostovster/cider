@@ -84,7 +84,7 @@ pub use openapi::ApiDoc;
 pub use request_routes::{BrowseError, BrowseProvider, RequestOps};
 pub use restart::RestartTrigger;
 pub use router::{RouterDeps, build_router};
-pub use scan_live::{RootWalk, ScanDeferral, ScanRootProgress, ScanRootView};
+pub use scan_live::{RootWalk, ScanDeferral, ScanLive, ScanRootProgress, ScanRootView};
 pub use search_missing::{SearchMissingSummary, SearchMissingView};
 pub use series_routes::{
     AddSeries, SeasonMonitor, SeriesDetail, SeriesLibrary, SeriesPatch, SeriesSource,

@@ -28,8 +28,9 @@ use crate::config_routes::view::{
     ProbeIndexerRequest, ProbeResult, ProbeStatusView, UpdateIndexerRequest,
 };
 use crate::hardlinks::Hardlinks;
-use crate::home_routes::{self, SittingOutSourceView};
+use crate::home_routes::{self, HomeView, SittingOutSourceView};
 use crate::router::test_harness::{authed_router, json, settings_req};
+use crate::scan_live::ScanLive;
 use crate::state::WebhookPolicy;
 use crate::ws::EventHub;
 
@@ -203,15 +204,7 @@ async fn a_passing_test_takes_the_indexer_off_home_s_failing_sources() {
             .await
             .expect("a failed search");
     }
-    let failing = || async {
-        home_routes::home(State(storage.clone()), State(EventHub::new()))
-            .await
-            .expect("home")
-            .0
-            .attention
-            .source_sitting_out
-            .len()
-    };
+    let failing = || async { home(&storage).await.attention.source_sitting_out.len() };
     let before = failing().await;
 
     let Json(result) = test_indexer(
@@ -1396,15 +1389,23 @@ struct Surfaces {
     home: Vec<SittingOutSourceView>,
 }
 
+async fn home(storage: &Storage) -> HomeView {
+    home_routes::home(
+        State(storage.clone()),
+        State(EventHub::new()),
+        State(ScanLive::default()),
+    )
+    .await
+    .expect("home")
+    .0
+}
+
 async fn surfaces(storage: &Storage) -> Surfaces {
     let views = super::list_indexers(State(storage.clone()))
         .await
         .expect("the indexers list")
         .0;
-    let home = home_routes::home(State(storage.clone()), State(EventHub::new()))
-        .await
-        .expect("home")
-        .0;
+    let home = home(storage).await;
     Surfaces {
         sit_outs: views.into_iter().map(|view| view.sit_out).collect(),
         failing_sources: home.settings_health.failing_sources,

@@ -12,8 +12,7 @@ use jiff::Timestamp;
 use tokio::sync::oneshot;
 use tracing::Instrument as _;
 
-use crate::scan_live::ScanDeferral;
-use crate::ws::EventHub;
+use crate::scan_live::ScanLive;
 
 use super::decision::{self, Decision, ReviewDecisionLock};
 use super::port::{ReviewQuery, ScanReviewError, ScanReviewExecutor};
@@ -31,11 +30,11 @@ const MAX_REVIEW_LIMIT: i64 = 200;
 
 async fn current_status(
     storage: &Storage,
-    events: &EventHub,
+    scan_live: &ScanLive,
 ) -> Result<ScanStatusView, CiderError> {
     let run = storage.scan_run().get().await?;
     let folders = storage.root_folders().list().await?;
-    let deferral: ScanDeferral = events.scan_deferral();
+    let deferral = scan_live.deferral();
     Ok(ScanStatusView {
         state: run.state.as_str().to_owned(),
         started_at: run.started_at,
@@ -48,7 +47,7 @@ async fn current_status(
         updated_at: run.updated_at,
         deferred: deferral.deferred,
         waiting_on: deferral.waiting_on,
-        roots: events.scan_roots(run.started_at, &folders),
+        roots: scan_live.roots(run.started_at, &folders),
     })
 }
 
@@ -80,7 +79,7 @@ async fn listed_view(
 )]
 pub async fn start_scan(
     State(storage): State<Storage>,
-    State(events): State<EventHub>,
+    State(scan_live): State<ScanLive>,
 ) -> Result<Json<ScanStatusView>, CiderError> {
     let now = Timestamp::now().as_second();
     let started = storage.scan_run().try_start(now).await?;
@@ -89,7 +88,7 @@ pub async fn start_scan(
             "a library scan is already running".to_owned(),
         ));
     }
-    Ok(Json(current_status(&storage, &events).await?))
+    Ok(Json(current_status(&storage, &scan_live).await?))
 }
 
 /// Read the current scan status + counters.
@@ -100,9 +99,9 @@ pub async fn start_scan(
 )]
 pub async fn scan_status(
     State(storage): State<Storage>,
-    State(events): State<EventHub>,
+    State(scan_live): State<ScanLive>,
 ) -> Result<Json<ScanStatusView>, CiderError> {
-    Ok(Json(current_status(&storage, &events).await?))
+    Ok(Json(current_status(&storage, &scan_live).await?))
 }
 
 /// A bounded page of the pending review queue, in enqueue order.

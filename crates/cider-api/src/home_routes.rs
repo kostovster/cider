@@ -34,7 +34,7 @@ use crate::library_media::{LibraryMediaView, MissingSetting};
 use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::operator_routes::OperatorRoutes;
-use crate::scan_live::{RootWalk, ScanRootView};
+use crate::scan_live::{RootWalk, ScanLive, ScanRootView};
 use crate::ws::EventHub;
 
 const ROUTE_HOME: &str = "/api/home";
@@ -442,6 +442,7 @@ pub fn operator_routes() -> OperatorRoutes {
 pub async fn home(
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
+    State(scan_live): State<ScanLive>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
     let in_flight = InFlight::read(&storage, &hub).await?;
@@ -453,7 +454,7 @@ pub async fn home(
     };
     let movies = storage.movies().list(&MovieFilter::default()).await?;
     let root_folders = root_folders::read_all(&storage, &hub).await?;
-    let scan_waiting = scan_waiting(&storage, &hub).await?;
+    let scan_waiting = scan_waiting(&storage, &scan_live).await?;
     let attention = AttentionView {
         clients_not_answering: clients_not_answering(&download_clients),
         root_folders_unusable: root_folders_unusable(&root_folders),
@@ -625,13 +626,13 @@ fn review_label(row: &ScanReviewItem) -> String {
 
 async fn scan_waiting(
     storage: &Storage,
-    hub: &EventHub,
+    scan_live: &ScanLive,
 ) -> Result<Option<ScanWaitingView>, CiderError> {
     let run = storage.scan_run().get().await?;
     if run.state != ScanPhase::Running {
         return Ok(None);
     }
-    let roots = hub.scan_roots(run.started_at, &storage.root_folders().list().await?);
+    let roots = scan_live.roots(run.started_at, &storage.root_folders().list().await?);
     let waiting_for = first_seen(roots.iter().filter_map(|root| {
         if let RootWalk::Waiting {
             waiting_for: Some(setting),
