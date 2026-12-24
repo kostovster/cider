@@ -8,15 +8,12 @@ import { App } from "@/App";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
 import { stubDesktop } from "@/test/music";
+import { apiError, makeIdentity, makeQueueItem, makeSetupStatus } from "@/test/fixtures";
 import {
-  apiError,
   makeDownloadsMockup,
   makeDownloadsQueueMockup,
   makeHistoryMockup,
-  makeIdentity,
-  makeQueueItem,
-  makeSetupStatus,
-} from "@/test/fixtures";
+} from "@/test/mockups/downloads";
 import { makeHomeMockup } from "@/test/mockups/home";
 
 const queueSocket = ws.link(/\/ws$/);

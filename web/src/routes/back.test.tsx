@@ -9,7 +9,6 @@ import {
   makeAcquisitionStatus,
   makeAlbumPageMockup,
   makeArtistPageMockup,
-  makeDownloadsMockup,
   makeMeResponse,
   makeMovieBrowseDetail,
   makeMovieCard,
@@ -19,6 +18,7 @@ import {
   makeTitleDay,
 } from "@/test/fixtures";
 import { homeToday, renderHome, serveHome } from "@/test/home";
+import { makeDownloadsMockup } from "@/test/mockups/downloads";
 import { makeWildwoodMockup } from "@/test/mockups/movies";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";
