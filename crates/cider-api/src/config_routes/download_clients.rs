@@ -29,9 +29,9 @@ use crate::config_routes::view::{
     ProbeResult, UpdateDownloadClientRequest,
 };
 use crate::config_routes::{self, indexers, slskd};
+use crate::hardlinks::Hardlinks;
 use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
-use crate::ws::EventHub;
 
 const ROUTE_DOWNLOAD_CLIENTS: &str = "/api/download-clients";
 const ROUTE_DOWNLOAD_CLIENT_BY_ID: &str = "/api/download-clients/{id}";
@@ -435,7 +435,7 @@ pub async fn list_download_clients(
 pub async fn create_download_client(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     body: AppJson<CreateDownloadClientRequest>,
 ) -> Result<(StatusCode, Json<DownloadClientView>), CiderError> {
     let new = validate_create(body.into_inner(), &policy, Timestamp::now().as_second())?;
@@ -445,7 +445,7 @@ pub async fn create_download_client(
     } else {
         storage.download_clients().create(&new).await?
     };
-    hub.request_hardlink_probe();
+    hardlinks.request_check();
     Ok((StatusCode::CREATED, Json(view(&storage, record).await?)))
 }
 
@@ -469,7 +469,7 @@ pub async fn create_download_client(
 pub async fn update_download_client(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
     body: AppJson<UpdateDownloadClientRequest>,
 ) -> Result<Json<DownloadClientView>, CiderError> {
@@ -479,7 +479,7 @@ pub async fn update_download_client(
         .update(id, &target.update, Timestamp::now().as_second())
         .await?
         .ok_or(CiderError::NotFound)?;
-    hub.request_hardlink_probe();
+    hardlinks.request_check();
     Ok(Json(view(&storage, record).await?))
 }
 
@@ -499,7 +499,7 @@ pub async fn update_download_client(
 pub async fn delete_download_client(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, CiderError> {
     let repo = storage.download_clients();
@@ -511,7 +511,7 @@ pub async fn delete_download_client(
         }
         other => other,
     }?;
-    hub.request_hardlink_probe();
+    hardlinks.request_check();
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -5,7 +5,6 @@ use super::{
     ServerEvent, joining_frames,
 };
 use cider_search::{QueueItemView, QueueStateView};
-use jiff::Timestamp;
 
 use crate::client_queues::ClientQueue;
 use crate::search_missing::SearchMissingSummary;
@@ -84,48 +83,6 @@ fn each_frame_holds_every_answering_client_s_downloads_until_one_fails_or_leaves
         vec![vec!["other"], vec!["abc", "other"], vec!["abc"], vec![]],
         sent,
         "a client that answers the same, stays unread or stays enabled sends no frame",
-    );
-}
-
-#[test]
-fn a_hardlink_round_records_when_it_ran() {
-    let hub = EventHub::new();
-    let before = hub.hardlink_round().checked_at;
-    let start = Timestamp::now().as_second();
-
-    hub.set_hardlinks(Vec::new());
-
-    let at = hub.hardlink_round().checked_at.expect("the round's time");
-    assert_eq!(None, before, "no round has run yet");
-    assert!(
-        (start..=Timestamp::now().as_second()).contains(&at),
-        "{at} is when the round was recorded"
-    );
-}
-
-#[tokio::test]
-async fn a_hardlink_probe_request_made_before_the_wait_still_wakes_it() {
-    let hub = EventHub::new();
-    hub.request_hardlink_probe();
-    hub.request_hardlink_probe();
-
-    let woke = tokio::time::timeout(
-        std::time::Duration::from_secs(5),
-        hub.hardlink_probe_requested(),
-    )
-    .await
-    .is_ok();
-    let woke_again = tokio::time::timeout(
-        std::time::Duration::from_millis(50),
-        hub.hardlink_probe_requested(),
-    )
-    .await
-    .is_ok();
-
-    assert_eq!(
-        (true, false),
-        (woke, woke_again),
-        "requests made while nothing waits wake the next wait once",
     );
 }
 

@@ -74,7 +74,7 @@ pub use config_routes::security_status::{PepperStatusView, SecurityStatusView};
 pub use config_routes::setup_status::SetupStatusView;
 pub use config_routes::webhooks_settings::{UpdateWebhooksSettingsRequest, WebhooksSettingsView};
 pub use credential_probe::{CredentialProbe, NoopProbe, ProbeError};
-pub use hardlinks::{HardlinkCheck, HardlinkVerdict};
+pub use hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
 pub use library_media::{LibraryMediaView, MissingSetting};
 pub use library_state::LibraryStateView;
 pub use movie_routes::MovieLibrary;

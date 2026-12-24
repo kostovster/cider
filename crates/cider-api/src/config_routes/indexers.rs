@@ -29,9 +29,9 @@ use crate::config_routes::view::{
     ProbeIndexerRequest, ProbeResult, UpdateIndexerRequest, keeps_stored,
 };
 use crate::config_routes::{self, download_clients, slskd};
+use crate::hardlinks::Hardlinks;
 use crate::operator_routes::OperatorRoutes;
 use crate::state::WebhookPolicy;
-use crate::ws::EventHub;
 
 const ROUTE_INDEXERS: &str = "/api/indexers";
 const ROUTE_INDEXER_BY_ID: &str = "/api/indexers/{id}";
@@ -424,7 +424,7 @@ pub async fn list_indexers(
 pub async fn create_indexer(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     body: AppJson<CreateIndexerRequest>,
 ) -> Result<(StatusCode, Json<IndexerView>), CiderError> {
     let Create { indexer, client } =
@@ -438,15 +438,15 @@ pub async fn create_indexer(
         storage.indexers().create(&indexer).await?
     };
     let view = Usage::read(&storage).await?.view(&storage, record).await?;
-    check_hardlinks_of(&view, &hub);
+    check_hardlinks_of(&view, &hardlinks);
     Ok((StatusCode::CREATED, Json(view)))
 }
 
 // A write that reached a download client asks for the hard-link check, as a
 // write of the client itself does.
-fn check_hardlinks_of(view: &IndexerView, hub: &EventHub) {
+fn check_hardlinks_of(view: &IndexerView, hardlinks: &Hardlinks) {
     if view.download_client_id.is_some() {
-        hub.request_hardlink_probe();
+        hardlinks.request_check();
     }
 }
 
@@ -470,7 +470,7 @@ fn check_hardlinks_of(view: &IndexerView, hub: &EventHub) {
 pub async fn update_indexer(
     State(storage): State<Storage>,
     State(policy): State<WebhookPolicy>,
-    State(hub): State<EventHub>,
+    State(hardlinks): State<Hardlinks>,
     Path(id): Path<i64>,
     body: AppJson<UpdateIndexerRequest>,
 ) -> Result<Json<IndexerView>, CiderError> {
@@ -481,7 +481,7 @@ pub async fn update_indexer(
         .await?
         .ok_or(CiderError::NotFound)?;
     let view = Usage::read(&storage).await?.view(&storage, record).await?;
-    check_hardlinks_of(&view, &hub);
+    check_hardlinks_of(&view, &hardlinks);
     Ok(Json(view))
 }
 

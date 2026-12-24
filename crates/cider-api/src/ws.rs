@@ -7,13 +7,12 @@ use std::sync::{Arc, PoisonError};
 
 use cider_core::{MediaType, RootFolder};
 use cider_search::QueueItemView;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::folder::FolderJudge;
-use crate::hardlinks::{HardlinkCheck, HardlinkRound};
+use crate::hardlinks::{HardlinkCheck, Hardlinks};
 use crate::scan_live::{ScanDeferral, ScanRootProgress, ScanRootView};
 use crate::search_missing::MissingSearchProgress;
 
@@ -131,8 +130,7 @@ pub struct EventHub {
     client_queues: Arc<std::sync::Mutex<ClientQueues>>,
     scan_deferral: Arc<std::sync::Mutex<ScanDeferral>>,
     scan_roots: Arc<std::sync::Mutex<RunRoots>>,
-    hardlinks: Arc<std::sync::Mutex<HardlinkRound>>,
-    hardlink_probe: Arc<tokio::sync::Notify>,
+    hardlinks: Hardlinks,
     missing_search: Arc<std::sync::Mutex<Option<MissingSearchProgress>>>,
     folders: FolderJudge,
 }
@@ -153,8 +151,7 @@ impl EventHub {
             client_queues: Arc::new(std::sync::Mutex::new(ClientQueues::default())),
             scan_deferral: Arc::new(std::sync::Mutex::new(ScanDeferral::default())),
             scan_roots: Arc::new(std::sync::Mutex::new(RunRoots::default())),
-            hardlinks: Arc::new(std::sync::Mutex::new(HardlinkRound::default())),
-            hardlink_probe: Arc::new(tokio::sync::Notify::new()),
+            hardlinks: Hardlinks::default(),
             missing_search: Arc::new(std::sync::Mutex::new(None)),
             folders: FolderJudge::default(),
         }
@@ -272,40 +269,29 @@ impl EventHub {
 
     /// Record a round of hard-link checks, run now, replacing what was there.
     pub fn set_hardlinks(&self, checks: Vec<HardlinkCheck>) {
-        let round = HardlinkRound {
-            checked_at: Some(Timestamp::now().as_second()),
-            checks,
-        };
-        match self.hardlinks.lock() {
-            Ok(mut guard) => *guard = round,
-            Err(poisoned) => *poisoned.into_inner() = round,
-        }
+        self.hardlinks.record(checks);
     }
 
     /// The hard-link checks as last recorded; empty until the first check.
     #[must_use]
     pub fn hardlinks(&self) -> Vec<HardlinkCheck> {
-        self.hardlink_round().checks
+        self.hardlinks.checks()
     }
 
-    #[must_use]
-    pub(crate) fn hardlink_round(&self) -> HardlinkRound {
-        match self.hardlinks.lock() {
-            Ok(guard) => guard.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
+    pub(crate) const fn hardlink_record(&self) -> &Hardlinks {
+        &self.hardlinks
     }
 
     /// Ask for the hard-link checks to run again: a download client or root
     /// folder changed. Requests made before the checker waits again collapse
     /// into one.
     pub fn request_hardlink_probe(&self) {
-        self.hardlink_probe.notify_one();
+        self.hardlinks.request_check();
     }
 
     /// Wait until the hard-link checks are asked to run again.
     pub async fn hardlink_probe_requested(&self) {
-        self.hardlink_probe.notified().await;
+        self.hardlinks.check_requested().await;
     }
 
     /// Start a search of every missing album at `progress` and broadcast it,

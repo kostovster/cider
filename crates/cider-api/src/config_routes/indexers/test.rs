@@ -27,6 +27,7 @@ use crate::config_routes::view::{
     AuthInput, AuthUpdate, CreateIndexerRequest, HealthView, IndexerSitOutView,
     ProbeIndexerRequest, ProbeResult, ProbeStatusView, UpdateIndexerRequest,
 };
+use crate::hardlinks::Hardlinks;
 use crate::home_routes::{self, SittingOutSourceView};
 use crate::router::test_harness::{authed_router, json, settings_req};
 use crate::state::WebhookPolicy;
@@ -352,7 +353,7 @@ async fn switching_to_form_login_without_a_password_is_a_bad_request() {
     let updated = update_indexer(
         State(storage.clone()),
         State(allow_private()),
-        State(EventHub::new()),
+        State(Hardlinks::default()),
         Path(id),
         AppJson::new(form_login_username_only()),
     )
@@ -374,7 +375,7 @@ async fn switching_to_form_login_without_a_username_is_a_bad_request() {
     let updated = update_indexer(
         State(storage.clone()),
         State(allow_private()),
-        State(EventHub::new()),
+        State(Hardlinks::default()),
         Path(id),
         AppJson::new(UpdateIndexerRequest {
             auth: Some(AuthUpdate::FormLogin {
@@ -401,7 +402,7 @@ async fn a_form_login_indexer_keeps_the_username_when_only_the_password_changes(
         update_indexer(
             State(storage.clone()),
             State(allow_private()),
-            State(EventHub::new()),
+            State(Hardlinks::default()),
             Path(id),
             AppJson::new(UpdateIndexerRequest {
                 auth: Some(AuthUpdate::FormLogin {
@@ -437,7 +438,7 @@ async fn a_form_login_indexer_keeps_the_username_when_only_the_password_changes(
 #[tokio::test]
 async fn a_source_write_that_reaches_a_client_asks_for_the_hardlink_check_again() {
     let TestStorage { storage, dir: _dir } = storage().await;
-    let hub = EventHub::new();
+    let hardlinks = Hardlinks::default();
     let slskd = |url: &str| CreateIndexerRequest {
         name: "slskd".to_owned(),
         kind: "soulseek".to_owned(),
@@ -461,25 +462,25 @@ async fn a_source_write_that_reaches_a_client_asks_for_the_hardlink_check_again(
     let (_status, Json(added)) = create_indexer(
         State(storage.clone()),
         State(allow_private()),
-        State(hub.clone()),
+        State(hardlinks.clone()),
         AppJson::new(slskd("http://slskd.example:5030")),
     )
     .await
     .expect("an slskd is added");
-    let after_add = hardlink_check_requested(&hub);
+    let after_add = hardlink_check_requested(&hardlinks);
     let lone = seed(&storage, REFUSED_URL).await;
     let mut after_edits = Vec::new();
     for id in [added.id, lone] {
         let Json(_edited) = update_indexer(
             State(storage.clone()),
             State(allow_private()),
-            State(hub.clone()),
+            State(hardlinks.clone()),
             Path(id),
             rename(),
         )
         .await
         .expect("the edit is stored");
-        after_edits.push(hardlink_check_requested(&hub));
+        after_edits.push(hardlink_check_requested(&hardlinks));
     }
 
     assert_eq!((true, vec![true, false]), (after_add, after_edits));
