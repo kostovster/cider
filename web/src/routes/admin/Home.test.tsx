@@ -11,7 +11,6 @@ import {
   makeCalendarEntry,
   makeCalendarMovie,
   makeEpisodeView,
-  makeHomeMockup,
   makeHomeView,
   makeMovie,
   makeQueueItem,
@@ -26,6 +25,7 @@ import {
   renderHome,
   serveHome,
 } from "@/test/home";
+import { makeHomeMockup } from "@/test/mockups/home";
 import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";

@@ -21,7 +21,6 @@ import { renderWithProviders, testQueryClient } from "@/test/render";
 import { stubDesktop } from "@/test/music";
 import {
   apiError,
-  makeHomeMockup,
   makeIdentity,
   makeReviewCandidate,
   makeReviewItem,
@@ -29,6 +28,7 @@ import {
   makeScanIdle,
   makeSetupStatus,
 } from "@/test/fixtures";
+import { makeHomeMockup } from "@/test/mockups/home";
 import { makeScanReviewMockup, makeScanRunningMockup } from "@/test/mockups/scan-review";
 import { ScanReview } from "@/routes/admin/library/ScanReview";
 

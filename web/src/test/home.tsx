@@ -5,13 +5,8 @@ import { expect } from "vitest";
 import type { CalendarItemView, HomeView, QueueItemView, SetupStatusView } from "@/lib/api";
 import { App } from "@/App";
 import { dayWindow } from "@/lib/calendarDates";
-import {
-  makeArrivedMockup,
-  makeCalendarTokenView,
-  makeHomeMockup,
-  makeIdentity,
-  makeSetupStatus,
-} from "@/test/fixtures";
+import { makeCalendarTokenView, makeIdentity, makeSetupStatus } from "@/test/fixtures";
+import { makeArrivedMockup, makeHomeMockup } from "@/test/mockups/home";
 import { makeUpcomingMockup } from "@/test/mockups/upcoming";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/server";

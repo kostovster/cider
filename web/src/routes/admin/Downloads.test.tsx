@@ -13,11 +13,11 @@ import {
   makeDownloadsMockup,
   makeDownloadsQueueMockup,
   makeHistoryMockup,
-  makeHomeMockup,
   makeIdentity,
   makeQueueItem,
   makeSetupStatus,
 } from "@/test/fixtures";
+import { makeHomeMockup } from "@/test/mockups/home";
 
 const queueSocket = ws.link(/\/ws$/);
 

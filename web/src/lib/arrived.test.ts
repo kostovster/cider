@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { arrivedLine, arrivedTotal } from "@/lib/arrived";
-import { makeArrived, makeArrivedMockup } from "@/test/fixtures";
+import { makeArrived } from "@/test/fixtures";
+import { makeArrivedMockup } from "@/test/mockups/home";
 
 const NOW = new Date(2026, 10, 11, 10, 0);
 const WEEK = makeArrivedMockup(NOW);

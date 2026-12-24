@@ -23,11 +23,11 @@ import type {
 import { isSoulseek } from "@/lib/connections";
 import {
   EMPTY_ROOT_FOLDER,
-  HOME_MOCKUP_ATTENTION,
   NO_INDEXER_USE,
   makeHomeView,
   makeJellyfinSettings,
 } from "@/test/fixtures";
+import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
 import { METADATA_PROFILES_MOCKUP, QUALITY_PROFILES_MOCKUP } from "@/test/quality-servers";
 
 /** Everything the settings pages read. */

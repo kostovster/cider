@@ -13,7 +13,8 @@ import type {
   RootFolderView,
   ScanStatusView,
 } from "@/lib/api";
-import { EMPTY_ROOT_FOLDER, HOME_MOCKUP_ATTENTION, makeHomeView } from "@/test/fixtures";
+import { EMPTY_ROOT_FOLDER, makeHomeView } from "@/test/fixtures";
+import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
 
 // Everything Settings › Library reads, as R4-04 draws it.
 export interface LibraryMockup {
