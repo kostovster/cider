@@ -62,16 +62,15 @@ async fn an_upstream_502_logs_one_warn_line_and_no_error() {
 #[tokio::test]
 async fn a_transport_failure_logs_the_upstream_origin_and_not_its_path() {
     const ROUTE: &str = "/MARK_transport_failure/artwork";
+    // Nobody listens there; a free port that was bound and let go can be another test's server by now.
+    const UPSTREAM: &str = "127.0.0.1:1";
     let capture = capture();
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
-    let address = closed.local_addr().expect("bound address");
-    drop(closed);
     let dir = TempDir::new().expect("tempdir");
 
     let (status, _body) = fetch(
         ArtworkCache::new(dir.path().to_path_buf()),
         ROUTE,
-        &format!("http://{address}/MARK_transport_path/cover.jpg?key=MARK_transport_secret"),
+        &format!("http://{UPSTREAM}/MARK_transport_path/cover.jpg?key=MARK_transport_secret"),
     )
     .await;
 
@@ -88,7 +87,7 @@ async fn a_transport_failure_logs_the_upstream_origin_and_not_its_path() {
         "one WARN line per failed request; captured:\n{output}",
     );
     assert!(
-        warns[0].contains(&address.to_string()),
+        warns[0].contains(UPSTREAM),
         "the WARN line names the upstream origin; captured:\n{output}",
     );
     assert!(
