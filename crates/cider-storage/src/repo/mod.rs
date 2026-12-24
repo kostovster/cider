@@ -128,9 +128,9 @@ pub use activity_event::{
     CutoffSweep, SetAsideFile, StoredSearchOutcome,
 };
 pub use album::{
-    AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTrackFacets,
-    AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair, ShelfTotals,
-    StudioMonitoring,
+    AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
+    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair,
+    ShelfTotals, StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
 pub use artist::{
@@ -214,13 +214,15 @@ pub use request::{
 };
 pub use root_folder::{
     NewRootFolder, RootFolderDeletion, RootFolderRepo, RootFolderStats, RootFolderUse,
+    normalise_path as normalise_root_folder_path,
 };
 pub use scan::{
     NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanEnd, ScanPhase,
     ScanProgress, ScanReviewItem, ScanReviewItemRepo, ScanRun, ScanRunRepo,
 };
 pub use search_outcome::{
-    SearchCycle, SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
+    MISSED_SEARCHES_BEFORE_COUNTING, SAMPLE_TITLE_CHARS, SAMPLE_TITLES, SOURCES_KEPT, SearchCycle,
+    SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
 };
 pub use season::{NewSeason, SeasonRepo};
 pub use series::{
@@ -247,7 +249,10 @@ pub use track_file::{
     AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordingFile, Refile, RejudgedSet,
     Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
-pub use track_history::{AlbumEntry, AlbumTracks, EntryGrab, NewTrackHistory, TrackHistoryRepo};
+pub use track_history::{
+    AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,
+    TrackHistoryRepo,
+};
 #[cfg(feature = "crypto")]
 pub use tracker_session::{TrackerSession, TrackerSessionRepo};
 pub use user::{
