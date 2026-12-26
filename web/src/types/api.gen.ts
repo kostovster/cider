@@ -1395,9 +1395,7 @@ export interface paths {
         /**
          * Returns the identity of the authenticated operator. Responds 401 when the
          *     request is unauthenticated; 500 if the resolved credential maps to no account.
-         * @description The two `security` requirements are alternatives (OR): a `cider_session`
-         *     cookie OR an `api_key` header satisfies the endpoint, matching the
-         *     `require_either` layer it runs behind.
+         * @description Takes any account's key or session, not an administrator's alone.
          */
         get: operations["getMe"];
         put?: never;
@@ -8661,13 +8659,16 @@ export interface operations {
     listActivity: {
         parameters: {
             query?: {
-                /** @description A previous page's nextCursor; returns older entries */
+                /** @description A previous page's `nextCursor`; returns older entries. */
                 cursor?: string;
-                /** @description Page size, clamped to 1..=50 (default 25) */
+                /** @description Page size, clamped to `1..=50` (default 25). */
                 limit?: number;
-                /** @description Only entries for this library: movie, series or album */
-                media?: string;
-                /** @description Only entries of these comma-separated kinds: grabbed, imported, upgraded, failed, deleted or auto_unmonitored */
+                /** @description Only entries for this library. */
+                media?: components["schemas"]["ActivityMediaView"];
+                /**
+                 * @description Only entries of these comma-separated kinds: `grabbed`, `imported`,
+                 *     `upgraded`, `failed`, `deleted` or `auto_unmonitored`.
+                 */
                 kind?: string;
             };
             header?: never;
@@ -8704,12 +8705,16 @@ export interface operations {
     listActivityDays: {
         parameters: {
             query?: {
-                /** @description A previous page's nextCursor; returns older rows */
+                /** @description A previous page's `nextCursor`; returns older rows. */
                 cursor?: string;
-                /** @description Page size, clamped to 1..=50 (default 25) */
+                /** @description Page size, clamped to `1..=50` (default 25). */
                 limit?: number;
-                /** @description Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed) */
-                show?: string;
+                /**
+                 * @description Only the days something arrived (`imported`), or only the days of
+                 *     failures nothing of the title has arrived on or after (`failed`); every
+                 *     day when absent.
+                 */
+                show?: "imported" | "failed";
             };
             header?: never;
             path?: never;
@@ -8745,11 +8750,8 @@ export interface operations {
     list_requests: {
         parameters: {
             query?: {
-                /**
-                 * @description Restrict to one lifecycle status (`pending` | `approved` | `declined` |
-                 *     `completed`). Absent lists every request.
-                 */
-                status?: string;
+                /** @description Restrict to one lifecycle status. Absent lists every request. */
+                status?: components["schemas"]["RequestStatusView"];
                 /**
                  * @description Free-text title substring the request must contain (matched literally,
                  *     case-insensitive). Absent applies no title filter.
@@ -8914,7 +8916,10 @@ export interface operations {
     lookup_albums: {
         parameters: {
             query: {
-                /** @description The search text forwarded to the music-metadata provider. */
+                /**
+                 * @description The search text forwarded to the music-metadata provider; with no words
+                 *     in it the answer is empty.
+                 */
                 query: string;
             };
             header?: never;
@@ -9579,7 +9584,10 @@ export interface operations {
     lookup_artists: {
         parameters: {
             query: {
-                /** @description The search text forwarded to the music-metadata provider. */
+                /**
+                 * @description The search text forwarded to the music-metadata provider; with no words
+                 *     in it the answer is empty.
+                 */
                 query: string;
             };
             header?: never;
@@ -10506,7 +10514,7 @@ export interface operations {
                     "application/json": components["schemas"]["CalendarTokenViewDto"][];
                 };
             };
-            /** @description Missing or invalid api key */
+            /** @description The request is unauthenticated */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -10537,7 +10545,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreatedCalendarToken"];
                 };
             };
-            /** @description Missing or invalid api key */
+            /** @description The request is unauthenticated */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -10565,7 +10573,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Missing or invalid api key */
+            /** @description The request is unauthenticated */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -10675,8 +10683,8 @@ export interface operations {
     run_cleanup: {
         parameters: {
             query?: {
-                /** @description `report` (default) or `execute`. */
-                mode?: string;
+                /** @description `report` when absent. */
+                mode?: components["schemas"]["CleanupRunMode"];
             };
             header?: never;
             path?: never;
@@ -14036,11 +14044,8 @@ export interface operations {
                 root_folder_id?: number;
                 /** @description Restrict to a single quality profile. */
                 quality_profile_id?: number;
-                /**
-                 * @description Restrict to a single broadcast status (`continuing`, `ended`,
-                 *     `upcoming`).
-                 */
-                status?: string;
+                /** @description Restrict to a single broadcast status. */
+                status?: "continuing" | "ended" | "upcoming";
                 /**
                  * @description Free-text title substring the series must contain (matched literally,
                  *     ignoring ASCII case).
@@ -14061,6 +14066,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SeriesView"][];
                 };
+            };
+            /** @description An unknown status, or a malformed filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description TV library disabled */
             503: {

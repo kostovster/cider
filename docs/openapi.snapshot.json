@@ -11464,6 +11464,7 @@
         "type": "apiKey"
       },
       "session_cookie": {
+        "description": "The session a sign-in sets. A request that changes something also sends the `cider_csrf` cookie's value in the `X-CSRF-Token` header.",
         "in": "cookie",
         "name": "cider_session",
         "type": "apiKey"
@@ -11486,7 +11487,7 @@
         "operationId": "listActivity",
         "parameters": [
           {
-            "description": "A previous page's nextCursor; returns older entries",
+            "description": "A previous page's `nextCursor`; returns older entries.",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -11495,7 +11496,7 @@
             }
           },
           {
-            "description": "Page size, clamped to 1..=50 (default 25)",
+            "description": "Page size, clamped to `1..=50` (default 25).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -11505,16 +11506,16 @@
             }
           },
           {
-            "description": "Only entries for this library: movie, series or album",
+            "description": "Only entries for this library.",
             "in": "query",
             "name": "media",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/ActivityMediaView"
             }
           },
           {
-            "description": "Only entries of these comma-separated kinds: grabbed, imported, upgraded, failed, deleted or auto_unmonitored",
+            "description": "Only entries of these comma-separated kinds: `grabbed`, `imported`,\n`upgraded`, `failed`, `deleted` or `auto_unmonitored`.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -11552,7 +11553,7 @@
         "operationId": "listActivityDays",
         "parameters": [
           {
-            "description": "A previous page's nextCursor; returns older rows",
+            "description": "A previous page's `nextCursor`; returns older rows.",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -11561,7 +11562,7 @@
             }
           },
           {
-            "description": "Page size, clamped to 1..=50 (default 25)",
+            "description": "Page size, clamped to `1..=50` (default 25).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -11571,11 +11572,16 @@
             }
           },
           {
-            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "description": "Only the days something arrived (`imported`), or only the days of\nfailures nothing of the title has arrived on or after (`failed`); every\nday when absent.",
             "in": "query",
             "name": "show",
             "required": false,
             "schema": {
+              "description": "Which days of the titles to list.",
+              "enum": [
+                "imported",
+                "failed"
+              ],
               "type": "string"
             }
           }
@@ -11609,12 +11615,12 @@
         "operationId": "list_requests",
         "parameters": [
           {
-            "description": "Restrict to one lifecycle status (`pending` | `approved` | `declined` |\n`completed`). Absent lists every request.",
+            "description": "Restrict to one lifecycle status. Absent lists every request.",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/RequestStatusView"
             }
           },
           {
@@ -11799,7 +11805,7 @@
         "operationId": "lookup_albums",
         "parameters": [
           {
-            "description": "The search text forwarded to the music-metadata provider.",
+            "description": "The search text forwarded to the music-metadata provider; with no words\nin it the answer is empty.",
             "in": "query",
             "name": "query",
             "required": true,
@@ -12502,7 +12508,7 @@
         "operationId": "lookup_artists",
         "parameters": [
           {
-            "description": "The search text forwarded to the music-metadata provider.",
+            "description": "The search text forwarded to the music-metadata provider; with no words\nin it the answer is empty.",
             "in": "query",
             "name": "query",
             "required": true,
@@ -13222,14 +13228,6 @@
             "description": "Upstream artwork fetch failed"
           }
         },
-        "security": [
-          {
-            "session_cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artwork?url=<encoded>&size=<opt>` — proxy + cache third-party\nartwork behind the allowlist SSRF guard.",
         "tags": [
           "artwork"
@@ -13316,6 +13314,9 @@
             "description": "The username already exists (e.g. a migrated user)"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`POST /api/bootstrap` — create the first credentialed admin (gated + token).",
         "tags": [
           "auth"
@@ -13337,6 +13338,9 @@
             "description": "Whether first-run admin bootstrap is still open"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`GET /api/bootstrap/status` — whether first-run admin bootstrap is open.",
         "tags": [
           "auth"
@@ -13470,7 +13474,7 @@
             "description": "Calendar tokens (redacted)"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
         "summary": "`GET /api/calendar/tokens` — list calendar tokens, redacted.",
@@ -13502,7 +13506,7 @@
             "description": "Token created; plaintext returned once"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
         "summary": "`POST /api/calendar/tokens` — mint a calendar-feed token.",
@@ -13531,7 +13535,7 @@
             "description": "Revoked"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
         "summary": "`DELETE /api/calendar/tokens/{id}` — revoke a calendar token.",
@@ -13644,12 +13648,12 @@
         "operationId": "run_cleanup",
         "parameters": [
           {
-            "description": "`report` (default) or `execute`.",
+            "description": "`report` when absent.",
             "in": "query",
             "name": "mode",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CleanupRunMode"
             }
           }
         ],
@@ -14870,6 +14874,9 @@
             }
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`POST /api/login` — verify credentials, mint a session, set both cookies.",
         "tags": [
           "auth"
@@ -14897,7 +14904,7 @@
     },
     "/api/me": {
       "get": {
-        "description": "The two `security` requirements are alternatives (OR): a `cider_session`\ncookie OR an `api_key` header satisfies the endpoint, matching the\n`require_either` layer it runs behind.",
+        "description": "Takes any account's key or session, not an administrator's alone.",
         "operationId": "getMe",
         "responses": {
           "200": {
@@ -14914,14 +14921,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "session_cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Returns the identity of the authenticated operator. Responds 401 when the\nrequest is unauthenticated; 500 if the resolved credential maps to no account.",
         "tags": [
           "identity"
@@ -16585,6 +16584,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/movies?q=` — movie search, or trending discovery\nwhen `q` is absent / empty.",
         "tags": [
           "request-portal"
@@ -16631,6 +16635,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/movies/{tmdb_id}` — full movie detail.",
         "tags": [
           "request-portal"
@@ -16675,6 +16684,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/series?q=` — series search, or trending discovery\nwhen `q` is absent / empty.",
         "tags": [
           "request-portal"
@@ -16721,6 +16735,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/series/{tvdb_id}` — full series detail with its\nseason list.",
         "tags": [
           "request-portal"
@@ -16742,6 +16761,11 @@
             "description": "CSRF check failed"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/logout` — revoke the session and clear the cookies.",
         "tags": [
           "request-portal"
@@ -16767,6 +16791,11 @@
             "description": "No active session"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/me` — the signed-in user's profile.",
         "tags": [
           "request-portal"
@@ -16795,6 +16824,11 @@
             "description": "No active request session"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first,\nof several for the same title and seasons only the newest.",
         "tags": [
           "request-portal"
@@ -16834,6 +16868,11 @@
             "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`DELETE /api/request/me/requests/{id}` — take an own request back.",
         "tags": [
           "request-portal"
@@ -16887,6 +16926,11 @@
             "description": "Movie library disabled, or missing its root folder or quality profile on auto-approve"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/movies` — request a movie by TMDB id.",
         "tags": [
           "request-portal"
@@ -16940,6 +16984,11 @@
             "description": "TV library disabled, or missing its root folder or quality profile on auto-approve"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/series` — request a series by TVDB id.",
         "tags": [
           "request-portal"
@@ -17213,11 +17262,17 @@
             }
           },
           {
-            "description": "Restrict to a single broadcast status (`continuing`, `ended`,\n`upcoming`).",
+            "description": "Restrict to a single broadcast status.",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
+              "description": "The broadcast status a series list is restricted to.",
+              "enum": [
+                "continuing",
+                "ended",
+                "upcoming"
+              ],
               "type": "string"
             }
           },
@@ -17244,6 +17299,9 @@
               }
             },
             "description": "Tracked series"
+          },
+          "400": {
+            "description": "An unknown status, or a malformed filter"
           },
           "503": {
             "description": "TV library disabled"
@@ -18734,6 +18792,9 @@
             "description": "The running version"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "The running cider's version and build profile.",
         "tags": [
           "health"
@@ -19065,11 +19126,22 @@
             "description": "The database does not answer"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "Ping the database: `200` with this process's `boot_id` while it answers,\n`503` otherwise.",
         "tags": [
           "health"
         ]
       }
     }
-  }
+  },
+  "security": [
+    {
+      "api_key": []
+    },
+    {
+      "session_cookie": []
+    }
+  ]
 }

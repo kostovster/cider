@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { UsersRound } from "lucide-react";
 
-import { api, type AdminRequestView, type UserView } from "@/lib/api";
+import { api, type AdminRequestView, type RequestStatusView, type UserView } from "@/lib/api";
 import { formatCount } from "@/lib/format";
 import { PORTAL_HOME } from "@/lib/pages";
 import { queries } from "@/lib/queries";
@@ -26,7 +26,6 @@ import {
   CompletedRow,
   DeclinedRow,
   WaitingRow,
-  type RequestStatus,
 } from "@/routes/admin/requests/request-row";
 
 const PARTS = { completed: "completed", declined: "declined" } as const;
@@ -94,7 +93,7 @@ function requesterNames(users: readonly UserView[] | undefined): (id: number) =>
 }
 
 function useRequestList(
-  status: RequestStatus,
+  status: RequestStatusView,
   refetchInterval: number | false = false,
 ): UseQueryResult<AdminRequestView[]> {
   return useQuery({

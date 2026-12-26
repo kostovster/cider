@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Search } from "lucide-react";
 
-import { api, isNotFound, type AdminRequestView } from "@/lib/api";
+import { api, isNotFound, type AdminRequestView, type RequestStatusView } from "@/lib/api";
 import { dotJoin, formatAgo, wholePercent } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { seasonsName } from "@/lib/seasons";
@@ -35,8 +35,6 @@ const SEARCHED_REQUEST_LISTS = [
   queryKeys.adminRequests("approved"),
   queryKeys.adminRequests("completed"),
 ];
-
-export type RequestStatus = "pending" | "approved" | "completed" | "declined";
 
 function libraryPath(request: AdminRequestView): string | null {
   return request.library_id == null ? null : titlePath(request.kind, request.library_id);
@@ -211,7 +209,7 @@ function Row({ layout, ...parts }: RowParts & { layout: Layout }) {
 
 function useInvalidate() {
   const queryClient = useQueryClient();
-  return (...statuses: RequestStatus[]) => {
+  return (...statuses: RequestStatusView[]) => {
     for (const status of statuses) {
       // invalidateQueries never rejects; a failed refetch shows in its section.
       void queryClient.invalidateQueries({ queryKey: queryKeys.adminRequests(status) });
