@@ -641,6 +641,55 @@ async fn a_file_landing_on_the_moving_album_during_the_pass_refuses_it_until_the
 }
 
 #[tokio::test]
+async fn a_marked_folder_on_a_disk_that_refuses_the_link_refuses_its_album() {
+    let shm = Path::new("/dev/shm");
+    if !shm.is_dir() {
+        return;
+    }
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let (_album, single) = album_and_single(&storage, &library).await;
+    let other_disk = TempDir::new_in(shm).expect("a folder on another disk");
+    let old = library
+        .path(FOLDER)
+        .join("02 - Feel It Out (Daluq mix).flac");
+    if std::fs::hard_link(&old, other_disk.path().join("probe")).is_ok() {
+        return;
+    }
+    storage
+        .root_folders()
+        .create(&NewRootFolder {
+            path: other_disk.path().display().to_string(),
+            media_type: MediaType::Music,
+            created_at: at(1),
+        })
+        .await
+        .expect("the other disk is a library folder too");
+    std::os::unix::fs::symlink(
+        other_disk.path(),
+        library.path("Phuturistix/Feel It Out (2003) [Single]"),
+    )
+    .expect("the marked folder lies on the other disk");
+
+    assert_eq!(summary(0, 1), split(&storage).await);
+
+    assert_eq!(
+        (
+            BTreeSet::new(),
+            Some(bytes_of(&old)),
+            vec![old.display().to_string()]
+        ),
+        (
+            names_in(other_disk.path()),
+            std::fs::read(&old).ok(),
+            recorded(&storage, single.tracks[0]).await,
+        ),
+        "no song is copied to the other disk; the album stays as it was",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
 async fn an_artist_folder_leading_out_of_the_root_refuses_its_album_and_another_moves() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = library(&storage).await;

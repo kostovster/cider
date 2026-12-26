@@ -6,8 +6,9 @@
 //! 2. **Atomic, never-overwrite commit.** If the final path
 //!    already exists it fails with [`FileOpError::DestinationExists`] rather than
 //!    clobbering it.
-//! 3. **Two-phase staging.** A file is placed whole under a staged name before it takes its own;
-//!    a failed operation removes what it staged.
+//! 3. **Two-phase staging.** A file that may be copied is placed whole under a staged name before
+//!    it takes its own, a second name by a hard link takes its own at once; a failed operation
+//!    removes what it staged or linked.
 //!
 //! Every operation here blocks a thread — a multi-gigabyte `std::fs::copy` for
 //! minutes. `ciderd` runs on a tokio multi-thread runtime, so the whole module's
@@ -25,6 +26,7 @@ pub(crate) mod aside;
 pub(crate) mod compare;
 pub(crate) mod delete;
 mod leftover;
+pub(crate) mod links;
 pub(crate) mod moves;
 pub(crate) mod orphans;
 pub(crate) mod probe;

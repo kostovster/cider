@@ -447,7 +447,11 @@ impl<'pool> ActivityEventRepo<'pool> {
             .map(|row| LeftName {
                 name: row.name,
                 stands: row.stands,
-                by: if row.moved { LeftBy::Move } else { LeftBy::Copy },
+                by: if row.moved {
+                    LeftBy::Move
+                } else {
+                    LeftBy::Copy
+                },
             })
             .collect())
     }

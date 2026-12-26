@@ -135,6 +135,25 @@ async fn a_second_name_goes_only_while_it_links_the_kept_file() {
 }
 
 #[tokio::test]
+async fn a_second_name_of_an_empty_file_goes_too() {
+    let root = TempDir::new().expect("root");
+    let kept = root.path().join("new.nfo");
+    let linked = root.path().join("old.nfo");
+    write(&kept, b"");
+    fs::hard_link(&kept, &linked).expect("a second name");
+
+    let deleted = delete_second_name(roots(&[&root]), linked.clone(), kept.clone())
+        .await
+        .expect("the second name is deleted");
+
+    assert_eq!(
+        (true, false, true),
+        (deleted, linked.exists(), kept.exists()),
+        "one file needs no bytes to be known as itself",
+    );
+}
+
+#[tokio::test]
 async fn a_copy_that_is_the_kept_file_itself_is_never_deleted() {
     let root = TempDir::new().expect("root");
     let downloads = TempDir::new().expect("downloads");

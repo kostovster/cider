@@ -25,6 +25,7 @@ mod partial;
 pub(crate) mod payload;
 // A module for the same reason as `folder_split`.
 pub mod rejudge;
+mod relocation;
 mod rescan;
 mod settling;
 pub mod tags;

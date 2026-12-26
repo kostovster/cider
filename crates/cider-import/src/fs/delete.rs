@@ -40,8 +40,8 @@ pub async fn delete_within_roots(
 }
 
 /// Delete the duplicate's copy inside `roots`; `false`, deleting nothing,
-/// unless its kept file is a non-empty regular file and the copy another
-/// regular file.
+/// unless its kept file is a regular file, non-empty or the copy's own under
+/// another name, and the copy another regular file.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when the copy lies in no root;
@@ -182,21 +182,26 @@ enum CopyRefusal {
 fn copy_stands_apart_blocking(copy: &Path, kept: &Path) -> Result<(), CopyRefusal> {
     let kept_meta = std::fs::metadata(kept).map_err(CopyRefusal::KeptUnreadable)?;
     let copy_meta = std::fs::symlink_metadata(copy).map_err(CopyRefusal::CopyUnreadable)?;
-    if !kept_meta.is_file() || kept_meta.len() == 0 {
+    let (kept_id, copy_id) = (FileIdentity::of(&kept_meta), FileIdentity::of(&copy_meta));
+    let one_file = kept_id.same_inode(copy_id);
+    // An empty file says nothing of another one, only of itself.
+    if !kept_meta.is_file() || (kept_meta.len() == 0 && !one_file) {
         return Err(CopyRefusal::KeptNotStanding);
     }
     if !copy_meta.is_file() {
         return Err(CopyRefusal::CopyNotAFile);
     }
-    let (kept_id, copy_id) = (FileIdentity::of(&kept_meta), FileIdentity::of(&copy_meta));
-    if kept_id.same_inode(copy_id) && !kept_id.is_shared() {
+    if one_file && !kept_id.is_shared() {
         return Err(CopyRefusal::SoleName);
     }
-    let resolve = |path: &Path| std::fs::canonicalize(path).map_err(CopyRefusal::Unresolved);
-    if resolve(copy)? == resolve(kept)? {
+    if one_path_blocking(copy, kept).map_err(CopyRefusal::Unresolved)? {
         return Err(CopyRefusal::Itself);
     }
     Ok(())
+}
+
+fn one_path_blocking(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
 }
 
 pub(super) fn delete_blocking(path: &Path) -> Result<(), FileOpError> {
