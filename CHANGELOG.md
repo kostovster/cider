@@ -13,6 +13,32 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.74.0
+
+**Nothing to do** before or after the update, and no migration runs. Look once into your downloads folders and your download clients for downloads of titles you have deleted, finished or still running: earlier versions left them there (the second change below).
+
+**If you use scripts,** deleting a title now also removes what cider was still downloading for it (the second change), and three calls answer an empty or unknown word differently (the last two changes).
+
+**To go back to v0.73.0**, start its image. The database needs nothing: this version writes nothing v0.73.0 cannot read. A download this version removed stays removed.
+
+- **cider no longer downloads an album again and again for one song it can never take in.** When an album missed a song and every copy people offer on Soulseek has another length than MusicBrainz lists for it, cider downloaded each person's whole copy once and then refused that song. It now compares the lengths before the download, where the copy states one and its file name gives the track's number, and starts no such download. The log names the song and both lengths. The song stays missing until MusicBrainz lists the right length or a copy that fits turns up. The release list still shows every copy, but the import of one you pick there refuses that song as before.
+- **A deleted title takes its downloads with it.** When you delete a film, a series, an album or an artist, with its files or without, cider now also removes what it was still downloading for it, with the files, from every download client. The watched-media cleanup does the same when it deletes a film, and so does the merge of two albums that are one work. Before, such a download ran on to the end and its files stayed for good. A download that another title still waits for stays. If a client cannot remove one, the log says so with a warning, and you remove it there by hand.
+- A request is finished even when the browser is gone. When someone closed the page or lost the connection in the moment after asking for a film or series, cider could stop half way: the request stayed on "Waiting for approval" although that person's requests are approved by themselves, and the title could stand in the library as "Not monitored", so cider did not search for it. An approval by the operator could stop the same way. Once cider has begun on either, it now finishes it whatever the browser does. A request that is stuck from before is approved with Approve in Requests.
+- **The question before the cleanup starts deleting no longer says "No run has happened yet." when it does not know.** It waits for the list of runs, and when that cannot be read it says so.
+- A movie's Edit dialog opens with the movie's own quality profile and root folder again. After a change you had cancelled, or a save that was refused, it still showed that choice the next time, and Save would have stored it.
+- An open page catches up by itself after cider restarted or the connection was lost: the library, Home, Downloads and the library scan are read again. Until now Home and Downloads followed within a minute, but the library only with its next change or once you came back to the window. "Search all" in Music no longer stays off with its old count, until you reload the page, when cider restarted during such a search.
+- A question such as "Delete this file?" closes with what it showed. Until now it shrank to an empty box with a red "Confirm" for a moment as it closed, and on the phone it jumped to the middle of the screen. The release list, the ⌘K search and the setup guide's Add indexer and Add download client lost their content the same way, and the calendar feed a link you had just made.
+- **Larger text in the browser.** The text of every button now grows with the text size you set. On a narrow phone with very large text the request pages, My requests, Settings, Downloading and the first-run guide fit the screen, without scrolling sideways.
+- **The blocklist on the phone** shows each title and release name whole, on as many lines as it needs, instead of cutting them with "…".
+- The top of a series page left open no longer says that an episode is still to air, "S2E9 airs Fri 13 Nov" for example, once that time has passed.
+- "Add root folder" keeps its path field and Browse off while a folder is being added, so the same add cannot be sent twice.
+- The log is shorter and says more:
+  - It no longer repeats for every imported file that it is copied instead of hard-linked. Where the library lies on another disk than the downloads, cider says so once per download client and library folder, at each start and after you change one of them.
+  - It no longer warns every week that the releases of Various Artists cannot be read. That list is far too long, and cider no longer asks MusicBrainz for it.
+  - When cider leaves a music file where it is because it could not write its tags or place it, the warning says why.
+- **If you use scripts:** the [description of the API](docs/openapi.snapshot.json) says more of what cider takes. The filters `media` of `GET /api/activity`, `show` of `GET /api/activity/days`, `status` of `GET /api/admin/requests` and of `GET /api/series`, and `mode` of `POST /api/cleanup/run` list the words they accept. Every operation states its sign-in: the API key or a session for most, the session alone for the request pages, for managing the accounts and for your own password and sessions. A word that is not in the list answers 400 as before, with a shorter message; for the `status` of the series list this is new, it answered an empty list until now.
+- `GET /api/artists/lookup` and `GET /api/albums/lookup` answer an empty list when `query` is empty or blank, and no longer ask MusicBrainz. Until now they answered 502 and wrote errors to the log.
+
 ## v0.73.0
 
 This version runs migration 0136: take the snapshot above first. It adds one index to the record of how your indexers answered each search, changes no data and takes less than a second.
