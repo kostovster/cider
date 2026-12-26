@@ -34,8 +34,7 @@ use crate::ws::EventHub;
     responses(
         (status = 200, description = "The episode's acquisition status", body = AcquisitionStatusView),
         (status = 404, description = "No such episode")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn episode_acquisition(
     State(storage): State<Storage>,

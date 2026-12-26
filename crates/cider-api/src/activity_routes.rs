@@ -228,8 +228,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
         (status = 200, description = "One newest-first page of the activity timeline", body = ActivityPage),
         (status = 400, description = "A malformed cursor, or a media or kind the timeline does not serve"),
         (status = 401, description = "The request is unauthenticated")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_activity(
     State(storage): State<Storage>,
@@ -402,8 +401,7 @@ pub struct DaysQuery {
         (status = 200, description = "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed", body = TitleDaysPage),
         (status = 400, description = "A malformed cursor, or a show the read does not serve"),
         (status = 401, description = "The request is unauthenticated")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_activity_days(
     State(storage): State<Storage>,

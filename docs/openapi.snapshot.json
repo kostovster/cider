@@ -11541,11 +11541,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/activity` — one newest-first page of the activity timeline.",
         "tags": [
           "activity"
@@ -11603,11 +11598,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
         "tags": [
           "activity"
@@ -11655,11 +11645,6 @@
             "description": "Unknown status filter"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/admin/requests` — the review queue, optionally filtered by status\nand/or a title substring.",
         "tags": [
           "request-admin"
@@ -11708,11 +11693,6 @@
             "description": "Target library disabled or missing its root folder or quality profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/admin/requests/{id}/approve` — approve as the operator.",
         "tags": [
           "request-admin"
@@ -11762,11 +11742,6 @@
             "description": "Request is not pending"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/admin/requests/{id}/decline` — decline with a reason.",
         "tags": [
           "request-admin"
@@ -12179,11 +12154,6 @@
             "description": "No such album"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/acquisition` — why an album is or is not downloading.",
         "tags": [
           "albums"
@@ -13419,11 +13389,6 @@
             "description": "Blocklist entries"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/blocklist` — list every blocklisted release, most recent first.",
         "tags": [
           "blocklist"
@@ -13453,11 +13418,6 @@
             "description": "No such blocklist entry"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/blocklist/{release_id}` — clear one entry so a later search can\nre-grab the release. Removing an absent release is a `404`.",
         "tags": [
           "blocklist"
@@ -13653,11 +13613,6 @@
             "description": "Missing or invalid api key"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/calendar/tokens` — list calendar tokens, redacted.",
         "tags": [
           "calendar"
@@ -13690,11 +13645,6 @@
             "description": "Missing or invalid api key"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/calendar/tokens` — mint a calendar-feed token.",
         "tags": [
           "calendar"
@@ -13724,11 +13674,6 @@
             "description": "Missing or invalid api key"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/calendar/tokens/{id}` — revoke a calendar token.",
         "tags": [
           "calendar"
@@ -14218,11 +14163,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
@@ -14259,11 +14199,6 @@
             "description": "No such episode"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/episodes/{id}/acquisition` — why an episode is or is not\ndownloading, with its season.",
         "tags": [
           "series"
@@ -14308,11 +14243,6 @@
             "description": "Path inside a root does not exist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/fs/browse` — list the immediate sub-directories of a path.",
         "tags": [
           "fs"
@@ -14347,11 +14277,6 @@
             "description": "No enabled download client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/grab` — push a release to the download client + record history.",
         "tags": [
           "search"
@@ -14376,11 +14301,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/home`: Home's attention conditions and library totals.",
         "tags": [
           "home"
@@ -15044,11 +14964,6 @@
             "description": "The matching titles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/library/search` — the library's titles whose name matches `q`.",
         "tags": [
           "library"
@@ -15975,11 +15890,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/acquisition` — why a movie is or is not downloading.",
         "tags": [
           "movies"
@@ -16681,11 +16591,6 @@
             "description": "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/queue` — the enabled download clients' queues, as last read.",
         "tags": [
           "queue"
@@ -16726,11 +16631,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/queue/{id}` — remove a queue item, optionally with its files.",
         "tags": [
           "queue"
@@ -16767,11 +16667,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id, read\nfrom every enabled client.",
         "tags": [
           "queue"
@@ -16800,11 +16695,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/queue/{id}/pause` — pause a queue item.",
         "tags": [
           "queue"
@@ -16833,11 +16723,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/queue/{id}/resume` — resume a queue item.",
         "tags": [
           "queue"
@@ -17502,11 +17387,6 @@
             "description": "Ranked releases with score breakdown, and the indexers that failed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/search` — fan out across the enabled indexers and rank.",
         "tags": [
           "search"

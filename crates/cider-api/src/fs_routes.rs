@@ -115,8 +115,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
         (status = 400, description = "Path is a file, or a folder cider may not open"),
         (status = 403, description = "Path is outside every folder the picker lists, or in cider's own data folder"),
         (status = 404, description = "Path inside a root does not exist")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn browse(
     State(storage): State<Storage>,

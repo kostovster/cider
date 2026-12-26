@@ -97,8 +97,7 @@ pub fn operator_routes() -> OperatorRoutes {
     path = "/api/library/search",
     tag = "library",
     params(LibrarySearchParams),
-    responses((status = 200, description = "The matching titles", body = [LibraryHitView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "The matching titles", body = [LibraryHitView]))
 )]
 pub async fn search_library(
     State(movies): State<Option<Arc<dyn MovieLibrary>>>,

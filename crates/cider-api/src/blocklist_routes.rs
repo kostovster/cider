@@ -101,8 +101,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/blocklist",
     tag = "blocklist",
-    responses((status = 200, description = "Blocklist entries", body = [BlocklistEntryView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Blocklist entries", body = [BlocklistEntryView]))
 )]
 pub async fn list_blocklist(
     State(storage): State<Storage>,
@@ -127,8 +126,7 @@ pub async fn list_blocklist(
     responses(
         (status = 204, description = "Removed"),
         (status = 404, description = "No such blocklist entry")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_blocklist_entry(
     State(storage): State<Storage>,

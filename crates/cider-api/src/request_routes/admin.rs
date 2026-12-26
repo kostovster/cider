@@ -195,8 +195,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     responses(
         (status = 200, description = "The request queue", body = [AdminRequestView]),
         (status = 400, description = "Unknown status filter")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_requests(
     State(storage): State<cider_storage::Storage>,
@@ -235,8 +234,7 @@ pub async fn list_requests(
         (status = 422, description = "The metadata provider does not list a season asked for; the request stays pending"),
         (status = 502, description = "Library or metadata provider failure"),
         (status = 503, description = "Target library disabled or missing its root folder or quality profile")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn approve_request(
     State(storage): State<cider_storage::Storage>,
@@ -268,8 +266,7 @@ pub async fn approve_request(
         (status = 200, description = "The declined request", body = AdminRequestView),
         (status = 404, description = "No such request"),
         (status = 409, description = "Request is not pending")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn decline_request(
     State(storage): State<cider_storage::Storage>,

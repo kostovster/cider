@@ -25,8 +25,7 @@ use crate::ws::EventHub;
     responses(
         (status = 200, description = "The album's acquisition status", body = AcquisitionStatusView),
         (status = 404, description = "No such album")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn album_acquisition(
     State(storage): State<Storage>,
