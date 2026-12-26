@@ -223,7 +223,6 @@ pub use search_outcome::{
     SearchEnd, SearchOutcomeReason, SourceNames, TargetSearchOutcome,
 };
 pub use season::{NewSeason, SeasonRepo};
-pub(crate) use series::status_to_str as series_status_to_str;
 pub use series::{
     AliasRefusal, AliasWrite, NewSeasonWithEpisodes, NewSeries, OwnedFiles, RefreshedSeries,
     SeriesMetadataPatch, SeriesRepo, SeriesUpdate,

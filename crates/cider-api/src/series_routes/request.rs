@@ -6,7 +6,7 @@
 //! every field to a *path* parameter, which silently ships a wrong spec.
 
 use cider_common::error::CiderError;
-use cider_core::{SeriesAlias, SeriesStatus, TmdbId};
+use cider_core::{SeriesAlias, TmdbId};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
@@ -42,7 +42,7 @@ impl From<SeriesListParams> for cider_storage::SeriesFilter {
             monitored: params.monitored,
             root_folder_id: params.root_folder_id,
             quality_profile_id: params.quality_profile_id,
-            status: params.status.map(Into::into),
+            status: params.status.map(|status| status.as_str().to_owned()),
             title_contains: params.q,
         }
     }
@@ -57,12 +57,13 @@ pub enum SeriesStatusInput {
     Upcoming,
 }
 
-impl From<SeriesStatusInput> for SeriesStatus {
-    fn from(input: SeriesStatusInput) -> Self {
-        match input {
-            SeriesStatusInput::Continuing => Self::Continuing,
-            SeriesStatusInput::Ended => Self::Ended,
-            SeriesStatusInput::Upcoming => Self::Upcoming,
+impl SeriesStatusInput {
+    // The word `series.status` stores.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Continuing => "continuing",
+            Self::Ended => "ended",
+            Self::Upcoming => "upcoming",
         }
     }
 }
