@@ -13,7 +13,7 @@ use sqlx::SqliteConnection;
 use super::convert::{
     datetime_to_unix, str_to_mb, str_to_mb_opt, unix_to_datetime, unix_to_datetime_opt, write_error,
 };
-use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
+use super::title_delete::{self, DeletedTitle, LeftDownloads};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -489,26 +489,26 @@ impl<'a> ArtistRepo<'a> {
     /// before the albums go, each open grab of any of its albums is retired as
     /// failed with the reason "its library title was deleted", and the delete
     /// clears those albums from every grab, blocklist and refusal row naming
-    /// one. A retired grab's download stays on its client and is logged at WARN
-    /// once the delete commits.
+    /// one. Answers the downloads the retired grabs left, for the caller to
+    /// remove.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = delete_with(&mut tx, id).await?;
+        let left = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(left)
     }
 
     /// Delete artist `id` as the operator does: everything an artist delete
     /// removes goes, and the artist's MusicBrainz id is recorded as removed
-    /// from the library, in one transaction.
+    /// from the library, in one transaction. Answers what an artist delete
+    /// does.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete_by_operator(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete_by_operator(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         sqlx::query(
             "INSERT INTO deleted_artists (mb_id)
@@ -518,10 +518,9 @@ impl<'a> ArtistRepo<'a> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        let retired = delete_with(&mut tx, id).await?;
+        let left = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(left)
     }
 
     fn decode_row(row: ArtistRow) -> Result<Artist, StorageError> {
@@ -588,15 +587,12 @@ async fn monitor_albums(
     Ok(refusal)
 }
 
-async fn delete_with(
-    conn: &mut SqliteConnection,
-    id: i64,
-) -> Result<RetiredOpenGrabs, StorageError> {
-    let retired = title_delete::retire_open(&mut *conn, DeletedTitle::ArtistAlbums(id)).await?;
+async fn delete_with(conn: &mut SqliteConnection, id: i64) -> Result<LeftDownloads, StorageError> {
+    let left = title_delete::retire_open(&mut *conn, DeletedTitle::ArtistAlbums(id)).await?;
     sqlx::query!("DELETE FROM artists WHERE id = ?1", id)
         .execute(&mut *conn)
         .await?;
-    Ok(retired)
+    Ok(left)
 }
 
 #[cfg(test)]

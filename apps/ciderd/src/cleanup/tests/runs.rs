@@ -13,6 +13,7 @@ use cider_events::{BusConfig, EventBus, NoopLibraryPublisher, SafeWebhookUrl, Su
 use cider_http::error::HttpError;
 use cider_http::test_util as http_test_util;
 use cider_mediaserver::PlexError;
+use cider_search::AdapterCache;
 use cider_storage::test_util::{TestStorage, storage, store_raw_watch_accounts};
 use cider_storage::{CleanupSettingsUpdate, Storage};
 use jiff::Timestamp;
@@ -240,6 +241,7 @@ async fn cider_s_own_limit_never_holds_a_long_watch_history_for_a_minute() {
     .map(Arc::new);
     let engine = CleanupEngine::new(
         storage.clone(),
+        AdapterCache::default(),
         event_bus(),
         Arc::new(NoopLibraryPublisher),
         plex,
@@ -418,6 +420,7 @@ async fn a_scheduled_run_that_waited_cleans_nothing_once_the_policy_is_off() {
 fn engine_asking_once(storage: &Storage, server: &MockServer) -> CleanupEngine {
     CleanupEngine::new(
         storage.clone(),
+        AdapterCache::default(),
         event_bus(),
         Arc::new(NoopLibraryPublisher),
         Some(Arc::new(plex_asked(server, 1))),
@@ -729,6 +732,7 @@ fn a_plex_failure_reads_as_cider_s_own_sentence_and_never_as_what_plex_said() {
 fn engine_for(storage: &Storage, server: &MockServer) -> CleanupEngine {
     CleanupEngine::new(
         storage.clone(),
+        AdapterCache::default(),
         event_bus(),
         Arc::new(NoopLibraryPublisher),
         Some(Arc::new(plex_for(server))),

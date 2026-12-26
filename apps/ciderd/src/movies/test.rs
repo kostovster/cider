@@ -1,24 +1,25 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use cider_api::{MovieLibrary, SearchMissingSummary};
 use cider_common::base_url::BaseUrl;
-use cider_core::{MovieHistoryKind, TmdbId};
+use cider_core::{GrabTargetKind, MovieHistoryKind, TmdbId};
 use cider_download::{DownloadClientAuthKind, DownloadClientKind};
 use cider_events::{BusConfig, EventBus};
 use cider_import::{AddMovie, ImportError, SearchResult};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_search::{AdapterCache, ReleaseSearchView};
 use cider_storage::test_util::{self, TestStorage, at, seed_title, storage};
-use cider_storage::{MovieFilter, NewDownloadClient, Storage};
+use cider_storage::{GrabTarget, MovieFilter, NewDownloadClient, Storage};
 use cider_test_support::mocks::{QBIT_INFO_HASH, tv_newznab_mock};
 use tempfile::TempDir;
 use url::Url;
-use wiremock::MockServer;
+use wiremock::{MockServer, ResponseTemplate};
 
 use crate::acquire::shared::test::{
     ALWAYS_BLOCKED_CLIENT_URL, SOULSEEK_URL, qbit_adds, recorded_clients, seed_client,
 };
-use crate::acquire::test_support::dialling_cache;
+use crate::acquire::test_support::{TorrentUnderWay, dialling_cache};
 
 use super::MovieCollaborators;
 use super::test_support::{
@@ -773,6 +774,31 @@ async fn movie_search_missing_runs_while_another_client_is_permitted() {
         "the wanted movie was searched",
     );
     storage.close().await;
+}
+
+#[tokio::test]
+async fn a_movie_delete_never_waits_for_the_client_its_download_leaves() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let movie_id = seed_movie(&storage).await;
+    let movie = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: movie_id,
+    };
+    let silent = ResponseTemplate::new(200).set_delay(Duration::from_mins(1));
+    let torrent = TorrentUnderWay::grabbed_for(&storage, movie, silent).await;
+    let collaborators = quiet_collaborators(&storage);
+
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        collaborators.delete(movie_id, false),
+    )
+    .await
+    .expect("the delete is answered while the client says nothing")
+    .expect("the movie is deleted");
+
+    let held = storage.movies().by_id(movie_id).await.expect("the read");
+    assert!(held.is_none(), "the movie is gone");
+    torrent.is_removed_with_its_files().await;
 }
 
 // Production runs qBittorrent id 1 beside Soulseek id 2, and every movie

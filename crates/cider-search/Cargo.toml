@@ -33,8 +33,9 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 # `net` resolves a release URL's hostname so every address it names is checked
-# against the egress policy before the `.torrent` is fetched.
-tokio = { workspace = true, features = ["net"] }
+# against the egress policy before the `.torrent` is fetched; `rt` runs the
+# removal of a deleted title's downloads on a task of its own.
+tokio = { workspace = true, features = ["net", "rt"] }
 tracing = { workspace = true }
 url = { workspace = true }
 utoipa = { workspace = true }

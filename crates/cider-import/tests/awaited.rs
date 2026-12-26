@@ -217,7 +217,7 @@ async fn a_movie_deleted_while_its_import_waits_for_the_turn_leaves_no_file() {
     let turn = adoptions.turn().await;
     let mut import = std::pin::pin!(pipeline.import_file(&source, &hint, &[], at(300)));
     assert!(!common::finishes_unheld(import.as_mut()).await);
-    library
+    let _ = library
         .storage
         .movies()
         .delete(movie)
@@ -246,7 +246,7 @@ async fn a_series_deleted_while_its_import_waits_for_the_turn_leaves_no_file() {
     let mut import =
         std::pin::pin!(pipeline.import_file(&source, None, QualityTier::Unknown, None, at(300)));
     assert!(!common::finishes_unheld(import.as_mut()).await);
-    library
+    let _ = library
         .storage
         .series()
         .delete(series)

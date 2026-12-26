@@ -16,7 +16,7 @@ use super::convert::{
     unix_to_datetime, unix_to_datetime_opt, url_to_string_opt, write_error,
 };
 use super::grab_target::GrabTarget;
-use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
+use super::title_delete::{self, DeletedTitle, LeftDownloads};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::where_builder::MovieFilter;
@@ -674,17 +674,16 @@ impl<'a> MovieRepo<'a> {
     /// `ON DELETE CASCADE`). In the same transaction, each open grab of the
     /// movie is retired as failed with the reason "its library title was
     /// deleted", and the delete clears the movie from every grab, blocklist and
-    /// refusal row naming it. A retired grab's download stays on its client and
-    /// is logged at WARN once the delete commits.
+    /// refusal row naming it. Answers the downloads the retired grabs left, for
+    /// the caller to remove.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = delete_with(&mut tx, id).await?;
+        let left = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(left)
     }
 
     /// The titles of the movies among `ids`, by id; an absent id is left out.
@@ -775,24 +774,24 @@ impl<'a> MovieRepo<'a> {
     }
 }
 
-/// Delete movie `id` with all it owns, once its open grabs, which it returns, are
-/// retired. The caller commits.
+/// Delete movie `id` with all it owns, once its open grabs are retired, and answer
+/// the downloads they left. The caller commits.
 ///
 /// # Errors
 /// [`StorageError::Query`] on a query failure.
 pub(super) async fn delete_with(
     conn: &mut SqliteConnection,
     id: i64,
-) -> Result<RetiredOpenGrabs, StorageError> {
+) -> Result<LeftDownloads, StorageError> {
     let deleted = DeletedTitle::One(GrabTarget {
         kind: GrabTargetKind::Movie,
         id,
     });
-    let retired = title_delete::retire_open(&mut *conn, deleted).await?;
+    let left = title_delete::retire_open(&mut *conn, deleted).await?;
     sqlx::query!("DELETE FROM movies WHERE id = ?1", id)
         .execute(&mut *conn)
         .await?;
-    Ok(retired)
+    Ok(left)
 }
 
 /// Monitor movie `id` while it holds no file; one holding a file keeps its flag.

@@ -544,13 +544,13 @@ async fn the_files_of_an_album_or_artist_the_operator_deleted_stay_unrecorded() 
         let library = library(&storage, (MINX.0, Some(MINX.1)), true).await;
         flac(&library.own_name(), MINX.1, named(2, MINX.0));
         if artist_too {
-            storage
+            let _ = storage
                 .artists()
                 .delete_by_operator(library.album.artist_id)
                 .await
                 .expect("delete the artist");
         } else {
-            storage
+            let _ = storage
                 .albums()
                 .delete_by_operator(library.album.id)
                 .await

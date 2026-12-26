@@ -58,7 +58,7 @@ impl CiderScanPipeline {
         let adopted = self
             .adopt_into_album(bundle, album, release_group, unit, now)
             .await;
-        let is_new = self.remove_fileless(created).await.any();
+        let is_new = self.remove_fileless(bundle, created).await.any();
         let landed = matches!(
             &adopted,
             Ok(MusicAdoption::Adopted(files)) if matches!(files.landing, Landing::Recorded { .. })
@@ -155,7 +155,7 @@ impl CiderScanPipeline {
             .await
             .map(|add| add.map(|add| MusicTarget::of(add, created)));
         if !matches!(target, Ok(Ok(MusicTarget::Album { .. }))) {
-            self.remove_fileless(created).await;
+            self.remove_fileless(bundle, created).await;
         }
         Ok(target??)
     }
@@ -394,22 +394,26 @@ impl CiderScanPipeline {
         Ok(Some(answers::describe_held_track(&track, file_ms, held_by)))
     }
 
-    async fn remove_fileless(&self, created: CreatedRows) -> CreatedRows {
+    async fn remove_fileless(
+        &self,
+        bundle: &MusicCollaborators,
+        created: CreatedRows,
+    ) -> CreatedRows {
         let mut kept = CreatedRows::default();
         if let Some(album_id) = created.album
-            && !self.remove_album_if_fileless(album_id).await
+            && !self.remove_album_if_fileless(bundle, album_id).await
         {
             kept.album = Some(album_id);
         }
         if let Some(artist_id) = created.artist
-            && !self.remove_artist_if_empty(artist_id).await
+            && !self.remove_artist_if_empty(bundle, artist_id).await
         {
             kept.artist = Some(artist_id);
         }
         kept
     }
 
-    async fn remove_album_if_fileless(&self, album_id: i64) -> bool {
+    async fn remove_album_if_fileless(&self, bundle: &MusicCollaborators, album_id: i64) -> bool {
         let held = self
             .storage
             .track_files()
@@ -417,7 +421,10 @@ impl CiderScanPipeline {
             .await;
         let removed = match held {
             Ok(held) if !held.is_empty() => Ok(false),
-            Ok(_) => self.storage.albums().delete(album_id).await.map(|()| true),
+            Ok(_) => self.storage.albums().delete(album_id).await.map(|left| {
+                bundle.remove_left_downloads(left);
+                true
+            }),
             Err(err) => Err(err),
         };
         removed.unwrap_or_else(|err| {
@@ -430,14 +437,14 @@ impl CiderScanPipeline {
         })
     }
 
-    async fn remove_artist_if_empty(&self, artist_id: i64) -> bool {
+    async fn remove_artist_if_empty(&self, bundle: &MusicCollaborators, artist_id: i64) -> bool {
         let removed = match self.storage.albums().by_artist(artist_id).await {
-            Ok(albums) if albums.is_empty() => self
-                .storage
-                .artists()
-                .delete(artist_id)
-                .await
-                .map(|()| true),
+            Ok(albums) if albums.is_empty() => {
+                self.storage.artists().delete(artist_id).await.map(|left| {
+                    bundle.remove_left_downloads(left);
+                    true
+                })
+            }
             Ok(_) => Ok(false),
             Err(err) => Err(err),
         };

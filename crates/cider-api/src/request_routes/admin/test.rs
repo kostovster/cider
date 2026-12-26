@@ -414,7 +414,7 @@ async fn admin_list_requests_links_each_tracked_title_to_its_library_row() {
     assert_eq!(serde_json::json!(movie.id), linked[&550]);
     assert_eq!(serde_json::json!(series.id), linked[&81189]);
 
-    storage
+    let _ = storage
         .movies()
         .delete(movie.id)
         .await

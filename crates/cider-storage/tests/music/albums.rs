@@ -191,7 +191,7 @@ async fn album_delete_removes_the_row() {
         .create(&new_album(artist_id, ALBUM_MB, "OK Computer"))
         .await
         .expect("create");
-    repo.delete(created.id).await.expect("delete");
+    let _ = repo.delete(created.id).await.expect("delete");
     assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
 }
 

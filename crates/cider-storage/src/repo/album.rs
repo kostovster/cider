@@ -15,7 +15,7 @@ use super::convert::{
 };
 use super::grab_target::GrabTarget;
 use super::search_outcome::{self, CycleItems, SearchCycle};
-use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
+use super::title_delete::{self, DeletedTitle, LeftDownloads};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -747,16 +747,16 @@ impl AlbumRepo<'_> {
 
     /// Delete album `id` with its tracks, files and history, in one transaction
     /// that retires its open grabs as failed and clears the album from every
-    /// grab, blocklist and refusal row naming it.
+    /// grab, blocklist and refusal row naming it. Answers the downloads those
+    /// grabs left, for the caller to remove.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = remove_with(&mut tx, id).await?;
+        let left = remove_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(left)
     }
 
     /// The title and artist name of the albums among `ids`, by id; an absent id
@@ -887,17 +887,14 @@ where
     Ok(result.rows_affected() == 1)
 }
 
-async fn remove_with(
-    conn: &mut SqliteConnection,
-    id: i64,
-) -> Result<RetiredOpenGrabs, StorageError> {
+async fn remove_with(conn: &mut SqliteConnection, id: i64) -> Result<LeftDownloads, StorageError> {
     let deleted = DeletedTitle::One(GrabTarget {
         kind: GrabTargetKind::Album,
         id,
     });
-    let retired = title_delete::retire_open(&mut *conn, deleted).await?;
+    let left = title_delete::retire_open(&mut *conn, deleted).await?;
     sqlx::query!("DELETE FROM albums WHERE id = ?1", id)
         .execute(&mut *conn)
         .await?;
-    Ok(retired)
+    Ok(left)
 }

@@ -132,7 +132,7 @@ async fn a_stale_retirement_writes_nothing_against_the_movie_that_took_the_freed
         "hash-stale",
     )
     .await;
-    storage
+    let _ = storage
         .movies()
         .delete(movie_id)
         .await

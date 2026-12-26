@@ -1847,7 +1847,7 @@ async fn a_series_deleted_mid_download_retires_its_grab_without_blocklisting() {
     let (storage, series_id, episodes, _dirs) = seeded_tv(1).await;
     let collaborators = tv_collaborators(&storage);
     seed_series_grab(&storage, series_id, &episodes, "hash-gone", "rid-gone").await;
-    storage
+    let _ = storage
         .series()
         .delete(series_id)
         .await

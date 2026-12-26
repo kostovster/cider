@@ -50,7 +50,7 @@ async fn a_track_failure_is_written_only_while_the_grab_still_names_its_album() 
         "the failure is written while the grab names the album",
     );
 
-    storage.albums().delete(album).await.expect("delete album");
+    let _ = storage.albums().delete(album).await.expect("delete album");
     let newcomer = seed_album(&storage, artist, SECOND_ALBUM_MB, "Meddle").await;
     assert_eq!(album, newcomer, "the freed id is reused");
     let newcomer_track = storage

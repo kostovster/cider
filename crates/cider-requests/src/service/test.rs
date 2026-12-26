@@ -17,9 +17,9 @@ use cider_events::{
 };
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{
-    ApprovedTitle, GrabTarget, LeftDownload, NewEpisode, NewGrab, NewMovie, NewQualityProfile,
-    NewRequest, NewRootFolder, NewSeason, NewSeries, RequestDecision, Storage, TakenBack,
-    UserUpdate,
+    ApprovedTitle, GrabTarget, LeftDownload, LeftDownloads, NewEpisode, NewGrab, NewMovie,
+    NewQualityProfile, NewRequest, NewRootFolder, NewSeason, NewSeries, RequestDecision, Storage,
+    TakenBack, UserUpdate,
 };
 use cider_test_support::fault;
 
@@ -257,7 +257,8 @@ impl LibraryRows {
 
     async fn delete_movie(&self, tmdb_id: TmdbId) {
         let id = self.movie_id(tmdb_id).await.expect("movie row");
-        self.storage
+        let _ = self
+            .storage
             .movies()
             .delete(id)
             .await
@@ -266,7 +267,8 @@ impl LibraryRows {
 
     async fn delete_series(&self, tvdb_id: TvdbId) {
         let id = self.series_id(tvdb_id).await.expect("series row");
-        self.storage
+        let _ = self
+            .storage
             .series()
             .delete(id)
             .await
@@ -2326,10 +2328,10 @@ async fn taking_a_request_back_tells_open_pages_and_returns_its_downloads() {
         };
         assert_eq!(
             (
-                vec![LeftDownload {
+                LeftDownloads(BTreeSet::from([LeftDownload {
                     download_client: 1,
                     external_id: "hash".to_owned(),
-                }],
+                }])),
                 vec![
                     LibraryChange::new(MediaType::Movies, LibraryChangeAction::Added, movie_id),
                     LibraryChange::new(MediaType::Movies, action, movie_id),
