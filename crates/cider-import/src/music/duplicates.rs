@@ -7,16 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cider_core::{
-    Album, FileTitle, MediaType, QualityProfile, QualityTier, SlotTitle, Track, TrackFile,
-};
+use cider_core::{Album, MediaType, QualityProfile, QualityTier, Track, TrackFile};
 use cider_storage::Storage;
 
-use super::matching::{self, AS_WRITTEN, CandidateTrack, SlotMatch};
-use super::parse::{self, FilePlacement, MusicTags};
+use super::matching::{self, CandidateTrack, SlotMatch};
+use super::parse::{self, MusicTags};
 use super::payload;
 use crate::error::ImportError;
-use crate::landing;
 use crate::place::{self, TitleFolder};
 use crate::reference;
 use crate::settle::fingerprint::{Listener, Program};
@@ -532,7 +529,7 @@ impl HeldFile {
     ) -> Result<Self, ImportError> {
         let path = PathBuf::from(&row.path);
         let facts = parse::read_tags_and_size(&path).await?;
-        let title_as_written = title_as_written(&path, &facts.tags, track, candidates);
+        let title_as_written = matching::title_as_written(&path, &facts.tags, track, candidates);
         let copy = slot_copy(
             &path,
             &facts.tags,
@@ -852,7 +849,8 @@ impl LibraryCopies {
             .map(|candidate| &candidate.track)
             .find(|track| track.id == named.track_id)?;
         let held = held_album.held.held_file(named.track_id)?.copy.clone();
-        let as_written = title_as_written(source.path, source.tags, track, &held_album.candidates);
+        let as_written =
+            matching::title_as_written(source.path, source.tags, track, &held_album.candidates);
         let claim =
             held_album
                 .held
@@ -881,7 +879,8 @@ impl LibraryCopies {
             }) else {
                 continue;
             };
-            let as_written = title_as_written(source, file_tags, track, &held_album.candidates);
+            let as_written =
+                matching::title_as_written(source, file_tags, track, &held_album.candidates);
             let copy = held_album
                 .held
                 .copy_of(source, file_tags, size, track, as_written);
@@ -1028,25 +1027,6 @@ impl Namesakes {
             })
             .collect())
     }
-}
-
-pub(super) fn title_as_written(
-    source: &Path,
-    tags: &MusicTags,
-    track: &Track,
-    candidates: &[CandidateTrack],
-) -> bool {
-    let placement = FilePlacement::read(source, &landing::file_stem_lossy(source));
-    let slot = matching::placed(candidates, &placement, tags);
-    slot.disc == track.disc_number
-        && slot.track == Some(track.track_number)
-        && tags
-            .title
-            .as_deref()
-            .and_then(|title| FileTitle::new(title, slot.track))
-            .is_some_and(|title| {
-                title.decorations_to_agree(&SlotTitle::new(&track.title)) == Some(AS_WRITTEN)
-            })
 }
 
 fn base_title(title: &str) -> String {
