@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
+use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::Duration;
 
-use cider_core::{MbId, Track, TrackMetadata};
+use cider_core::{Album, MbId, Track, TrackMetadata};
 use cider_metadata::{MetadataError, TrackListings};
 
 use super::import::ResolvedFile;
 use super::outcome::MusicImportOutcome;
+use super::parse::{FilePlacement, MusicTags};
 use crate::error::ImportError;
+use crate::landing;
 
 const OWN_NUMBER_TOLERANCE: Duration = Duration::from_secs(10);
 
@@ -123,6 +126,95 @@ impl<'file> Asked<'file> {
         };
         Ok(listed.as_slice())
     }
+
+    // By the import's rule, but an unanswered listing judges nothing.
+    async fn judge(&mut self, source: &dyn TrackListings, claim: OwnNumber<'file>) -> OwnLength {
+        match claim.track.duration_ms {
+            Some(track_ms) if !lands(claim.length, track_ms, &[]) => match self
+                .lengths(source, claim, track_ms, Reading::Answered)
+                .await
+            {
+                Ok(listed) if lands(claim.length, track_ms, &listed) => OwnLength::Lands,
+                Ok(_unlisted) => OwnLength::Refused,
+                Err(err) => OwnLength::Unanswered(err),
+            },
+            Some(_) | None => OwnLength::Lands,
+        }
+    }
+}
+
+/// The lengths a search states for the files of copies of one album, judged
+/// before a download as the album import judges the files after it.
+pub struct StatedLengths<'album> {
+    source: &'album dyn TrackListings,
+    album: &'album Album,
+    tracks: &'album [Track],
+    asked: Asked<'album>,
+}
+
+impl<'album> StatedLengths<'album> {
+    /// The lengths of copies of `album`, which lists `tracks`, against the ones
+    /// `source` lists.
+    #[must_use]
+    pub fn new(
+        source: &'album dyn TrackListings,
+        album: &'album Album,
+        tracks: &'album [Track],
+    ) -> Self {
+        Self {
+            source,
+            album,
+            tracks,
+            asked: Asked::default(),
+        }
+    }
+
+    /// Whether the album import is sure to refuse the file at `file`, its path
+    /// from the album folder down, for `track` by its length, stated as
+    /// `stated_secs` whole seconds. Never for a track that stores no length or
+    /// a file whose name does not give the track's own number.
+    ///
+    /// # Errors
+    /// The [`MetadataError`] of a listing the answer needs.
+    pub async fn refuses(
+        &mut self,
+        track: &'album Track,
+        file: &Path,
+        stated_secs: NonZeroU32,
+    ) -> Result<bool, MetadataError> {
+        let stated_secs = u64::from(stated_secs.get());
+        let mut refused = self.gives_own_number(track, file);
+        // Whole seconds are stated, so the file is up to one shorter or longer;
+        // if it can be near a listed length, one of the two ends is.
+        for secs in [stated_secs - 1, stated_secs + 1] {
+            if refused {
+                let claim = OwnNumber {
+                    length: Duration::from_secs(secs),
+                    track,
+                    release_group: self.album.mb_id.as_ref(),
+                };
+                refused = match self.asked.judge(self.source, claim).await {
+                    OwnLength::Refused => true,
+                    OwnLength::Lands => false,
+                    OwnLength::Unanswered(err) => return Err(err),
+                };
+            }
+        }
+        Ok(refused)
+    }
+
+    fn gives_own_number(&self, track: &Track, file: &Path) -> bool {
+        let untagged = MusicTags::default();
+        let slot = FilePlacement::read(file, &landing::file_stem_lossy(file)).slot(
+            &untagged,
+            |disc, number| {
+                self.tracks
+                    .iter()
+                    .any(|listed| (listed.disc_number, listed.track_number) == (disc, number))
+            },
+        );
+        (slot.disc, slot.track) == (track.disc_number, Some(track.track_number))
+    }
 }
 
 struct Far<'file> {
@@ -133,7 +225,7 @@ struct Far<'file> {
 }
 
 // How a failed listing reads: the import judges without it unless MusicBrainz
-// is busy, the re-judge of recorded files not at all.
+// is busy, the re-judge of recorded files and a stated length not at all.
 #[derive(Debug, Clone, Copy)]
 enum Reading {
     Import,
@@ -197,23 +289,11 @@ pub(super) async fn refused(
     Ok(refused)
 }
 
-// By the import's rule, but an unanswered listing judges nothing.
 pub(super) async fn judged(source: &dyn TrackListings, claims: &[OwnNumber<'_>]) -> Vec<OwnLength> {
     let mut asked = Asked::default();
     let mut judged = Vec::with_capacity(claims.len());
     for claim in claims {
-        let verdict = match claim.track.duration_ms {
-            Some(track_ms) if !lands(claim.length, track_ms, &[]) => match asked
-                .lengths(source, *claim, track_ms, Reading::Answered)
-                .await
-            {
-                Ok(listed) if lands(claim.length, track_ms, &listed) => OwnLength::Lands,
-                Ok(_unlisted) => OwnLength::Refused,
-                Err(err) => OwnLength::Unanswered(err),
-            },
-            Some(_) | None => OwnLength::Lands,
-        };
-        judged.push(verdict);
+        judged.push(asked.judge(source, *claim).await);
     }
     judged
 }
@@ -274,15 +354,21 @@ fn near(file: Duration, listed_ms: i64) -> bool {
 #[cfg(test)]
 mod test {
     use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
+    use std::path::Path;
     use std::time::Duration;
 
-    use cider_core::{MbId, Track, TrackMetadata};
+    use cider_core::{Album, MbId, ReleaseType, Track, TrackMetadata};
+    use cider_metadata::MetadataError;
+    use cider_test_support::fake_music_metadata::MusicCall;
+    use cider_test_support::{FakeFailure, FakeMusicMetadataProvider};
     use proptest::prelude::*;
 
-    use super::{lands, lists_the_track, near};
+    use super::{StatedLengths, lands, lists_the_track, near};
 
     const PRODUCTION: &str = include_str!("../../tests/fixtures/own-number-lengths.txt");
 
+    const RELEASE_GROUP: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
     const RECORDING: &str = "297d21b5-dac3-421b-9add-bd26d5736e05";
     const OTHER_RECORDING: &str = "9aa621e1-46f2-4c91-8111-741583985612";
 
@@ -379,6 +465,163 @@ mod test {
             "every wrong recording refused, 12 of the 16 right copies kept and 29 of the 30 \
              unclassified refused",
         );
+    }
+
+    fn album() -> Album {
+        Album {
+            id: 1,
+            artist_id: 1,
+            mb_id: Some(mbid(RELEASE_GROUP)),
+            title: "Hybrid Theory".to_owned(),
+            release_type: ReleaseType::Album,
+            released_at: None,
+            monitored: true,
+            cover_art_url: None,
+        }
+    }
+
+    fn slot(disc_number: u16, track_number: u16) -> Track {
+        Track {
+            disc_number,
+            track_number,
+            ..track()
+        }
+    }
+
+    fn listing(lengths_ms: &[i64]) -> FakeMusicMetadataProvider {
+        FakeMusicMetadataProvider::new()
+            .with_release_group_listings(
+                &mbid(RELEASE_GROUP),
+                lengths_ms
+                    .iter()
+                    .map(|length_ms| TrackMetadata {
+                        duration_ms: Some(*length_ms),
+                        ..listed(1, 1, "Papercut", Some(RECORDING))
+                    })
+                    .collect(),
+            )
+            .with_recording_listed_lengths(&mbid(RECORDING), Vec::new())
+    }
+
+    async fn refused(
+        source: &FakeMusicMetadataProvider,
+        track: &Track,
+        file: &str,
+        stated_secs: u32,
+    ) -> Result<bool, MetadataError> {
+        // An album of two discs of ten.
+        let tracks: Vec<Track> = (1..=2)
+            .flat_map(|disc| (1..=10).map(move |number| slot(disc, number)))
+            .collect();
+        StatedLengths::new(source, &album(), &tracks)
+            .refuses(
+                track,
+                Path::new(file),
+                NonZeroU32::new(stated_secs).expect("a stated length"),
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_stated_length_is_refused_once_no_second_beside_it_is_near_a_listed_one() {
+        // The track stores 282.485 s and an edition lists 400 s.
+        let source = listing(&[282_485, 400_000]);
+        let mut verdicts = Vec::new();
+        for secs in [271, 272, 293, 294, 388, 389, 411, 412] {
+            let refused = refused(&source, &track(), "Album/01 - Papercut.flac", secs)
+                .await
+                .expect("the listings answer");
+            verdicts.push((secs, refused));
+        }
+        assert_eq!(
+            vec![
+                (271, true),
+                (272, false),
+                (293, false),
+                (294, true),
+                (388, true),
+                (389, false),
+                (411, false),
+                (412, true),
+            ],
+            verdicts,
+            "ten seconds as the import allows, and one for the whole second stated",
+        );
+    }
+
+    #[tokio::test]
+    async fn only_a_name_giving_the_track_s_own_number_is_refused() {
+        let source = listing(&[]);
+        let mut read = Vec::new();
+        for (track, file) in [
+            (slot(1, 4), "Album/04 - Papercut.flac"),
+            (slot(1, 4), "Album/1-04 Papercut.flac"),
+            (slot(2, 4), "Album/2-04 Papercut.flac"),
+            (slot(2, 4), "Album/Disc 2/04 - Papercut.flac"),
+            (slot(2, 4), "CD2/04 - Papercut.flac"),
+            (slot(2, 4), "Album/04 - Papercut.flac"),
+            (slot(1, 4), "Album/Disc 2/04 - Papercut.flac"),
+            (slot(1, 4), "Album/14 - Papercut.flac"),
+            (slot(1, 4), "Album/Papercut.flac"),
+        ] {
+            let refused = refused(&source, &track, file, 100)
+                .await
+                .expect("the listings answer");
+            read.push(refused);
+        }
+        assert_eq!(
+            vec![true, true, true, true, true, false, false, false, false],
+            read,
+            "the number is read as the import reads the name, the disc folder's disc included",
+        );
+    }
+
+    #[tokio::test]
+    async fn musicbrainz_is_asked_only_for_a_length_the_stored_one_refuses() {
+        let source = listing(&[]);
+        let unstored = Track {
+            duration_ms: None,
+            ..track()
+        };
+        let file = "Album/01 - Papercut.flac";
+        assert_eq!(
+            [Some(false), Some(false)],
+            [
+                refused(&source, &track(), file, 285).await.ok(),
+                refused(&source, &unstored, file, 100).await.ok(),
+            ],
+            "a length near the stored one and a track storing none are never refused",
+        );
+        assert_eq!(0, source.calls(MusicCall::ReleaseGroupListings));
+
+        refused(&source, &track(), file, 100)
+            .await
+            .expect("the listings answer");
+        assert_eq!(
+            (1, 1),
+            (
+                source.calls(MusicCall::ReleaseGroupListings),
+                source.calls(MusicCall::RecordingListedLengths),
+            ),
+            "both ends of a stated length are judged on one answer",
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_listing_is_an_error_never_a_refusal() {
+        for (call, failure) in [
+            (MusicCall::ReleaseGroupListings, FakeFailure::RateLimited),
+            (MusicCall::ReleaseGroupListings, FakeFailure::NotFound),
+            (MusicCall::RecordingListedLengths, FakeFailure::RateLimited),
+        ] {
+            let source = listing(&[]).failing(call, failure);
+            assert!(
+                refused(&source, &track(), "Album/01 - Papercut.flac", 100)
+                    .await
+                    .is_err(),
+                "{call:?}: nothing is judged",
+            );
+        }
     }
 
     proptest! {

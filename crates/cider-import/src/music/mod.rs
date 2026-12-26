@@ -43,7 +43,7 @@ pub use manual::{
 pub use matching::{AlbumIdentity, FoundBy, MATCHER_VERSION};
 pub use merging::{WorkMerge, merge_one_work};
 pub use outcome::{LandedTrack, MusicImportOutcome, RefusalReason, TrackRefusal};
-pub use own_length::Listings;
+pub use own_length::{Listings, StatedLengths};
 pub use partial::{TookTrack, drop_partials};
 pub use rescan::{AlbumRescanSummary, rescan_album};
 pub use settling::{SettledCopy, settle_library_copies};
