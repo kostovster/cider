@@ -267,6 +267,7 @@ export function ConnectionEditorDialog({
   open: boolean;
   editor: {
     requestClose: () => void;
+    startAnew: () => void;
     dialogContentProps: ComponentProps<typeof DialogContent>;
     discardDialog: ReactNode;
   };
@@ -289,7 +290,9 @@ export function ConnectionEditorDialog({
           scrollBody
           data-visual-scope
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
-          {...editor.dialogContentProps}
+          // The edits it closes with are saved or discarded: Escape asks about them no more.
+          {...(open ? editor.dialogContentProps : {})}
+          onCloseAutoFocus={editor.startAnew}
         >
           <DialogHeader>
             <DialogTitle className={titleClassName}>{title}</DialogTitle>
@@ -297,7 +300,7 @@ export function ConnectionEditorDialog({
               <DialogDescription className="sr-only">{description}</DialogDescription>
             )}
           </DialogHeader>
-          <DialogBody>{children}</DialogBody>
+          <DialogBody inert={!open}>{children}</DialogBody>
         </DialogContent>
       </Dialog>
       {editor.discardDialog}

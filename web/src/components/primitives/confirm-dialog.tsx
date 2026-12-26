@@ -34,7 +34,7 @@ export interface UseConfirmDialog {
 }
 
 export function useConfirmDialog(): UseConfirmDialog {
-  const { phase, asked, ask, cancel, accept, cancelButtonRef, handleCloseAutoFocus } =
+  const { shown, asked, ask, cancel, accept, cancelButtonRef, handleCloseAutoFocus } =
     useConfirmState();
   const layout = useLayout();
   const confirm = useCallback(
@@ -49,18 +49,22 @@ export function useConfirmDialog(): UseConfirmDialog {
     [ask],
   );
 
-  const options = phase?.options;
-  const deletion = options?.deleteShape === undefined ? null : options;
-  const plain: Partial<PlainConfirm> = options?.deleteShape === undefined ? (options ?? {}) : {};
-  const loading = phase?.kind === "loading";
-  const running = phase?.kind === "running";
-  const failure = phase?.kind === "failed" ? phase.message : null;
+  if (shown === null) {
+    return { confirm, dialog: null };
+  }
+  const { phase } = shown;
+  // A loader is drawn as the plain question it will be.
+  const options: ConfirmOptions = phase.options;
+  const deletion = options.deleteShape !== undefined;
+  const loading = phase.kind === "loading";
+  const running = phase.kind === "running";
+  const failure = phase.kind === "failed" ? phase.message : null;
   const progress = { running, failure, cancelButtonRef, cancel, accept };
   const sheet = layout === "phone";
 
   const dialog = (
     <Dialog
-      open={phase !== null}
+      open={shown.open}
       onOpenChange={(open) => {
         if (!open) {
           cancel();
@@ -72,28 +76,28 @@ export function useConfirmDialog(): UseConfirmDialog {
         aria-busy={loading || running}
         // While the action runs nothing may close the dialog, and after a failure
         // the relabelled Close is the one way out.
-        showCloseButton={!running && failure === null && deletion === null}
+        showCloseButton={!running && failure === null && !deletion}
         // The delete dialogs open with no control focused, as drawn; Tab reaches the first.
         onOpenAutoFocus={(event) => {
-          if (deletion !== null && event.currentTarget instanceof HTMLElement) {
+          if (deletion && event.currentTarget instanceof HTMLElement) {
             event.preventDefault();
             event.currentTarget.focus();
           }
         }}
         onCloseAutoFocus={handleCloseAutoFocus}
         className={
-          deletion === null
-            ? cn("p-5.5", plain.icon ? "sm:max-w-[430px]" : "sm:max-w-[340px]")
-            : cn(
+          deletion
+            ? cn(
                 "gap-0 overflow-y-auto p-0",
-                sheet ? SHEET : cn(DESKTOP, DESKTOP_WIDTH[deletion.deleteShape]),
+                sheet ? SHEET : cn(DESKTOP, DESKTOP_WIDTH[options.deleteShape]),
               )
+            : cn("p-5.5", options.icon ? "sm:max-w-[430px]" : "sm:max-w-[340px]")
         }
       >
-        {deletion === null ? (
-          <PlainConfirmContent options={plain} loading={loading} progress={progress} />
+        {deletion ? (
+          <DeleteConfirmContent key={asked} options={options} sheet={sheet} progress={progress} />
         ) : (
-          <DeleteConfirmContent key={asked} options={deletion} sheet={sheet} progress={progress} />
+          <PlainConfirmContent options={options} loading={loading} progress={progress} />
         )}
       </DialogContent>
     </Dialog>

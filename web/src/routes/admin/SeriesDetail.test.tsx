@@ -732,6 +732,37 @@ describe("Series page", () => {
     expect(screen.getByText("1 hour")).toBeInTheDocument();
   });
 
+  it("says no more that an episode is to air once its time has passed, with nothing sent", async () => {
+    stubDesktop();
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    });
+    const opened = new Date(2026, 10, 13, 20, 59, 30).getTime();
+    vi.setSystemTime(opened);
+    const at = new Date(opened + 30_000).toISOString();
+    serveSeries({
+      detail: makeSeriesDetailView({
+        series: makeSeriesView({ next_airing: { at, season_number: 1, episode_number: 1 } }),
+        seasons: [makeSeasonDetailView({ id: 1, number: 1 })],
+      }),
+      episodes: [
+        makeEpisodeView({ id: 1, number: 1, season_id: 1, state: "upcoming", aired_at: at }),
+      ],
+      history: [],
+    });
+    renderAtRoute();
+    await screen.findByText("S1E1 airs Fri 13 Nov");
+    expect(await screen.findByText("Fri 13 Nov")).toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+
+    expect(screen.queryByText(/S1E1 airs|Fri 13 Nov/)).toBeNull();
+    expect(screen.getByText("13 Nov")).toBeInTheDocument();
+  });
+
   it("dates its history anew as time passes, with nothing sent", async () => {
     vi.useFakeTimers({
       toFake: ["Date", "setTimeout", "clearTimeout"],

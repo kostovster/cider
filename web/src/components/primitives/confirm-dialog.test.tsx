@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ShieldX, type LucideIcon } from "lucide-react";
 
@@ -12,6 +12,7 @@ import {
   type UseConfirmDialog,
 } from "@/components/primitives/confirm-dialog";
 import { ApiError } from "@/lib/api";
+import { holdClosing } from "@/test/closing";
 import { AT_REST_AND_HOVERED, classesOf, expectText } from "@/test/contrast";
 
 function Harness({ onResult, icon }: { onResult: (result: unknown) => void; icon?: LucideIcon }) {
@@ -833,6 +834,84 @@ describe("useConfirmDialog", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
       expect(screen.queryByRole("button", { name: "Block" })).not.toBeInTheDocument();
       expect(onResult).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("while it closes", () => {
+    const PLAIN: PlainConfirm = {
+      title: "Stop 2 downloads?",
+      description: "Their files go too.",
+      confirmLabel: "Stop them",
+      cancelLabel: "Keep them",
+      tone: "primary",
+      icon: ShieldX,
+    };
+
+    it.each<[string, ConfirmRequest, string]>([
+      ["a confirmed question", PLAIN, "Stop them"],
+      ["a cancelled question", PLAIN, "Keep them"],
+      ["a confirmed delete", DELETE_TITLE, "Delete movie"],
+      ["a cancelled delete", DELETE_FILE, "Cancel"],
+      [
+        "a question cancelled as it loads",
+        { title: "Allow local network", tone: "primary", load: () => new Promise(() => {}) },
+        "Cancel",
+      ],
+    ])("shows what %s showed", async (_case, request, press) => {
+      holdClosing();
+      const user = userEvent.setup();
+      const onResult = vi.fn();
+      render(<RequestHarness onResult={onResult} request={() => request} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      const dialog = screen.getByRole("dialog");
+      const drawn = () => ({
+        surface: dialog.className,
+        title: within(dialog).getByRole("heading").textContent,
+        buttons: within(dialog)
+          .getAllByRole("button")
+          .map((button) => [button.textContent, button.className])
+          .filter(([name]) => name !== "Close"),
+      });
+      const open = drawn();
+
+      await user.click(within(dialog).getByRole("button", { name: press }));
+
+      await waitFor(() => expect(dialog).toHaveAttribute("data-state", "closed"));
+      expect(drawn()).toEqual(open);
+      expect(onResult).toHaveBeenCalledOnce();
+    });
+
+    it("answers nothing more, whatever is pressed", async () => {
+      holdClosing();
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const onResult = vi.fn();
+      const action = vi.fn(() => Promise.resolve());
+      render(<RequestHarness onResult={onResult} request={() => ({ ...PLAIN, action })} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("button", { name: "Keep them" }));
+      expect(dialog).toHaveAttribute("data-state", "closed");
+
+      await user.click(within(dialog).getByRole("button", { name: "Stop them" }));
+      await user.click(within(dialog).getByRole("button", { name: "Keep them" }));
+
+      expect(action).not.toHaveBeenCalled();
+      expect(onResult).toHaveBeenCalledOnce();
+    });
+
+    it("asks the next question with nothing of the one before", async () => {
+      holdClosing();
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const requests: ConfirmRequest[] = [DELETE_TITLE, PLAIN];
+      render(<RequestHarness onResult={vi.fn()} request={() => requests.shift() ?? PLAIN} />);
+      await user.click(screen.getByRole("button", { name: "open" }));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+
+      await user.click(screen.getByRole("button", { name: "open", hidden: true }));
+
+      const dialog = screen.getByRole("dialog", { name: "Stop 2 downloads?" });
+      expect(dialog).toHaveAttribute("data-state", "open");
+      expect(within(dialog).queryByRole("checkbox")).toBeNull();
     });
   });
 });

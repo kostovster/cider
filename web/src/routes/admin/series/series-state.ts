@@ -6,6 +6,7 @@ import type {
   SeriesView,
 } from "@/lib/api";
 import { failureLabel } from "@/lib/failure-reasons";
+import { formatDayHeading } from "@/lib/format";
 import {
   SEASON_PICK_REPLACES,
   SERIES_PICK_REPLACES,
@@ -13,7 +14,7 @@ import {
   pickReplaces,
 } from "@/lib/releaseHeading";
 import { SPECIALS, seasonName } from "@/lib/seasons";
-import { airDay, episodeCode, historyMeta, historyQualityLabel, isWanted } from "@/lib/seriesMeta";
+import { episodeCode, historyMeta, historyQualityLabel, isWanted } from "@/lib/seriesMeta";
 import type { HistoryEntry } from "@/components/blocks/history-feed";
 import type { ReleaseTarget } from "@/components/blocks/release-picker";
 
@@ -59,14 +60,13 @@ export function openSeasonId({
 }
 
 /**
- * What is to come: "S2E9 airs Fri 13 Nov", else "Season 5 announced, no date yet"; `null` with
- * nothing dated or announced.
+ * What is to come: "S2E9 airs Fri 13 Nov" until it has aired, else "Season 5 announced, no date
+ * yet"; `null` with nothing dated or announced.
  */
 export function comingWords(series: SeriesView, now: Date): string | null {
   const next = series.next_airing;
-  const day = next ? airDay({ aired_at: next.at }, now) : null;
-  if (next && day) {
-    return `${episodeCode(next.season_number, next.episode_number)} airs ${day}`;
+  if (next && new Date(next.at) > now) {
+    return `${episodeCode(next.season_number, next.episode_number)} airs ${formatDayHeading(new Date(next.at), now)}`;
   }
   return series.announced_season === null
     ? null

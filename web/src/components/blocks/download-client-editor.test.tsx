@@ -54,7 +54,10 @@ function Harness({ value, kind }: { value?: DownloadClientView; kind?: DownloadC
   const editor = useDownloadClientEditor({
     guardId: "downloading.download-clients",
     idle: value === undefined ? { seed: kind } : { stored: value },
-    onClosed: () => setOpen(false),
+    onClosed: () => {
+      setOpen(false);
+      editor.startAnew();
+    },
   });
   return (
     <>

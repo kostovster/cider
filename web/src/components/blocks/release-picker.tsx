@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox, Package, Settings, TriangleAlert, X } from "lucide-react";
 import { Link } from "react-router";
@@ -115,20 +115,23 @@ interface ReleasePickerDialogProps {
  * The picker as a dialog that searches as it opens: 1112 px wide from `lg`,
  * a full-screen task view with Close at the top below it.
  */
-export function ReleasePickerDialog({
-  target,
-  subject,
-  profileId,
-  replaces,
-  onClose,
-}: ReleasePickerDialogProps) {
+export function ReleasePickerDialog({ onClose, ...asked }: ReleasePickerDialogProps) {
   const layout = useLayout();
+  const open = asked.target !== null;
+  // The page forgets the target as it closes the dialog, which is drawn until its closing
+  // animation ends.
+  const lastOpen = useRef(asked);
+  useLayoutEffect(() => {
+    if (open) {
+      lastOpen.current = asked;
+    }
+  });
+  const { target, subject, profileId, replaces } = open ? asked : lastOpen.current;
   const profiles = useQuery({
     ...queries.qualityProfiles(),
-    enabled: target !== null && profileId !== undefined && layout === "desktop",
+    enabled: open && profileId !== undefined && layout === "desktop",
   });
   const profile = profiles.data?.find((p) => p.id === profileId);
-  const open = target !== null;
   const picker = target ? (
     <ReleaseResults target={target} subject={subject} replaces={replaces} />
   ) : null;
