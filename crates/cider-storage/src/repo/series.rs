@@ -21,7 +21,7 @@ use super::episode::{self, NewEpisode};
 use super::grab_target::GrabTarget;
 use super::request;
 use super::season::{self, NewSeason};
-use super::title_delete::{self, DeletedTitle, RetiredOpenGrabs};
+use super::title_delete::{self, DeletedTitle, LeftDownloads, RetiredOpenGrabs};
 use crate::error::StorageError;
 use crate::pool::Pool;
 use crate::where_builder::SeriesFilter;
@@ -847,18 +847,16 @@ impl<'a> SeriesRepo<'a> {
     ///
     /// In the same transaction, each open grab of the series is retired as
     /// failed with the reason "its library title was deleted", and the delete
-    /// clears the series from every grab, blocklist and refusal row naming it. A
-    /// retired grab's download stays on its client and is logged at WARN once
-    /// the delete commits.
+    /// clears the series from every grab, blocklist and refusal row naming it.
+    /// Answers the downloads the retired grabs left, for the caller to remove.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         let retired = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(retired.into_downloads())
     }
 
     /// The titles of the series among `ids`, by id; an absent id is left out.

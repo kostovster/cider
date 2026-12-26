@@ -27,6 +27,27 @@ async fn a_movie_delete_answers_each_download_its_open_grabs_left_once() {
 }
 
 #[tokio::test]
+async fn a_series_delete_answers_the_download_its_open_grab_left() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let placement = Placement::on_seeded_profile(&storage, MediaType::Tv, "/data/tv").await;
+    let series = storage
+        .series()
+        .create(&test_util::new_series(81_189, "Breaking Bad", placement))
+        .await
+        .expect("series")
+        .id;
+    let title = GrabTarget {
+        kind: GrabTargetKind::Series,
+        id: series,
+    };
+    open_grab(&storage, title, "pack").await;
+
+    let left = storage.series().delete(series).await.expect("delete");
+
+    assert_eq!(left_on_the_client(&["pack"]), left);
+}
+
+#[tokio::test]
 async fn an_artist_delete_logs_the_client_and_handle_of_its_albums_retired_open_grab() {
     let capture = LogCapture::ciderd();
     let TestStorage { storage, dir: _dir } = storage().await;
