@@ -11788,11 +11788,6 @@
             "description": "Albums across the library"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums` — every album across the library, each with its artist,\ntrack counts, and dominant quality, optionally filtered by a case-insensitive\ntitle substring and capped at `limit` albums.",
         "tags": [
           "albums"
@@ -11834,11 +11829,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/lookup` — search MusicBrainz for album (release-group)\ncandidates, each carrying the artist-credit the add flow resolves the\nparent artist from.",
         "tags": [
           "artists"
@@ -11866,11 +11856,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/search-missing` — start searching every artist with a\nmissing album, most missing first, each with the artist's search-missing.",
         "tags": [
           "albums"
@@ -11910,11 +11895,6 @@
             "description": "No such album"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{album_id}/files` — list every imported file backing the\nalbum's tracks.",
         "tags": [
           "albums"
@@ -12018,11 +11998,6 @@
             "description": "Another copy was asked for and the music library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/albums/{album_id}/files/{file_id}` — remove one imported file.",
         "tags": [
           "albums"
@@ -12071,11 +12046,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/albums/{id}` — remove an album and its tracks / files / history\n(FKs cascade); the owning artist is untouched.",
         "tags": [
           "albums"
@@ -12113,11 +12083,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}` — fetch one album's full detail (tracks, file\nroll-up, recent history), with the owning artist resolved from the album.",
         "tags": [
           "albums"
@@ -12196,11 +12161,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/manual-import` — the album's completed downloads a\nmanual import can read, newest grab first.",
         "tags": [
           "albums"
@@ -12259,11 +12219,6 @@
             "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/manual-import/{grab_id}` — the audio files of the\ndownload grab `grab_id` brought, with the matcher's proposal for each.",
         "tags": [
           "albums"
@@ -12337,11 +12292,6 @@
             "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/manual-import/{grab_id}` — import the mapped files of\nthe download onto the album's tracks.",
         "tags": [
           "albums"
@@ -12385,11 +12335,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/refresh` — reconcile the album's track files with its\nfolders on disk. Returns the rescan counts.",
         "tags": [
           "albums"
@@ -12432,11 +12377,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/search-missing` — auto-grab the album's missing\ntracks now, with the artist route's machinery, returning the run tally.",
         "tags": [
           "albums"
@@ -12504,11 +12444,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists` — list tracked artists, optionally filtered.",
         "tags": [
           "artists"
@@ -12556,11 +12491,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nmonitored albums' tracklists and search it for missing on a task of its own,\nwhich the answer does not wait for.",
         "tags": [
           "artists"
@@ -12602,11 +12532,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/lookup` — search MusicBrainz for artist candidates.",
         "tags": [
           "artists"
@@ -12655,11 +12580,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/artists/{id}` — remove an artist and its albums / tracks /\nfiles / history (FKs cascade).",
         "tags": [
           "artists"
@@ -12697,11 +12617,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/{id}` — fetch one artist's full detail.",
         "tags": [
           "artists"
@@ -12755,11 +12670,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}` — partial update of an artist's editable placement.",
         "tags": [
           "artists"
@@ -12835,11 +12745,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums` — add one album to an artist the library\nholds.",
         "tags": [
           "artists"
@@ -12899,11 +12804,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}/albums/{album_id}` — set an album's monitored flag.",
         "tags": [
           "artists"
@@ -12969,11 +12869,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums/{album_id}/grab` — grab a chosen release for\nan album (pushes it to the download client, records the acquisition).",
         "tags": [
           "artists"
@@ -13026,11 +12921,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums/{album_id}/search` — manual album search\n(ranked releases, no grab).",
         "tags": [
           "artists"
@@ -13097,11 +12987,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}/albums/{album_id}/tracks/{track_id}` — set whether\na track that is not on the album's standard edition is wanted.",
         "tags": [
           "artists"
@@ -13144,11 +13029,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/{id}/history` — an artist's track history, newest first.",
         "tags": [
           "artists"
@@ -13191,11 +13071,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/search` — manual artist-scope search across the\nartist's monitored albums (combined ranked releases, best first, no grab).",
         "tags": [
           "artists"
@@ -13239,11 +13114,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/search-missing` — auto-grab the artist's wanted albums.",
         "tags": [
           "artists"
@@ -13300,11 +13170,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/studio-albums` — get every studio album (type\n`Album`) the artist's discography lists that is not monitored and lacks a\ntrack list or a wanted track's file.",
         "tags": [
           "artists"
@@ -13581,11 +13446,6 @@
             "description": "Malformed start / end timestamp"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/calendar` — the episodes airing, movie cinema and first home\nreleases, and albums releasing in `[start, end)`, ordered by date. Episodes\nare listed only while the TV library is enabled.",
         "tags": [
           "series"
@@ -15208,11 +15068,6 @@
             "description": "Metadata profiles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/metadata-profiles` — list every metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15248,11 +15103,6 @@
             "description": "Unknown release type"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/metadata-profiles` — create a metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15286,11 +15136,6 @@
             "description": "Seeded profile, or in use by an artist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/metadata-profiles/{id}` — delete a custom metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15342,11 +15187,6 @@
             "description": "Unknown release type"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/metadata-profiles/{id}` — replace a metadata profile's policy.",
         "tags": [
           "metadata-profiles"
@@ -15520,11 +15360,6 @@
             "description": "Tracked movies"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies` — list tracked movies, optionally filtered.",
         "tags": [
           "movies"
@@ -15563,11 +15398,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies` — add a movie from a TMDB id, then search it for missing\non a task of its own, which the answer does not wait for.",
         "tags": [
           "movies"
@@ -15617,11 +15447,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup` — search the metadata provider for candidates.",
         "tags": [
           "movies"
@@ -15663,11 +15488,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup/imdb/{imdb_id}` — full metadata detail by IMDb id.",
         "tags": [
           "movies"
@@ -15707,11 +15527,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup/{tmdb_id}` — full metadata detail by TMDB id.",
         "tags": [
           "movies"
@@ -15757,11 +15572,6 @@
             "description": "A file lies outside every reachable root folder; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/movies/{id}` — remove a movie and its files / history rows.",
         "tags": [
           "movies"
@@ -15796,11 +15606,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}` — fetch one tracked movie.",
         "tags": [
           "movies"
@@ -15849,11 +15654,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/movies/{id}` — partial update of a movie's editable placement.",
         "tags": [
           "movies"
@@ -15929,11 +15729,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/files` — list the imported files backing a movie.",
         "tags": [
           "movies"
@@ -16037,11 +15832,6 @@
             "description": "Another copy was asked for and the movie library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/movies/{id}/files/{file_id}` — remove one imported file.",
         "tags": [
           "movies"
@@ -16094,11 +15884,6 @@
             "description": "Download-client push failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/grab` — grab a chosen release for a movie.",
         "tags": [
           "movies"
@@ -16138,11 +15923,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/history` — a movie's audit trail, newest first.",
         "tags": [
           "movies"
@@ -16182,11 +15962,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/refresh` — re-fetch the movie's metadata from its\nprovider, overwrite the metadata columns, and return the refreshed movie.",
         "tags": [
           "movies"
@@ -16226,11 +16001,6 @@
             "description": "Indexer fan-out failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/search` — the operator's search for the movie, run\nwhatever its release dates say (ranked results, no grab).",
         "tags": [
           "movies"
@@ -16271,11 +16041,6 @@
             "description": "No download client / grab failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.",
         "tags": [
           "movies"
@@ -17484,11 +17249,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series` — list tracked series, optionally filtered.",
         "tags": [
           "series"
@@ -17530,11 +17290,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series` — add a series by its TMDB id, then search it for missing\non a task of its own, which the answer does not wait for.",
         "tags": [
           "series"
@@ -17587,11 +17342,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/lookup` — search TMDB for series candidates to add.",
         "tags": [
           "series"
@@ -17639,11 +17389,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/series/{id}` — remove a series and its seasons / episodes /\nfiles / history.",
         "tags": [
           "series"
@@ -17681,11 +17426,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}` — fetch one series' full detail.",
         "tags": [
           "series"
@@ -17739,11 +17479,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}` — partial update of a series' monitoring and\neditable placement.",
         "tags": [
           "series"
@@ -17799,11 +17534,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PUT /api/series/{id}/aliases` — replace the series' extra release names; a\nlist naming one it did not hold searches the series for missing on a task of\nits own, which the answer does not wait for.",
         "tags": [
           "series"
@@ -17847,11 +17577,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/episodes` — list a series' episodes.",
         "tags": [
           "series"
@@ -17911,11 +17636,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}/episodes/{episode_id}` — set an episode's monitored\nflag.",
         "tags": [
           "series"
@@ -17965,11 +17685,6 @@
             "description": "No such series or episode"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/episodes/{episode_id}/files` — list the imported\nfiles backing an episode.",
         "tags": [
           "series"
@@ -18083,11 +17798,6 @@
             "description": "Another copy was asked for and the TV library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/series/{id}/episodes/{episode_id}/files/{file_id}` — remove\none imported file.",
         "tags": [
           "series"
@@ -18157,11 +17867,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.",
         "tags": [
           "series"
@@ -18214,11 +17919,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/episodes/{episode_id}/search` — manual search at\nsingle-episode scope (ranked results, no grab).",
         "tags": [
           "series"
@@ -18274,11 +17974,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/grab` — grab a chosen release at series scope.",
         "tags": [
           "series"
@@ -18321,11 +18016,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/history` — a series' complete episode history, newest\nfirst. Unpaged, like the movie and artist history routes.",
         "tags": [
           "series"
@@ -18362,11 +18052,6 @@
             "description": "No such series"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/owned-files` — how many files, and how many bytes, a\ndelete of the series with `delete_files` would remove.",
         "tags": [
           "series"
@@ -18410,11 +18095,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/refresh` — re-fetch the series' metadata.",
         "tags": [
           "series"
@@ -18457,11 +18137,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/search` — manual search at series scope (ranked\nresults, no grab).",
         "tags": [
           "series"
@@ -18505,11 +18180,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/search-missing` — auto-grab the series' missing episodes.",
         "tags": [
           "series"
@@ -18569,11 +18239,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}/seasons/{number}` — set a season's monitored flag\n(cascades to that season's episodes).",
         "tags": [
           "series"
@@ -18640,11 +18305,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/seasons/{number}/grab` — grab a chosen release.",
         "tags": [
           "series"
@@ -18697,11 +18357,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/seasons/{number}/search` — manual search at season\nscope (ranked results, no grab).",
         "tags": [
           "series"

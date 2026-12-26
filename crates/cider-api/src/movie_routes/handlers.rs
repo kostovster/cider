@@ -65,8 +65,7 @@ pub struct GrabAck {
     path = "/api/movies",
     tag = "movies",
     params(MovieListParams),
-    responses((status = 200, description = "Tracked movies", body = [MovieView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Tracked movies", body = [MovieView]))
 )]
 pub async fn list_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -118,8 +117,7 @@ async fn tracked_view(
     responses(
         (status = 200, description = "Metadata candidates", body = [MovieCandidateView]),
         (status = 502, description = "Metadata provider failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_movies(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -158,8 +156,7 @@ pub async fn lookup_movies(
         (status = 200, description = "Metadata detail", body = MovieDetailView),
         (status = 400, description = "Invalid TMDB id"),
         (status = 502, description = "Metadata provider failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_movie_detail(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -182,8 +179,7 @@ pub async fn lookup_movie_detail(
         (status = 400, description = "Malformed IMDb id"),
         (status = 404, description = "No movie linked to that IMDb id"),
         (status = 502, description = "Metadata provider failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_movie_by_imdb(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -207,8 +203,7 @@ pub async fn lookup_movie_by_imdb(
     responses(
         (status = 200, description = "Movie", body = MovieView),
         (status = 404, description = "No such movie")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -236,8 +231,7 @@ pub async fn get_movie(
         (status = 400, description = "Invalid id or unknown field"),
         (status = 409, description = "Movie already tracked"),
         (status = 502, description = "Metadata provider failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn add_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -283,8 +277,7 @@ pub async fn add_movie(
         (status = 200, description = "Updated movie", body = MovieView),
         (status = 400, description = "Unknown field or invalid reference"),
         (status = 404, description = "No such movie")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -332,8 +325,7 @@ pub async fn update_movie(
         (status = 400, description = "A query key other than delete_files"),
         (status = 404, description = "No such movie"),
         (status = 409, description = "A file lies outside every reachable root folder; nothing deleted")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -362,8 +354,7 @@ pub async fn delete_movie(
     responses(
         (status = 200, description = "History rows", body = [MovieHistoryView]),
         (status = 404, description = "No such movie")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn movie_history(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -389,8 +380,7 @@ pub async fn movie_history(
         (status = 200, description = "Refreshed movie", body = MovieView),
         (status = 404, description = "No such movie"),
         (status = 502, description = "Metadata provider failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn refresh_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -426,8 +416,7 @@ pub async fn refresh_movie(
         (status = 200, description = "Auto-grab run tally", body = crate::search_missing::SearchMissingView),
         (status = 404, description = "No such movie"),
         (status = 502, description = "No download client / grab failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_movie_missing(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -452,8 +441,7 @@ pub async fn search_movie_missing(
         (status = 200, description = "Ranked releases, and the indexers that failed", body = ReleaseSearchView),
         (status = 404, description = "No such movie"),
         (status = 502, description = "Indexer fan-out failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_movie(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,
@@ -478,8 +466,7 @@ pub async fn search_movie(
         (status = 404, description = "No such movie"),
         (status = 409, description = "The release is already downloading for this movie"),
         (status = 502, description = "Download-client push failure")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab_release(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,

@@ -28,8 +28,7 @@ pub fn is_seeded_profile(profile: &MetadataProfile) -> bool {
     get,
     path = "/api/metadata-profiles",
     tag = "metadata-profiles",
-    responses((status = 200, description = "Metadata profiles", body = [MetadataProfileView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Metadata profiles", body = [MetadataProfileView]))
 )]
 pub async fn list_metadata_profiles(
     State(storage): State<Storage>,
@@ -53,8 +52,7 @@ pub async fn list_metadata_profiles(
         (status = 201, description = "Created profile", body = MetadataProfileView),
         (status = 400, description = "Unknown kind"),
         (status = 422, description = "Unknown release type")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn create_metadata_profile(
     State(storage): State<Storage>,
@@ -92,8 +90,7 @@ pub async fn create_metadata_profile(
         (status = 400, description = "Unknown kind"),
         (status = 404, description = "No such profile"),
         (status = 422, description = "Unknown release type")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_metadata_profile(
     State(storage): State<Storage>,
@@ -138,8 +135,7 @@ pub async fn update_metadata_profile(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such profile"),
         (status = 409, description = "Seeded profile, or in use by an artist")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_metadata_profile(
     State(storage): State<Storage>,

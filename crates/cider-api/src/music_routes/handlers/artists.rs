@@ -40,8 +40,7 @@ use crate::music_routes::view::{
     responses(
         (status = 200, description = "Tracked artists", body = [ArtistView]),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -75,8 +74,7 @@ pub async fn list_artists(
         (status = 200, description = "Metadata candidates", body = [ArtistCandidateView]),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_artists(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -119,8 +117,7 @@ pub async fn lookup_artists(
         (status = 200, description = "Artist detail", body = ArtistDetailView),
         (status = 404, description = "No such artist"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -180,8 +177,7 @@ async fn new_release_types(
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn add_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -256,8 +252,7 @@ fn start_fill_and_search(
         (status = 429, description = "Metadata provider rate limited; retry later"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn add_to_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -309,8 +304,7 @@ pub async fn add_to_artist(
         (status = 404, description = "No such artist"),
         (status = 409, description = "The artist has another number of studio albums to get than the request names; nothing changed"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_studio_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -343,8 +337,7 @@ pub async fn get_studio_albums(
         (status = 404, description = "No such artist"),
         (status = 409, description = "Monitoring asked for while the artist's metadata profile allows none of the albums its discography lists; nothing changed"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -380,8 +373,7 @@ pub async fn update_artist(
         (status = 404, description = "No such artist"),
         (status = 409, description = "A file lies outside every reachable root folder; nothing deleted"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -413,8 +405,7 @@ pub async fn delete_artist(
         (status = 404, description = "No such artist"),
         (status = 502, description = "Indexer fan-out failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_artist(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -441,8 +432,7 @@ pub async fn search_artist(
         (status = 404, description = "No such artist"),
         (status = 502, description = "No download client / grab failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_artist_missing(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -466,8 +456,7 @@ pub async fn search_artist_missing(
         (status = 200, description = "History rows", body = [TrackHistoryView]),
         (status = 404, description = "No such artist"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn artist_history(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,

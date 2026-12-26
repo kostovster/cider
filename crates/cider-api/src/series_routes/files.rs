@@ -36,8 +36,7 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
     responses(
         (status = 200, description = "Files backing the episode", body = [EpisodeFileView]),
         (status = 404, description = "No such series or episode")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_episode_files(
     State(storage): State<Storage>,
@@ -64,8 +63,7 @@ pub async fn list_episode_files(
     responses(
         (status = 200, description = "The files the series delete would remove", body = SeriesOwnedFilesView),
         (status = 404, description = "No such series")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn series_owned_files(
     State(storage): State<Storage>,
@@ -113,8 +111,7 @@ pub async fn series_owned_files(
         (status = 404, description = "No such series, episode, or file"),
         (status = 409, description = "The file lies outside every reachable TV root folder; nothing deleted"),
         (status = 503, description = "Another copy was asked for and the TV library is not configured; nothing deleted")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_episode_file(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
