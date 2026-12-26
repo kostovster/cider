@@ -31,6 +31,7 @@ mod requests;
 mod search_budget;
 mod shared_parts;
 mod soulseek_reconnect;
+mod stopping;
 mod tv;
 
 use std::net::{IpAddr, SocketAddr};
@@ -60,12 +61,12 @@ use cider_storage::Storage;
 
 use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
-use crate::boot_passes::BootPasses;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
 use crate::media_length::Request as MediaLengthRequest;
 use crate::movies::MovieCollaborators;
 use crate::shared_parts::SharedParts;
+use crate::stopping::{AwaitedTasks, StopSignal};
 use crate::tv::TvCollaborators;
 
 const SERVICE_NAME: &str = "ciderd";
@@ -555,8 +556,17 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_collaborators,
         cleanup_engine,
     );
-    loops::start_scan(&shared, &events, scan_live, folder_judge, scan_pipeline);
-    let boot_passes = BootPasses::start(
+    let mut awaited = AwaitedTasks::default();
+    loops::start_scan(
+        &mut awaited,
+        &shared,
+        &events,
+        scan_live,
+        folder_judge,
+        scan_pipeline,
+    );
+    boot_passes::start(
+        &mut awaited,
         tv_collaborators.as_ref(),
         music_collaborators.as_ref(),
         shared.program.as_ref(),
@@ -587,11 +597,11 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         router,
         restart,
         cfg.server.shutdown_timeout(),
-        &boot_passes,
+        &awaited.stop_signal(),
     )
     .await?;
 
-    boot_passes.finish(stop.deadline).await;
+    awaited.finish(stop.deadline).await;
     shared.storage.close().await;
     tracing::info!("ciderd stopped");
     Ok(stop)
@@ -602,7 +612,7 @@ async fn serve_until_stopped(
     router: axum::Router,
     restart: cider_api::RestartTrigger,
     bound: Duration,
-    boot_passes: &BootPasses,
+    stop: &StopSignal,
 ) -> Result<Stop> {
     let stopped = Arc::new(AtomicBool::new(false));
     let drain = Arc::new(tokio::sync::Notify::new());
@@ -619,7 +629,7 @@ async fn serve_until_stopped(
         .into_future(),
     );
     shutdown_or_restart(restart, Arc::clone(&stopped)).await;
-    boot_passes.stop();
+    stop.give();
     let deadline = Instant::now() + bound;
     drain.notify_one();
     match tokio::time::timeout_at(deadline.into(), &mut server).await {

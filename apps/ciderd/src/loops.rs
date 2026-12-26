@@ -15,6 +15,7 @@ use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
 use crate::requests::{self, RequestCollaborators};
 use crate::shared_parts::SharedParts;
+use crate::stopping::AwaitedTasks;
 use crate::tv::TvCollaborators;
 use crate::{
     file_reconcile, hardlink_probe, indexer_health, orphan_sweep, queue_poll, reconcile,
@@ -66,9 +67,11 @@ pub fn start_shared(
     tokio::spawn(cleanup::run_cleanup_loop(cleanup));
 }
 
-/// Start the library scan, whatever is configured, and its review pass. The
-/// scan says in `live` where it stands and sends its progress through `hub`.
+/// Start the library scan on a task of `awaited`, whatever is configured, and
+/// its review pass, which a shutdown cuts. The scan says in `live` where it
+/// stands and sends its progress through `hub`.
 pub fn start_scan(
+    awaited: &mut AwaitedTasks,
     shared: &SharedParts,
     hub: &EventHub,
     live: ScanLive,
@@ -76,9 +79,18 @@ pub fn start_scan(
     scan: Arc<CiderScanPipeline>,
 ) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
-    tokio::spawn(library_scan::run_library_scan_loop(Arc::new(
-        LibraryScanEngine::new(shared.storage.clone(), hub.clone(), live, judge, scan_seam),
-    )));
+    let engine = LibraryScanEngine::new(
+        shared.storage.clone(),
+        hub.clone(),
+        live,
+        judge,
+        scan_seam,
+        awaited.stop_signal(),
+    );
+    awaited.spawn(
+        "library scan",
+        library_scan::run_library_scan_loop(Arc::new(engine)),
+    );
     tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
 }
 
@@ -150,3 +162,6 @@ pub fn start_music(
         Arc::clone(wakes.of(GrabTargetKind::Album)),
     ));
 }
+
+#[cfg(test)]
+mod test;
