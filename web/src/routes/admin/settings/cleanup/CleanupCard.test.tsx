@@ -655,6 +655,77 @@ describe("CleanupCard from lg", () => {
       expect(confirm).not.toHaveTextContent(/of the 0 accounts/);
     });
 
+    it("says the last run could not be read when the runs cannot be, and still asks", async () => {
+      stubReads();
+      server.use(http.get("/api/cleanup/runs", () => apiError(500, "internal", "broken")));
+      const user = userEvent.setup();
+      renderWithProviders(<CleanupCard />, [OPEN]);
+      await marginInput();
+      await screen.findByText("broken");
+
+      await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+
+      const confirm = await screen.findByRole("dialog", {
+        name: "Delete watched media every day?",
+      });
+      expect(confirm).toHaveTextContent("The last run could not be read. Music is never deleted.");
+      await user.click(within(confirm).getByRole("button", { name: "Delete watched" }));
+      await waitFor(() =>
+        expect(screen.getByRole("radio", { name: "Delete watched" })).toHaveAttribute(
+          "aria-checked",
+          "true",
+        ),
+      );
+    });
+
+    it.each([
+      [
+        "names the last run",
+        () => HttpResponse.json([run(1, "report", report(0, 0))]),
+        "The last run found nothing to delete. Music is never deleted.",
+      ],
+      [
+        "says that it could not be read",
+        () => apiError(500, "internal", "broken"),
+        "The last run could not be read. Music is never deleted.",
+      ],
+    ])(
+      "waits for runs still on their way before it asks, then %s",
+      async (_end, answer, finding) => {
+        let answerRuns: () => void = () => {};
+        const asked = new Promise<void>((resolve) => {
+          answerRuns = resolve;
+        });
+        let reads = 0;
+        stubReads();
+        server.use(
+          http.get("/api/cleanup/runs", async () => {
+            reads += 1;
+            await asked;
+            return answer();
+          }),
+        );
+        const user = userEvent.setup();
+        renderWithProviders(<CleanupCard />, [OPEN]);
+        await marginInput();
+
+        await user.click(screen.getByRole("radio", { name: "Delete watched" }));
+
+        const confirm = await screen.findByRole("dialog", {
+          name: "Delete watched media every day?",
+        });
+        expect(confirm).toHaveAttribute("aria-busy", "true");
+        expect(confirm).not.toHaveTextContent("No run has happened yet.");
+        expect(within(confirm).getByRole("button", { name: "Confirm" })).toBeDisabled();
+
+        answerRuns();
+
+        expect(await within(confirm).findByText(finding)).toBeInTheDocument();
+        expect(within(confirm).getByRole("button", { name: "Delete watched" })).toBeEnabled();
+        expect(reads).toBe(1);
+      },
+    );
+
     it("keeps the mode when the Delete watched confirm is cancelled", async () => {
       stubReads();
       const bodies = capturePut();
