@@ -224,7 +224,7 @@ function TokenField({ form, hasToken }: { form: PlexForm; hasToken: boolean }) {
     return (
       <div className="flex flex-col gap-1.5">
         <span className="text-body font-medium">Token</span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SavedPill />
           <Button
             type="button"

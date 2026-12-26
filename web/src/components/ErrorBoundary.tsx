@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ADMIN_HOME, PORTAL_HOME, PORTAL_ROOT } from "@/lib/pages";
@@ -52,13 +53,13 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <AlertTriangle className="size-8 text-destructive" aria-hidden="true" />
             <CardTitle>This page stopped working.</CardTitle>
           </CardHeader>
-          <CardContent className="flex justify-center gap-2">
-            <Button className="max-lg:h-11" onClick={this.handleReload}>
+          <CardContent className="flex flex-wrap justify-center gap-2">
+            <Button className={WRAPPING_ACTION} onClick={this.handleReload}>
               Reload
             </Button>
             <Button
               variant="outline"
-              className="max-lg:h-11"
+              className={WRAPPING_ACTION}
               onClick={() => window.location.assign(start.path)}
             >
               Go to {start.name}

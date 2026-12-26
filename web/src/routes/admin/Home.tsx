@@ -19,6 +19,7 @@ import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
 import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 import { ArrivedCard } from "@/routes/admin/home/arrived-card";
 import { LibraryPanel, NeedsYou } from "@/routes/admin/home/side-column";
@@ -138,7 +139,7 @@ function WelcomeActions({ setup }: { setup: SetupStatusView }) {
   const ready = FIRST_TITLES.filter(({ needs }) => setup[needs]);
   if (ready.length === 0) {
     return (
-      <Button asChild className="max-lg:h-11">
+      <Button asChild className={WRAPPING_ACTION}>
         <Link to={SETTING_ROUTE}>{SETTING_NAMES.tmdb_api_key.action}</Link>
       </Button>
     );
@@ -149,7 +150,7 @@ function WelcomeActions({ setup }: { setup: SetupStatusView }) {
         <Button
           key={kind}
           variant={index === 0 ? "default" : "outline"}
-          className="max-lg:h-11"
+          className={WRAPPING_ACTION}
           onClick={() => openAddModal(kind)}
         >
           <Icon className="size-4" aria-hidden />

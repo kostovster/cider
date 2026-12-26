@@ -25,6 +25,7 @@ import {
   type DownloadClientEditorState,
 } from "@/components/blocks/download-client-editor-state";
 import { TextField } from "@/components/blocks/text-field";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import type { GuardId } from "@/components/primitives/unsaved-changes";
 import { Button } from "@/components/ui/button";
 import {
@@ -136,7 +137,7 @@ function PathMappingFields({
             ref={addButton}
             type="button"
             variant="outline"
-            className="self-start max-lg:h-11"
+            className={cn("self-start", WRAPPING_ACTION)}
             onClick={() => append({ remote: "", local: "" })}
           >
             <Plus className="size-4" aria-hidden />

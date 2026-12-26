@@ -27,6 +27,7 @@ import { StartScanButton } from "@/components/blocks/scan-panel";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
 import { PageHeader } from "@/components/primitives/page-header";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { useUnsavedChanges, type GuardId } from "@/components/primitives/unsaved-changes";
 import { Button } from "@/components/ui/button";
@@ -208,7 +209,7 @@ function StepButton({
   return (
     <Button
       variant={primary ? "default" : "outline"}
-      className="self-start max-lg:h-11"
+      className={cn("self-start", WRAPPING_ACTION)}
       onClick={onClick}
     >
       {children}
@@ -216,8 +217,8 @@ function StepButton({
   );
 }
 
-// Where a row wraps, its end stands under its words.
-const UNDER_TILE = "@max-[16rem]:ml-[calc(32px+0.75rem)]";
+// Where a row wraps, its end stands under its words, which start at the edge once the tile is gone.
+const UNDER_TILE = "@max-[16rem]:ml-[calc(32px+0.75rem)] @max-[9rem]:ml-0";
 
 function FolderRows({
   primary,
@@ -255,7 +256,7 @@ function FolderRows({
             ) : (
               <Button
                 variant={primary && index === 0 ? "default" : "outline"}
-                className={cn("shrink-0 max-lg:h-11", UNDER_TILE)}
+                className={cn("shrink-0", WRAPPING_ACTION, UNDER_TILE)}
                 aria-label={`Add ${label} folder`}
                 onClick={() => onAdd(media)}
               >
@@ -289,7 +290,7 @@ function ScanStep({
         <StartScanButton
           view={view}
           variant={primary ? "default" : "outline"}
-          className="self-start max-lg:h-11"
+          className={cn("self-start", WRAPPING_ACTION)}
           onStart={() => scan.start.mutate()}
           pending={scan.start.isPending}
           disabled={!hasFolder}
