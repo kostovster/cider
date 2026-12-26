@@ -106,7 +106,7 @@ const STATUS_ARTIST_PAGE: &str = "website-default";
 const INC_RELEASE_CANDIDATES: &str = "media+release-groups";
 const INC_RELEASE_DETAIL: &str = "recordings+artist-credits+media";
 const INC_ARTIST_LOOKUP: &str = "genres+url-rels";
-const INC_RECORDING_RELEASES: &str = "releases+media";
+const INC_RECORDING_LOOKUP: &str = "releases+media+artist-credits";
 const INC_RELEASE_LISTINGS: &str = "recordings";
 const INC_RELEASE_GROUP_LOOKUP: &str = "artist-credits+releases";
 const SEARCH_LIMIT: &str = "25";
@@ -182,7 +182,7 @@ pub struct MusicBrainzProvider {
     release_groups: TtlCache<MbId, ReleaseGroupLookup>,
     editions: TtlCache<MbId, Option<Editions>>,
     edition_tracks: TtlCache<MbId, Vec<TrackMetadata>>,
-    recordings: TtlCache<MbId, Kept<RecordingLengths>>,
+    recordings: TtlCache<MbId, Kept<LookedUpRecording>>,
     listings: TtlCache<MbId, Kept<Vec<TrackMetadata>>>,
 }
 
@@ -391,7 +391,14 @@ impl MusicMetadataProviderCore for MusicBrainzProvider {
         self.recording(recording)
             .await?
             .into_answer()
-            .map(|lengths| lengths.own)
+            .map(|recording| recording.length)
+    }
+
+    async fn recording_credit(&self, recording: &MbId) -> Result<Option<String>, MetadataError> {
+        self.recording(recording)
+            .await?
+            .into_answer()
+            .map(|recording| recording.credit)
     }
 }
 
@@ -417,7 +424,13 @@ impl TrackListings for MusicBrainzProvider {
         self.recording(recording)
             .await?
             .into_answer()
-            .map(|lengths| lengths.own.into_iter().chain(lengths.listed).collect())
+            .map(|recording| {
+                recording
+                    .length
+                    .into_iter()
+                    .chain(recording.listed_lengths)
+                    .collect()
+            })
     }
 }
 
@@ -464,9 +477,10 @@ fn kept<T>(
 }
 
 #[derive(Debug, Clone)]
-struct RecordingLengths {
-    own: Option<i64>,
-    listed: Vec<i64>,
+struct LookedUpRecording {
+    length: Option<i64>,
+    listed_lengths: Vec<i64>,
+    credit: Option<String>,
 }
 
 impl MusicBrainzProvider {
@@ -554,7 +568,7 @@ impl MusicBrainzProvider {
         Ok(wire::to_tracks(detail))
     }
 
-    async fn recording(&self, recording: &MbId) -> Result<Kept<RecordingLengths>, MetadataError> {
+    async fn recording(&self, recording: &MbId) -> Result<Kept<LookedUpRecording>, MetadataError> {
         self.recordings
             .get_or_fetch(recording.clone(), Freshness::Cached, || async {
                 kept(
@@ -566,17 +580,18 @@ impl MusicBrainzProvider {
             .await
     }
 
-    // One lookup answers both the recording's own length and every release
-    // track's, so the length fill and the import's listings share it.
-    async fn fetch_recording(&self, recording: &MbId) -> Result<RecordingLengths, MetadataError> {
+    // One lookup answers the recording's own length, every release track's and
+    // its credit, so the fills and the import's listings share it.
+    async fn fetch_recording(&self, recording: &MbId) -> Result<LookedUpRecording, MetadataError> {
         let url = self.request_url(
             &[PATH_RECORDING, recording.as_str()],
-            &[(PARAM_INC, INC_RECORDING_RELEASES)],
+            &[(PARAM_INC, INC_RECORDING_LOOKUP)],
         );
         let lookup: MbRecordingLookup = self.http.get(&url, "recording lookup").await?;
-        Ok(RecordingLengths {
-            own: wire::clamp_duration_ms(lookup.length),
-            listed: lookup
+        Ok(LookedUpRecording {
+            length: wire::clamp_duration_ms(lookup.length),
+            credit: lookup.credit(),
+            listed_lengths: lookup
                 .releases
                 .into_iter()
                 .flat_map(|release| release.media)

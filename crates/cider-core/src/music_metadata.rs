@@ -162,12 +162,19 @@ pub struct TrackMetadata {
     pub duration_ms: Option<i64>,
 }
 
+/// `credit`, an artist credit as a provider lists it, without the whitespace
+/// around it; `None` when it names nobody.
+#[must_use]
+pub fn known_credit(credit: &str) -> Option<&str> {
+    Some(credit.trim()).filter(|credit| !credit.is_empty())
+}
+
 impl TrackMetadata {
     /// The track's artist credit without surrounding whitespace; `None` when the
     /// provider lists none.
     #[must_use]
     pub fn known_credit(&self) -> Option<&str> {
-        Some(self.artist_credit.trim()).filter(|credit| !credit.is_empty())
+        known_credit(&self.artist_credit)
     }
 
     /// `listed` in order, each disc-and-track slot at its first listing only.
@@ -382,18 +389,9 @@ mod test {
 
     #[test]
     fn a_blank_credit_is_no_known_credit() {
-        let credited = |credit: &str| TrackMetadata {
-            mb_id: None,
-            disc_number: 1,
-            track_number: 1,
-            title: "Some Track".to_owned(),
-            artist_credit: credit.to_owned(),
-            duration_ms: None,
-        };
         assert_eq!(
-            [Some("Artist A feat. Artist B".to_owned()), None, None],
-            [" Artist A feat. Artist B ", "", " \t"]
-                .map(|credit| credited(credit).known_credit().map(str::to_owned)),
+            [Some("Artist A feat. Artist B"), None, None],
+            [" Artist A feat. Artist B ", "", " \t"].map(super::known_credit),
             "a credit is read without the whitespace around it, and a blank one is none",
         );
     }

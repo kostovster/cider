@@ -253,8 +253,16 @@ pub struct MbRecordingLookup {
     // Milliseconds, when known.
     #[serde(default)]
     pub length: Option<i64>,
+    #[serde(default, rename = "artist-credit")]
+    artist_credit: Vec<MbArtistCredit>,
     #[serde(default)]
     pub releases: Vec<MbRecordingRelease>,
+}
+
+impl MbRecordingLookup {
+    pub fn credit(&self) -> Option<String> {
+        cider_core::known_credit(&credit_line(&self.artist_credit)).map(str::to_owned)
+    }
 }
 
 // A release of a looked-up recording: each medium lists only the recording's
@@ -343,7 +351,7 @@ pub fn to_album_search_result(
 }
 
 fn album_credit(credits: Vec<MbArtistCredit>) -> Option<AlbumCredit> {
-    let line = util::clamp_title(join_artist_credit(&credits));
+    let line = credit_line(&credits);
     let artists = credits
         .into_iter()
         .take(MAX_ARTIST_CREDIT_ENTRIES)
@@ -409,7 +417,7 @@ pub fn to_tracks(release: MbReleaseDetail) -> Vec<TrackMetadata> {
                 disc_number,
                 track_number: parse_track_number(track.number.as_deref(), track.position),
                 title: util::clamp_title(track.title),
-                artist_credit: util::clamp_title(join_artist_credit(&track.artist_credit)),
+                artist_credit: credit_line(&track.artist_credit),
                 duration_ms: clamp_duration_ms(track.length),
             });
         }
@@ -435,13 +443,13 @@ fn map_release_type(primary: Option<&str>, secondary: &[String]) -> ReleaseType 
     }
 }
 
-fn join_artist_credit(credits: &[MbArtistCredit]) -> String {
+fn credit_line(credits: &[MbArtistCredit]) -> String {
     let mut out = String::new();
     for credit in credits.iter().take(MAX_ARTIST_CREDIT_ENTRIES) {
         out.push_str(&credit.name);
         out.push_str(&credit.joinphrase);
     }
-    out
+    util::clamp_title(out)
 }
 
 pub fn clamp_duration_ms(length: Option<i64>) -> Option<i64> {
