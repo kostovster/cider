@@ -7,23 +7,28 @@ pub(super) const JARO_THRESHOLD: f64 = 0.85;
 
 const LEADING_ZERO: char = '0';
 
-/// The indexes into `filenames` of the distinct files `titles` take, `None`
-/// when a title takes none: by letters at [`JARO_THRESHOLD`] or more with its
-/// leading number set aside (the name holding the fewest words winning a tie),
-/// then as written, then by the import's title agreement. A name giving a title
-/// with another number never takes it. Independent of either slice's input order.
+/// For each of `titles`, in their order, the index into `filenames` of the file
+/// of its own it takes, `None` when a title takes none: by letters at
+/// [`JARO_THRESHOLD`] or more with its leading number set aside (the name
+/// holding the fewest words winning a tie), then as written, then by the
+/// import's title agreement. A name giving a title with another number never
+/// takes it. Independent of either slice's input order.
 pub(super) fn matching_files<S>(titles: &[String], filenames: &[S]) -> Option<Vec<usize>>
 where
     S: AsRef<str>,
 {
-    let mut wanted: Vec<Wanted> = titles.iter().map(|title| Wanted::of(title)).collect();
+    let mut wanted: Vec<Wanted> = titles
+        .iter()
+        .enumerate()
+        .map(|(place, title)| Wanted::of(place, title))
+        .collect();
     wanted.sort_by(|a, b| {
         a.cut
             .cmp(&b.cut)
             .then_with(|| a.written.cmp(&b.written))
             .then_with(|| a.raw.cmp(&b.raw))
     });
-    let mut taking = Taking::of(filenames);
+    let mut taking = Taking::of(filenames, titles.len());
     // Every title is read with its number set aside before any is read again,
     // so a folder whose titles all take a file that way takes the same files.
     let left: Vec<&Wanted> = wanted
@@ -34,12 +39,15 @@ where
         .into_iter()
         .filter(|title| !taking.by_letters(&title.written, title))
         .collect();
-    left.iter()
-        .all(|title| taking.by_title_rule(title))
-        .then_some(taking.taken)
+    for title in left {
+        taking.by_title_rule(title);
+    }
+    taking.taken.into_iter().collect()
 }
 
 struct Wanted {
+    // Its place among the titles as given.
+    place: usize,
     raw: String,
     // A leading number read as a track number and set aside.
     cut: String,
@@ -48,8 +56,9 @@ struct Wanted {
 }
 
 impl Wanted {
-    fn of(title: &str) -> Self {
+    fn of(place: usize, title: &str) -> Self {
         Self {
+            place,
             raw: title.to_owned(),
             cut: cider_core::normalize_file_name(title),
             written: cider_core::normalize(title),
@@ -75,11 +84,12 @@ struct Taking<'name> {
     // By folded name, then by the name as given, so a plain title's file is offered before a decorated one that scores alike.
     order: Vec<usize>,
     used: Vec<bool>,
-    taken: Vec<usize>,
+    // The file each title took, by the title's place.
+    taken: Vec<Option<usize>>,
 }
 
 impl<'name> Taking<'name> {
-    fn of<S>(filenames: &'name [S]) -> Self
+    fn of<S>(filenames: &'name [S], titles: usize) -> Self
     where
         S: AsRef<str>,
     {
@@ -105,7 +115,7 @@ impl<'name> Taking<'name> {
             used: vec![false; names.len()],
             names,
             order,
-            taken: Vec::new(),
+            taken: vec![None; titles],
         }
     }
 
@@ -118,7 +128,7 @@ impl<'name> Taking<'name> {
             })
             .fold(None, |best, fit| Some(self.closer(best, fit)));
         best.filter(|fit| JARO_THRESHOLD <= fit.score)
-            .map(|fit| self.take(fit.idx))
+            .map(|fit| self.take(title, fit.idx))
             .is_some()
     }
 
@@ -138,11 +148,13 @@ impl<'name> Taking<'name> {
         }
     }
 
-    fn by_title_rule(&mut self, title: &Wanted) -> bool {
+    fn by_title_rule(&mut self, title: &Wanted) {
         let agreed = self
             .free_for(title)
             .find(|idx| title.slot.named_by_file_name(self.names[*idx].raw));
-        agreed.map(|idx| self.take(idx)).is_some()
+        if let Some(idx) = agreed {
+            self.take(title, idx);
+        }
     }
 
     fn free_for<'taking>(
@@ -154,9 +166,9 @@ impl<'name> Taking<'name> {
         })
     }
 
-    fn take(&mut self, idx: usize) {
+    fn take(&mut self, title: &Wanted, idx: usize) {
         self.used[idx] = true;
-        self.taken.push(idx);
+        self.taken[title.place] = Some(idx);
     }
 }
 
@@ -365,6 +377,23 @@ mod tests {
             vec![1, 2],
             taken,
             "both files hold Home whole; the one with nothing else in its name takes it",
+        );
+    }
+
+    #[test]
+    fn each_title_is_answered_with_the_file_it_took_whatever_reading_gave_it() {
+        assert_eq!(
+            Some(vec![3, 2, 0, 1]),
+            matching_files(
+                &owned(&["Sunrise", "4U", "N\u{e6}rmest", "Home"]),
+                &owned(&[
+                    "01 - Naermest.flac",
+                    "02 - Home.flac",
+                    "12 - 4U.flac",
+                    "04 - Sunrise.flac",
+                ]),
+            ),
+            "the titles' own order, though `4U` and `N\u{e6}rmest` took theirs after the others",
         );
     }
 

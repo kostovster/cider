@@ -19,10 +19,11 @@ pub use track::{TrackCandidate, WantedTrack, match_track_files};
 pub use wording::SoulseekQuery;
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use cider_common::slsk::SlskAddress;
 use cider_core::{QualityTier, SoulseekMatch, SourceSignals};
-use cider_download::AlbumFolder;
+use cider_download::{AlbumFolder, PeerFile};
 use cider_indexers::Release;
 use url::Url;
 
@@ -61,10 +62,43 @@ pub struct AlbumCandidate {
     /// The extensions of the folder's audio files, its disc folders'
     /// included, as the files write them.
     pub audio_extensions: BTreeSet<String>,
+    /// The files the album's titles take, in the titles' order.
+    pub taken: Vec<TakenFile>,
     /// Total size of the folder's audio files, in bytes.
     pub total_size_bytes: u64,
     /// The peer's ranking signals, when the source reported them.
     pub source_signals: Option<SourceSignals>,
+}
+
+/// The file of an album folder that takes one of the album's titles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakenFile {
+    /// The title it takes.
+    pub title: String,
+    /// Its path from the album folder down, as a grab of the folder lands it:
+    /// `Album/01 - One.flac`, or `Album/Disc 2/01 - One.flac`.
+    pub path: String,
+    /// The length its peer states, in whole seconds.
+    pub length_secs: Option<NonZeroU32>,
+}
+
+impl TakenFile {
+    // `None` for a file in no folder, whose place in the download is not known.
+    fn of(title: &str, file: &group::FolderFile) -> Option<Self> {
+        let remote = format!(r"{}\{}", file.folder, file.filename);
+        PeerFile::of(&remote).map(|landed| Self {
+            title: title.to_owned(),
+            path: format!(
+                "{}/{}",
+                AlbumFolder::of(landed.folder()).name(),
+                landed.content_file()
+            ),
+            length_secs: file
+                .audio
+                .and_then(|audio| audio.length_secs)
+                .and_then(NonZeroU32::new),
+        })
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -146,18 +180,22 @@ fn build_candidate(
         return None;
     }
     // A folder tiers as the worst file its titles take, so classify each and
-    // keep the (file, tier) pairs.
-    let audio: Vec<(&group::FolderFile, QualityTier)> = files
+    // keep the (file, tier) pairs, in an order of their own, so of two discs'
+    // files of one name a title takes the same one whatever order they came in.
+    let mut audio: Vec<(&group::FolderFile, QualityTier)> = files
         .iter()
         .filter_map(|file| tier::file_tier(&file.filename, file.audio.as_ref()).map(|t| (file, t)))
         .collect();
+    audio.sort_by_key(|(file, _)| (&file.filename, &file.folder));
 
     if audio.len() < expected_count {
         return None;
     }
 
     let order = tier::tier_order(ranked_tiers);
-    let folder_tier = tier::folder_tier(&taken_tiers(&audio, expected, &order)?, &order)?;
+    let taken = taken_audio(&audio, expected, &order)?;
+    let taken_tiers: Vec<QualityTier> = taken.iter().map(|(_, tier)| *tier).collect();
+    let folder_tier = tier::folder_tier(&taken_tiers, &order)?;
     if !ranked_tiers.contains(&folder_tier) {
         return None;
     }
@@ -176,11 +214,15 @@ fn build_candidate(
         .filter_map(|(file, _)| file.filename.rsplit_once('.'))
         .map(|(_, extension)| extension.to_owned())
         .collect();
+    let taken = expected
+        .track_titles
+        .iter()
+        .zip(&taken)
+        .filter_map(|(title, (file, _))| TakenFile::of(title, file))
+        .collect();
     // All a folder's files share one peer/response, so its signals are any
-    // file's; take the first present in filename order to stay deterministic.
-    let mut by_name: Vec<&group::FolderFile> = audio.iter().map(|(file, _)| *file).collect();
-    by_name.sort_by(|a, b| a.filename.cmp(&b.filename));
-    let source_signals = by_name.into_iter().find_map(|file| file.signals);
+    // file's: the first present.
+    let source_signals = audio.iter().find_map(|(file, _)| file.signals);
 
     let download_url = folder_url(&peer, &remote_dir)?;
 
@@ -191,6 +233,7 @@ fn build_candidate(
         tier: folder_tier,
         matched,
         audio_extensions,
+        taken,
         total_size_bytes,
         source_signals,
     })
@@ -206,28 +249,31 @@ fn folder_url(peer: &str, album_folder: &str) -> Option<Url> {
     .folder_grab_url()
 }
 
-// The files of the tier first in `order` take the titles first: a lower tier's
-// files join only while a title is left without a file, so a lower-tier extra
-// never takes a title from the album's own file.
-fn taken_tiers(
-    audio: &[(&group::FolderFile, QualityTier)],
+// The file each title takes, in the titles' order. The files of the tier first
+// in `order` take the titles first: a lower tier's files join only while a
+// title is left without a file, so a lower-tier extra never takes a title from
+// the album's own file.
+fn taken_audio<'file>(
+    audio: &[(&'file group::FolderFile, QualityTier)],
     expected: &ExpectedAlbum,
     order: &[QualityTier],
-) -> Option<Vec<QualityTier>> {
-    let mut names: Vec<&str> = Vec::with_capacity(audio.len());
-    let mut tiers: Vec<QualityTier> = Vec::with_capacity(audio.len());
+) -> Option<Vec<(&'file group::FolderFile, QualityTier)>> {
+    let mut offered: Vec<(&'file group::FolderFile, QualityTier)> = Vec::with_capacity(audio.len());
     order.iter().find_map(|rung| {
-        let before = names.len();
-        let added = audio.iter().filter(|(_, tier)| tier == rung);
-        names.extend(added.clone().map(|(file, _)| file.filename.as_str()));
-        tiers.extend(added.map(|(_, tier)| *tier));
-        (before < names.len())
+        let before = offered.len();
+        offered.extend(audio.iter().filter(|(_, tier)| tier == rung));
+        let names: Vec<&str> = offered
+            .iter()
+            .map(|(file, _)| file.filename.as_str())
+            .collect();
+        (before < offered.len())
             .then(|| taken_files(expected, &names))
             .flatten()
-            .map(|taken| taken.iter().map(|idx| tiers[*idx]).collect())
+            .map(|taken| taken.iter().map(|idx| offered[*idx]).collect())
     })
 }
 
+// The index into `names` of the file each title takes, in the titles' order.
 fn taken_files(expected: &ExpectedAlbum, names: &[&str]) -> Option<Vec<usize>> {
     if expected.track_titles.is_empty() {
         return None;

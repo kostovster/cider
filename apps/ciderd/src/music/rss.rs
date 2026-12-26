@@ -13,8 +13,9 @@
 //! verdict, so the engine passes over it for the next candidate. A newer matcher
 //! judges every release afresh.
 
-use std::collections::BTreeMap;
-use std::num::NonZeroUsize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
@@ -27,17 +28,18 @@ use cider_core::{
 use cider_download::{FileSelection, ReleaseUrlKind};
 use cider_events::EventBus;
 use cider_import::ImportError;
-use cider_import::music::NameRule;
+use cider_import::music::{NameRule, StatedLengths};
 use cider_import::reference;
 use cider_search::{
     AlbumCandidates, CandidatesFor, ClientRouter, Diagnosed, GrabFiles, JudgedReleases, PushTarget,
-    ReleaseView, SearchService,
+    ReleaseView, SearchService, TakenFile,
 };
 use cider_storage::{
     ActivitySubject, AlbumEntry, AlbumTracks, ConsecutiveFailures, EntryGrab, GrabTarget,
     MatcherVersion, RetryScope, SearchCycle, SearchEnd, Storage, WebhooksSettings,
 };
 use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use super::fill::{NameHolders, TrackFillAcquisition};
 use super::{MusicCollaborators, album_query};
@@ -145,15 +147,16 @@ impl<'a> MusicAcquisition<'a> {
         }
     }
 
-    // A search whose every copy is refused for its names found nothing
-    // acceptable, whatever its torrents' names said.
+    // A search whose every copy is refused for its names or lengths found
+    // nothing acceptable, whatever its torrents' names said.
     async fn landable(
         &self,
         sub: &AlbumSub,
         found: AlbumCandidates,
+        until: Option<Instant>,
     ) -> Result<Diagnosed<PlanOutcome>, ImportError> {
         let candidates = found.kept.len();
-        let kept = self.free_to_land(sub, found.kept).await?;
+        let kept = self.free_to_land(sub, found.kept, until).await?;
         let value = if kept.is_empty() && 0 < candidates {
             PlanOutcome::NoneAcceptable { candidates }
         } else {
@@ -173,11 +176,12 @@ impl<'a> MusicAcquisition<'a> {
     }
 
     // Only a Soulseek folder lists the files a grab lands, so only a folder is
-    // judged by its names.
+    // judged by their names and lengths.
     async fn free_to_land(
         &self,
         sub: &AlbumSub,
         candidates: Vec<ReleaseView>,
+        until: Option<Instant>,
     ) -> Result<Vec<ReleaseView>, ImportError> {
         if candidates
             .iter()
@@ -191,51 +195,165 @@ impl<'a> MusicAcquisition<'a> {
             .tracks()
             .wanted_without_file(sub.album.id)
             .await?;
-        self.folders_free_to_land(sub, &missing, candidates).await
+        self.folders_free_to_land(sub, &missing, candidates, until)
+            .await
     }
 
-    // A folder whose files for every missing track would land on names other
-    // files hold imports nothing, so no grab of it starts.
+    // A folder whose file for every missing track would land on a name another
+    // file holds, or is refused for its length, imports nothing, so no grab of
+    // it starts.
     async fn folders_free_to_land(
         &self,
         sub: &AlbumSub,
         missing: &[Track],
         candidates: Vec<ReleaseView>,
+        until: Option<Instant>,
     ) -> Result<Vec<ReleaseView>, ImportError> {
         if missing.is_empty() {
             return Ok(candidates);
         }
-        let mut names = NameHolders::read(
-            self.collaborators.storage(),
-            &sub.album,
-            &sub.artist,
-            NameRule::Album,
-        )
-        .await?;
+        let storage = self.collaborators.storage();
+        let tracks = storage.tracks().by_album(sub.album.id).await?;
+        let mut folders = FolderGate {
+            album: &sub.album,
+            missing,
+            names: NameHolders::read(storage, &sub.album, &sub.artist, NameRule::Album).await?,
+            a_name_is_free: false,
+            lengths: StatedLengths::new(self.collaborators.metadata.as_ref(), &sub.album, &tracks),
+            until,
+            unanswered: false,
+        };
         let mut kept = Vec::with_capacity(candidates.len());
-        let mut a_folder_lands = false;
+        let mut too_far = Vec::new();
         for candidate in candidates {
-            let lands = match &candidate.files {
-                GrabFiles::AlbumFolder { extensions } => {
-                    let free = names.any_free(missing, extensions).await?;
-                    a_folder_lands |= free;
-                    free
+            let landing = match &candidate.files {
+                GrabFiles::AlbumFolder { extensions, taken } => {
+                    folders.landing(extensions, taken).await?
                 }
-                GrabFiles::Whole | GrabFiles::Pack(_) | GrabFiles::Track(_) => true,
+                GrabFiles::Whole | GrabFiles::Pack(_) | GrabFiles::Track(_) => Landing::Possible,
             };
-            if lands {
-                kept.push(candidate);
+            match landing {
+                Landing::Possible => kept.push(candidate),
+                Landing::NamesHeld => {}
+                Landing::TooFar(copy) => too_far.push(copy),
             }
         }
-        let holder = if a_folder_lands {
-            None
-        } else {
-            names.any_holder()
-        };
         self.collaborators
             .held_names()
-            .note_album(&sub.album, holder);
+            .note_album(&sub.album, folders.holder());
+        if let Some(copy) = too_far.first() {
+            tracing::info!(
+                album_id = sub.album.id,
+                album = %sub.album.title,
+                song = %copy.song.title,
+                copy_secs = copy.secs,
+                track_ms = copy.song.duration_ms,
+                folders = too_far.len(),
+                "album search passes over folders whose copy of a missing song the import would refuse: MusicBrainz lists another length",
+            );
+        }
         Ok(kept)
+    }
+}
+
+// Whether a grab of a folder can bring the album a song it misses.
+enum Landing<'search> {
+    Possible,
+    NamesHeld,
+    // The first copy the import would refuse for its length.
+    TooFar(FarCopy<'search>),
+}
+
+struct FarCopy<'search> {
+    song: &'search Track,
+    secs: NonZeroU32,
+}
+
+// One album search's folders, judged as the import would judge their files.
+struct FolderGate<'search> {
+    album: &'search Album,
+    missing: &'search [Track],
+    names: NameHolders<'search>,
+    a_name_is_free: bool,
+    lengths: StatedLengths<'search>,
+    until: Option<Instant>,
+    // Once MusicBrainz did not answer, no length is judged in this search.
+    unanswered: bool,
+}
+
+impl<'search> FolderGate<'search> {
+    async fn landing(
+        &mut self,
+        extensions: &BTreeSet<String>,
+        taken: &[TakenFile],
+    ) -> Result<Landing<'search>, ImportError> {
+        let mut landing = Landing::NamesHeld;
+        for song in self.missing {
+            if !matches!(landing, Landing::Possible)
+                && self.names.any_free(song, extensions).await?
+            {
+                self.a_name_is_free = true;
+                landing = match (self.too_far(song, taken).await, landing) {
+                    (None, _) => Landing::Possible,
+                    (Some(_later), Landing::TooFar(first)) => Landing::TooFar(first),
+                    (Some(copy), _) => Landing::TooFar(copy),
+                };
+            }
+        }
+        Ok(landing)
+    }
+
+    // Two songs of one title are told apart by the numbers of their files.
+    async fn too_far(
+        &mut self,
+        song: &'search Track,
+        taken: &[TakenFile],
+    ) -> Option<FarCopy<'search>> {
+        let mut too_far = None;
+        for file in taken.iter().filter(|file| file.title == song.title) {
+            if let Some(secs) = file.length_secs
+                && self.refuses(song, &file.path, secs).await
+            {
+                too_far = Some(FarCopy { song, secs });
+            }
+        }
+        too_far
+    }
+
+    async fn refuses(&mut self, song: &'search Track, file: &str, secs: NonZeroU32) -> bool {
+        if self.unanswered {
+            return false;
+        }
+        let judged = self.lengths.refuses(song, Path::new(file), secs);
+        let answer = match self.until {
+            Some(until) => tokio::time::timeout_at(until, judged).await,
+            None => Ok(judged.await),
+        };
+        match answer {
+            Ok(Ok(refused)) => refused,
+            Ok(Err(err)) => {
+                tracing::info!(album_id = self.album.id, error = %err, "album search keeps an album's folders whatever length their files state: MusicBrainz did not list the lengths");
+                self.unanswered = true;
+                false
+            }
+            Err(_elapsed) => {
+                tracing::info!(
+                    album_id = self.album.id,
+                    "album search keeps an album's folders whatever length their files state: its time ran out before MusicBrainz listed the lengths"
+                );
+                self.unanswered = true;
+                false
+            }
+        }
+    }
+
+    // One file holding a name, while no folder has a free one.
+    fn holder(&self) -> Option<&Path> {
+        if self.a_name_is_free {
+            None
+        } else {
+            self.names.any_holder()
+        }
     }
 }
 
@@ -439,6 +557,7 @@ impl MediaAcquisition for MusicAcquisition<'_> {
         deadline: Option<std::time::Duration>,
         now: Timestamp,
     ) -> Result<Diagnosed<PlanOutcome>, ImportError> {
+        let until = deadline.and_then(|left| Instant::now().checked_add(left));
         let mut found = self
             .collaborators
             .album_candidates(
@@ -456,7 +575,7 @@ impl MediaAcquisition for MusicAcquisition<'_> {
         // A leg that failed is a failed search, never an empty one.
         match found.failed_leg.take() {
             Some(leg) => Err(acquire::map_search_error(leg.into_error())),
-            None => self.landable(sub, found).await,
+            None => self.landable(sub, found, until).await,
         }
     }
 
