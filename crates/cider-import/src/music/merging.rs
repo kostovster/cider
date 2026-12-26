@@ -559,17 +559,16 @@ impl Merging<'_> {
             settling::prune_emptied(self.album.id, self.held.roots(), home, &gone).await;
         }
         let count = |of: fn(&Fate) -> bool| fates.iter().filter(|fate| of(fate)).count();
-        Ok(match merged {
-            Some(downloads) => WorkMerge::Merged {
+        Ok(
+            merged.map_or(WorkMerge::Changed, |downloads| WorkMerge::Merged {
                 kept: self.album.id,
                 removed,
                 moved: count(|fate| matches!(fate, Fate::Moves { .. })),
                 deleted: count(|fate| matches!(fate, Fate::Deleted { .. })),
                 replaced: count(|fate| matches!(fate, Fate::Replaces { .. })),
                 downloads,
-            },
-            None => WorkMerge::Changed,
-        })
+            }),
+        )
     }
 
     async fn undo(&self, fates: &[Fate], pending: Vec<PendingReplacement>) {

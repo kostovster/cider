@@ -510,7 +510,7 @@ async fn resolve_queue_media_fills_album_and_artist_ids_for_music_grabs() {
         }),
     )
     .await;
-    storage
+    let _ = storage
         .albums()
         .delete(9_999)
         .await
@@ -603,7 +603,7 @@ async fn resolve_queue_media_names_each_item_by_its_library_title() {
     ] {
         seed_grab(&storage, handle, Some(GrabTarget { kind, id })).await;
     }
-    storage
+    let _ = storage
         .albums()
         .delete(9_999)
         .await

@@ -55,7 +55,7 @@ async fn rejudge_after_an_album_delete(by_operator: bool) -> (Rejudged, ReviewSt
     let album =
         seed_artist_with_album(&storage, ARTIST_MB, SECOND_RELEASE_GROUP_MB, MUSIC_ALBUM).await;
     let albums = storage.albums();
-    if by_operator {
+    let _ = if by_operator {
         albums.delete_by_operator(album.id).await
     } else {
         albums.delete(album.id).await

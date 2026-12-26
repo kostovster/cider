@@ -48,6 +48,7 @@ pub struct LeftDownload {
 
 /// The downloads retired grabs left on their clients, each once however many
 /// grabs shared it.
+#[must_use = "remove the downloads from their clients once the delete has committed"]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeftDownloads(pub BTreeSet<LeftDownload>);
 
