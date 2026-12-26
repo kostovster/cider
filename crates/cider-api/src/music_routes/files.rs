@@ -9,6 +9,7 @@ use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::{EditionExtra, MediaType, Track};
+use cider_import::AdoptionLock;
 use cider_storage::Storage;
 
 use crate::change;
@@ -100,6 +101,7 @@ pub async fn delete_album_file(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
+    State(adoptions): State<AdoptionLock>,
     Path((album_id, file_id)): Path<(i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
@@ -110,7 +112,16 @@ pub async fn delete_album_file(
         .then(|| handlers::require(library))
         .transpose()?;
     change::run_to_end(async move {
-        let deleted = delete_listed(&storage, album_id, file_id, &params).await?;
+        let deleted = {
+            // Held from the read of the row to its delete, so the file does not
+            // move in between and its path never comes to name another song's.
+            let _turn = if purpose.leaves_disk() {
+                Some(adoptions.turn().await)
+            } else {
+                None
+            };
+            delete_listed(&storage, album_id, file_id, &params).await?
+        };
         hub.publish_library(LibraryChange::new(
             MediaType::Music,
             LibraryAction::Changed,
@@ -205,3 +216,6 @@ mod test;
 
 #[cfg(test)]
 mod blocklist_grain_test;
+
+#[cfg(test)]
+mod turn_test;

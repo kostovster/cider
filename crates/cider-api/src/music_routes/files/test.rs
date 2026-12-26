@@ -17,8 +17,8 @@ use tempfile::TempDir;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::{
-    Arc, ArtistLibrary, DeleteFileOutcome, DeleteFileParams, EditionExtra, EventHub, LibraryAction,
-    LibraryChange, list_album_files,
+    AdoptionLock, Arc, ArtistLibrary, DeleteFileOutcome, DeleteFileParams, EditionExtra, EventHub,
+    LibraryAction, LibraryChange, list_album_files,
 };
 use crate::music_routes::test_fake::FakeArtistLibrary;
 use crate::ws::ServerEvent;
@@ -180,7 +180,15 @@ pub(super) async fn delete_album_file(
     target: Path<(i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
-    super::delete_album_file(State(None), storage, State(EventHub::new()), target, params).await
+    super::delete_album_file(
+        State(None),
+        storage,
+        State(EventHub::new()),
+        State(AdoptionLock::default()),
+        target,
+        params,
+    )
+    .await
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -226,6 +234,7 @@ async fn getting_another_copy_of_a_track_wants_and_searches_its_album_alone() {
         State(Some(library)),
         State(storage.clone()),
         State(hub),
+        State(AdoptionLock::default()),
         Path((album, file_id)),
         DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
     )
@@ -292,6 +301,7 @@ async fn deleting_a_file_tells_open_pages_of_its_artist() {
         State(None),
         State(storage.clone()),
         State(hub),
+        State(AdoptionLock::default()),
         Path((album, file_id)),
         DeleteFileParams::echoing(false, false, &path.to_string_lossy()),
     )
@@ -320,6 +330,7 @@ async fn another_copy_of_an_optional_track_is_refused_until_the_track_is_wanted(
         State(Some(library)),
         State(storage.clone()),
         State(EventHub::new()),
+        State(AdoptionLock::default()),
         Path((album, file_id)),
         DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
     )
@@ -361,6 +372,7 @@ async fn another_copy_of_an_optional_track_is_refused_until_the_track_is_wanted(
         State(Some(library)),
         State(storage.clone()),
         State(EventHub::new()),
+        State(AdoptionLock::default()),
         Path((album, file_id)),
         DeleteFileParams::getting_another(&path.to_string_lossy(), 5),
     )
@@ -413,6 +425,7 @@ async fn getting_another_copy_of_a_track_file_changed_or_outside_every_root_does
             State(Some(library)),
             State(storage.clone()),
             State(EventHub::new()),
+            State(AdoptionLock::default()),
             Path((album, file_id)),
             DeleteFileParams::getting_another(&path.to_string_lossy(), listed_size),
         )

@@ -218,7 +218,8 @@ impl MusicCollaborators {
         &self.held_names
     }
 
-    /// The lock every landing, rescan and delete of music files takes its turn on.
+    /// The lock every landing, rescan and delete from disk of music files takes
+    /// its turn on.
     #[must_use]
     pub fn adoptions(&self) -> AdoptionLock {
         self.adoptions.clone()

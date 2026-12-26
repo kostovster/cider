@@ -516,6 +516,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         scan_review_decisions,
         series: series_library,
         artists: artist_library,
+        adoptions: shared.adoptions.clone(),
         event_bus: Arc::clone(&shared.events),
         egress,
         trust,
