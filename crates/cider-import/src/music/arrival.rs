@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Artist, TrackFile};
@@ -196,7 +197,7 @@ impl HeldReplacement<'_> {
                 | FileOpError::SourceChanged { .. }
                 | FileOpError::Retag { .. }),
             ) => {
-                tracing::info!(source = %self.landing.source.display(), error = %err, "a better copy stays in its download: it could not be placed");
+                tracing::info!(source = %self.landing.source.display(), error = %err, cause = err.source(), "a better copy stays in its download: it could not be placed");
                 Ok(None)
             }
             Err(err) => Err(ImportError::File(err)),
