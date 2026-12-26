@@ -240,10 +240,11 @@ async fn leave(roots: &[PathBuf], moving: &Relocating<'_>) {
 }
 
 // Every new name goes while it links the file it was made for, and so does each
-// folder that leaves empty.
+// folder that leaves empty: the last made first, since it may lie in an earlier
+// one.
 async fn withdraw(roots: &[PathBuf], album_id: i64, placed: Vec<Placed<'_>>) {
     let mut folders = Vec::new();
-    for Placed { from, to, folder } in placed {
+    for Placed { from, to, folder } in placed.into_iter().rev() {
         warn_if_left(album_id, to, remove_name(roots, to, from).await);
         folders.extend(folder);
     }

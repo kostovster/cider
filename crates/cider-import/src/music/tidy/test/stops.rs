@@ -257,6 +257,32 @@ async fn a_refused_move_takes_back_what_a_stopped_one_had_placed_too() {
     assert_eq!(expected, shelf.state().await);
 }
 
+#[tokio::test]
+async fn a_refused_move_leaves_no_folder_it_made_below_another() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/scans/back.jpg", b"back");
+    shelf.file("Caribou/Swim/scans/cover.jpg", b"cover");
+    let folders = shelf.folders().await;
+    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
+        .await
+        .expect("the plan")
+        .plan
+    else {
+        panic!("the album has moves");
+    };
+    std::fs::remove_file(shelf.path("Caribou/Swim/scans/cover.jpg")).expect("a picture goes");
+    let before = shelf.state().await;
+
+    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+
+    assert!(
+        matches!(refused, Err(Refusal::SourceGone(_))),
+        "{refused:?}"
+    );
+    assert_eq!(before, shelf.state().await);
+}
+
 // How many file steps bring the album's songs under both names, found on a
 // library of its own.
 async fn steps_until_linked() -> usize {
