@@ -40,8 +40,7 @@ const PENDING_PAGE: u16 = 200;
 /// a row; after each pass `plex` is asked to merge the entries of the moved
 /// albums that are due, as [`SplitAlbumMerges`] says.
 pub async fn run_review_rejudge(pipeline: Arc<CiderScanPipeline>, plex: Option<Arc<PlexClient>>) {
-    // A time that came earlier than one repeat ago fell into a stop and is not made up for: the album's next one follows.
-    let mut merges = SplitAlbumMerges::new(plex, Timestamp::now() - REJUDGE_REPEAT);
+    let mut merges = SplitAlbumMerges::new(plex, Timestamp::now());
     let mut repeat = tokio::time::interval(REJUDGE_REPEAT);
     repeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     repeat.tick().await;

@@ -17,6 +17,9 @@ const ASKED_AFTER: [SignedDuration; 5] = [
     SignedDuration::from_hours(7 * 24),
 ];
 
+// No pass is on record, so a start cannot tell which times the one before it took. An hour covers a restart and the review pass it cut short; asking about an album twice costs two requests, and an earlier time that no pass took stays lost.
+const START_REACH: SignedDuration = SignedDuration::from_hours(1);
+
 const ONE_SECOND: SignedDuration = SignedDuration::from_secs(1);
 
 /// Asks Plex to merge the entries it shows split for each album moved into its
@@ -28,9 +31,13 @@ pub struct SplitAlbumMerges {
 }
 
 impl SplitAlbumMerges {
-    /// `passed` stands for the time of the pass before the first one.
-    pub const fn new(plex: Option<Arc<PlexClient>>, passed: Timestamp) -> Self {
-        Self { plex, passed }
+    /// The first pass asks about the times of the hour before `started`, when
+    /// cider started, too.
+    pub fn new(plex: Option<Arc<PlexClient>>, started: Timestamp) -> Self {
+        Self {
+            plex,
+            passed: started - START_REACH,
+        }
     }
 
     /// Ask about each album that came to one of its times since the pass
