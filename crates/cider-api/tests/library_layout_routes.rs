@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use cider_api::RouterDeps;
 use cider_api::test_util::{AdminApi, send};
 use cider_core::{Album, MediaType, ReleaseType};
-use cider_storage::test_util::{Placement, at, new_artist, track_file};
+use cider_storage::test_util::{Placement, at, new_artist, seed_root_folder, track_file};
 use cider_storage::{NewAlbum, NewTrack};
 use cider_test_support::as_plain_user;
 use jiff::civil::date;
@@ -347,6 +347,7 @@ fn a_library_folder_cider_cannot_use_is_left_out_and_says_why() {
         let library = Library::new().await;
         let open = library.folder("open", true).await;
         let gone = library.folder("gone", false).await;
+        let unmounted = library.folder("unmounted", true).await;
         let shut = library.folder("shut", true).await;
         let read_only = library.folder("read-only", true).await;
         for (folder, artist) in [
@@ -354,6 +355,7 @@ fn a_library_folder_cider_cannot_use_is_left_out_and_says_why() {
             (&gone, "Bonobo"),
             (&shut, "Caribou"),
             (&read_only, "Daedelus"),
+            (&unmounted, "Efterklang"),
         ] {
             folder
                 .album(
@@ -364,25 +366,29 @@ fn a_library_folder_cider_cannot_use_is_left_out_and_says_why() {
                 )
                 .await;
         }
+        let films = library.disk.path().join("films").display().to_string();
+        seed_root_folder(&library.api.storage, &films, MediaType::Movies).await;
+        std::fs::remove_dir_all(unmounted.path.join("Efterklang")).expect("the disk goes away");
         shut.set_mode(SHUT);
         read_only.set_mode(READ_ONLY);
         let layout = library.layout().await;
         shut.set_mode(OPEN);
         read_only.set_mode(OPEN);
-        let folders = [&gone, &shut, &read_only].map(|folder| folder.path.clone());
+        let folders = [&gone, &unmounted, &shut, &read_only].map(|folder| folder.path.clone());
         library.api.storage.close().await;
         (layout, folders)
     });
 
-    let [gone, shut, read_only] = folders;
+    let [gone, unmounted, shut, read_only] = folders;
     assert_eq!(
         (
             json!(1),
             json!([]),
             json!({
-                "albums": 3,
+                "albums": 4,
                 "folders": [
                     {"path": gone, "reason": "missing"},
+                    {"path": unmounted, "reason": "missing"},
                     {"path": shut, "reason": "no_access"},
                     {"path": read_only, "reason": "read_only"},
                 ],
@@ -393,7 +399,8 @@ fn a_library_folder_cider_cannot_use_is_left_out_and_says_why() {
             layout["staying"].clone(),
             layout["left_out"].clone(),
         ),
-        "only the open folder's album would change, and the others are counted, not explained",
+        "only the open folder's album would change, the others are counted, not explained, and a \
+         film folder that is gone is no matter of the music's",
     );
 }
 
