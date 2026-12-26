@@ -2352,6 +2352,24 @@ async fn lookup_maps_classified_provider_errors() {
 }
 
 #[tokio::test]
+async fn a_lookup_with_no_words_answers_an_empty_list_and_asks_nobody() {
+    for uri in [
+        "/api/artists/lookup?query=",
+        "/api/artists/lookup?query=%20%09",
+        "/api/albums/lookup?query=",
+        "/api/albums/lookup?query=%20%09",
+    ] {
+        let refusing = FakeArtistLibrary::default().seed_error(ImportError::ProviderRateLimited);
+        let h = harness(Arc::new(refusing)).await;
+
+        let answer = h.send("GET", uri, None).await;
+
+        assert_eq!((StatusCode::OK, json!([])), answer, "{uri}");
+        h.close().await;
+    }
+}
+
+#[tokio::test]
 async fn lookup_query_resolves_before_id_route_with_numeric_lookalike() {
     // A query param does not collide with `/{id}` because `lookup` is a literal
     // segment registered first. A numeric query string still routes to lookup.

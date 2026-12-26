@@ -61,7 +61,12 @@ pub async fn lookup_albums(
     params: AppQuery<AlbumLookupParams>,
 ) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
     let params = params.into_inner();
-    let candidates = require(library)?
+    let library = require(library)?;
+    // MusicBrainz refuses a search with no words.
+    if params.query.trim().is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let candidates = library
         .lookup_albums(&params.query)
         .await
         .map_err(map_import_error)?;
