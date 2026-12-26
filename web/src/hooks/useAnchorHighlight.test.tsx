@@ -92,16 +92,17 @@ function flushToasts(): void {
 }
 
 function preferReducedMotion(): void {
-  vi.spyOn(window, "matchMedia").mockImplementation((query: string): MediaQueryList => ({
-    matches: query === "(prefers-reduced-motion: reduce)",
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  }));
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const list: Partial<MediaQueryList> = {
+      matches: query === "(prefers-reduced-motion: reduce)",
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    };
+    return list as MediaQueryList;
+  });
 }
 
 describe("useAnchorHighlight", () => {
