@@ -1,19 +1,9 @@
 //! Filesystem operations for the import pipeline.
 //!
-//! Three rules, all enforced here:
-//!
-//! 1. **Hardlink-first, copy-fallback.** The original is never touched.
-//! 2. **Atomic, never-overwrite commit.** If the final path
-//!    already exists it fails with [`FileOpError::DestinationExists`] rather than
-//!    clobbering it.
-//! 3. **Two-phase staging.** A file that may be copied is placed whole under a staged name before
-//!    it takes its own, a second name by a hard link takes its own at once; a failed operation
-//!    removes what it staged or linked.
-//!
-//! Every operation here blocks a thread — a multi-gigabyte `std::fs::copy` for
-//! minutes. `ciderd` runs on a tokio multi-thread runtime, so the whole module's
-//! outward surface is **async**: each entry point ships its `std::fs` work to the
-//! blocking pool through the `blocking` seam and awaits the result.
+//! A file is hardlinked, or copied where a caller allows it, never moved from
+//! under its source, never placed over another file, and whole before it takes
+//! its name; a failed operation removes what it placed. Every operation is
+//! async and does its blocking work on tokio's blocking pool.
 
 use std::fs::Metadata;
 use std::io;
