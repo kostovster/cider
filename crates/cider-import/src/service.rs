@@ -10,7 +10,7 @@ use jiff::Timestamp;
 
 use cider_core::{LanguageCode, MediaType, Movie, MovieHistory, TmdbId};
 use cider_metadata::{Freshness, MovieMetadataProviderCore};
-use cider_storage::{GrabbedBy, MovieMetadataPatch, MovieUpdate, NewMovie, Storage};
+use cider_storage::{GrabbedBy, LeftDownloads, MovieMetadataPatch, MovieUpdate, NewMovie, Storage};
 
 use crate::error::ImportError;
 use crate::place::{self, TitleLevel};
@@ -170,7 +170,8 @@ impl<'a> MovieService<'a> {
 
     /// Delete a movie and its `movie_files` / history rows. With
     /// `delete_from_disk` its files are removed first, only when every one lies
-    /// in a movies root folder.
+    /// in a movies root folder. Answers the downloads its open grabs left, for
+    /// the caller to remove.
     ///
     /// # Errors
     /// - [`ImportError::MovieNotFound`] when no movie has `id`.
@@ -179,15 +180,22 @@ impl<'a> MovieService<'a> {
     ///   rows are kept either way; a retry finishes the delete once every file
     ///   is in a reachable root folder and can be removed.
     /// - [`ImportError::Storage`] on a persistence failure.
-    pub async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError> {
+    pub async fn delete(
+        &self,
+        id: i64,
+        delete_from_disk: bool,
+    ) -> Result<LeftDownloads, ImportError> {
         if self.storage.movies().by_id(id).await?.is_none() {
             return Err(ImportError::MovieNotFound { id });
         }
         if delete_from_disk {
             self.remove_movie_files_from_disk(id).await?;
         }
-        self.storage.movies().delete(id).await?;
-        Ok(())
+        self.storage
+            .movies()
+            .delete(id)
+            .await
+            .map_err(ImportError::from)
     }
 
     /// Grab the release `by` chose for movie `id`, recorded in the movie's

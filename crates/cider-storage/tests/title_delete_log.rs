@@ -5,33 +5,25 @@
 use cider_common::log_capture::LogCapture;
 use cider_core::{GrabTargetKind, MediaType};
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
-use cider_storage::{GrabTarget, NewGrab, NewMovie, Storage};
+use cider_storage::{GrabTarget, LeftDownload, LeftDownloads, NewGrab, NewMovie, Storage};
 
 // Distinctive enough that a line carrying it names the client, not a stray number.
 const CLIENT: i64 = 7_319;
 
 #[tokio::test]
-async fn a_movie_delete_logs_the_client_and_handle_of_its_retired_open_grab() {
-    let capture = LogCapture::ciderd();
+async fn a_movie_delete_answers_each_download_its_open_grabs_left_once() {
     let TestStorage { storage, dir: _dir } = storage().await;
-    let movie_id = movie(&storage).await;
-    open_grab(
-        &storage,
-        GrabTarget {
-            kind: GrabTargetKind::Movie,
-            id: movie_id,
-        },
-        "MARK_movie_delete_handle",
-    )
-    .await;
+    let movie = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: movie(&storage).await,
+    };
+    for handle in ["shared", "own", "shared"] {
+        open_grab(&storage, movie, handle).await;
+    }
 
-    storage.movies().delete(movie_id).await.expect("delete");
+    let left = storage.movies().delete(movie.id).await.expect("delete");
 
-    assert!(
-        capture.has_line_with(&["MARK_movie_delete_handle", &CLIENT.to_string()]),
-        "the delete logs the client and handle of the torrent it left behind; log:\n{}",
-        capture.text(),
-    );
+    assert_eq!(left_on_the_client(&["own", "shared"]), left);
 }
 
 #[tokio::test]
@@ -105,6 +97,18 @@ async fn artist_with_album(storage: &Storage) -> (i64, i64) {
         .await
         .expect("album");
     (artist.id, album.id)
+}
+
+fn left_on_the_client(handles: &[&str]) -> LeftDownloads {
+    LeftDownloads(
+        handles
+            .iter()
+            .map(|&handle| LeftDownload {
+                download_client: CLIENT,
+                external_id: handle.to_owned(),
+            })
+            .collect(),
+    )
 }
 
 async fn open_grab(storage: &Storage, target: GrabTarget, handle: &str) {
