@@ -26,6 +26,7 @@ use crate::music::test::{ALBUM_RG, ARTIST_MBID, collaborators_with};
 use super::MusicCollaborators;
 
 mod album_held;
+mod album_lengths;
 mod artist_packs;
 mod client_routing;
 mod failed_grabs;

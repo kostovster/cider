@@ -123,19 +123,17 @@ impl<'album> NameHolders<'album> {
         Ok(holder.is_some())
     }
 
-    /// Whether a copy in one of `extensions` of one of `tracks` would land on
-    /// a name no other file holds.
+    /// Whether a copy of `track` in one of `extensions` would land on a name
+    /// no other file holds.
     pub async fn any_free(
         &mut self,
-        tracks: &[Track],
+        track: &Track,
         extensions: &BTreeSet<String>,
     ) -> Result<bool, ImportError> {
         let mut free = false;
-        for track in tracks {
-            for extension in extensions {
-                if !free {
-                    free = !self.holds(track, extension).await?;
-                }
+        for extension in extensions {
+            if !free {
+                free = !self.holds(track, extension).await?;
             }
         }
         Ok(free)
