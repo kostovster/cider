@@ -161,8 +161,8 @@ impl Modify for SecurityAddon {
         crate::config_routes::library_scan::handlers::apply_scan_review,
     ),
     modifiers(&SecurityAddon),
-    // What every operation takes that states no sign-in of its own: a route of
-    // the administrator's says nothing.
+    // What an operation takes that states no sign-in of its own, the key or the
+    // session. One that takes the session alone, or asks for none, says so.
     security(("api_key" = []), ("session_cookie" = []))
 )]
 pub struct ApiDoc;
