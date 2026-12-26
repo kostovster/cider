@@ -15,7 +15,7 @@ use super::{LibraryFolders, Names, StayReason, Staying};
 use crate::error::ImportError;
 use crate::fs::contents::FolderEntry;
 use crate::fs::{self, FileIdentity, FileOpError};
-use crate::music::folder;
+use crate::music::folder::ArtistAlbums;
 use crate::music::matching;
 use crate::music::parse;
 use crate::music::partial;
@@ -92,16 +92,32 @@ pub struct Planned {
 
 impl Planned {
     /// # Errors
-    /// [`ImportError`] when storage fails or a song's tags cannot be read.
+    /// [`ImportError`] when storage fails or the look into a song did not
+    /// complete; tags that do not read name nothing and are no error.
     pub async fn read(
         storage: &Storage,
         folders: &LibraryFolders,
         album: &Album,
     ) -> Result<Self, ImportError> {
+        let artist_albums = ArtistAlbums::read(storage, album.artist_id).await?;
+        Self::among(storage, folders, album, &artist_albums).await
+    }
+
+    /// The plan of `album`, one of `artist_albums`.
+    ///
+    /// # Errors
+    /// As [`Self::read`].
+    pub async fn among(
+        storage: &Storage,
+        folders: &LibraryFolders,
+        album: &Album,
+        artist_albums: &ArtistAlbums,
+    ) -> Result<Self, ImportError> {
         let planning = Planning {
             storage,
             folders,
             album,
+            artist_albums,
             recorded: storage.track_files().by_album(album.id).await?,
         };
         let target = match planning.target().await {
@@ -142,6 +158,7 @@ struct Planning<'run> {
     storage: &'run Storage,
     folders: &'run LibraryFolders,
     album: &'run Album,
+    artist_albums: &'run ArtistAlbums,
     recorded: Vec<TrackFile>,
 }
 
@@ -231,7 +248,7 @@ impl Planning<'_> {
     // The scheme's folder, unless all the album's songs lie in one that is its
     // own already and no other album uses.
     async fn folder(&self, artist: &Artist, root: &Path) -> Result<PathBuf, NoMoves> {
-        let scheme = folder::scheme_folder(self.storage, self.album, artist, root).await?;
+        let scheme = self.artist_albums.scheme_folder(self.album, artist, root);
         let held: BTreeSet<Option<TitleFolder>> = self
             .recorded
             .iter()

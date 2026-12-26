@@ -21,6 +21,7 @@ use self::planning::{Plan, Planned};
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs;
+use crate::music::folder::ArtistAlbums;
 use crate::music::relocation;
 
 /// The library's music folders, and which of them the tidy-up may touch.
@@ -350,7 +351,8 @@ pub struct Layout {
     /// By folder.
     pub stays: Vec<StayingAlbum>,
     pub in_place: usize,
-    /// Albums with a song in a library folder the tidy-up may not touch.
+    /// Albums with a song in, or whose new folder would lie in, a library
+    /// folder the tidy-up may not touch.
     pub left_out: usize,
 }
 
@@ -383,14 +385,23 @@ pub struct StayingAlbum {
 /// Plan every album holding files and change nothing.
 ///
 /// # Errors
-/// [`ImportError`] when storage fails or a song's tags cannot be read.
+/// [`ImportError`] when storage fails or the look into a song did not complete;
+/// tags that do not read name nothing and are no error.
 pub async fn preview(storage: &Storage, folders: &LibraryFolders) -> Result<Layout, ImportError> {
     let mut layout = Layout::default();
+    let mut last_artist: Option<ArtistAlbums> = None;
+    // The ids come artist by artist.
     for id in storage.albums().holding_files().await? {
         let Some(album) = storage.albums().by_id(id).await? else {
             continue;
         };
-        match Planned::read(storage, folders, &album).await?.plan {
+        let artist_albums = match last_artist.take() {
+            Some(albums) if albums.are_of(album.artist_id) => albums,
+            _other_artist => ArtistAlbums::read(storage, album.artist_id).await?,
+        };
+        let planned = Planned::among(storage, folders, &album, &artist_albums).await?;
+        last_artist = Some(artist_albums);
+        match planned.plan {
             Plan::InPlace => layout.in_place += 1,
             Plan::LeftOut => layout.left_out += 1,
             Plan::Moves(moves) => layout.changes.push(moves.change()),
