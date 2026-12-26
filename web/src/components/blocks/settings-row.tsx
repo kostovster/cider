@@ -132,7 +132,7 @@ export function SettingsRow({
         </span>{" "}
         {reason ? (
           <>
-            <span className={cn("mt-0.5 block text-small", TONE_TEXT[reasonTone])}>
+            <span className={cn("mt-0.5 block text-small wrap-break-word", TONE_TEXT[reasonTone])}>
               {reason}
             </span>{" "}
           </>

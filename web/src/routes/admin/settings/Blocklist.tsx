@@ -151,13 +151,13 @@ function DesktopRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocki
 function PhoneRow({ entry, unblocking }: { entry: BlocklistEntryView; unblocking: Unblocking }) {
   return (
     <li className="border-b border-border last:border-b-0">
-      <div className="flex min-h-19 items-center gap-2 py-2.5 pr-1 pl-4">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-body-m font-medium">
+      <div className="flex min-h-19 items-center gap-x-2 py-2.5 pr-1 pl-4 @max-[16rem]:flex-wrap @max-[16rem]:justify-end">
+        <div className="min-w-0 flex-1 @max-[16rem]:basis-full @max-[16rem]:pr-3">
+          <p className="text-body-m font-medium wrap-anywhere">
             {targetName(entry) ?? releaseName(entry)}
           </p>
-          <p className="truncate font-mono text-caption text-muted-foreground">
-            {releaseName(entry)}
+          <p className="font-mono text-caption wrap-anywhere text-muted-foreground">
+            <ReleaseName name={releaseName(entry)} />
           </p>
           <p className="text-small wrap-break-word text-muted-foreground">
             {failureLabel(entry.reason)} · {fate(entry, "phone")}

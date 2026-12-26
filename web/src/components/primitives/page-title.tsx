@@ -61,7 +61,7 @@ export function PageTitle({
     <h1
       ref={heading}
       tabIndex={-1}
-      className={cn("text-page-title font-semibold focus:outline-none", className)}
+      className={cn("text-page-title font-semibold wrap-break-word focus:outline-none", className)}
     >
       {children}
     </h1>

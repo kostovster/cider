@@ -33,11 +33,11 @@ function NoteLine({ note }: { note: ConnectionNote }) {
     return <RowError error={note.error} fallback={note.fallback} />;
   }
   return note.kind === "failed" ? (
-    <p role="alert" className="mt-1 text-small text-status-failed">
+    <p role="alert" className="mt-1 text-small wrap-break-word text-status-failed">
       {note.text}
     </p>
   ) : (
-    <p role="status" className="mt-1 text-small text-muted-foreground">
+    <p role="status" className="mt-1 text-small wrap-break-word text-muted-foreground">
       {note.text}
     </p>
   );
@@ -191,7 +191,9 @@ export function ConnectionRow({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          {reason ? <p className={cn("mt-1 text-small", TONE_TEXT[reasonTone])}>{reason}</p> : null}
+          {reason ? (
+            <p className={cn("mt-1 text-small wrap-break-word", TONE_TEXT[reasonTone])}>{reason}</p>
+          ) : null}
           <p className="text-small text-muted-foreground">{detail}</p>
           <Button
             className="mt-3 h-11 w-full text-body-m"

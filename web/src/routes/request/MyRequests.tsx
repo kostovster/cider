@@ -14,6 +14,7 @@ import { seasonsName } from "@/lib/seasons";
 import { Heading } from "@/components/primitives/heading";
 import { ErrorState } from "@/components/primitives/error-state";
 import { PageTitle } from "@/components/primitives/page-title";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,7 +39,7 @@ function titlePage(request: RequestView): string {
   return portalTitlePath(kind, Number(kind === "series" ? request.tvdb_id : request.tmdb_id));
 }
 
-const ROW_BUTTON = "relative z-10 h-11 lg:h-8";
+const ROW_BUTTON = cn(WRAPPING_ACTION, "relative z-10 lg:h-8");
 
 interface RowActionProps {
   request: RequestView;
@@ -130,7 +131,7 @@ function RequestStatus({
         <StatusChip
           variant="line"
           status={line.status}
-          className="text-body-m lg:text-body @max-[16rem]:max-w-full @max-[16rem]:wrap-anywhere"
+          className="text-body-m lg:text-body @max-[20rem]:max-w-full @max-[20rem]:wrap-anywhere"
         />
       )}
       {detail ? <p className="text-small text-muted-foreground">{detail}</p> : null}
@@ -149,7 +150,7 @@ function RequestStatus({
 function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number }) {
   const [failure, setFailure] = useState<string | null>(null);
   return (
-    <li className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 first:rounded-t-lg last:rounded-b-lg has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_auto] @max-[16rem]:grid-cols-[48px_minmax(0,1fr)]">
+    <li className="relative grid grid-cols-[48px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 first:rounded-t-lg last:rounded-b-lg has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring has-[a:focus-visible]:ring-inset lg:min-h-21 lg:grid-cols-[40px_minmax(0,1fr)_auto] @max-[20rem]:grid-cols-[48px_minmax(0,1fr)]">
       <Poster
         posterUrl={request.poster_url}
         kind={kindOf(request)}
@@ -167,7 +168,7 @@ function RequestRow({ request, nowMs }: { request: RequestView; nowMs: number })
         </div>
         <RequestStatus request={request} failure={failure} nowMs={nowMs} />
       </div>
-      <div className="flex justify-end lg:w-24 @max-[16rem]:col-start-2 @max-[16rem]:mt-2">
+      <div className="flex justify-end lg:w-24 @max-[20rem]:col-start-2 @max-[20rem]:mt-2">
         <RowAction request={request} onFailure={setFailure} />
       </div>
     </li>
