@@ -1,15 +1,16 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cider_core::MediaType;
+use cider_core::{MediaType, ReleaseType};
 use cider_storage::test_util::{self, at};
+
+use crate::AdoptionLock;
 
 use super::super::{
     AlbumChange, Example, Layout, LibraryFolders, Names, Run, StayReason, Staying, StayingAlbum,
     preview,
 };
 use super::shelf::{IN_PLACE, Shelf, moved, named};
-use crate::AdoptionLock;
 
 #[tokio::test]
 async fn a_run_gives_every_album_holding_files_a_turn_artist_by_artist() {
@@ -119,6 +120,94 @@ async fn a_run_that_is_stopping_answers_no_album_that_waits() {
         second.is_none(),
         "a stop ends the run at once, not after every album that stays: {second:?}",
     );
+}
+
+// Two editions of one release, each folder with the same cover: the one moves
+// out of the folder the other moves into.
+#[tokio::test]
+async fn a_second_run_leaves_the_cover_an_album_brought_where_another_left_its_equal() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let full = shelf
+        .release(
+            artist,
+            "Swim",
+            2010,
+            ReleaseType::Album,
+            Some("7a44cb00-0000-4000-8000-000000000001"),
+        )
+        .await;
+    let single = shelf
+        .release(
+            artist,
+            "Swim",
+            2010,
+            ReleaseType::Single,
+            Some("7b44cb00-0000-4000-8000-000000000001"),
+        )
+        .await;
+    for (album, number, title, below) in [
+        (
+            &full,
+            1,
+            "One",
+            "Caribou/Swim (2010) [Single]/01 - One.flac",
+        ),
+        (&full, 2, "Two", "Caribou/Swim/02 - Two.flac"),
+        (&single, 1, "One", "Caribou/Swim single/01 - One.flac"),
+    ] {
+        shelf.song(album, number, title, below).await;
+    }
+    for folder in ["Swim (2010) [Single]", "Swim", "Swim single"] {
+        shelf.file(&format!("Caribou/{folder}/cover.jpg"), b"one art");
+    }
+    shelf.run().await;
+    let end = shelf.state().await;
+    assert!(
+        end.files
+            .contains_key("Caribou/Swim (2010) [Single]/cover.jpg"),
+        "the single brought its cover: {end:?}",
+    );
+
+    shelf.run().await;
+
+    assert_eq!(end, shelf.state().await);
+}
+
+#[tokio::test]
+async fn a_second_run_leaves_a_picture_two_folders_link_in_both() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let swim = shelf.album(artist, "Swim", 2010).await;
+    shelf
+        .song(&swim, 1, "Sun", "Caribou/Andorra (2007)/02 - Sun.flac")
+        .await;
+    let andorra = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(
+            &andorra,
+            1,
+            "Melody Day",
+            "Caribou/Andorra/01 - Melody Day.flac",
+        )
+        .await;
+    shelf.file("Caribou/Andorra (2007)/artist.jpg", b"picture");
+    std::fs::hard_link(
+        shelf.path("Caribou/Andorra (2007)/artist.jpg"),
+        shelf.path("Caribou/Andorra/artist.jpg"),
+    )
+    .expect("a second name");
+    shelf.run().await;
+    let end = shelf.state().await;
+    assert!(
+        end.files.contains_key("Caribou/Andorra (2007)/artist.jpg")
+            && end.files.contains_key("Caribou/Swim (2010)/artist.jpg"),
+        "each album has the picture: {end:?}",
+    );
+
+    shelf.run().await;
+
+    assert_eq!(end, shelf.state().await);
 }
 
 #[tokio::test]

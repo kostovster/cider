@@ -12,11 +12,12 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::Storage;
 use jiff::Timestamp;
 
-use super::relocation::{self, Library, Relocating, SongMove};
 use crate::fs;
 use crate::naming::{self, FolderMark};
 use crate::place::TitleFolder;
 use crate::{AdoptionLock, ImportError};
+
+use super::relocation::{self, Library, Relocating, SongMove};
 
 const REFRESH_SITE: &str = "music_folder_split";
 
@@ -30,7 +31,8 @@ pub struct SplitSummary {
     pub refused: usize,
 }
 
-/// Split each folder albums of one artist the scheme names alike share.
+/// Split each folder albums of one artist the scheme names alike share, once
+/// what a stopped move of any album left is finished.
 ///
 /// The album holding most files there stays, the older on a tie; each other
 /// moves into its own marked folder, all its files or none.
@@ -40,9 +42,13 @@ pub async fn run(
     adoptions: &AdoptionLock,
     at: Timestamp,
 ) -> SplitSummary {
-    let summary = {
+    let (finished, summary) = {
         let _turn = adoptions.turn().await;
-        match plan(storage).await {
+        let finished = finish_stopped(storage).await.unwrap_or_else(|err| {
+            tracing::warn!(error = %err, "what a stopped move of an album left is still to go");
+            0
+        });
+        let summary = match plan(storage).await {
             Ok(plan) => {
                 log_plan(&plan);
                 execute(storage, &plan, at).await
@@ -51,14 +57,15 @@ pub async fn run(
                 tracing::warn!(error = %err, "album folder split could not read the library");
                 SplitSummary::default()
             }
-        }
+        };
+        (finished, summary)
     };
     tracing::info!(
         moved = summary.moved,
         refused = summary.refused,
         "album folder split finished",
     );
-    if 0 < summary.moved {
+    if 0 < summary.moved || 0 < finished {
         cider_mediaserver::refresh_all(
             notifiers,
             MediaType::Music,
@@ -68,6 +75,15 @@ pub async fn run(
         .await;
     }
     summary
+}
+
+async fn finish_stopped(storage: &Storage) -> Result<usize, ImportError> {
+    let roots = storage.root_folders().paths_for(MediaType::Music).await?;
+    let mut finished = 0;
+    for album_id in storage.left_names().albums().await? {
+        finished += relocation::finish(storage, whole(&roots), album_id).await?;
+    }
+    Ok(finished)
 }
 
 // Every music folder is the split's to change.
@@ -93,7 +109,6 @@ struct SharedFolder {
 struct Mover {
     album_id: i64,
     destination: PathBuf,
-    // Every recorded file of the album, and the new name of each.
     files: Vec<TrackFile>,
     names: Vec<PathBuf>,
 }

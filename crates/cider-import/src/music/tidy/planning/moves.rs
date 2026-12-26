@@ -153,16 +153,6 @@ impl AlbumMoves {
         })
     }
 
-    /// Every folder a file of the album leaves, each once.
-    pub fn left(&self) -> BTreeSet<PathBuf> {
-        self.songs
-            .iter()
-            .map(|song| Path::new(&song.file.path))
-            .chain(self.companions.iter().map(Companion::old_name))
-            .map(folder_of)
-            .collect()
-    }
-
     pub(super) fn invariant_held(&self) -> bool {
         let given = self
             .companions

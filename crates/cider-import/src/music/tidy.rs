@@ -15,12 +15,13 @@ use cider_core::{Album, MediaType};
 use cider_storage::Storage;
 use jiff::Timestamp;
 
-use self::planning::moves::AlbumMoves;
-use self::planning::{Plan, Planned};
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs;
 use crate::music::relocation::{self, Library};
+
+use self::planning::moves::AlbumMoves;
+use self::planning::{Plan, Planned};
 
 /// The library's music folders, and which of them the tidy-up may touch.
 #[derive(Debug, Clone)]
@@ -195,7 +196,6 @@ async fn carry_out(
             "songs that traded names keep their counted ones until the next run",
         );
     }
-    relocation::remove_left_folders(folders.library(), moves.left()).await;
     tracing::info!(
         album_id = moves.album_id(),
         folder = %moves.folder().display(),
@@ -254,7 +254,7 @@ impl<'run> Run<'run> {
         let albums = storage.albums().holding_files().await?;
         let mut leftovers = BTreeMap::new();
         // Before any plan: one album's leftover is an unknown song to another.
-        for &album in &albums {
+        for album in storage.left_names().albums().await? {
             if stopping.load(Ordering::Acquire) {
                 break;
             }
