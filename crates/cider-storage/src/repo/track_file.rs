@@ -584,11 +584,11 @@ impl<'a> TrackFileRepo<'a> {
         })
     }
 
-    /// Delete the file `file_id` at `path` owned by `history.track_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
-    /// forget how the last search of the album of a track left without a file
-    /// ended, and write what `asked` names, all of it or nothing. Another copy
-    /// monitors the track's album.
+    /// Delete the file `file_id` at `path` owned by `track_id` and linked to
+    /// `grab_id` (`None` for an unlinked row), record a `deleted` history row
+    /// that keeps `path`, forget how the last search of the album of a track
+    /// left without a file ended, and write what `asked` names, all of it or
+    /// nothing. Another copy monitors the track's album.
     ///
     /// Returns `false`, having written nothing, when no row matches all four.
     ///
@@ -600,8 +600,9 @@ impl<'a> TrackFileRepo<'a> {
         &self,
         file_id: i64,
         path: &str,
+        track_id: i64,
         grab_id: Option<i64>,
-        history: &NewTrackHistory,
+        deleted_at: Timestamp,
         asked: Option<OnDelete<'_>>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
@@ -610,16 +611,21 @@ impl<'a> TrackFileRepo<'a> {
              WHERE id = ?1 AND path = ?2 AND track_id = ?3 AND grab_id IS ?4",
             file_id,
             path,
-            history.track_id,
+            track_id,
             grab_id,
         )
         .execute(&mut *tx)
         .await?;
         let matched = deleted.rows_affected() != 0;
         if matched {
-            track_history::insert_with(&mut *tx, history).await?;
-            activity_event::forget_search_while_held(&mut tx, LostFile::Track(history.track_id))
-                .await?;
+            let history = NewTrackHistory {
+                track_id,
+                kind: TrackHistoryKind::Deleted,
+                release_title: Some(path.to_owned()),
+                created_at: deleted_at,
+            };
+            track_history::insert_with(&mut *tx, &history).await?;
+            activity_event::forget_search_while_held(&mut tx, LostFile::Track(track_id)).await?;
             if let Some(rejection) = asked.and_then(OnDelete::rejected) {
                 rejection.write(&mut tx).await?;
             }
@@ -628,7 +634,7 @@ impl<'a> TrackFileRepo<'a> {
                     "UPDATE albums SET monitored = 1
                      WHERE monitored = 0
                        AND id = (SELECT album_id FROM tracks WHERE id = ?1)",
-                    history.track_id,
+                    track_id,
                 )
                 .execute(&mut *tx)
                 .await?;

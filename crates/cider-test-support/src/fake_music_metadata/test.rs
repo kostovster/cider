@@ -275,9 +275,14 @@ async fn seeded_listings_answer_and_unseeded_ones_are_not_found() {
     };
     let provider = provider()
         .with_release_group_listings(&mbid(RG_MBID), vec![listed.clone()])
-        .with_recording_listed_lengths(&mbid(ARTIST_MBID), vec![284_000, 290_000]);
+        .with_recording_listed_lengths(&mbid(ARTIST_MBID), vec![284_000, 290_000])
+        .with_recording_credit(&mbid(ARTIST_MBID), Some("Radiohead"));
     assert_eq!(
-        (vec![listed], vec![284_000, 290_000]),
+        (
+            vec![listed],
+            vec![284_000, 290_000],
+            Some("Radiohead".to_owned())
+        ),
         (
             provider
                 .release_group_listings(&mbid(RG_MBID))
@@ -287,6 +292,10 @@ async fn seeded_listings_answer_and_unseeded_ones_are_not_found() {
                 .recording_listed_lengths(&mbid(ARTIST_MBID))
                 .await
                 .expect("seeded lengths"),
+            provider
+                .recording_credit(&mbid(ARTIST_MBID))
+                .await
+                .expect("the seeded credit"),
         ),
         "the seeded listings answer",
     );
@@ -297,11 +306,16 @@ async fn seeded_listings_answer_and_unseeded_ones_are_not_found() {
         provider
             .recording_listed_lengths(&mbid(OTHER_ARTIST_MBID))
             .await,
+        provider.recording_credit(&mbid(OTHER_ARTIST_MBID)).await,
     );
     assert!(
         matches!(
             unseeded,
-            (Err(MetadataError::NotFound), Err(MetadataError::NotFound))
+            (
+                Err(MetadataError::NotFound),
+                Err(MetadataError::NotFound),
+                Err(MetadataError::NotFound)
+            )
         ),
         "a group or recording the provider does not know is not found: {unseeded:?}",
     );

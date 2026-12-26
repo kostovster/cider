@@ -18,8 +18,8 @@ pub struct LandedTrack {
     pub track: u16,
     /// Track title.
     pub title: String,
-    /// Per-track artist from the file's own tag (carried for a compilation's
-    /// file-name + payload). `None` when the tag named no artist.
+    /// Per-track artist from the file's own tag, for a compilation's payload.
+    /// `None` on any other album and when the tag named no artist.
     pub artist: Option<String>,
     /// The stored file's library path.
     pub path: String,

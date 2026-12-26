@@ -10,18 +10,21 @@
 -- 3. Read the newest migration it holds:
 --      sqlite3 data/cider.db "SELECT max(version) FROM _sqlx_migrations"
 --    Each -- NNNN line below heads the steps that undo migration NNNN. When the
---    newest one is below 136, delete every step above its line and keep BEGIN.
---    When it is above 136, this file does not cover it.
+--    newest one is below 137, delete every step above its line and keep BEGIN.
+--    When it is above 137, this file does not cover it.
 --    To stop at a newer release than v0.50.0, delete as well every step from the
 --    line of the newest migration that release knows down to COMMIT, which stays,
 --    and start that release below: v0.70.0 knows 0131, so for it
 --      sed '/^-- 0131$/,/^COMMIT;$/{/^COMMIT;$/!d;}'
---    leaves the steps of 0136 to 0132.
+--    leaves the steps of 0137 to 0132.
 -- 4. Run it, all or nothing:
 --      sqlite3 -bail data/cider.db < examples/sql/soft-rollback-to-v0.50.0.sql
 -- 5. Start the v0.50.0 image, or the release you stopped at.
 PRAGMA foreign_keys=OFF;
 BEGIN;
+-- 0137
+ALTER TABLE tracks DROP COLUMN artist_credit;
+DELETE FROM _sqlx_migrations WHERE version = 137;
 -- 0136
 DROP INDEX idx_indexer_search_outcome_newest;
 DELETE FROM _sqlx_migrations WHERE version = 136;

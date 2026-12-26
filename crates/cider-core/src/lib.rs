@@ -84,6 +84,7 @@ pub use music::{
 pub use music_metadata::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
     ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, TrackMetadata,
+    known_credit,
 };
 pub use name_search::{NameMatch, NameQuery, SearchName};
 pub use naming::format_season_episode_tag;

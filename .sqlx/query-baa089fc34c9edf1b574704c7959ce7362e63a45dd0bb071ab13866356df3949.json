@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE tracks SET artist_credit = ?2 WHERE mb_id = ?1 AND artist_credit IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "baa089fc34c9edf1b574704c7959ce7362e63a45dd0bb071ab13866356df3949"
+}

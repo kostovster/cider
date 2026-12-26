@@ -1021,16 +1021,17 @@ async fn the_newest_outcome_index_comes_and_goes_and_every_outcome_stays() {
     let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
     let outcomes = search_outcome_rows(&pool).await;
 
-    run(&pool).await.expect("the migration applies");
+    apply_through_version(&pool, version).await;
     let migrated = (
         schema_objects(&pool).await,
         search_outcome_rows(&pool).await,
     );
+    run(&pool).await.expect("every newer migration applies");
     let oldest = u32::try_from(version).expect("a version is small");
     run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
     let rolled_back = (applied_versions(&pool).await, schema_objects(&pool).await);
     let kept = search_outcome_rows(&pool).await;
-    run(&pool).await.expect("the migration applies again");
+    apply_through_version(&pool, version).await;
 
     let index = (
         "index".to_owned(),

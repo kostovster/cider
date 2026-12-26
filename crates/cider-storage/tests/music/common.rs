@@ -304,15 +304,6 @@ pub async fn album_listing(
     Listing { album, tracks }
 }
 
-pub fn track_deleted(track_id: i64) -> NewTrackHistory {
-    NewTrackHistory {
-        track_id,
-        kind: TrackHistoryKind::Deleted,
-        release_title: None,
-        created_at: at(4_000),
-    }
-}
-
 pub async fn album_with_tracks(
     storage: &Storage,
     artist_id: i64,
@@ -396,6 +387,7 @@ pub fn edition_at(number: u16, title: &str, optional: bool) -> EditionTrack {
         track_number: number,
         title: title.to_owned(),
         duration_ms: None,
+        artist_credit: None,
         optional,
     }
 }

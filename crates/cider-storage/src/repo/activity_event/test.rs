@@ -818,14 +818,11 @@ async fn settle(storage: &Storage, album: i64, settled: &CopySettled, secs: i64)
 }
 
 mod lost_file {
-    use cider_core::{
-        EpisodeFile, MovieFile, MovieHistoryKind, QualityTier, TrackFile, TrackHistoryKind,
-    };
+    use cider_core::{EpisodeFile, MovieFile, MovieHistoryKind, QualityTier, TrackFile};
 
     use crate::error::StorageError;
     use crate::repo::{
-        NewEpisodeFile, NewMovieFile, NewMovieHistory, NewTrack, NewTrackFile, NewTrackHistory,
-        OnDelete,
+        NewEpisodeFile, NewMovieFile, NewMovieHistory, NewTrack, NewTrackFile, OnDelete,
     };
     use crate::test_util::{TestStorage, at, storage};
 
@@ -1115,12 +1112,6 @@ mod lost_file {
             detail: None,
             created_at: at(600),
         };
-        let track_row = NewTrackHistory {
-            track_id: track.track_id,
-            kind: TrackHistoryKind::Deleted,
-            release_title: None,
-            created_at: at(600),
-        };
         [
             storage
                 .movie_files()
@@ -1132,7 +1123,7 @@ mod lost_file {
                 .await,
             storage
                 .track_files()
-                .delete_recorded(track.id, &track.path, None, &track_row, asked)
+                .delete_recorded(track.id, &track.path, track.track_id, None, at(600), asked)
                 .await,
         ]
     }

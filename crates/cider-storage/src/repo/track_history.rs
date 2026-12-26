@@ -134,7 +134,8 @@ impl FileNote {
 pub struct OperatorDeletes {
     /// The tracks the operator ever deleted a file of.
     pub tracks: BTreeSet<i64>,
-    /// Every path a file was recorded under on one of those tracks when it landed.
+    /// Every path a file landed at on one of those tracks, and the path each
+    /// file deleted there had at that moment, where its delete recorded it.
     pub paths: BTreeSet<String>,
 }
 
@@ -145,7 +146,7 @@ pub struct HistoryLine {
     pub album_id: i64,
     pub kind: TrackHistoryKind,
     /// The release its rows name; `None` when they name a file instead (an
-    /// import, an upgrade, or a [`FileNote`]) or nothing.
+    /// import, an upgrade, a delete, or a [`FileNote`]) or nothing.
     pub release_title: Option<String>,
     /// The file note its rows carry, when they carry one.
     pub note: Option<FileNote>,
@@ -191,24 +192,30 @@ impl<'a> TrackHistoryRepo<'a> {
         insert_with(self.pool.write(), history).await
     }
 
-    /// List `track_id`'s history, newest first then by id.
+    /// List `track_id`'s history, newest first then by id. A file the operator
+    /// deleted reads without the path its row keeps.
     ///
     /// # Errors
     /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
     pub async fn by_track(&self, track_id: i64) -> Result<Vec<TrackHistory>, StorageError> {
+        let deleted = TrackHistoryKind::Deleted.as_str();
+        let vanished = FileNote::Vanished.lead();
         let rows = sqlx::query_as!(
             TrackHistoryRow,
             r#"SELECT
                    id AS "id!: i64",
                    track_id AS "track_id!: i64",
                    kind,
-                   release_title AS "release_title?: String",
+                   CASE WHEN kind <> ?2 OR instr(release_title, ?3) = 1
+                        THEN release_title END AS "release_title?: String",
                    created_at AS "created_at!: i64"
                FROM track_history
                WHERE track_id = ?1
                ORDER BY created_at DESC, id DESC"#,
             track_id,
+            deleted,
+            vanished,
         )
         .fetch_all(self.pool.read())
         .await?;
@@ -252,7 +259,7 @@ impl<'a> TrackHistoryRepo<'a> {
         limit: u32,
         offset: DayOffset,
     ) -> Result<Vec<HistoryLine>, StorageError> {
-        // An import or upgrade row's release_title is the landed file's path and
+        // An import, upgrade or delete row's release_title is its file's path and
         // a file note names one file, so neither keys a line: such a line groups
         // by album, kind, note and day.
         let mut builder = QueryBuilder::new(
@@ -262,6 +269,8 @@ impl<'a> TrackHistoryRepo<'a> {
         builder.push_bind(TrackHistoryKind::Imported.as_str());
         builder.push(", ");
         builder.push_bind(TrackHistoryKind::Upgraded.as_str());
+        builder.push(", ");
+        builder.push_bind(TrackHistoryKind::Deleted.as_str());
         builder.push(") OR note IS NOT NULL THEN NULL ELSE release_title END AS release_name, ");
         activity_days::push_day_of(&mut builder, "created_at", offset);
         builder.push(
@@ -408,13 +417,15 @@ impl<'a> TrackHistoryRepo<'a> {
         let imported = TrackHistoryKind::Imported.as_str();
         let upgraded = TrackHistoryKind::Upgraded.as_str();
         let vanished = FileNote::Vanished.lead();
-        // An operator's delete notes no file, so a row without the vanished note is one.
+        // An operator's delete carries no note: its row names its file's bare
+        // path, or nothing where an older cider wrote it.
         let rows = sqlx::query!(
             r#"SELECT DISTINCT d.track_id AS "track_id!: i64",
-                      landed.release_title AS "path?: String"
+                      file.release_title AS "path?: String"
                FROM track_history d
-               LEFT JOIN track_history landed
-                      ON landed.track_id = d.track_id AND landed.kind IN (?2, ?3)
+               LEFT JOIN track_history file
+                      ON file.track_id = d.track_id
+                     AND (file.kind IN (?2, ?3) OR file.id = d.id)
                WHERE d.kind = ?1 AND COALESCE(instr(d.release_title, ?4), 0) <> 1"#,
             deleted,
             imported,

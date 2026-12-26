@@ -8,8 +8,8 @@ use axum::Json;
 use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
-use cider_core::{EditionExtra, MediaType, Track, TrackHistoryKind};
-use cider_storage::{NewTrackHistory, Storage};
+use cider_core::{EditionExtra, MediaType, Track};
+use cider_storage::Storage;
 
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
 use crate::music_routes::handlers;
@@ -139,14 +139,8 @@ pub async fn delete_album_file(
         purpose,
         origin.as_ref(),
         async |now, asked| {
-            let history = NewTrackHistory {
-                track_id: track.id,
-                kind: TrackHistoryKind::Deleted,
-                release_title: None,
-                created_at: now,
-            };
             files
-                .delete_recorded(file_id, &file.path, file.grab_id, &history, asked)
+                .delete_recorded(file_id, &file.path, track.id, file.grab_id, now, asked)
                 .await
         },
     )
