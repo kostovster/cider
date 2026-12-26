@@ -154,8 +154,6 @@ pub fn twin_name(partial: &Path) -> PathBuf {
     counted_name(partial, FIRST_COPY)
 }
 
-// `path` with the copy counter `count` after its stem, as `are_twins` reads it
-// up to the counter's digits.
 pub fn counted_name(path: &Path, count: usize) -> PathBuf {
     let mut name = path.file_stem().unwrap_or_default().to_os_string();
     name.push(format!(" ({count})"));

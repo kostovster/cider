@@ -365,7 +365,7 @@ pub struct HistoryLineView {
     /// What happened (`grabbed`, `imported`, `upgraded`, `failed`, `deleted`).
     pub event: String,
     /// The release the line's events name; null when they name a file instead
-    /// (an import, an upgrade, or a `note`) or nothing.
+    /// (an import, an upgrade, a delete, or a `note`) or nothing.
     #[schema(required = true)]
     pub release_title: Option<String>,
     /// What the line's file notes record, when its events carry one.

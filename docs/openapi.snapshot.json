@@ -4202,7 +4202,7 @@
             ]
           },
           "release_title": {
-            "description": "The release the line's events name; null when they name a file instead\n(an import, an upgrade, or a `note`) or nothing.",
+            "description": "The release the line's events name; null when they name a file instead\n(an import, an upgrade, a delete, or a `note`) or nothing.",
             "type": [
               "string",
               "null"
