@@ -4738,7 +4738,7 @@
         "type": "object"
       },
       "LibraryLayoutView": {
-        "description": "What a tidy-up would do with the music folders. A folder is named below its\nlibrary folder, and each list goes by `folder` whatever its case: the lists\nof albums that would change by artist and album, `staying` by where each\nalbum lies now.",
+        "description": "What a tidy-up would do with the music folders.\n\nA folder is named below its library folder. Each list goes by `folder`\nwhatever its case: the albums that would change by artist and album,\n`staying` by where each album lies now.",
         "properties": {
           "albums": {
             "description": "Albums that would change: those of `folders` and of `song_names`.",

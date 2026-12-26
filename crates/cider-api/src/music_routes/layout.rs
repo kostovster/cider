@@ -17,10 +17,11 @@ use crate::folder::FolderJudge;
 use crate::import_error;
 use crate::music_folders::{LeftOutFolder, MusicFolders};
 
-/// What a tidy-up would do with the music folders. A folder is named below its
-/// library folder, and each list goes by `folder` whatever its case: the lists
-/// of albums that would change by artist and album, `staying` by where each
-/// album lies now.
+/// What a tidy-up would do with the music folders.
+///
+/// A folder is named below its library folder. Each list goes by `folder`
+/// whatever its case: the albums that would change by artist and album,
+/// `staying` by where each album lies now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LibraryLayoutView {
     /// Albums that would change: those of `folders` and of `song_names`.
