@@ -16,7 +16,7 @@ use crate::error::ImportError;
 use crate::fs::contents::FolderEntry;
 use crate::fs::{self, FileIdentity, FileOpError};
 use crate::music::folder;
-use crate::music::parse::{self, MusicTags};
+use crate::music::parse;
 use crate::music::partial;
 use crate::music::settling::TitlePlacement;
 use crate::naming::{self, FolderMark};
@@ -129,8 +129,6 @@ struct Song {
     file: TrackFile,
     track: Track,
     name: String,
-    // Read already where the name needed them.
-    tags: Option<MusicTags>,
 }
 
 impl Song {
@@ -265,29 +263,24 @@ impl Planning<'_> {
     async fn songs(&self, artist: &Artist, tracks: &[Track]) -> Result<Vec<Song>, NoMoves> {
         let placement = TitlePlacement::read(self.storage, self.album, artist).await?;
         let mut songs = Vec::with_capacity(self.recorded.len());
+        let mut uncredited = Vec::new();
         for file in &self.recorded {
             let Some(track) = tracks.iter().find(|track| track.id == file.track_id) else {
                 return Err(self.stays(StayReason::Changed));
             };
             let path = Path::new(&file.path);
-            // The only name that takes anything from the file itself.
-            let tags = if artist.is_various_artists() {
-                Some(read_tags(path).await?)
-            } else {
-                None
-            };
+            if placement.lacks_credit(track) {
+                uncredited.push(self.below(path));
+            }
             songs.push(Song {
-                name: placement.track_file_name(
-                    &landing::extension_lossy(path),
-                    track,
-                    tags.as_ref().and_then(|tags| tags.artist.as_deref()),
-                ),
+                name: placement.track_file_name(&landing::extension_lossy(path), track, None),
                 file: file.clone(),
                 track: track.clone(),
-                tags,
             });
         }
-        Ok(songs)
+        Names::of(&uncredited).map_or(Ok(songs), |names| {
+            Err(self.stays(StayReason::UnknownArtists(names)))
+        })
     }
 
     // The songs that get another path, no two of the album wanting one name.
@@ -448,12 +441,11 @@ impl Planning<'_> {
             if own.named_by_file_name(&moves::file_name(song.path())) {
                 continue;
             }
-            let title = match &song.tags {
-                Some(tags) => tags.title.clone(),
-                None => read_tags(song.path()).await?.title,
-            };
-            let title =
-                title.and_then(|title| FileTitle::new(&title, Some(song.track.track_number)));
+            let title = parse::read_tags(song.path())
+                .await
+                .map_err(ImportError::from)?
+                .title
+                .and_then(|title| FileTitle::new(&title, Some(song.track.track_number)));
             if title.is_some_and(|title| names_another(&title, &own, song.track.id, &titles)) {
                 wrong.push(self.below(song.path()));
             }
@@ -536,10 +528,6 @@ fn own_folder_names(album: &Album) -> [String; 3] {
     };
     [None, beside(another_type), beside(album.release_type)]
         .map(|mark| naming::album_folder_of(album, mark.as_ref()))
-}
-
-async fn read_tags(song: &Path) -> Result<MusicTags, ImportError> {
-    parse::read_tags(song).await.map_err(ImportError::from)
 }
 
 fn names_another(

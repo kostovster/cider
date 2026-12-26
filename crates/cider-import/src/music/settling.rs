@@ -1035,6 +1035,12 @@ impl<'unit> TitlePlacement<'unit> {
         })
     }
 
+    /// Whether `track` is a compilation's and the artists MusicBrainz credits it
+    /// to are not known.
+    pub fn lacks_credit(&self, track: &Track) -> bool {
+        self.artist.is_various_artists() && !self.credits.contains_key(&track.id)
+    }
+
     /// The tags `naming`'s file takes.
     pub fn tags(&self, naming: &Naming<'_>) -> TitleTags {
         let track = naming.track;

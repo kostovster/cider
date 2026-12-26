@@ -91,6 +91,8 @@ pub struct Staying {
 pub enum StayReason {
     /// The album would leave songs behind that cider has no record of.
     UnknownSongs(Names),
+    /// The artists of these songs of a compilation are not known yet.
+    UnknownArtists(Names),
     /// Songs carry the title of another song of the album.
     OtherTitles(Names),
     /// Two songs of the album want this name.

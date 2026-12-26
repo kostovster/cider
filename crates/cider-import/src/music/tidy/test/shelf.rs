@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -127,6 +127,17 @@ impl Shelf {
             .await
             .expect("a track")
             .id
+    }
+
+    // Stores the artists the track is credited to.
+    pub async fn credit(&self, album: &Album, track_id: i64, artists: &str) {
+        let filled = self
+            .storage
+            .tracks()
+            .fill_artist_credits(album.id, &HashMap::from([(track_id, artists.to_owned())]))
+            .await
+            .expect("a stored credit");
+        assert_eq!(1, filled, "the track had no credit");
     }
 
     // Records the file already lying at `below` on `track_id`.

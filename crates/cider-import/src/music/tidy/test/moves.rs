@@ -554,27 +554,36 @@ async fn an_album_sharing_the_unmarked_folder_moves_to_its_marked_one() {
 }
 
 #[tokio::test]
-async fn a_compilation_s_song_takes_the_artist_of_its_own_tag_into_its_name() {
+async fn a_compilation_s_songs_take_the_artists_they_are_credited_to_into_their_names() {
     let shelf = Shelf::new().await;
     let various = shelf.various_artists().await;
     let album = shelf.album(various, "Late Night Tales", 2004).await;
-    let below = "Various Artists/Late Night Tales/01.flac";
+    let folder = "Various Artists/Late Night Tales";
     media_files::write_tagged_flac(
-        &shelf.path(below),
+        &shelf.path(&format!("{folder}/01.flac")),
         None,
         &AudioTags {
             title: Some("Nights Off"),
-            artist: Some("Four Tet"),
+            artist: Some("Various Artists"),
             ..AudioTags::default()
         },
     );
-    let track = shelf.track(&album, 1, 1, "Nights Off").await;
-    shelf.record(track, below).await;
+    let tagged = shelf.track(&album, 1, 1, "Nights Off").await;
+    shelf.record(tagged, &format!("{folder}/01.flac")).await;
+    let untagged = shelf
+        .song(&album, 2, "Rewind", &format!("{folder}/02 Rewind.flac"))
+        .await;
+    shelf.credit(&album, tagged, "Four Tet & Burial").await;
+    // The name MusicBrainz itself gives a mix by many.
+    shelf.credit(&album, untagged, "Various Artists").await;
 
-    assert_eq!(moved(1, 0), shelf.tidy(&album).await);
+    assert_eq!(moved(2, 0), shelf.tidy(&album).await);
 
     assert_eq!(
-        owned(&["Compilations/Late Night Tales (2004)/01 - Four Tet - Nights Off.flac"]),
+        owned(&[
+            "Compilations/Late Night Tales (2004)/01 - Four Tet & Burial - Nights Off.flac",
+            "Compilations/Late Night Tales (2004)/02 - Various Artists - Rewind.flac",
+        ]),
         shelf.recorded(&album).await,
     );
 }

@@ -2,11 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cider_core::{Album, ReleaseType};
 use proptest::collection::vec;
+use proptest::option;
 use proptest::prelude::{Just, ProptestConfig, Strategy, any, prop_assert_eq, proptest};
 use proptest::sample::{Index, select, subsequence};
 use proptest::test_runner::TestCaseError;
 
-use super::super::Tidied;
+use super::super::{StayReason, Tidied, TidiedAlbum};
 use super::shelf::{Shelf, State};
 use crate::fs::cut;
 
@@ -28,6 +29,11 @@ const FOLDERS: [&str; 11] = [
     "",
 ];
 
+// Those of `FOLDERS` that name Caribou's name the compilations' here.
+const COMPILATIONS: &str = "Compilations";
+
+const CREDITS: [Option<&str>; 3] = [Some("Burial"), Some("Four Tet & Burial"), None];
+
 const SYSTEM_FILES: [&str; 3] = [".DS_Store", "CD1/thumbs.db", "Desktop.ini"];
 
 #[derive(Debug, Clone)]
@@ -38,17 +44,25 @@ struct MadeLibrary {
 
 #[derive(Debug, Clone)]
 struct MadeAlbum {
-    by_dan: bool,
+    by: MadeArtist,
     title: &'static str,
     release_type: ReleaseType,
     songs: Vec<MadeSong>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MadeArtist {
+    Caribou,
+    Dan,
+    // A compilation's, each of its songs with the artists it is credited to.
+    Various([Option<&'static str>; TITLES.len()]),
 }
 
 #[derive(Debug, Clone)]
 struct MadeSong {
     // Its place among `TITLES`.
     slot: usize,
-    folder: &'static str,
+    folder: String,
     name: String,
 }
 
@@ -82,7 +96,11 @@ fn song(slot: usize) -> impl Strategy<Value = MadeSong> {
         select(FOLDERS.to_vec()),
         (0..TITLES.len()).prop_flat_map(move |named| select(written(named))),
     )
-        .prop_map(move |(folder, name)| MadeSong { slot, folder, name })
+        .prop_map(move |(folder, name)| MadeSong {
+            slot,
+            folder: folder.to_owned(),
+            name,
+        })
 }
 
 fn album() -> impl Strategy<Value = MadeAlbum> {
@@ -101,7 +119,11 @@ fn album() -> impl Strategy<Value = MadeAlbum> {
                     .into_iter()
                     .map(|slot| {
                         song(slot).prop_map(move |song| MadeSong {
-                            folder: if together { home } else { song.folder },
+                            folder: if together {
+                                home.to_owned()
+                            } else {
+                                song.folder
+                            },
                             ..song
                         })
                     })
@@ -109,10 +131,46 @@ fn album() -> impl Strategy<Value = MadeAlbum> {
             )
         })
         .prop_map(|((by_dan, title, release_type), songs)| MadeAlbum {
-            by_dan,
+            by: if by_dan {
+                MadeArtist::Dan
+            } else {
+                MadeArtist::Caribou
+            },
             title,
             release_type,
             songs,
+        })
+}
+
+// A compilation, half of them with every credit known and some of the songs
+// under a name that carries artists already, their own or another's.
+fn compilation() -> impl Strategy<Value = MadeAlbum> {
+    (
+        album(),
+        [(); TITLES.len()].map(|()| select(CREDITS.to_vec())),
+        any::<bool>(),
+        any::<bool>(),
+    )
+        .prop_map(|(made, credits, all_known, credited_names)| MadeAlbum {
+            by: MadeArtist::Various(if all_known {
+                credits.map(|credit| credit.or(CREDITS[0]))
+            } else {
+                credits
+            }),
+            songs: made
+                .songs
+                .into_iter()
+                .map(|song| MadeSong {
+                    folder: song.folder.replace("Caribou", COMPILATIONS),
+                    name: if credited_names {
+                        song.name.replacen(" - ", " - Burial - ", 1)
+                    } else {
+                        song.name
+                    },
+                    ..song
+                })
+                .collect(),
+            ..made
         })
 }
 
@@ -154,27 +212,38 @@ fn joined(folder: &str, name: &str) -> String {
 }
 
 impl MadeLibrary {
+    fn with(mut self, compilation: Option<MadeAlbum>) -> Self {
+        self.albums.extend(compilation);
+        self
+    }
+
     // Every album with its row; a name already taken, or below a file, leaves
     // its song or file out.
     async fn shelve(&self) -> (Shelf, Vec<Album>) {
         let library = Shelf::new().await;
-        let artists = [
-            library.artist("Caribou").await,
-            library.artist("Dan Snaith").await,
-        ];
+        let caribou = library.artist("Caribou").await;
+        let dan = library.artist("Dan Snaith").await;
+        let various = library.various_artists().await;
         let mut albums = Vec::new();
         for made in &self.albums {
-            let artist = artists[usize::from(made.by_dan)];
+            let (artist, credits) = match made.by {
+                MadeArtist::Caribou => (caribou, [None; TITLES.len()]),
+                MadeArtist::Dan => (dan, [None; TITLES.len()]),
+                MadeArtist::Various(credits) => (various, credits),
+            };
             let row = library
                 .release(artist, made.title, 2010, made.release_type, None)
                 .await;
             for (slot, title) in TITLES.iter().enumerate() {
                 let number = u16::try_from(slot + 1).expect("a number");
                 let track = library.track(&row, 1, number, title).await;
+                if let Some(credit) = credits[slot] {
+                    library.credit(&row, track, credit).await;
+                }
                 let Some(song) = made.songs.iter().find(|song| song.slot == slot) else {
                     continue;
                 };
-                let below = joined(song.folder, &song.name);
+                let below = joined(&song.folder, &song.name);
                 if library.free(&below) {
                     library.file(&below, format!("song {track} at {below}").as_bytes());
                     library.record(track, &below).await;
@@ -274,6 +343,37 @@ fn assert_nothing_lost(
     Ok(())
 }
 
+// A compilation one of whose recorded songs has no known artists stays for that
+// reason, and one that moved or is in place names each song's artists.
+async fn assert_names_known_artists(
+    shelf: &Shelf,
+    album: &Album,
+    credits: [Option<&str>; TITLES.len()],
+    ended: &Tidied,
+) -> Result<(), TestCaseError> {
+    let tracks = shelf.storage.tracks().by_album(album.id).await;
+    let tracks = tracks.expect("the tracks");
+    let files = shelf.storage.track_files().by_album(album.id).await;
+    let mut all_known = true;
+    for file in files.expect("the files") {
+        let slot = tracks.iter().position(|track| track.id == file.track_id);
+        let slot = slot.expect("the song's track");
+        let Some(credit) = credits[slot] else {
+            all_known = false;
+            continue;
+        };
+        if !matches!(ended, Tidied::Stays(_)) {
+            let name = file.path.rsplit_once('/').expect("a path").1;
+            let expected = format!("{:02} - {credit} - {}.", slot + 1, TITLES[slot]);
+            prop_assert_eq!(expected.as_str(), &name[..expected.len().min(name.len())]);
+        }
+    }
+    let waits = matches!(ended, Tidied::Stays(staying)
+        if matches!(staying.reason, StayReason::UnknownArtists(_)));
+    prop_assert_eq!(!all_known, waits, "{:?}", ended);
+    Ok(())
+}
+
 async fn holds_after_a_run(made: MadeLibrary) -> Result<(), TestCaseError> {
     let (shelf, albums) = made.shelve().await;
     let (before, audio) = (shelf.state().await, shelf.audio().await);
@@ -302,6 +402,14 @@ async fn holds_after_a_run(made: MadeLibrary) -> Result<(), TestCaseError> {
             {
                 prop_assert_eq!(&before.rows[&file.id], &after.rows[&file.id]);
             }
+        }
+    }
+    for (album, made) in albums.iter().zip(&made.albums) {
+        let turn = ended.iter().find(|(id, _)| *id == album.id);
+        if let (MadeArtist::Various(credits), Some((_, TidiedAlbum { outcome, .. }))) =
+            (made.by, turn)
+        {
+            assert_names_known_artists(&shelf, album, credits, outcome).await?;
         }
     }
     if ended
@@ -367,12 +475,20 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(CASES))]
 
     #[test]
-    fn a_run_loses_nothing_overwrites_nothing_and_has_nothing_left_to_do(made in library()) {
-        on_this_thread(holds_after_a_run(made))?;
+    fn a_run_loses_nothing_overwrites_nothing_and_has_nothing_left_to_do(
+        made in library(),
+        // Drawn last, so that the kept failures draw the library they did.
+        compilation in option::of(compilation()),
+    ) {
+        on_this_thread(holds_after_a_run(made.with(compilation)))?;
     }
 
     #[test]
-    fn a_run_cut_off_anywhere_is_finished_by_the_next(made in library(), at in any::<Index>()) {
-        on_this_thread(holds_when_cut_off(made, at))?;
+    fn a_run_cut_off_anywhere_is_finished_by_the_next(
+        made in library(),
+        at in any::<Index>(),
+        compilation in option::of(compilation()),
+    ) {
+        on_this_thread(holds_when_cut_off(made.with(compilation), at))?;
     }
 }

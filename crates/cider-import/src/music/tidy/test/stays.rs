@@ -157,6 +157,56 @@ async fn a_title_that_names_its_own_song_or_no_song_of_the_album_stops_nothing()
 }
 
 #[tokio::test]
+async fn a_compilation_waits_until_the_artists_of_its_songs_are_known() {
+    let shelf = Shelf::new().await;
+    let various = shelf.various_artists().await;
+    let album = shelf.album(various, "Late Night Tales", 2004).await;
+    // The tag names an artist, yet the credit alone decides.
+    media_files::write_tagged_flac(
+        &shelf.path(&format!("{OLD}/02.flac")),
+        None,
+        &AudioTags {
+            title: Some("Rewind"),
+            artist: Some("Burial"),
+            ..AudioTags::default()
+        },
+    );
+    let first = shelf
+        .song(&album, 1, "Nights Off", &format!("{OLD}/01.flac"))
+        .await;
+    let second = shelf.track(&album, 1, 2, "Rewind").await;
+    shelf.record(second, &format!("{OLD}/02.flac")).await;
+    let third = shelf
+        .song(&album, 3, "Teardrop", &format!("{OLD}/CD1/03.flac"))
+        .await;
+    let _holds_no_file = shelf.track(&album, 1, 4, "Paint It Black").await;
+    let waits = |first: &str, more| {
+        StayReason::UnknownArtists(Names {
+            first: first.to_owned(),
+            more,
+        })
+    };
+
+    assert_stays(&shelf, &album, waits("01.flac", 2)).await;
+    shelf.credit(&album, first, "Four Tet").await;
+    shelf.credit(&album, second, "Burial & Four Tet").await;
+    assert_stays(&shelf, &album, waits("CD1/03.flac", 0)).await;
+    shelf.credit(&album, third, "José González").await;
+
+    assert_eq!(moved(3, 0), shelf.tidy(&album).await);
+    assert_eq!(
+        [
+            "01 - Four Tet - Nights Off",
+            "02 - Burial & Four Tet - Rewind",
+            "03 - José González - Teardrop",
+        ]
+        .map(|name| format!("Compilations/Late Night Tales (2004)/{name}.flac"))
+        .to_vec(),
+        shelf.recorded(&album).await,
+    );
+}
+
+#[tokio::test]
 async fn two_songs_that_want_one_name_hold_the_album() {
     let shelf = Shelf::new().await;
     let album = swim(&shelf).await;
