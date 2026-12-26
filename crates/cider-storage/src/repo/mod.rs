@@ -238,7 +238,7 @@ pub use slskd::{SlskdAddresses, SlskdHalf, SlskdRepo};
 pub use soulseek_expectation::SoulseekExpectationRepo;
 #[cfg(feature = "crypto")]
 pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, SubscriberUpdate};
-pub use title_delete::LeftDownload;
+pub use title_delete::{LeftDownload, LeftDownloads};
 pub use track::{
     AlbumFileCounts, AlbumFill, EditionRewrite, EditionTrack, FileAdoption, KeptTrack, NewTrack,
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,

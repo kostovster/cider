@@ -426,7 +426,7 @@ pub async fn cancel_my_request(
     let taken_back = ops::request_service(&storage, &event_bus, ops)
         .take_back(id, session.user_id)
         .await?;
-    take_back::follow_up(storage, clients, taken_back);
+    take_back::follow_up(&storage, &clients, taken_back);
     Ok(StatusCode::NO_CONTENT)
 }
 

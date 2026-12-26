@@ -3,6 +3,8 @@
 //! Grab rows are never deleted: file rows and `episode_history` rows reference
 //! them.
 
+use std::collections::BTreeSet;
+
 use cider_core::{FailureReason, GrabStatus};
 use sqlx::SqliteConnection;
 
@@ -44,6 +46,11 @@ pub struct LeftDownload {
     pub external_id: String,
 }
 
+/// The downloads retired grabs left on their clients, each once however many
+/// grabs shared it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LeftDownloads(pub BTreeSet<LeftDownload>);
+
 /// The open grabs a library delete retired. The delete cannot reach a download
 /// client, so each grab's download stays there.
 #[must_use = "remove or log the downloads left on their clients once the delete commits"]
@@ -62,10 +69,13 @@ impl RetiredOpenGrabs {
     }
 
     /// The download of each retired grab that has one.
-    pub fn into_downloads(self) -> impl Iterator<Item = LeftDownload> + use<> {
-        self.grabs
-            .into_iter()
-            .filter_map(RetiredGrab::into_download)
+    pub fn into_downloads(self) -> LeftDownloads {
+        LeftDownloads(
+            self.grabs
+                .into_iter()
+                .filter_map(RetiredGrab::into_download)
+                .collect(),
+        )
     }
 
     /// Log, at WARN, the download client and handle of each retired grab's

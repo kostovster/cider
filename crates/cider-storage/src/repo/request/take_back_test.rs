@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::{
     ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
 };
-use crate::repo::title_delete::LeftDownload;
+use crate::repo::title_delete::{LeftDownload, LeftDownloads};
 use crate::repo::{
     GrabTarget, GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory,
     NewSeason, NewSeasonWithEpisodes, SeriesMetadataPatch,
@@ -417,13 +417,15 @@ const fn a_series(id: i64) -> GrabTarget {
 fn taken_back(title: TitleChange, handles: &[&str]) -> TakeBack {
     TakeBack::TakenBack(TakenBack {
         title: Some(title),
-        downloads: handles
-            .iter()
-            .map(|&handle| LeftDownload {
-                download_client: 1,
-                external_id: handle.to_owned(),
-            })
-            .collect(),
+        downloads: LeftDownloads(
+            handles
+                .iter()
+                .map(|&handle| LeftDownload {
+                    download_client: 1,
+                    external_id: handle.to_owned(),
+                })
+                .collect(),
+        ),
     })
 }
 
