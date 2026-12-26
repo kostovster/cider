@@ -225,9 +225,8 @@ impl AlbumRepo<'_> {
     /// Carry out `merge` in one transaction: retire the removed album's open
     /// grabs, record its release group as merged into the album kept, monitor
     /// the album kept when the removed one was, delete the removed one. Answers
-    /// the downloads the retired grabs left, for the caller to remove; `None`,
-    /// writing nothing, while the removed album holds a file or when the two are
-    /// not albums of one artist.
+    /// the downloads left to remove; `None`, writing nothing, while the removed
+    /// album holds a file or the two are not of one artist.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.

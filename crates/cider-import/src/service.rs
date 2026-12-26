@@ -168,17 +168,14 @@ impl<'a> MovieService<'a> {
         Ok(self.storage.movie_history().by_movie(movie_id).await?)
     }
 
-    /// Delete a movie and its `movie_files` / history rows. With
-    /// `delete_from_disk` its files are removed first, only when every one lies
-    /// in a movies root folder. Answers the downloads its open grabs left, for
-    /// the caller to remove.
+    /// Delete a movie, with `delete_from_disk` its files first, and answer the
+    /// downloads its open grabs left, for the caller to remove.
     ///
     /// # Errors
     /// - [`ImportError::MovieNotFound`] when no movie has `id`.
     /// - [`ImportError::File`] when a file lies in no movies root folder (nothing
-    ///   is removed) or cannot be removed (files already removed stay gone). The
-    ///   rows are kept either way; a retry finishes the delete once every file
-    ///   is in a reachable root folder and can be removed.
+    ///   is removed) or cannot be removed (files already removed stay gone); the
+    ///   rows are kept, and a retry can finish the delete.
     /// - [`ImportError::Storage`] on a persistence failure.
     pub async fn delete(
         &self,
