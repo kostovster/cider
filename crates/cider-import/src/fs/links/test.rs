@@ -60,6 +60,30 @@ async fn a_name_another_file_holds_is_refused_and_that_file_kept() {
 }
 
 #[tokio::test]
+async fn a_name_that_is_only_another_way_to_the_file_is_none_it_gained() {
+    let root = TempDir::new().expect("root");
+    let downloads = TempDir::new().expect("downloads");
+    let from = root.path().join("New/01.flac");
+    write(&from, b"audio");
+    fs::hard_link(&from, downloads.path().join("seeding.flac")).expect("a second link");
+    let linked = root.path().join("Linked");
+    std::os::unix::fs::symlink(root.path().join("New"), &linked).expect("symlink");
+    let to = linked.join("01.flac");
+
+    let refusal = link(roots(&[&root]), from.clone(), to.clone()).await;
+
+    assert!(
+        matches!(
+            &refusal,
+            Err(LinkRefusal::Refused(FileOpError::DestinationExists { path }))
+                if Path::new(path) == to
+        ),
+        "{refusal:?}",
+    );
+    assert!(from.exists(), "the file keeps its only name here");
+}
+
+#[tokio::test]
 async fn a_source_that_is_gone_or_a_symlink_is_refused_with_no_folder_made() {
     let root = TempDir::new().expect("root");
     let file = root.path().join("real.flac");

@@ -135,6 +135,31 @@ async fn a_second_name_goes_only_while_it_links_the_kept_file() {
 }
 
 #[tokio::test]
+async fn another_way_to_the_kept_file_is_no_second_name_of_it() {
+    let root = TempDir::new().expect("root");
+    let downloads = TempDir::new().expect("downloads");
+    let kept = root.path().join("New/01 - Song.flac");
+    write(&kept, b"audio");
+    fs::hard_link(&kept, downloads.path().join("seeding.flac")).expect("a second link");
+    let linked_folder = root.path().join("Linked");
+    std::os::unix::fs::symlink(root.path().join("New"), &linked_folder).expect("symlink");
+
+    let deleted = delete_second_name(
+        roots(&[&root]),
+        linked_folder.join("01 - Song.flac"),
+        kept.clone(),
+    )
+    .await
+    .expect("the pair is judged");
+
+    assert_eq!(
+        (false, true),
+        (deleted, kept.exists()),
+        "the file's only name here stays, though its inode has another elsewhere",
+    );
+}
+
+#[tokio::test]
 async fn a_second_name_of_an_empty_file_goes_too() {
     let root = TempDir::new().expect("root");
     let kept = root.path().join("new.nfo");

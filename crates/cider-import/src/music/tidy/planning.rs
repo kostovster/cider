@@ -377,15 +377,21 @@ impl Planning<'_> {
         for song in moving {
             let to = folder.join(&song.name);
             let held = || self.stays(StayReason::NameHeld(song.name.clone()));
-            let source = identities[song.path()];
+            let source = FolderEntry {
+                path: song.path().to_path_buf(),
+                identity: identities[song.path()],
+            };
             let at = if leaving.contains(to.as_path()) {
                 let free = self
-                    .counted(&to, &taken, &recorded, source)
+                    .counted(folder, &to, &source, |name| {
+                        taken.contains(name) || recorded.contains(name)
+                    })
                     .await?
                     .ok_or_else(held)?;
                 taken.insert(free.clone());
                 free
-            } else if !recorded.contains(&to) && self.takes(&to, source).await? {
+            } else if !recorded.contains(&to) && self.holder(folder, &to, &source).await?.is_none()
+            {
                 to.clone()
             } else {
                 return Err(held());
@@ -400,20 +406,22 @@ impl Planning<'_> {
         Ok(renamed)
     }
 
-    // The first counted name beside `name` the file `source` can take.
-    async fn counted(
+    // The first counted name beside `name` that `file` can take.
+    async fn counted<T>(
         &self,
+        folder: &Path,
         name: &Path,
-        taken: &BTreeSet<PathBuf>,
-        recorded: &BTreeSet<PathBuf>,
-        source: FileIdentity,
-    ) -> Result<Option<PathBuf>, NoMoves> {
+        file: &FolderEntry,
+        taken: T,
+    ) -> Result<Option<PathBuf>, NoMoves>
+    where
+        T: Fn(&Path) -> bool,
+    {
         for count in COUNTERS {
             let counted = partial::counted_name(name, count);
             if moves::fits(&counted)
-                && !taken.contains(&counted)
-                && !recorded.contains(&counted)
-                && self.takes(&counted, source).await?
+                && !taken(&counted)
+                && self.holder(folder, &counted, file).await?.is_none()
             {
                 return Ok(Some(counted));
             }
@@ -421,12 +429,24 @@ impl Planning<'_> {
         Ok(None)
     }
 
-    // Whether no file holds `name`, or one linked there by a stopped run.
-    async fn takes(&self, name: &Path, source: FileIdentity) -> Result<bool, NoMoves> {
-        Ok(self
-            .identity(name)
-            .await?
-            .is_none_or(|standing| standing.same_inode(source)))
+    // What holds the name in `folder` that `file` would take; not the file
+    // itself, which a stopped run linked there. A disk that takes the name for
+    // the one the file has already gives it no other.
+    async fn holder(
+        &self,
+        folder: &Path,
+        name: &Path,
+        file: &FolderEntry,
+    ) -> Result<Option<FileIdentity>, NoMoves> {
+        let standing = self.identity(name).await?;
+        if !standing.is_some_and(|standing| standing.same_inode(file.identity)) {
+            return Ok(standing);
+        }
+        let two = fs::names::are_two(&file.path, name)
+            .await
+            .map_err(|err| self.unreadable(&err))?;
+        two.then_some(None)
+            .ok_or_else(|| self.stays(StayReason::LinkRefused(moves::below(folder, name))))
     }
 
     // An old name that says which song it is spares the look into its file.

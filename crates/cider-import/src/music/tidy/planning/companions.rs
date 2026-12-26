@@ -44,9 +44,28 @@ impl Planning<'_> {
             .collect();
         let mut left = Vec::with_capacity(leaving.len());
         for old in leaving {
+            self.changes_more_than_spelling(old.path(), folder).await?;
             left.push(self.left_folder(old.path(), identities).await?);
         }
         Ok(left)
+    }
+
+    // A folder the disk takes both spellings for keeps the one it has, so rows
+    // that spelled the new one would not be what a listing shows.
+    async fn changes_more_than_spelling(&self, old: &Path, new: &Path) -> Result<(), NoMoves> {
+        for (old, new) in old
+            .ancestors()
+            .zip(new.ancestors())
+            .take_while(|(old, new)| old != new)
+        {
+            if let (Some(old), Some(standing)) =
+                (self.identity(old).await?, self.identity(new).await?)
+                && old.same_inode(standing)
+            {
+                return Err(self.stays(StayReason::LinkRefused(moves::file_name(new))));
+            }
+        }
+        Ok(())
     }
 
     async fn left_folder(
@@ -193,9 +212,8 @@ impl CompanionNames<'_> {
             }
             let holder = match self.given.get(&name) {
                 Some(earlier) => Some(earlier.clone()),
-                None => match self.planning.identity(&name).await? {
+                None => match self.planning.holder(self.folder, &name, &file).await? {
                     None => None,
-                    Some(standing) if standing.same_inode(file.identity) => None,
                     Some(standing) if standing.is_regular_file() => Some(name.clone()),
                     Some(_no_file) => continue,
                 },
