@@ -227,7 +227,10 @@ async fn a_run_waits_for_its_turn_of_the_lock_and_plans_on_it() {
 
     let (ended, ()) = tokio::join!(run.next_album(at(9_000)), async {
         tokio::task::yield_now().await;
-        assert!(shelf.path("Caribou/Swim/01.flac").exists());
+        assert!(
+            shelf.path("Caribou/Swim/01.flac").exists(),
+            "nothing moves before the run has its turn",
+        );
         // A song lands while the run waits.
         shelf.song(&album, 2, "Sun", "Caribou/Swim/02.flac").await;
         drop(turn);

@@ -228,7 +228,10 @@ async fn commits_are_durable_once_the_last_connection_deleted_the_wal() {
     let pool = notes_at(&dir.path().join("c.db")).await;
     note(&pool, "kept").await;
     pool.close().await;
-    assert!(!dir.path().join("c.db-wal").exists());
+    assert!(
+        !dir.path().join("c.db-wal").exists(),
+        "the last connection took the WAL with it",
+    );
 
     pool.make_commits_durable().await.expect("durable");
 
