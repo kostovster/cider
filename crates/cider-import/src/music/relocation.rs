@@ -1,6 +1,8 @@
 //! Giving an album's recorded files new names, all of them or none: each is
 //! linked under its new name, recorded there, and only then loses the old one.
 
+mod healing;
+
 use std::collections::BTreeSet;
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,8 @@ use crate::fs::links::{LinkRefusal, Linked};
 use crate::fs::prune::EmptiedFolder;
 use crate::fs::{self, FileOpError};
 use crate::{landing, place};
+
+pub use self::healing::{Library, finish, remove_left_folders};
 
 /// One album's files to move, and what goes with them.
 pub struct Relocating<'album> {
@@ -96,7 +100,8 @@ pub enum Refusal {
     Record(#[source] StorageError),
 }
 
-/// Move the album's songs to their new names inside `roots` and take its
+/// Move the album's songs to their new names inside the open folders of
+/// `library` and take its
 /// companions along; an old name that cannot be removed afterwards is only
 /// logged. A power cut leaves each row naming a file that holds its audio.
 ///
@@ -105,11 +110,11 @@ pub enum Refusal {
 /// again; one that linked a file of the album before it stands.
 pub async fn relocate(
     storage: &Storage,
-    roots: &[PathBuf],
+    library: Library<'_>,
     moving: &Relocating<'_>,
     at: Timestamp,
 ) -> Result<(), Refusal> {
-    let mut placed = Vec::new();
+    let (roots, mut placed) = (library.open, Vec::new());
     match place_and_record(storage, roots, moving, at, &mut placed).await {
         Ok(()) => {
             if record_is_durable(storage, moving.album_id).await {
@@ -124,9 +129,9 @@ pub async fn relocate(
     }
 }
 
-/// Bring what is recorded of `album_id` onto the disk for good, which an old
-/// name of its files must wait for; `false`, logged, when the disk refuses.
-pub async fn record_is_durable(storage: &Storage, album_id: i64) -> bool {
+// An old name of the album's files waits for this; `false`, logged, when the disk
+// refuses.
+async fn record_is_durable(storage: &Storage, album_id: i64) -> bool {
     let durable = make_durable(storage).await;
     if let Err(err) = &durable {
         tracing::warn!(

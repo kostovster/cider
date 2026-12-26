@@ -12,7 +12,7 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::Storage;
 use jiff::Timestamp;
 
-use super::relocation::{self, Relocating, SongMove};
+use super::relocation::{self, Library, Relocating, SongMove};
 use crate::fs;
 use crate::naming::{self, FolderMark};
 use crate::place::TitleFolder;
@@ -68,6 +68,14 @@ pub async fn run(
         .await;
     }
     summary
+}
+
+// Every music folder is the split's to change.
+const fn whole(roots: &[PathBuf]) -> Library<'_> {
+    Library {
+        all: roots,
+        open: roots,
+    }
 }
 
 struct Plan {
@@ -330,7 +338,7 @@ async fn execute(storage: &Storage, plan: &Plan, at: Timestamp) -> SplitSummary 
     for shared in &plan.folders {
         summary.refused += shared.refused.len();
         for each in &shared.moves {
-            match relocation::relocate(storage, &plan.roots, &each.relocating(), at).await {
+            match relocation::relocate(storage, whole(&plan.roots), &each.relocating(), at).await {
                 Ok(()) => summary.moved += each.files.len(),
                 Err(refusal) => {
                     tracing::warn!(

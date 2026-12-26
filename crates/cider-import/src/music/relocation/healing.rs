@@ -5,14 +5,34 @@ use std::path::{Path, PathBuf};
 
 use cider_storage::{LeftBy, LeftName, Storage};
 
-use super::LibraryFolders;
 use crate::error::ImportError;
 use crate::fs;
 use crate::fs::delete::Duplicate;
-use crate::music::relocation;
 use crate::{landing, place};
 
-/// Remove inside the open `folders` every old name the events of `album_id` say is gone,
+/// The library's music folders, and those of them the caller may change.
+#[derive(Debug, Clone, Copy)]
+pub struct Library<'folders> {
+    pub all: &'folders [PathBuf],
+    pub open: &'folders [PathBuf],
+}
+
+impl Library<'_> {
+    fn may_change(&self, path: &Path) -> bool {
+        place::root_of(path, self.all).is_some_and(|own| self.open.iter().any(|open| open == own))
+    }
+
+    // A shut library folder inside an open one looks like any empty folder.
+    fn folders_in_reach(&self) -> Vec<PathBuf> {
+        self.all
+            .iter()
+            .filter(|each| place::root_of(each, self.open).is_some())
+            .cloned()
+            .collect()
+    }
+}
+
+/// Remove inside the open folders of `library` every old name the events of `album_id` say is gone,
 /// while no row records it and the name that stands holds the same file, and
 /// each folder the album left with nothing in it; answers how many names went.
 ///
@@ -20,17 +40,14 @@ use crate::{landing, place};
 /// [`ImportError`] when storage fails.
 pub async fn finish(
     storage: &Storage,
-    folders: &LibraryFolders,
+    library: Library<'_>,
     album_id: i64,
 ) -> Result<usize, ImportError> {
     let mut standing = Vec::new();
     let mut left_folders = BTreeSet::new();
     for left in storage.activity_events().left_names(album_id).await? {
         let name = left.name.as_path();
-        let Some(folder) = name
-            .parent()
-            .filter(|_folder| place::root_of(name, &folders.open).is_some())
-        else {
+        let Some(folder) = name.parent().filter(|_folder| library.may_change(name)) else {
             continue;
         };
         left_folders.insert(folder.to_path_buf());
@@ -46,12 +63,12 @@ pub async fn finish(
     }
     let mut finished = 0;
     // The run that stopped may not have brought the record onto the disk.
-    if !standing.is_empty() && relocation::record_is_durable(storage, album_id).await {
+    if !standing.is_empty() && super::record_is_durable(storage, album_id).await {
         for left in &standing {
-            finished += usize::from(remove(&folders.open, album_id, left).await);
+            finished += usize::from(remove(library.open, album_id, left).await);
         }
     }
-    remove_left_folders(folders, left_folders).await;
+    remove_left_folders(library, left_folders).await;
     Ok(finished)
 }
 
@@ -90,17 +107,11 @@ async fn remove(roots: &[PathBuf], album_id: i64, left: &LeftName) -> bool {
 /// Remove each folder of `left`, and those above it up to its library folder,
 /// while nothing is left in it; one that cannot be read or removed is only
 /// logged.
-pub async fn remove_left_folders(folders: &LibraryFolders, left: BTreeSet<PathBuf>) {
-    // A shut library folder inside an open one looks like any empty folder.
-    let library: Vec<PathBuf> = folders
-        .all
-        .iter()
-        .filter(|each| place::root_of(each, &folders.open).is_some())
-        .cloned()
-        .collect();
+pub async fn remove_left_folders(library: Library<'_>, left: BTreeSet<PathBuf>) {
+    let in_reach = library.folders_in_reach();
     for folder in left.iter().rev() {
         for each in folder.ancestors() {
-            match fs::prune::remove_left_folder(library.clone(), each.to_path_buf()).await {
+            match fs::prune::remove_left_folder(in_reach.clone(), each.to_path_buf()).await {
                 Ok(true) => {}
                 Ok(false) => break,
                 Err(err) => {

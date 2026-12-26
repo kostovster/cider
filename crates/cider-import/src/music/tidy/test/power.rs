@@ -7,10 +7,10 @@ use cider_storage::test_util::at;
 
 use super::super::planning::moves::AlbumMoves;
 use super::super::planning::{Plan, Planned};
-use super::super::{StayReason, Staying, Tidied, TidiedAlbum, carry_out, healing};
+use super::super::{StayReason, Staying, Tidied, TidiedAlbum, carry_out};
 use super::shelf::{IN_PLACE, Shelf, State, moved, named};
 use crate::fs::cut;
-use crate::music::relocation::relocate;
+use crate::music::relocation::{self, relocate};
 
 const OLD_NAMES: [&str; 6] = [
     "Caribou/Swim/01.flac",
@@ -75,15 +75,20 @@ impl Trace {
     async fn read() -> Self {
         let (shelf, album) = swim().await;
         let moves = moves(&shelf, &album).await;
-        let roots = [shelf.root.clone()];
-        let steps = cut::trace_of(relocate(&shelf.storage, &roots, &moves.first(), at(9_000)))
-            .await
-            .iter()
-            .map(|path| match path.strip_prefix(&shelf.root) {
-                Ok(below) => below.to_path_buf(),
-                Err(_outside) => PathBuf::from("the database"),
-            })
-            .collect();
+        let open = shelf.folders().await;
+        let steps = cut::trace_of(relocate(
+            &shelf.storage,
+            open.library(),
+            &moves.first(),
+            at(9_000),
+        ))
+        .await
+        .iter()
+        .map(|path| match path.strip_prefix(&shelf.root) {
+            Ok(below) => below.to_path_buf(),
+            Err(_outside) => PathBuf::from("the database"),
+        })
+        .collect();
         Self {
             steps,
             recorded_at: Self::steps_before_the_record().await,
@@ -96,10 +101,10 @@ impl Trace {
             let (shelf, album) = swim().await;
             let before = shelf.rows().await;
             let moves = moves(&shelf, &album).await;
-            let roots = [shelf.root.clone()];
+            let open = shelf.folders().await;
             cut::after(
                 steps,
-                relocate(&shelf.storage, &roots, &moves.first(), at(9_000)),
+                relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
             )
             .await;
             if before != shelf.rows().await {
@@ -221,13 +226,13 @@ async fn a_record_the_disk_does_not_keep_lets_no_old_name_go_until_the_next_turn
     let (shelf, album) = swim().await;
     let (audio, before) = (shelf.audio().await, shelf.names());
     let moves = moves(&shelf, &album).await;
-    let (roots, open) = ([shelf.root.clone()], shelf.folders().await);
+    let open = shelf.folders().await;
     let unkept = UnkeptDatabase::of(&shelf);
 
-    relocate(&shelf.storage, &roots, &moves.first(), at(9_000))
+    relocate(&shelf.storage, open.library(), &moves.first(), at(9_000))
         .await
         .expect("the album is moved");
-    let finished = healing::finish(&shelf.storage, &open, album.id).await;
+    let finished = relocation::finish(&shelf.storage, open.library(), album.id).await;
     unkept.mend();
 
     assert_eq!(0, finished.expect("storage answers"));
@@ -257,16 +262,17 @@ async fn the_record_is_kept_once_before_the_old_names_a_stop_left_go() {
     let (shelf, album) = swim().await;
     let recorded_at = Trace::steps_before_the_record().await;
     let whole = moves(&shelf, &album).await;
-    let (roots, open) = ([shelf.root.clone()], shelf.folders().await);
+    let open = shelf.folders().await;
     let stopped = cut::after(
         recorded_at,
-        relocate(&shelf.storage, &roots, &whole.first(), at(9_000)),
+        relocate(&shelf.storage, open.library(), &whole.first(), at(9_000)),
     )
     .await;
     assert!(stopped.is_none());
 
-    let finishing = cut::trace_of(healing::finish(&shelf.storage, &open, album.id)).await;
-    let again = cut::trace_of(healing::finish(&shelf.storage, &open, album.id)).await;
+    let finishing =
+        cut::trace_of(relocation::finish(&shelf.storage, open.library(), album.id)).await;
+    let again = cut::trace_of(relocation::finish(&shelf.storage, open.library(), album.id)).await;
 
     let kept = |steps: &[PathBuf]| -> Vec<usize> {
         steps

@@ -206,6 +206,50 @@ async fn an_old_name_another_song_is_recorded_under_is_no_leftover() {
     assert_eq!(before, shelf.state().await);
 }
 
+// `Swim` in an old folder with two pictures, one of which the new folder holds
+// too, stopped right after its move is on record.
+async fn stopped_after_the_record() -> (Shelf, Album) {
+    let mut steps = 0;
+    loop {
+        let shelf = Shelf::new().await;
+        let album = swim(&shelf).await;
+        shelf.file("Caribou/Swim/cover.jpg", b"art");
+        shelf.file("Caribou/Swim/folder.jpg", b"same art");
+        shelf.file("Caribou/Swim/.DS_Store", b"system");
+        shelf.file("Caribou/Swim (2010)/folder.jpg", b"same art");
+        let before = shelf.rows().await;
+        cut::after(steps, shelf.tidy(&album)).await;
+        if before != shelf.rows().await {
+            return (shelf, album);
+        }
+        steps += 1;
+    }
+}
+
+#[tokio::test]
+async fn an_old_name_in_a_library_folder_shut_since_waits_until_it_is_open() {
+    let (shelf, album) = stopped_after_the_record().await;
+    let old = shelf.path("Caribou/Swim");
+    test_util::seed_root_folder(&shelf.storage, &old.display().to_string(), MediaType::Music).await;
+    let before = shelf.state().await;
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+    assert_eq!(before, shelf.state().await, "nothing in it is touched");
+
+    let open = LibraryFolders::judge(&shelf.storage, &[shelf.root.clone(), old.clone()])
+        .await
+        .expect("both folders read");
+    let tidied = tidy_album(&shelf.storage, &open, &album, at(9_000)).await;
+    assert_eq!(
+        TidiedAlbum {
+            leftovers: 4,
+            ..IN_PLACE
+        },
+        tidied.expect("the album is tidied"),
+    );
+    assert!(old.exists(), "a library folder stays");
+}
+
 #[tokio::test]
 async fn an_album_whose_rows_changed_since_its_plan_stays_until_the_next_turn() {
     let shelf = Shelf::new().await;
@@ -254,7 +298,7 @@ async fn a_refused_move_leaves_a_new_name_a_stop_left_until_a_later_run_takes_it
     std::fs::rename(shelf.path("Caribou/Swim/02.flac"), shelf.path("aside")).expect("a song goes");
     let before = shelf.state().await;
 
-    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+    let refused = relocate(&shelf.storage, folders.library(), &moves.first(), at(9_000)).await;
 
     assert!(
         matches!(refused, Err(Refusal::SourceGone(_))),
@@ -287,7 +331,7 @@ async fn a_refused_move_leaves_a_name_that_linked_a_file_of_the_album_before() {
     std::fs::remove_file(shelf.path("Caribou/Swim/scans/back.jpg")).expect("a picture goes");
     let before = shelf.state().await;
 
-    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+    let refused = relocate(&shelf.storage, folders.library(), &moves.first(), at(9_000)).await;
 
     assert!(
         matches!(refused, Err(Refusal::SourceGone(_))),
@@ -307,7 +351,7 @@ async fn a_refused_move_leaves_no_folder_it_made_below_another() {
     std::fs::remove_file(shelf.path("Caribou/Swim/scans/cover.jpg")).expect("a picture goes");
     let before = shelf.state().await;
 
-    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+    let refused = relocate(&shelf.storage, folders.library(), &moves.first(), at(9_000)).await;
 
     assert!(
         matches!(refused, Err(Refusal::SourceGone(_))),
