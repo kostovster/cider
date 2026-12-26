@@ -6,15 +6,13 @@ use std::path::{Path, PathBuf};
 
 use super::{self as fs, FileIdentity, FileOpError};
 
-/// Whether the disk holds the files `a` and `b` lead to under two names, by
-/// what lies there and not by how the paths are spelled. A disk that does not
-/// tell upper from lower case, or one Unicode form of a letter from another,
-/// takes two spellings for one name.
+/// Whether the disk holds the files `a` and `b` lead to under two names; two
+/// spellings that it takes for one, by case or by Unicode form, are one.
 ///
 /// # Errors
-/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a path does
-/// not resolve or a folder does not read, [`FileOpError::Task`] when the
-/// blocking task did not complete.
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a path or its
+/// folder does not read, [`FileOpError::Task`] when the blocking task did not
+/// complete.
 pub async fn are_two(a: &Path, b: &Path) -> Result<bool, FileOpError> {
     let (left, right) = (a.to_path_buf(), b.to_path_buf());
     fs::blocking(a, move || are_two_blocking(&left, &right)).await

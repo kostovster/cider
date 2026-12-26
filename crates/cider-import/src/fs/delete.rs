@@ -57,8 +57,8 @@ pub async fn delete_copy_within_roots(
 }
 
 /// Delete the library name `name` inside `roots` while it and `kept` are two
-/// names of one regular file; `false`, deleting nothing, otherwise. Two
-/// spellings the disk takes for one name are one.
+/// names of one regular file; `false`, deleting nothing, otherwise, one name
+/// spelled twice included.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when `name` lies in no root;
@@ -77,9 +77,8 @@ pub async fn delete_second_name(
 }
 
 /// Delete the duplicate's copy inside `roots` while it and its kept file are two
-/// names of one regular file, or two files holding the same bytes; `false`,
-/// deleting nothing, otherwise. Two spellings the disk takes for one name are
-/// one, and two empty files are the same.
+/// names of one regular file, or two files holding the same bytes or none;
+/// `false`, deleting nothing, otherwise, one name spelled twice included.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when the copy lies in no root;
