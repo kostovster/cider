@@ -1,7 +1,7 @@
 use super::{
     ClaimedGrab, LoopClaim, MediaType, UNMATCHED_SAMPLE_PER_TICK, UnmatchedSampler,
     VIDEO_TRANSPORTS, enabled_download_clients, loop_claim, map_push_error, map_search_error,
-    parked_complete, run_detached, sanitize_release_title,
+    parked_complete, sanitize_release_title,
 };
 
 use cider_common::log_capture::LogCapture;
@@ -944,134 +944,11 @@ async fn loop_claim_still_claims_an_open_typed_grab_and_the_untargeted_paths() {
     storage.close().await;
 }
 
-// The router timeout drops a search-missing request wherever it is; a grab
-// it already started must still reach its end, not stop between the
-// enqueue and its records.
-#[tokio::test]
-async fn a_detached_grab_runs_to_its_end_after_its_caller_is_dropped() {
-    let (proceed, proceed_rx) = tokio::sync::oneshot::channel::<()>();
-    let (finished, finished_rx) = tokio::sync::oneshot::channel::<()>();
-    let caller = run_detached(async move {
-        proceed_rx.await.expect("the test lets the grab proceed");
-        finished.send(()).expect("the test awaits the grab's end");
-        Ok::<(), ImportError>(())
-    });
-
-    let cut = tokio::time::timeout(std::time::Duration::ZERO, caller).await;
-
-    assert!(cut.is_err(), "the caller is dropped while the grab waits");
-    proceed
-        .send(())
-        .expect("the grab outlives its dropped caller");
-    finished_rx
-        .await
-        .expect("the grab runs to its end after its caller was dropped");
-}
-
-#[tokio::test]
-async fn a_detached_grab_hands_its_outcome_to_its_caller() {
-    let outcome = run_detached(async { Err(ImportError::ProviderRateLimited) }).await;
-
-    assert!(
-        matches!(outcome, Err(ImportError::ProviderRateLimited)),
-        "the grab's error is its caller's: {outcome:?}",
-    );
-}
-
-fn panicking_grab() -> Result<(), ImportError> {
-    panic!("MARK_detached_grab_panicked")
-}
-
-#[tokio::test]
-async fn a_panic_in_a_detached_grab_resumes_in_its_caller() {
-    let caller = tokio::spawn(run_detached(async { panicking_grab() }));
-
-    let joined = caller
-        .await
-        .expect_err("the grab's panic reaches its caller");
-
-    assert_eq!(
-        Some(&"MARK_detached_grab_panicked"),
-        joined.into_panic().downcast_ref::<&str>(),
-        "the caller panics with the grab's own payload",
-    );
-}
-
-fn failed_grab(marker: &str) -> ImportError {
-    ImportError::InvalidReference {
-        kind: "release_url",
-        detail: marker.to_owned(),
-    }
-}
-
 pub fn capture() -> &'static LogCapture {
     LogCapture::global(&cider_common::tracing::default_filter_directives(
         "ciderd",
         &[],
     ))
-}
-
-// Once the router timeout dropped the request, nobody is left to log the
-// grab's error or record the failure, so the grab's own task logs it. The
-// single-threaded runtime runs the grab's task only while this test awaits,
-// so each step below lands in the order written.
-#[tokio::test(flavor = "current_thread")]
-async fn a_detached_grab_that_fails_after_its_caller_is_dropped_logs_its_error() {
-    const MARKER: &str = "MARK_detached_grab_failed_after_its_caller";
-    let capture = capture();
-    let (proceed, proceed_rx) = tokio::sync::oneshot::channel::<()>();
-    let (failing, failing_rx) = tokio::sync::oneshot::channel::<()>();
-    let caller = run_detached(async move {
-        proceed_rx.await.expect("the test lets the grab proceed");
-        failing
-            .send(())
-            .expect("the test awaits the grab's failure");
-        Err(failed_grab(MARKER))
-    });
-
-    let cut = tokio::time::timeout(std::time::Duration::ZERO, caller).await;
-    assert!(cut.is_err(), "the caller is dropped while the grab waits");
-    proceed
-        .send(())
-        .expect("the grab outlives its dropped caller");
-    failing_rx.await.expect("the grab fails");
-
-    assert!(
-        capture.has_line_with(&["WARN", "its failure is not recorded", MARKER]),
-        "the failure nobody waits for is logged at warn with its error",
-    );
-}
-
-// The grab can fail after the router timeout fired but before the dropped
-// caller took the error: dropping the caller then logs it.
-#[tokio::test(flavor = "current_thread")]
-async fn a_detached_grab_failure_its_dropped_caller_never_took_is_logged() {
-    const MARKER: &str = "MARK_detached_grab_failure_never_taken";
-    let capture = capture();
-    let (proceed, proceed_rx) = tokio::sync::oneshot::channel::<()>();
-    let (failing, failing_rx) = tokio::sync::oneshot::channel::<()>();
-    let mut caller = Box::pin(run_detached(async move {
-        proceed_rx.await.expect("the test lets the grab proceed");
-        failing
-            .send(())
-            .expect("the test awaits the grab's failure");
-        Err(failed_grab(MARKER))
-    }));
-
-    let cut = tokio::time::timeout(std::time::Duration::ZERO, &mut caller).await;
-    assert!(cut.is_err(), "the caller waits while the grab waits");
-    proceed.send(()).expect("the grab is still running");
-    failing_rx.await.expect("the grab fails");
-    assert!(
-        !capture.has_line_with(&[MARKER]),
-        "a failure its caller may still take is not logged",
-    );
-    drop(caller);
-
-    assert!(
-        capture.has_line_with(&["WARN", "its failure is not recorded", MARKER]),
-        "the failure the dropped caller never took is logged at warn with its error",
-    );
 }
 
 // Every grab refuses a link outside the grab schemes before it is fetched,

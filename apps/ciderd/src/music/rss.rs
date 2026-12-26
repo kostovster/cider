@@ -20,6 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
+use cider_common::detached;
 use cider_core::{
     Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Sought, Track,
 };
@@ -472,7 +473,7 @@ impl MediaAcquisition for MusicAcquisition<'_> {
         let album = sub.album.clone();
         let release = release.clone();
         // The grab outlives this call, so it searches through the clones it owns.
-        acquire::run_detached(async move {
+        detached::run(async move {
             grab_for_album(
                 &SearchService::new(&storage, adapter_cache),
                 &storage,

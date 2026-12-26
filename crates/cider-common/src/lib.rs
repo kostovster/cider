@@ -11,6 +11,7 @@ pub mod cadence;
 pub mod config;
 #[cfg(feature = "crypto")]
 pub mod crypto;
+pub mod detached;
 pub mod egress;
 pub mod error;
 pub mod health;
