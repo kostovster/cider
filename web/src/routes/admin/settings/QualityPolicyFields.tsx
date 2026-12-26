@@ -131,7 +131,7 @@ function TierToggles({
             aria-pressed={selected}
             onClick={() => onToggleTier(tier)}
             className={cn(
-              "inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-mono text-[11px] transition-colors max-lg:min-h-11",
+              "inline-flex items-center gap-1 rounded-sm px-2.5 py-1 font-mono text-[0.6875rem] transition-colors max-lg:min-h-11",
               "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
               selected
                 ? "bg-status-available-soft text-foreground"

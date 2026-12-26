@@ -56,6 +56,6 @@ describe("ErrorState", () => {
     const retry = screen.getByRole("button", { name: "Retry" });
     expect(retry).toHaveClass("border-input");
     expect(retry).toHaveClass("bg-transparent");
-    expect(retry).toHaveClass("text-[13px]");
+    expect(retry).toHaveClass("text-[0.8125rem]");
   });
 });

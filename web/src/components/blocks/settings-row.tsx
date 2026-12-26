@@ -117,7 +117,7 @@ export function SettingsRow({
               "truncate text-body-m lg:text-body lg:font-medium",
               NARROW_WRAP,
               !option && "font-medium",
-              mono && "font-mono max-lg:text-[15px]/6",
+              mono && "font-mono max-lg:text-[0.9375rem]/6",
             )}
           >
             {title}

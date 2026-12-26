@@ -62,15 +62,15 @@ describe("Button DS variant treatments", () => {
     expect(screen.getByRole("button", { name: "Small" })).toHaveClass("rounded-sm", "text-xs");
   });
 
-  it("bumps the lg size font to 15px", () => {
+  it("bumps the lg size font to 15px, in rem so it grows with the text size", () => {
     render(<Button size="lg">Large</Button>);
-    expect(screen.getByRole("button", { name: "Large" })).toHaveClass("text-[15px]");
+    expect(screen.getByRole("button", { name: "Large" })).toHaveClass("text-[0.9375rem]");
   });
 
-  it("uses the DS base metrics: 13px label and 17px default glyph", () => {
+  it("uses the DS base metrics: a 13px label in rem, so it grows with the text size, and a 17px default glyph", () => {
     render(<Button>Go</Button>);
     const button = screen.getByRole("button", { name: "Go" });
-    expect(button).toHaveClass("text-[13px]");
+    expect(button).toHaveClass("text-[0.8125rem]");
     expect(button.className).toContain("size-[17px]");
   });
 
