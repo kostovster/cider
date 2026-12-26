@@ -246,8 +246,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/quality-profiles",
     tag = "quality-profiles",
-    responses((status = 200, description = "Quality profiles", body = [QualityProfileView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Quality profiles", body = [QualityProfileView]))
 )]
 pub async fn list_quality_profiles(
     State(storage): State<Storage>,
@@ -271,8 +270,7 @@ pub async fn list_quality_profiles(
     responses(
         (status = 200, description = "Quality profile", body = QualityProfileView),
         (status = 404, description = "No such profile")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_quality_profile(
     State(storage): State<Storage>,
@@ -292,8 +290,7 @@ pub async fn get_quality_profile(
     path = "/api/quality-profiles",
     tag = "quality-profiles",
     request_body = QualityProfileRequest,
-    responses((status = 201, description = "Created profile", body = QualityProfileView)),
-    security(("api_key" = []))
+    responses((status = 201, description = "Created profile", body = QualityProfileView))
 )]
 pub async fn create_quality_profile(
     State(storage): State<Storage>,
@@ -326,8 +323,7 @@ pub async fn create_quality_profile(
     responses(
         (status = 200, description = "Updated profile", body = QualityProfileView),
         (status = 404, description = "No such profile")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_quality_profile(
     State(storage): State<Storage>,
@@ -393,8 +389,7 @@ fn describe_references(counts: &ProfileReferenceCounts) -> String {
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such profile"),
         (status = 409, description = "Seeded profile, or in use by a movie, series, or artist")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_quality_profile(
     State(storage): State<Storage>,

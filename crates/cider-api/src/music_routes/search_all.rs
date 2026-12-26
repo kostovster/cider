@@ -30,8 +30,7 @@ use crate::ws::EventHub;
         (status = 202, description = "The run started; its progress follows on /ws", body = MissingSearchProgress),
         (status = 409, description = "A search of every missing album is already running"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_all_missing(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,

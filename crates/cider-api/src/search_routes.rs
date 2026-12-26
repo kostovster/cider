@@ -84,8 +84,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     path = "/api/search",
     tag = "search",
     params(SearchParams),
-    responses((status = 200, description = "Ranked releases with score breakdown, and the indexers that failed", body = ReleaseSearchView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "Ranked releases with score breakdown, and the indexers that failed", body = ReleaseSearchView))
 )]
 pub async fn search(
     State(storage): State<Storage>,
@@ -118,8 +117,7 @@ pub async fn search(
     responses(
         (status = 201, description = "Release grabbed", body = GrabAck),
         (status = 422, description = "No enabled download client")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab(
     State(storage): State<Storage>,
@@ -145,8 +143,7 @@ pub async fn grab(
     tag = "queue",
     responses(
         (status = 200, description = "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)", body = [QueueItemView]),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_queue(State(hub): State<EventHub>) -> Json<Vec<QueueItemView>> {
     Json(hub.client_queues().items().unwrap_or_default())
@@ -163,8 +160,7 @@ pub async fn list_queue(State(hub): State<EventHub>) -> Json<Vec<QueueItemView>>
         (status = 200, description = "Queue item", body = QueueItemView),
         (status = 404, description = "No such queue item"),
         (status = 504, description = "A download client took no connection or did not answer within a few seconds")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_queue_item(
     State(storage): State<Storage>,
@@ -191,8 +187,7 @@ pub async fn get_queue_item(
     responses(
         (status = 204, description = "Paused"),
         (status = 504, description = "A download client took no connection or did not answer within a few seconds")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn pause_queue_item(
     State(storage): State<Storage>,
@@ -212,8 +207,7 @@ pub async fn pause_queue_item(
     responses(
         (status = 204, description = "Resumed"),
         (status = 504, description = "A download client took no connection or did not answer within a few seconds")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn resume_queue_item(
     State(storage): State<Storage>,
@@ -237,8 +231,7 @@ pub async fn resume_queue_item(
         (status = 204, description = "Removed"),
         (status = 422, description = "The download finished and its files still wait for their import"),
         (status = 504, description = "A download client took no connection or did not answer within a few seconds")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn remove_queue_item(
     State(storage): State<Storage>,

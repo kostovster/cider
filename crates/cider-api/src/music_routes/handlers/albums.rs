@@ -52,8 +52,7 @@ pub struct GrabAck {
         (status = 200, description = "Metadata candidates", body = [AlbumCandidateView]),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_albums(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -61,7 +60,12 @@ pub async fn lookup_albums(
     params: AppQuery<AlbumLookupParams>,
 ) -> Result<Json<Vec<AlbumCandidateView>>, CiderError> {
     let params = params.into_inner();
-    let candidates = require(library)?
+    let library = require(library)?;
+    // MusicBrainz refuses a search with no words.
+    if params.query.trim().is_empty() {
+        return Ok(Json(Vec::new()));
+    }
+    let candidates = library
         .lookup_albums(&params.query)
         .await
         .map_err(map_import_error)?;
@@ -86,8 +90,7 @@ pub async fn lookup_albums(
         (status = 200, description = "Album detail", body = AlbumDetailView),
         (status = 404, description = "No such album"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -134,8 +137,7 @@ pub async fn get_album(
         (status = 404, description = "No such album"),
         (status = 409, description = "A file lies outside every reachable root folder; nothing deleted"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -171,8 +173,7 @@ pub async fn delete_album(
         (status = 200, description = "Rescan summary", body = AlbumRescanView),
         (status = 404, description = "No such album"),
         (status = 409, description = "Album folder unreadable; nothing pruned"),
-        (status = 503, description = "Music library disabled")),
-    security(("api_key" = [])))]
+        (status = 503, description = "Music library disabled")))]
 pub async fn refresh_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path(id): Path<i64>,
@@ -196,8 +197,7 @@ pub async fn refresh_album(
     path = "/api/albums",
     tag = "albums",
     params(AlbumListParams),
-    responses((status = 200, description = "Albums across the library", body = [AlbumListItemView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Albums across the library", body = [AlbumListItemView]))
 )]
 pub async fn list_albums(
     State(storage): State<Storage>,
@@ -240,8 +240,7 @@ pub async fn list_albums(
         (status = 200, description = "Updated album", body = AlbumView),
         (status = 404, description = "No such artist or album"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn set_album_monitored(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -280,8 +279,7 @@ pub async fn set_album_monitored(
         (status = 404, description = "No such artist, album or track"),
         (status = 409, description = "The track is on the standard edition and cannot be optional"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn set_track_monitored(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -317,8 +315,7 @@ pub async fn set_track_monitored(
         (status = 404, description = "No such artist or album"),
         (status = 502, description = "Indexer fan-out failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -343,8 +340,7 @@ pub async fn search_album(
         (status = 404, description = "No such album"),
         (status = 502, description = "No download client / grab failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_album_missing(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
@@ -375,8 +371,7 @@ pub async fn search_album_missing(
         (status = 409, description = "The release is already downloading for this album"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "Music library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,

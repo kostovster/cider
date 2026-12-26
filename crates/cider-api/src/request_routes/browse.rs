@@ -389,7 +389,8 @@ impl BrowseQuery {
         (status = 401, description = "No active request session"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Browse disabled: no metadata provider configured")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn browse_movies(
     State(storage): State<cider_storage::Storage>,
@@ -443,7 +444,8 @@ pub async fn browse_movies(
         (status = 401, description = "No active request session"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Browse disabled: no metadata provider configured")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn browse_series(
     State(storage): State<cider_storage::Storage>,
@@ -491,7 +493,8 @@ pub async fn browse_series(
         (status = 404, description = "No such movie"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Browse disabled: no metadata provider configured")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn browse_movie_detail(
     State(storage): State<cider_storage::Storage>,
@@ -534,7 +537,8 @@ pub async fn browse_movie_detail(
         (status = 404, description = "No such series"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "Browse disabled: no metadata provider configured")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn browse_series_detail(
     State(storage): State<cider_storage::Storage>,

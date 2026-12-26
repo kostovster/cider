@@ -31,8 +31,7 @@ use crate::ws::EventHub;
     responses(
         (status = 200, description = "The movie's acquisition status", body = AcquisitionStatusView),
         (status = 404, description = "No such movie")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn movie_acquisition(
     State(storage): State<Storage>,

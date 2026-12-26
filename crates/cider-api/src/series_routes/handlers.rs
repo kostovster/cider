@@ -97,9 +97,9 @@ async fn grab_for_series(
     params(SeriesListParams),
     responses(
         (status = 200, description = "Tracked series", body = [SeriesView]),
+        (status = 400, description = "An unknown status, or a malformed filter"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -127,8 +127,7 @@ pub async fn list_series(
         (status = 200, description = "Metadata candidates", body = [SeriesCandidateView]),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn lookup_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -167,8 +166,7 @@ pub async fn lookup_series(
         (status = 200, description = "Series detail", body = SeriesDetailView),
         (status = 404, description = "No such series"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -199,8 +197,7 @@ pub async fn get_series(
         (status = 409, description = "Series already tracked"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn add_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -238,8 +235,7 @@ pub async fn add_series(
         (status = 404, description = "No such series"),
         (status = 502, description = "Metadata provider failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn refresh_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -266,8 +262,7 @@ pub async fn refresh_series(
         (status = 404, description = "No such series"),
         (status = 502, description = "Metadata provider failure while turning new seasons on; nothing changed"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -299,8 +294,7 @@ pub async fn update_series(
         (status = 404, description = "No such series"),
         (status = 409, description = "A name repeated in the list, the series' own title, or one naming another series' releases; nothing stored"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn set_series_aliases(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -345,8 +339,7 @@ pub async fn set_series_aliases(
         (status = 404, description = "No such series"),
         (status = 409, description = "A file lies outside every reachable root folder; nothing deleted"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -381,8 +374,7 @@ pub async fn delete_series(
         (status = 200, description = "Updated season", body = SeasonView),
         (status = 404, description = "No such series or season"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn set_season_monitored(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -413,8 +405,7 @@ pub async fn set_season_monitored(
         (status = 200, description = "Updated episode", body = EpisodeView),
         (status = 404, description = "No such series or episode"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn set_episode_monitored(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -455,8 +446,7 @@ pub async fn set_episode_monitored(
         (status = 200, description = "The series' episodes", body = [EpisodeView]),
         (status = 404, description = "No such series"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_episodes(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -524,8 +514,7 @@ pub async fn list_episodes(
         (status = 404, description = "No such series"),
         (status = 502, description = "Indexer fan-out failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -552,8 +541,7 @@ pub async fn search_series(
         (status = 404, description = "No such series"),
         (status = 502, description = "No download client / grab failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_series_missing(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -582,8 +570,7 @@ pub async fn search_series_missing(
         (status = 404, description = "No such series"),
         (status = 502, description = "Indexer fan-out failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_season(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -611,8 +598,7 @@ pub async fn search_season(
         (status = 404, description = "No such series"),
         (status = 502, description = "Indexer fan-out failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_episode(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -638,8 +624,7 @@ pub async fn search_episode(
         (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab_series(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -668,8 +653,7 @@ pub async fn grab_series(
         (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab_season(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -699,8 +683,7 @@ pub async fn grab_season(
         (status = 409, description = "The release is already downloading for this series"),
         (status = 502, description = "Download-client push failure"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn grab_episode(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -721,8 +704,7 @@ pub async fn grab_episode(
         (status = 200, description = "History rows", body = [EpisodeHistoryView]),
         (status = 404, description = "No such series"),
         (status = 503, description = "TV library disabled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn series_history(
     State(library): State<Option<Arc<dyn SeriesLibrary>>>,
@@ -748,8 +730,7 @@ pub async fn series_history(
     responses(
         (status = 200, description = "Calendar items", body = [CalendarItemView]),
         (status = 400, description = "Malformed start / end timestamp")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn calendar(
     State(storage): State<Storage>,

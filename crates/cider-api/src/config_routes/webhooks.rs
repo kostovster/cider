@@ -239,8 +239,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/webhooks",
     tag = "webhooks",
-    responses((status = 200, description = "Webhook subscribers", body = [SubscriberView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Webhook subscribers", body = [SubscriberView]))
 )]
 pub async fn list_webhooks(
     State(storage): State<Storage>,
@@ -260,8 +259,7 @@ pub async fn list_webhooks(
     responses(
         (status = 200, description = "Webhook subscriber", body = SubscriberView),
         (status = 404, description = "No such subscriber")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_webhook(
     State(storage): State<Storage>,
@@ -285,8 +283,7 @@ pub async fn get_webhook(
         (status = 201, description = "Created subscriber", body = SubscriberView),
         (status = 400, description = "Invalid (SSRF/cleartext) webhook URL"),
         (status = 409, description = "A subscriber already carries that name")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn create_webhook(
     State(storage): State<Storage>,
@@ -327,8 +324,7 @@ pub async fn create_webhook(
         (status = 400, description = "Invalid (SSRF/cleartext) webhook URL, or a new URL without the bearer the subscriber holds"),
         (status = 404, description = "No such subscriber"),
         (status = 409, description = "Another subscriber already carries that name")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_webhook(
     State(storage): State<Storage>,
@@ -396,8 +392,7 @@ pub async fn update_webhook(
     responses(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such subscriber")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_webhook(
     State(storage): State<Storage>,
@@ -426,8 +421,7 @@ pub async fn delete_webhook(
         (status = 200, description = "Test delivery ran (see outcome field)", body = TestResult),
         (status = 404, description = "No such subscriber"),
         (status = 502, description = "Could not build the delivery client")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_webhook(
     State(storage): State<Storage>,
@@ -469,8 +463,7 @@ pub async fn test_webhook(
     responses(
         (status = 200, description = "Recent delivery health", body = SubscriberHealthView),
         (status = 404, description = "No such subscriber, or it is not currently delivering")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn recent_webhook(
     State(storage): State<Storage>,

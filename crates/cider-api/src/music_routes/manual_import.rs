@@ -300,8 +300,7 @@ impl ManualImportResultView {
     responses(
         (status = 200, description = "Downloads", body = [ManualImportDownloadView]),
         (status = 404, description = "No such album"),
-        (status = 503, description = "Music library disabled")),
-    security(("api_key" = [])))]
+        (status = 503, description = "Music library disabled")))]
 pub async fn list_manual_import_downloads(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path(id): Path<i64>,
@@ -324,8 +323,7 @@ pub async fn list_manual_import_downloads(
         (status = 404, description = "No such album, or the download is gone from its client"),
         (status = 422, description = "The download has not finished, or is not inside its client's directory"),
         (status = 503, description = "Music library disabled"),
-        (status = 504, description = "The download client took no connection or did not answer within a few seconds")),
-    security(("api_key" = [])))]
+        (status = 504, description = "The download client took no connection or did not answer within a few seconds")))]
 pub async fn list_manual_import_files(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path((id, grab_id)): Path<(i64, i64)>,
@@ -359,8 +357,7 @@ pub async fn list_manual_import_files(
         (status = 409, description = "The download's files changed since they were listed"),
         (status = 422, description = "The download has not finished, or is not inside its client's directory"),
         (status = 503, description = "Music library disabled"),
-        (status = 504, description = "The download client took no connection or did not answer within a few seconds")),
-    security(("api_key" = [])))]
+        (status = 504, description = "The download client took no connection or did not answer within a few seconds")))]
 pub async fn manual_import(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,

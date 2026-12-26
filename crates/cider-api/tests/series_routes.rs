@@ -357,6 +357,15 @@ async fn list_series_accepts_filters_including_q() {
 }
 
 #[tokio::test]
+async fn a_series_list_of_an_unknown_status_is_400() {
+    let h = harness(Arc::new(FakeSeriesLibrary::default())).await;
+    let (status, body) = h.send("GET", "/api/series?status=airing", None).await;
+    assert_eq!(StatusCode::BAD_REQUEST, status);
+    assert_eq!("bad_request", body["code"]);
+    h.close().await;
+}
+
+#[tokio::test]
 async fn a_series_add_searches_the_series_without_waiting_for_the_search() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let (steps_tx, mut steps) = tokio::sync::mpsc::unbounded_channel();

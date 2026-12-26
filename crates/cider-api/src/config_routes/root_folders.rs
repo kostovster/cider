@@ -327,8 +327,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/root-folders",
     tag = "root-folders",
-    responses((status = 200, description = "Root folders", body = [RootFolderView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Root folders", body = [RootFolderView]))
 )]
 pub async fn list_root_folders(
     State(storage): State<Storage>,
@@ -353,8 +352,7 @@ pub async fn list_root_folders(
     responses(
         (status = 200, description = "Root folder", body = RootFolderView),
         (status = 404, description = "No such root folder")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_root_folder(
     State(storage): State<Storage>,
@@ -381,8 +379,7 @@ pub async fn get_root_folder(
         (status = 201, description = "Created root folder", body = RootFolderView),
         (status = 400, description = "Non-absolute path, unknown media_type, or a folder that is not there or that cider cannot write to; the message says which"),
         (status = 409, description = "The folder is already added, by this path or another that leads to it; the message names the stored one and its library")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn create_root_folder(
     State(storage): State<Storage>,
@@ -422,8 +419,7 @@ pub async fn create_root_folder(
     responses(
         (status = 200, description = "The root folder with its copies accepted", body = RootFolderView),
         (status = 404, description = "No such root folder")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn accept_copies(
     State(storage): State<Storage>,
@@ -452,8 +448,7 @@ pub async fn accept_copies(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such root folder"),
         (status = 409, description = "Titles still use the root folder; the message names how many")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_root_folder(
     State(storage): State<Storage>,

@@ -19,7 +19,8 @@ pub(crate) struct VersionResponse {
 /// The running cider's version and build profile.
 #[utoipa::path(
     get, path = "/api/version", tag = "health",
-    responses((status = 200, description = "The running version", body = VersionResponse))
+    responses((status = 200, description = "The running version", body = VersionResponse)),
+    security(())
 )]
 pub(crate) fn version_handler(
     version: &'static str,

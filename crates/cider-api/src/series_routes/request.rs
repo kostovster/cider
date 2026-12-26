@@ -25,10 +25,10 @@ pub struct SeriesListParams {
     /// Restrict to a single quality profile.
     #[serde(default)]
     pub quality_profile_id: Option<i64>,
-    /// Restrict to a single broadcast status (`continuing`, `ended`,
-    /// `upcoming`).
+    /// Restrict to a single broadcast status.
     #[serde(default)]
-    pub status: Option<String>,
+    #[param(inline)]
+    pub status: Option<SeriesStatusInput>,
     /// Free-text title substring the series must contain (matched literally,
     /// ignoring ASCII case).
     #[serde(default)]
@@ -42,8 +42,28 @@ impl From<SeriesListParams> for cider_storage::SeriesFilter {
             monitored: params.monitored,
             root_folder_id: params.root_folder_id,
             quality_profile_id: params.quality_profile_id,
-            status: params.status,
+            status: params.status.map(|status| status.as_str().to_owned()),
             title_contains: params.q,
+        }
+    }
+}
+
+/// The broadcast status a series list is restricted to.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesStatusInput {
+    Continuing,
+    Ended,
+    Upcoming,
+}
+
+impl SeriesStatusInput {
+    // The word `series.status` stores.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Continuing => "continuing",
+            Self::Ended => "ended",
+            Self::Upcoming => "upcoming",
         }
     }
 }

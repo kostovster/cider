@@ -14,7 +14,7 @@ use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use cider_common::api::{AppJson, AppQuery};
 use cider_common::error::CiderError;
-use cider_core::{Request, RequestStatus, RequestTarget};
+use cider_core::{Request, RequestTarget};
 use cider_requests::Approver;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -35,10 +35,9 @@ const ROUTE_ADMIN_REQUEST_DECLINE: &str = "/api/admin/requests/{id}/decline";
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AdminRequestParams {
-    /// Restrict to one lifecycle status (`pending` | `approved` | `declined` |
-    /// `completed`). Absent lists every request.
+    /// Restrict to one lifecycle status. Absent lists every request.
     #[serde(default)]
-    pub status: Option<String>,
+    pub status: Option<RequestStatusView>,
     /// Free-text title substring the request must contain (matched literally,
     /// case-insensitive). Absent applies no title filter.
     #[serde(default)]
@@ -179,15 +178,6 @@ pub struct DeclineRequestBody {
     pub reason: Option<String>,
 }
 
-fn parse_status(status: Option<&str>) -> Result<Option<RequestStatus>, CiderError> {
-    status
-        .map(|raw| {
-            RequestStatus::parse(raw)
-                .ok_or_else(|| CiderError::BadRequest(format!("unknown request status {raw:?}")))
-        })
-        .transpose()
-}
-
 pub(crate) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
         .route(ROUTE_ADMIN_REQUESTS, get(list_requests))
@@ -205,8 +195,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     responses(
         (status = 200, description = "The request queue", body = [AdminRequestView]),
         (status = 400, description = "Unknown status filter")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_requests(
     State(storage): State<cider_storage::Storage>,
@@ -214,9 +203,11 @@ pub async fn list_requests(
     params: AppQuery<AdminRequestParams>,
 ) -> Result<Json<Vec<AdminRequestView>>, CiderError> {
     let params = params.into_inner();
-    let status = parse_status(params.status.as_deref())?;
     let needle = params.q.map(|q| q.to_lowercase());
-    let rows = storage.requests().list(status).await?;
+    let rows = storage
+        .requests()
+        .list(params.status.map(Into::into))
+        .await?;
     let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
     let mut views = Vec::with_capacity(rows.len());
     for row in rows {
@@ -243,8 +234,7 @@ pub async fn list_requests(
         (status = 422, description = "The metadata provider does not list a season asked for; the request stays pending"),
         (status = 502, description = "Library or metadata provider failure"),
         (status = 503, description = "Target library disabled or missing its root folder or quality profile")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn approve_request(
     State(storage): State<cider_storage::Storage>,
@@ -276,8 +266,7 @@ pub async fn approve_request(
         (status = 200, description = "The declined request", body = AdminRequestView),
         (status = 404, description = "No such request"),
         (status = 409, description = "Request is not pending")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn decline_request(
     State(storage): State<cider_storage::Storage>,

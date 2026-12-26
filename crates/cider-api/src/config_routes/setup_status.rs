@@ -173,8 +173,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Report onboarding progress and the persisted completion latch.
 #[utoipa::path(
     get, path = "/api/setup/status", tag = "setup",
-    responses((status = 200, description = "Onboarding progress and the persisted completion flag", body = SetupStatusView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "Onboarding progress and the persisted completion flag", body = SetupStatusView))
 )]
 pub async fn get_setup_status(
     State(storage): State<Storage>,
@@ -188,8 +187,7 @@ pub async fn get_setup_status(
 /// library does not resurrect the wizard. Returns the current onboarding status.
 #[utoipa::path(
     put, path = "/api/setup/status", tag = "setup",
-    responses((status = 200, description = "Completion latched; current onboarding progress", body = SetupStatusView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "Completion latched; current onboarding progress", body = SetupStatusView))
 )]
 pub async fn complete_setup(
     State(storage): State<Storage>,

@@ -53,7 +53,8 @@ pub struct MeResponse {
         (status = 204, description = "Logged out; cookies cleared"),
         (status = 401, description = "No active session"),
         (status = 403, description = "CSRF check failed")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn logout(
     State(storage): State<Storage>,
@@ -91,7 +92,8 @@ pub async fn logout(
     responses(
         (status = 200, description = "The signed-in user", body = MeResponse),
         (status = 401, description = "No active session")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn me(
     State(storage): State<Storage>,

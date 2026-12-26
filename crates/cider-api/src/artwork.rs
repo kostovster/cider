@@ -424,7 +424,6 @@ fn cache_key(url: &url::Url) -> String {
     path = "/api/artwork",
     tag = "artwork",
     params(ArtworkQuery),
-    security(("session_cookie" = []), ("api_key" = [])),
     responses(
         (status = 200, description = "The proxied artwork bytes", content_type = "image/*"),
         (status = 304, description = "Not modified (ETag matched)"),

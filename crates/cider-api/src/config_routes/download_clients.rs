@@ -401,8 +401,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/download-clients",
     tag = "download-clients",
-    responses((status = 200, description = "Configured download clients", body = [DownloadClientView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Configured download clients", body = [DownloadClientView]))
 )]
 pub async fn list_download_clients(
     State(storage): State<Storage>,
@@ -429,8 +428,7 @@ pub async fn list_download_clients(
     responses(
         (status = 201, description = "Created download client", body = DownloadClientView),
         (status = 409, description = "A soulseek download client has that address already; nothing was created")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn create_download_client(
     State(storage): State<Storage>,
@@ -463,8 +461,7 @@ pub async fn create_download_client(
         (status = 200, description = "Updated download client", body = DownloadClientView),
         (status = 404, description = "No such download client"),
         (status = 409, description = "Another slskd has that address already; nothing was changed")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_download_client(
     State(storage): State<Storage>,
@@ -493,8 +490,7 @@ pub async fn update_download_client(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such download client"),
         (status = 409, description = "The client, enabled or disabled, is reachable and still has active downloads; nothing was deleted")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_download_client(
     State(storage): State<Storage>,
@@ -528,8 +524,7 @@ pub async fn delete_download_client(
     responses(
         (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled", body = ProbeResult),
         (status = 404, description = "No such download client")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_download_client(
     State(storage): State<Storage>,
@@ -575,8 +570,7 @@ pub async fn test_download_client(
         (status = 400, description = "The settings fail a check a save would run; nothing was dialled"),
         (status = 404, description = "No such download client (`existing` mode)"),
         (status = 409, description = "Another slskd has that address already; nothing was dialled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_unsaved_download_client(
     State(storage): State<Storage>,

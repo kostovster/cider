@@ -66,7 +66,8 @@ pub struct AlbumListParams {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ArtistLookupParams {
-    /// The search text forwarded to the music-metadata provider.
+    /// The search text forwarded to the music-metadata provider; with no words
+    /// in it the answer is empty.
     pub query: String,
 }
 
@@ -75,7 +76,8 @@ pub struct ArtistLookupParams {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct AlbumLookupParams {
-    /// The search text forwarded to the music-metadata provider.
+    /// The search text forwarded to the music-metadata provider; with no words
+    /// in it the answer is empty.
     pub query: String,
 }
 

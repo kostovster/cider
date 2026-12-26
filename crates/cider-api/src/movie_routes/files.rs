@@ -26,8 +26,7 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
     responses(
         (status = 200, description = "Files backing the movie", body = [MovieFileView]),
         (status = 404, description = "No such movie")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_movie_files(
     State(storage): State<Storage>,
@@ -70,8 +69,7 @@ pub async fn list_movie_files(
         (status = 404, description = "No such movie or file"),
         (status = 409, description = "The file lies outside every reachable movies root folder; nothing deleted"),
         (status = 503, description = "Another copy was asked for and the movie library is not configured; nothing deleted")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_movie_file(
     State(library): State<Option<Arc<dyn MovieLibrary>>>,

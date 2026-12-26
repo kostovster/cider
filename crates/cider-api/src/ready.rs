@@ -62,7 +62,8 @@ pub(crate) struct ReadyResponse {
     responses(
         (status = 200, description = "cider is ready", body = ReadyResponse),
         (status = 503, description = "The database does not answer", body = ReadyResponse),
-    )
+    ),
+    security(())
 )]
 pub async fn ready_handler(State(pool): State<Pool>, State(boot_id): State<BootId>) -> Response {
     match pool.ping().await {

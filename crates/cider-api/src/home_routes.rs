@@ -436,8 +436,7 @@ pub fn operator_routes() -> OperatorRoutes {
     responses(
         (status = 200, description = "What Home shows", body = HomeView),
         (status = 401, description = "The request is unauthenticated")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn home(
     State(storage): State<Storage>,
@@ -493,8 +492,7 @@ pub async fn home(
     responses(
         (status = 200, description = "The Downloads screen's server half", body = DownloadsView),
         (status = 401, description = "The request is unauthenticated")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn downloads(State(storage): State<Storage>) -> Result<Json<DownloadsView>, CiderError> {
     let now = Timestamp::now();

@@ -86,8 +86,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the webhook settings.
 #[utoipa::path(
     get, path = "/api/webhooks-settings", tag = "webhooks-settings",
-    responses((status = 200, description = "The current webhook settings", body = WebhooksSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current webhook settings", body = WebhooksSettingsView))
 )]
 pub async fn get_webhooks_settings(
     State(storage): State<Storage>,
@@ -103,8 +102,7 @@ pub async fn get_webhooks_settings(
     responses(
         (status = 200, description = "The stored settings", body = WebhooksSettingsView),
         (status = 400, description = "A field failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_webhooks_settings(
     State(storage): State<Storage>,

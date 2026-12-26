@@ -11464,6 +11464,7 @@
         "type": "apiKey"
       },
       "session_cookie": {
+        "description": "The session a sign-in sets. A request that changes something also sends the `cider_csrf` cookie's value in the `X-CSRF-Token` header.",
         "in": "cookie",
         "name": "cider_session",
         "type": "apiKey"
@@ -11486,7 +11487,7 @@
         "operationId": "listActivity",
         "parameters": [
           {
-            "description": "A previous page's nextCursor; returns older entries",
+            "description": "A previous page's `nextCursor`; returns older entries.",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -11495,7 +11496,7 @@
             }
           },
           {
-            "description": "Page size, clamped to 1..=50 (default 25)",
+            "description": "Page size, clamped to `1..=50` (default 25).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -11505,16 +11506,16 @@
             }
           },
           {
-            "description": "Only entries for this library: movie, series or album",
+            "description": "Only entries for this library.",
             "in": "query",
             "name": "media",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/ActivityMediaView"
             }
           },
           {
-            "description": "Only entries of these comma-separated kinds: grabbed, imported, upgraded, failed, deleted or auto_unmonitored",
+            "description": "Only entries of these comma-separated kinds: `grabbed`, `imported`,\n`upgraded`, `failed`, `deleted` or `auto_unmonitored`.",
             "in": "query",
             "name": "kind",
             "required": false,
@@ -11541,11 +11542,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/activity` — one newest-first page of the activity timeline.",
         "tags": [
           "activity"
@@ -11557,7 +11553,7 @@
         "operationId": "listActivityDays",
         "parameters": [
           {
-            "description": "A previous page's nextCursor; returns older rows",
+            "description": "A previous page's `nextCursor`; returns older rows.",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -11566,7 +11562,7 @@
             }
           },
           {
-            "description": "Page size, clamped to 1..=50 (default 25)",
+            "description": "Page size, clamped to `1..=50` (default 25).",
             "in": "query",
             "name": "limit",
             "required": false,
@@ -11576,11 +11572,16 @@
             }
           },
           {
-            "description": "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)",
+            "description": "Only the days something arrived (`imported`), or only the days of\nfailures nothing of the title has arrived on or after (`failed`); every\nday when absent.",
             "in": "query",
             "name": "show",
             "required": false,
             "schema": {
+              "description": "Which days of the titles to list.",
+              "enum": [
+                "imported",
+                "failed"
+              ],
               "type": "string"
             }
           }
@@ -11603,11 +11604,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/activity/days` — what arrived or failed, one row per title and day.",
         "tags": [
           "activity"
@@ -11619,12 +11615,12 @@
         "operationId": "list_requests",
         "parameters": [
           {
-            "description": "Restrict to one lifecycle status (`pending` | `approved` | `declined` |\n`completed`). Absent lists every request.",
+            "description": "Restrict to one lifecycle status. Absent lists every request.",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/RequestStatusView"
             }
           },
           {
@@ -11655,11 +11651,6 @@
             "description": "Unknown status filter"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/admin/requests` — the review queue, optionally filtered by status\nand/or a title substring.",
         "tags": [
           "request-admin"
@@ -11708,11 +11699,6 @@
             "description": "Target library disabled or missing its root folder or quality profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/admin/requests/{id}/approve` — approve as the operator.",
         "tags": [
           "request-admin"
@@ -11762,11 +11748,6 @@
             "description": "Request is not pending"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/admin/requests/{id}/decline` — decline with a reason.",
         "tags": [
           "request-admin"
@@ -11813,11 +11794,6 @@
             "description": "Albums across the library"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums` — every album across the library, each with its artist,\ntrack counts, and dominant quality, optionally filtered by a case-insensitive\ntitle substring and capped at `limit` albums.",
         "tags": [
           "albums"
@@ -11829,7 +11805,7 @@
         "operationId": "lookup_albums",
         "parameters": [
           {
-            "description": "The search text forwarded to the music-metadata provider.",
+            "description": "The search text forwarded to the music-metadata provider; with no words\nin it the answer is empty.",
             "in": "query",
             "name": "query",
             "required": true,
@@ -11859,11 +11835,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/lookup` — search MusicBrainz for album (release-group)\ncandidates, each carrying the artist-credit the add flow resolves the\nparent artist from.",
         "tags": [
           "artists"
@@ -11891,11 +11862,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/search-missing` — start searching every artist with a\nmissing album, most missing first, each with the artist's search-missing.",
         "tags": [
           "albums"
@@ -11935,11 +11901,6 @@
             "description": "No such album"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{album_id}/files` — list every imported file backing the\nalbum's tracks.",
         "tags": [
           "albums"
@@ -12043,11 +12004,6 @@
             "description": "Another copy was asked for and the music library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/albums/{album_id}/files/{file_id}` — remove one imported file.",
         "tags": [
           "albums"
@@ -12096,11 +12052,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/albums/{id}` — remove an album and its tracks / files / history\n(FKs cascade); the owning artist is untouched.",
         "tags": [
           "albums"
@@ -12138,11 +12089,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}` — fetch one album's full detail (tracks, file\nroll-up, recent history), with the owning artist resolved from the album.",
         "tags": [
           "albums"
@@ -12179,11 +12125,6 @@
             "description": "No such album"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/acquisition` — why an album is or is not downloading.",
         "tags": [
           "albums"
@@ -12226,11 +12167,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/manual-import` — the album's completed downloads a\nmanual import can read, newest grab first.",
         "tags": [
           "albums"
@@ -12289,11 +12225,6 @@
             "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/albums/{id}/manual-import/{grab_id}` — the audio files of the\ndownload grab `grab_id` brought, with the matcher's proposal for each.",
         "tags": [
           "albums"
@@ -12367,11 +12298,6 @@
             "description": "The download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/manual-import/{grab_id}` — import the mapped files of\nthe download onto the album's tracks.",
         "tags": [
           "albums"
@@ -12415,11 +12341,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/refresh` — reconcile the album's track files with its\nfolders on disk. Returns the rescan counts.",
         "tags": [
           "albums"
@@ -12462,11 +12383,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/albums/{id}/search-missing` — auto-grab the album's missing\ntracks now, with the artist route's machinery, returning the run tally.",
         "tags": [
           "albums"
@@ -12534,11 +12450,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists` — list tracked artists, optionally filtered.",
         "tags": [
           "artists"
@@ -12586,11 +12497,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists` — add an artist from a MusicBrainz id, then fill its\nmonitored albums' tracklists and search it for missing on a task of its own,\nwhich the answer does not wait for.",
         "tags": [
           "artists"
@@ -12602,7 +12508,7 @@
         "operationId": "lookup_artists",
         "parameters": [
           {
-            "description": "The search text forwarded to the music-metadata provider.",
+            "description": "The search text forwarded to the music-metadata provider; with no words\nin it the answer is empty.",
             "in": "query",
             "name": "query",
             "required": true,
@@ -12632,11 +12538,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/lookup` — search MusicBrainz for artist candidates.",
         "tags": [
           "artists"
@@ -12685,11 +12586,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/artists/{id}` — remove an artist and its albums / tracks /\nfiles / history (FKs cascade).",
         "tags": [
           "artists"
@@ -12727,11 +12623,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/{id}` — fetch one artist's full detail.",
         "tags": [
           "artists"
@@ -12785,11 +12676,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}` — partial update of an artist's editable placement.",
         "tags": [
           "artists"
@@ -12865,11 +12751,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums` — add one album to an artist the library\nholds.",
         "tags": [
           "artists"
@@ -12929,11 +12810,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}/albums/{album_id}` — set an album's monitored flag.",
         "tags": [
           "artists"
@@ -12999,11 +12875,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums/{album_id}/grab` — grab a chosen release for\nan album (pushes it to the download client, records the acquisition).",
         "tags": [
           "artists"
@@ -13056,11 +12927,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/albums/{album_id}/search` — manual album search\n(ranked releases, no grab).",
         "tags": [
           "artists"
@@ -13127,11 +12993,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/artists/{id}/albums/{album_id}/tracks/{track_id}` — set whether\na track that is not on the album's standard edition is wanted.",
         "tags": [
           "artists"
@@ -13174,11 +13035,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artists/{id}/history` — an artist's track history, newest first.",
         "tags": [
           "artists"
@@ -13221,11 +13077,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/search` — manual artist-scope search across the\nartist's monitored albums (combined ranked releases, best first, no grab).",
         "tags": [
           "artists"
@@ -13269,11 +13120,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/search-missing` — auto-grab the artist's wanted albums.",
         "tags": [
           "artists"
@@ -13330,11 +13176,6 @@
             "description": "Music library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/artists/{id}/studio-albums` — get every studio album (type\n`Album`) the artist's discography lists that is not monitored and lacks a\ntrack list or a wanted track's file.",
         "tags": [
           "artists"
@@ -13387,14 +13228,6 @@
             "description": "Upstream artwork fetch failed"
           }
         },
-        "security": [
-          {
-            "session_cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/artwork?url=<encoded>&size=<opt>` — proxy + cache third-party\nartwork behind the allowlist SSRF guard.",
         "tags": [
           "artwork"
@@ -13419,11 +13252,6 @@
             "description": "Blocklist entries"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/blocklist` — list every blocklisted release, most recent first.",
         "tags": [
           "blocklist"
@@ -13453,11 +13281,6 @@
             "description": "No such blocklist entry"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/blocklist/{release_id}` — clear one entry so a later search can\nre-grab the release. Removing an absent release is a `404`.",
         "tags": [
           "blocklist"
@@ -13491,6 +13314,9 @@
             "description": "The username already exists (e.g. a migrated user)"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`POST /api/bootstrap` — create the first credentialed admin (gated + token).",
         "tags": [
           "auth"
@@ -13512,6 +13338,9 @@
             "description": "Whether first-run admin bootstrap is still open"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`GET /api/bootstrap/status` — whether first-run admin bootstrap is open.",
         "tags": [
           "auth"
@@ -13533,11 +13362,6 @@
             "description": "The current browse roots"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the browse settings.",
         "tags": [
           "browse-settings"
@@ -13570,11 +13394,6 @@
             "description": "A root failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the browse roots, validating each at the write boundary.",
         "tags": [
           "browse-settings"
@@ -13631,11 +13450,6 @@
             "description": "Malformed start / end timestamp"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/calendar` — the episodes airing, movie cinema and first home\nreleases, and albums releasing in `[start, end)`, ordered by date. Episodes\nare listed only while the TV library is enabled.",
         "tags": [
           "series"
@@ -13660,14 +13474,9 @@
             "description": "Calendar tokens (redacted)"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/calendar/tokens` — list calendar tokens, redacted.",
         "tags": [
           "calendar"
@@ -13697,14 +13506,9 @@
             "description": "Token created; plaintext returned once"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/calendar/tokens` — mint a calendar-feed token.",
         "tags": [
           "calendar"
@@ -13731,14 +13535,9 @@
             "description": "Revoked"
           },
           "401": {
-            "description": "Missing or invalid api key"
+            "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/calendar/tokens/{id}` — revoke a calendar token.",
         "tags": [
           "calendar"
@@ -13760,11 +13559,6 @@
             "description": "The current cleanup policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the cleanup policy.",
         "tags": [
           "cleanup"
@@ -13797,11 +13591,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the cleanup policy. The daily job re-reads it each firing, so\nchanges apply without a restart.",
         "tags": [
           "cleanup"
@@ -13829,11 +13618,6 @@
             "description": "Plex is not connected"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the current Plex accounts for the watcher-rule picker.",
         "tags": [
           "cleanup"
@@ -13855,11 +13639,6 @@
             "description": "Idle, running or unsaved"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read where the latest cleanup run started by hand stands.",
         "tags": [
           "cleanup"
@@ -13869,12 +13648,12 @@
         "operationId": "run_cleanup",
         "parameters": [
           {
-            "description": "`report` (default) or `execute`.",
+            "description": "`report` when absent.",
             "in": "query",
             "name": "mode",
             "required": false,
             "schema": {
-              "type": "string"
+              "$ref": "#/components/schemas/CleanupRunMode"
             }
           }
         ],
@@ -13896,11 +13675,6 @@
             "description": "Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Start a cleanup sweep. `?mode=report` (default) plans without touching\nanything; `?mode=execute` actually cleans. The run outlasts the request; its\nreport joins `GET /api/cleanup/runs` once it ends.",
         "tags": [
           "cleanup"
@@ -13925,11 +13699,6 @@
             "description": "The recent run reports"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the most recent run reports, newest first.",
         "tags": [
           "cleanup"
@@ -13954,11 +13723,6 @@
             "description": "Configured download clients"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/download-clients` — list every configured client.",
         "tags": [
           "download-clients"
@@ -13992,11 +13756,6 @@
             "description": "A soulseek download client has that address already; nothing was created"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients` — create a client; returns the stored view.",
         "tags": [
           "download-clients"
@@ -14038,11 +13797,6 @@
             "description": "Another slskd has that address already; nothing was dialled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients/test` — probe download-client settings before\nthey are saved.",
         "tags": [
           "download-clients"
@@ -14075,11 +13829,6 @@
             "description": "The client, enabled or disabled, is reachable and still has active downloads; nothing was deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/download-clients/{id}` — remove a client.",
         "tags": [
           "download-clients"
@@ -14128,11 +13877,6 @@
             "description": "Another slskd has that address already; nothing was changed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/download-clients/{id}` — partial update; returns the view.",
         "tags": [
           "download-clients"
@@ -14170,11 +13914,6 @@
             "description": "No such download client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients/{id}/test` — build a live client, probe it, and\npersist the outcome (`last_health_check_at`, `health`, `last_error`) so the\nlist view reflects the most recent probe.",
         "tags": [
           "download-clients"
@@ -14196,11 +13935,6 @@
             "description": "The current download policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the download policy.",
         "tags": [
           "download-settings"
@@ -14233,11 +13967,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the download policy. The import loops re-read it each tick, so\nchanges apply without a restart.",
         "tags": [
           "download-settings"
@@ -14274,11 +14003,6 @@
             "description": "The switch is off"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Apply `unmonitor_at_cutoff` to the existing library.",
         "tags": [
           "download-settings"
@@ -14303,11 +14027,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/downloads`: the stuck grabs and how many titles got nothing.",
         "tags": [
           "home"
@@ -14344,11 +14063,6 @@
             "description": "No such episode"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/episodes/{id}/acquisition` — why an episode is or is not\ndownloading, with its season.",
         "tags": [
           "series"
@@ -14393,11 +14107,6 @@
             "description": "Path inside a root does not exist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/fs/browse` — list the immediate sub-directories of a path.",
         "tags": [
           "fs"
@@ -14432,11 +14141,6 @@
             "description": "No enabled download client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/grab` — push a release to the download client + record history.",
         "tags": [
           "search"
@@ -14461,11 +14165,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/home`: Home's attention conditions and library totals.",
         "tags": [
           "home"
@@ -14487,11 +14186,6 @@
             "description": "The current indexer-health settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the indexer-health settings.",
         "tags": [
           "indexer-settings"
@@ -14524,11 +14218,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the indexer-health settings, enforcing the relocated cadence guard.",
         "tags": [
           "indexer-settings"
@@ -14553,11 +14242,6 @@
             "description": "Configured indexers"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/indexers` — list every configured indexer.",
         "tags": [
           "indexers"
@@ -14591,11 +14275,6 @@
             "description": "A soulseek indexer has that address already; nothing was created"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers` — create an indexer; returns the stored view.",
         "tags": [
           "indexers"
@@ -14637,11 +14316,6 @@
             "description": "Another slskd has that address already; nothing was dialled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers/test` — probe indexer settings before they are saved.",
         "tags": [
           "indexers"
@@ -14671,11 +14345,6 @@
             "description": "No such indexer"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/indexers/{id}` — remove an indexer.",
         "tags": [
           "indexers"
@@ -14724,11 +14393,6 @@
             "description": "Another slskd has that address already; nothing was changed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/indexers/{id}` — partial update; returns the stored view.",
         "tags": [
           "indexers"
@@ -14765,11 +14429,6 @@
             "description": "No such indexer"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers/{id}/test` — build a live indexer, probe it, and\nrecord the probe on the indexer's run, so the list view reflects it; a\npass readmits the indexer.",
         "tags": [
           "indexers"
@@ -14791,11 +14450,6 @@
             "description": "The current Jellyfin settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the Jellyfin settings. The API key is exposed as a presence flag only.",
         "tags": [
           "jellyfin-settings"
@@ -14829,11 +14483,6 @@
             "description": "A field failed validation or the server failed the Test probe"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the Jellyfin settings, then restart cider to apply them. The API\nkey follows the omit-keeps-stored merge.",
         "tags": [
           "jellyfin-settings"
@@ -14869,11 +14518,6 @@
             "description": "The request body, URL or API key was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Run the Test probe against the supplied Jellyfin settings WITHOUT\npersisting or restarting.",
         "tags": [
           "jellyfin-settings"
@@ -14895,11 +14539,6 @@
             "description": "The current scan status"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the current scan status + counters.",
         "tags": [
           "library_scan"
@@ -14923,11 +14562,6 @@
             "description": "A scan is already running"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Start a library scan.",
         "tags": [
           "library_scan"
@@ -14971,11 +14605,6 @@
             "description": "A page of pending review rows"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "A bounded page of the pending review queue, in enqueue order.",
         "tags": [
           "library_scan"
@@ -15024,11 +14653,6 @@
             "description": "Adopt: the candidate's library is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Apply one review decision.",
         "tags": [
           "library_scan"
@@ -15068,11 +14692,6 @@
             "description": "The row is already adopted or skipped"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "One pending review row, as the queue lists it.",
         "tags": [
           "library_scan"
@@ -15112,11 +14731,6 @@
             "description": "The library scan is not configured"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "The files of one review row's folder, by name, with the tags read from\neach music file.",
         "tags": [
           "library_scan"
@@ -15178,11 +14792,6 @@
             "description": "The row's library is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Search another title for one pending review row: its candidates become the\nsearch's, and the row is answered as listed.",
         "tags": [
           "library_scan"
@@ -15219,11 +14828,6 @@
             "description": "The matching titles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/library/search` — the library's titles whose name matches `q`.",
         "tags": [
           "library"
@@ -15270,6 +14874,9 @@
             }
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "`POST /api/login` — verify credentials, mint a session, set both cookies.",
         "tags": [
           "auth"
@@ -15297,7 +14904,7 @@
     },
     "/api/me": {
       "get": {
-        "description": "The two `security` requirements are alternatives (OR): a `cider_session`\ncookie OR an `api_key` header satisfies the endpoint, matching the\n`require_either` layer it runs behind.",
+        "description": "Takes any account's key or session, not an administrator's alone.",
         "operationId": "getMe",
         "responses": {
           "200": {
@@ -15314,14 +14921,6 @@
             "description": "The request is unauthenticated"
           }
         },
-        "security": [
-          {
-            "session_cookie": []
-          },
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Returns the identity of the authenticated operator. Responds 401 when the\nrequest is unauthenticated; 500 if the resolved credential maps to no account.",
         "tags": [
           "identity"
@@ -15468,11 +15067,6 @@
             "description": "Metadata profiles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/metadata-profiles` — list every metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15508,11 +15102,6 @@
             "description": "Unknown release type"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/metadata-profiles` — create a metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15546,11 +15135,6 @@
             "description": "Seeded profile, or in use by an artist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/metadata-profiles/{id}` — delete a custom metadata profile.",
         "tags": [
           "metadata-profiles"
@@ -15602,11 +15186,6 @@
             "description": "Unknown release type"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/metadata-profiles/{id}` — replace a metadata profile's policy.",
         "tags": [
           "metadata-profiles"
@@ -15628,11 +15207,6 @@
             "description": "The current metadata settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the metadata settings. Secrets are exposed as presence flags only.",
         "tags": [
           "metadata-settings"
@@ -15666,11 +15240,6 @@
             "description": "A field failed validation or a credential failed to authenticate"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the metadata settings, then restart cider to apply them. Provider\nkeys follow the omit-keeps-stored merge; an omitted or blank key is never\nblanked.",
         "tags": [
           "metadata-settings"
@@ -15706,11 +15275,6 @@
             "description": "The request body was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Validate the supplied metadata credentials against the providers WITHOUT\npersisting or restarting.",
         "tags": [
           "metadata-settings"
@@ -15795,11 +15359,6 @@
             "description": "Tracked movies"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies` — list tracked movies, optionally filtered.",
         "tags": [
           "movies"
@@ -15838,11 +15397,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies` — add a movie from a TMDB id, then search it for missing\non a task of its own, which the answer does not wait for.",
         "tags": [
           "movies"
@@ -15892,11 +15446,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup` — search the metadata provider for candidates.",
         "tags": [
           "movies"
@@ -15938,11 +15487,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup/imdb/{imdb_id}` — full metadata detail by IMDb id.",
         "tags": [
           "movies"
@@ -15982,11 +15526,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/lookup/{tmdb_id}` — full metadata detail by TMDB id.",
         "tags": [
           "movies"
@@ -16032,11 +15571,6 @@
             "description": "A file lies outside every reachable root folder; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/movies/{id}` — remove a movie and its files / history rows.",
         "tags": [
           "movies"
@@ -16071,11 +15605,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}` — fetch one tracked movie.",
         "tags": [
           "movies"
@@ -16124,11 +15653,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/movies/{id}` — partial update of a movie's editable placement.",
         "tags": [
           "movies"
@@ -16165,11 +15689,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/acquisition` — why a movie is or is not downloading.",
         "tags": [
           "movies"
@@ -16209,11 +15728,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/files` — list the imported files backing a movie.",
         "tags": [
           "movies"
@@ -16317,11 +15831,6 @@
             "description": "Another copy was asked for and the movie library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/movies/{id}/files/{file_id}` — remove one imported file.",
         "tags": [
           "movies"
@@ -16374,11 +15883,6 @@
             "description": "Download-client push failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/grab` — grab a chosen release for a movie.",
         "tags": [
           "movies"
@@ -16418,11 +15922,6 @@
             "description": "No such movie"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/movies/{id}/history` — a movie's audit trail, newest first.",
         "tags": [
           "movies"
@@ -16462,11 +15961,6 @@
             "description": "Metadata provider failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/refresh` — re-fetch the movie's metadata from its\nprovider, overwrite the metadata columns, and return the refreshed movie.",
         "tags": [
           "movies"
@@ -16506,11 +16000,6 @@
             "description": "Indexer fan-out failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/search` — the operator's search for the movie, run\nwhatever its release dates say (ranked results, no grab).",
         "tags": [
           "movies"
@@ -16551,11 +16040,6 @@
             "description": "No download client / grab failure"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/movies/{id}/search-missing` — auto-grab the movie now if wanted.",
         "tags": [
           "movies"
@@ -16577,11 +16061,6 @@
             "description": "The current Plex settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the Plex settings. The token is exposed as a presence flag only.",
         "tags": [
           "plex-settings"
@@ -16615,11 +16094,6 @@
             "description": "A field failed validation or the token failed to authenticate"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the Plex settings, then restart cider to apply them. The token\nfollows the omit-keeps-stored merge; a supplied URL is shape-validated first.",
         "tags": [
           "plex-settings"
@@ -16658,11 +16132,6 @@
             "description": "The request was malformed, or Plex could not be listed with the supplied URL and token"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the Plex server's movie, TV and music library sections with the\nsupplied credential, WITHOUT persisting or restarting, so the settings form\ncan offer each section field as a picker.",
         "tags": [
           "plex-settings"
@@ -16698,11 +16167,6 @@
             "description": "The request body or URL was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Validate the supplied Plex credential against the server WITHOUT persisting\nor restarting.",
         "tags": [
           "plex-settings"
@@ -16727,11 +16191,6 @@
             "description": "Quality profiles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/quality-profiles` — list every quality profile.",
         "tags": [
           "quality-profiles"
@@ -16761,11 +16220,6 @@
             "description": "Created profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/quality-profiles` — create a quality profile.",
         "tags": [
           "quality-profiles"
@@ -16799,11 +16253,6 @@
             "description": "Seeded profile, or in use by a movie, series, or artist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/quality-profiles/{id}` — delete a quality profile.",
         "tags": [
           "quality-profiles"
@@ -16838,11 +16287,6 @@
             "description": "No such profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/quality-profiles/{id}` — fetch one quality profile.",
         "tags": [
           "quality-profiles"
@@ -16887,11 +16331,6 @@
             "description": "No such profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PUT /api/quality-profiles/{id}` — replace a quality profile's policy.",
         "tags": [
           "quality-profiles"
@@ -16916,11 +16355,6 @@
             "description": "The queue of every download client that answers, as cider last read it, seconds ago (empty when no download client is configured)"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/queue` — the enabled download clients' queues, as last read.",
         "tags": [
           "queue"
@@ -16961,11 +16395,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/queue/{id}` — remove a queue item, optionally with its files.",
         "tags": [
           "queue"
@@ -17002,11 +16431,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/queue/{id}` — one queue item by its client-side handle id, read\nfrom every enabled client.",
         "tags": [
           "queue"
@@ -17035,11 +16459,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/queue/{id}/pause` — pause a queue item.",
         "tags": [
           "queue"
@@ -17068,11 +16487,6 @@
             "description": "A download client took no connection or did not answer within a few seconds"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/queue/{id}/resume` — resume a queue item.",
         "tags": [
           "queue"
@@ -17094,11 +16508,6 @@
             "description": "The current reconciliation policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the reconciliation policy.",
         "tags": [
           "reconcile-settings"
@@ -17131,11 +16540,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the reconciliation policy, enforcing the relocated interval guards.",
         "tags": [
           "reconcile-settings"
@@ -17180,6 +16584,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/movies?q=` — movie search, or trending discovery\nwhen `q` is absent / empty.",
         "tags": [
           "request-portal"
@@ -17226,6 +16635,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/movies/{tmdb_id}` — full movie detail.",
         "tags": [
           "request-portal"
@@ -17270,6 +16684,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/series?q=` — series search, or trending discovery\nwhen `q` is absent / empty.",
         "tags": [
           "request-portal"
@@ -17316,6 +16735,11 @@
             "description": "Browse disabled: no metadata provider configured"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/browse/series/{tvdb_id}` — full series detail with its\nseason list.",
         "tags": [
           "request-portal"
@@ -17337,6 +16761,11 @@
             "description": "CSRF check failed"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/logout` — revoke the session and clear the cookies.",
         "tags": [
           "request-portal"
@@ -17362,6 +16791,11 @@
             "description": "No active session"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/me` — the signed-in user's profile.",
         "tags": [
           "request-portal"
@@ -17390,6 +16824,11 @@
             "description": "No active request session"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`GET /api/request/me/requests` — the caller's own requests, newest first,\nof several for the same title and seasons only the newest.",
         "tags": [
           "request-portal"
@@ -17429,6 +16868,11 @@
             "description": "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`DELETE /api/request/me/requests/{id}` — take an own request back.",
         "tags": [
           "request-portal"
@@ -17482,6 +16926,11 @@
             "description": "Movie library disabled, or missing its root folder or quality profile on auto-approve"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/movies` — request a movie by TMDB id.",
         "tags": [
           "request-portal"
@@ -17535,6 +16984,11 @@
             "description": "TV library disabled, or missing its root folder or quality profile on auto-approve"
           }
         },
+        "security": [
+          {
+            "session_cookie": []
+          }
+        ],
         "summary": "`POST /api/request/series` — request a series by TVDB id.",
         "tags": [
           "request-portal"
@@ -17559,11 +17013,6 @@
             "description": "Root folders"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/root-folders` — list every root folder.",
         "tags": [
           "root-folders"
@@ -17599,11 +17048,6 @@
             "description": "The folder is already added, by this path or another that leads to it; the message names the stored one and its library"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/root-folders` — register a root folder cider can list and write\nto.",
         "tags": [
           "root-folders"
@@ -17637,11 +17081,6 @@
             "description": "Titles still use the root folder; the message names how many"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/root-folders/{id}` — delete a root folder no title uses.",
         "tags": [
           "root-folders"
@@ -17676,11 +17115,6 @@
             "description": "No such root folder"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/root-folders/{id}` — fetch one root folder.",
         "tags": [
           "root-folders"
@@ -17717,11 +17151,6 @@
             "description": "No such root folder"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/root-folders/{id}/accept-copies` — accept that imports into a\nroot folder copy instead of hard-linking, so Home stops listing it. An\nearlier acceptance keeps its time.",
         "tags": [
           "root-folders"
@@ -17772,11 +17201,6 @@
             "description": "Ranked releases with score breakdown, and the indexers that failed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/search` — fan out across the enabled indexers and rank.",
         "tags": [
           "search"
@@ -17798,11 +17222,6 @@
             "description": "The current secret posture"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the server's secret posture. Presence + provenance only — no value.",
         "tags": [
           "security-status"
@@ -17843,11 +17262,17 @@
             }
           },
           {
-            "description": "Restrict to a single broadcast status (`continuing`, `ended`,\n`upcoming`).",
+            "description": "Restrict to a single broadcast status.",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
+              "description": "The broadcast status a series list is restricted to.",
+              "enum": [
+                "continuing",
+                "ended",
+                "upcoming"
+              ],
               "type": "string"
             }
           },
@@ -17875,15 +17300,13 @@
             },
             "description": "Tracked series"
           },
+          "400": {
+            "description": "An unknown status, or a malformed filter"
+          },
           "503": {
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series` — list tracked series, optionally filtered.",
         "tags": [
           "series"
@@ -17925,11 +17348,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series` — add a series by its TMDB id, then search it for missing\non a task of its own, which the answer does not wait for.",
         "tags": [
           "series"
@@ -17982,11 +17400,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/lookup` — search TMDB for series candidates to add.",
         "tags": [
           "series"
@@ -18034,11 +17447,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/series/{id}` — remove a series and its seasons / episodes /\nfiles / history.",
         "tags": [
           "series"
@@ -18076,11 +17484,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}` — fetch one series' full detail.",
         "tags": [
           "series"
@@ -18134,11 +17537,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}` — partial update of a series' monitoring and\neditable placement.",
         "tags": [
           "series"
@@ -18194,11 +17592,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PUT /api/series/{id}/aliases` — replace the series' extra release names; a\nlist naming one it did not hold searches the series for missing on a task of\nits own, which the answer does not wait for.",
         "tags": [
           "series"
@@ -18242,11 +17635,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/episodes` — list a series' episodes.",
         "tags": [
           "series"
@@ -18306,11 +17694,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}/episodes/{episode_id}` — set an episode's monitored\nflag.",
         "tags": [
           "series"
@@ -18360,11 +17743,6 @@
             "description": "No such series or episode"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/episodes/{episode_id}/files` — list the imported\nfiles backing an episode.",
         "tags": [
           "series"
@@ -18478,11 +17856,6 @@
             "description": "Another copy was asked for and the TV library is not configured; nothing deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/series/{id}/episodes/{episode_id}/files/{file_id}` — remove\none imported file.",
         "tags": [
           "series"
@@ -18552,11 +17925,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/episodes/{episode_id}/grab` — grab a chosen release.",
         "tags": [
           "series"
@@ -18609,11 +17977,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/episodes/{episode_id}/search` — manual search at\nsingle-episode scope (ranked results, no grab).",
         "tags": [
           "series"
@@ -18669,11 +18032,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/grab` — grab a chosen release at series scope.",
         "tags": [
           "series"
@@ -18716,11 +18074,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/history` — a series' complete episode history, newest\nfirst. Unpaged, like the movie and artist history routes.",
         "tags": [
           "series"
@@ -18757,11 +18110,6 @@
             "description": "No such series"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/series/{id}/owned-files` — how many files, and how many bytes, a\ndelete of the series with `delete_files` would remove.",
         "tags": [
           "series"
@@ -18805,11 +18153,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/refresh` — re-fetch the series' metadata.",
         "tags": [
           "series"
@@ -18852,11 +18195,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/search` — manual search at series scope (ranked\nresults, no grab).",
         "tags": [
           "series"
@@ -18900,11 +18238,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/search-missing` — auto-grab the series' missing episodes.",
         "tags": [
           "series"
@@ -18964,11 +18297,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/series/{id}/seasons/{number}` — set a season's monitored flag\n(cascades to that season's episodes).",
         "tags": [
           "series"
@@ -19035,11 +18363,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/seasons/{number}/grab` — grab a chosen release.",
         "tags": [
           "series"
@@ -19092,11 +18415,6 @@
             "description": "TV library disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/series/{id}/seasons/{number}/search` — manual search at season\nscope (ranked results, no grab).",
         "tags": [
           "series"
@@ -19118,11 +18436,6 @@
             "description": "Onboarding progress and the persisted completion flag"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Report onboarding progress and the persisted completion latch.",
         "tags": [
           "setup"
@@ -19143,11 +18456,6 @@
             "description": "Completion latched; current onboarding progress"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Latch the wizard as complete on finish or explicit dismiss.",
         "tags": [
           "setup"
@@ -19484,6 +18792,9 @@
             "description": "The running version"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "The running cider's version and build profile.",
         "tags": [
           "health"
@@ -19508,11 +18819,6 @@
             "description": "Webhook subscribers"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks` — list every webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19548,11 +18854,6 @@
             "description": "A subscriber already carries that name"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/webhooks` — create a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19574,11 +18875,6 @@
             "description": "The current webhook settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the webhook settings.",
         "tags": [
           "webhooks-settings"
@@ -19611,11 +18907,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the webhook settings.",
         "tags": [
           "webhooks-settings"
@@ -19645,11 +18936,6 @@
             "description": "No such subscriber"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/webhooks/{id}` — delete a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19684,11 +18970,6 @@
             "description": "No such subscriber"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks/{id}` — fetch one webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19739,11 +19020,6 @@
             "description": "Another subscriber already carries that name"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/webhooks/{id}` — partial update of a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19780,11 +19056,6 @@
             "description": "No such subscriber, or it is not currently delivering"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks/{id}/recent` — the subscriber's recent delivery health.",
         "tags": [
           "webhooks"
@@ -19824,11 +19095,6 @@
             "description": "Could not build the delivery client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/webhooks/{id}/test` — POST a synthetic CloudEvent to the\nsubscriber and report the delivery outcome.",
         "tags": [
           "webhooks"
@@ -19860,11 +19126,22 @@
             "description": "The database does not answer"
           }
         },
+        "security": [
+          {}
+        ],
         "summary": "Ping the database: `200` with this process's `boot_id` while it answers,\n`503` otherwise.",
         "tags": [
           "health"
         ]
       }
     }
-  }
+  },
+  "security": [
+    {
+      "api_key": []
+    },
+    {
+      "session_cookie": []
+    }
+  ]
 }

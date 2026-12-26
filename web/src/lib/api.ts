@@ -167,6 +167,7 @@ export type CreatedCalendarToken = Schemas["CreatedCalendarToken"];
 type CreateCalendarTokenRequest = Schemas["CreateCalendarTokenRequest"];
 
 export type AdminRequestView = Schemas["AdminRequestView"];
+export type RequestStatusView = Schemas["RequestStatusView"];
 type DeclineRequestBody = Schemas["DeclineRequestBody"];
 
 export type UserView = Schemas["UserView"];
@@ -927,7 +928,7 @@ export const api = {
     return call("get", "/api/fs/browse", { query: { path }, signal });
   },
 
-  listRequests(status?: string, signal?: AbortSignal) {
+  listRequests(status?: RequestStatusView, signal?: AbortSignal) {
     return call("get", "/api/admin/requests", { query: { status }, signal });
   },
   approveRequest(id: number) {

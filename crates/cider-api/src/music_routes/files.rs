@@ -29,8 +29,7 @@ use crate::ws::{EventHub, LibraryAction, LibraryChange};
     responses(
         (status = 200, description = "Files backing the album", body = [TrackFileView]),
         (status = 404, description = "No such album")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_album_files(
     State(storage): State<Storage>,
@@ -94,8 +93,7 @@ pub async fn list_album_files(
         (status = 404, description = "No such album or file"),
         (status = 409, description = "The file lies outside every reachable music root folder, or another copy of an optional track was asked for; nothing deleted"),
         (status = 503, description = "Another copy was asked for and the music library is not configured; nothing deleted")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_album_file(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,

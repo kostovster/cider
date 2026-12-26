@@ -64,8 +64,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the browse settings.
 #[utoipa::path(
     get, path = "/api/browse-settings", tag = "browse-settings",
-    responses((status = 200, description = "The current browse roots", body = BrowseSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current browse roots", body = BrowseSettingsView))
 )]
 pub async fn get_browse_settings(
     State(storage): State<Storage>,
@@ -81,8 +80,7 @@ pub async fn get_browse_settings(
     responses(
         (status = 200, description = "The stored browse roots", body = BrowseSettingsView),
         (status = 400, description = "A root failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_browse_settings(
     State(storage): State<Storage>,

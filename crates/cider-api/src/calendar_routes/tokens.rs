@@ -85,9 +85,8 @@ impl From<CalendarTokenView> for CalendarTokenViewDto {
     request_body = CreateCalendarTokenRequest,
     responses(
         (status = 201, description = "Token created; plaintext returned once", body = CreatedCalendarToken),
-        (status = 401, description = "Missing or invalid api key")
-    ),
-    security(("api_key" = []))
+        (status = 401, description = "The request is unauthenticated")
+    )
 )]
 pub async fn create_calendar_token(
     State(storage): State<Storage>,
@@ -139,9 +138,8 @@ fn resolve_expiry(now: i64, request_secs: Option<u64>) -> Option<i64> {
     tag = "calendar",
     responses(
         (status = 200, description = "Calendar tokens (redacted)", body = [CalendarTokenViewDto]),
-        (status = 401, description = "Missing or invalid api key")
-    ),
-    security(("api_key" = []))
+        (status = 401, description = "The request is unauthenticated")
+    )
 )]
 pub async fn list_calendar_tokens(
     State(storage): State<Storage>,
@@ -160,9 +158,8 @@ pub async fn list_calendar_tokens(
     params(("id" = i64, Path, description = "Calendar token id")),
     responses(
         (status = 204, description = "Revoked"),
-        (status = 401, description = "Missing or invalid api key")
-    ),
-    security(("api_key" = []))
+        (status = 401, description = "The request is unauthenticated")
+    )
 )]
 pub async fn revoke_calendar_token(
     State(storage): State<Storage>,
