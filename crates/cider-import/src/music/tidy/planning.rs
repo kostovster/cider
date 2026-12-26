@@ -16,6 +16,7 @@ use crate::error::ImportError;
 use crate::fs::contents::FolderEntry;
 use crate::fs::{self, FileIdentity, FileOpError};
 use crate::music::folder;
+use crate::music::matching;
 use crate::music::parse;
 use crate::music::partial;
 use crate::music::settling::TitlePlacement;
@@ -24,9 +25,6 @@ use crate::place::{self, TitleFolder};
 use crate::{landing, reference};
 
 use self::moves::{AlbumMoves, Renamed};
-
-// The title rules set nothing aside from a title that names a track as written.
-const AS_WRITTEN: usize = 0;
 
 // The most copy counters the twin rule reads in a name.
 const COUNTERS: RangeInclusive<usize> = 1..=99;
@@ -38,12 +36,30 @@ pub enum Plan {
     LeftOut,
 }
 
-// Why there are no moves.
 enum NoMoves {
     InPlace,
     LeftOut,
     Stays(Staying),
     Failed(ImportError),
+}
+
+impl NoMoves {
+    fn stays_in(folder: &Path, reason: StayReason) -> Self {
+        Self::Stays(Staying {
+            folder: folder.to_path_buf(),
+            reason,
+        })
+    }
+
+    fn planned(self, folders: BTreeSet<PathBuf>) -> Result<Planned, ImportError> {
+        let plan = match self {
+            Self::InPlace => Plan::InPlace,
+            Self::LeftOut => Plan::LeftOut,
+            Self::Stays(staying) => Plan::Stays(staying),
+            Self::Failed(err) => return Err(err),
+        };
+        Ok(Planned { plan, folders })
+    }
 }
 
 impl From<ImportError> for NoMoves {
@@ -75,8 +91,6 @@ pub struct Planned {
 }
 
 impl Planned {
-    /// Plan `album`'s moves.
-    ///
     /// # Errors
     /// [`ImportError`] when storage fails or a song's tags cannot be read.
     pub async fn read(
@@ -105,29 +119,16 @@ impl Planned {
     }
 }
 
-impl NoMoves {
-    fn planned(self, folders: BTreeSet<PathBuf>) -> Result<Planned, ImportError> {
-        let plan = match self {
-            Self::InPlace => Plan::InPlace,
-            Self::LeftOut => Plan::LeftOut,
-            Self::Stays(staying) => Plan::Stays(staying),
-            Self::Failed(err) => return Err(err),
-        };
-        Ok(Planned { plan, folders })
-    }
-}
-
-// Where an album belongs.
 struct Target {
     artist: Artist,
     root: PathBuf,
     folder: PathBuf,
 }
 
-// A recorded song beside the name the scheme gives it.
 struct Song {
     file: TrackFile,
     track: Track,
+    // The scheme's.
     name: String,
 }
 
@@ -343,7 +344,6 @@ impl Planning<'_> {
         }
     }
 
-    // Each moving song's file, by its path.
     async fn identities(
         &self,
         moving: &[&Song],
@@ -473,7 +473,6 @@ impl Planning<'_> {
         TitleFolder::of(MediaType::Music, path, &self.folders.all)
     }
 
-    // The folder most of the album's songs lie in.
     fn home(&self) -> PathBuf {
         let paths: Vec<&str> = self
             .recorded
@@ -499,7 +498,7 @@ impl Planning<'_> {
     }
 
     fn stays(&self, reason: StayReason) -> NoMoves {
-        stays_in(&self.home(), reason)
+        NoMoves::stays_in(&self.home(), reason)
     }
 
     fn unreadable(&self, err: &FileOpError) -> NoMoves {
@@ -540,13 +539,6 @@ fn names_another(
         && titles.iter().any(|(track, other)| {
             *track != own_track
                 && !other.is_placeholder()
-                && title.decorations_to_agree(other) == Some(AS_WRITTEN)
+                && title.decorations_to_agree(other) == Some(matching::AS_WRITTEN)
         })
-}
-
-fn stays_in(folder: &Path, reason: StayReason) -> NoMoves {
-    NoMoves::Stays(Staying {
-        folder: folder.to_path_buf(),
-        reason,
-    })
 }

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::moves::{self, AlbumMoves, Renamed};
-use super::{COUNTERS, NoMoves, Planning, Song, stays_in};
+use super::{COUNTERS, NoMoves, Planning, Song};
 use crate::fs::contents::FolderEntry;
 use crate::fs::delete::Duplicate;
 use crate::fs::{self, FileIdentity, FileOpError};
@@ -19,8 +19,13 @@ use crate::place::TitleFolder;
 pub struct LeftFolder {
     folder: PathBuf,
     others: Vec<FolderEntry>,
-    // Each beside the old name of the recorded song it links.
-    second_names: Vec<(PathBuf, PathBuf)>,
+    second_names: Vec<SecondName>,
+}
+
+// A name no row records that links the song recorded at `song`.
+struct SecondName {
+    name: PathBuf,
+    song: PathBuf,
 }
 
 impl Planning<'_> {
@@ -74,7 +79,7 @@ impl Planning<'_> {
                 .find(|(_, song)| song.same_inode(entry.identity))
                 .map(|(song, _)| song.clone());
             if !entry.identity.is_regular_file() {
-                return Err(stays_in(
+                return Err(NoMoves::stays_in(
                     old,
                     StayReason::NoPlainFile(moves::below(old, &entry.path)),
                 ));
@@ -83,19 +88,20 @@ impl Planning<'_> {
                 fs::prune::is_media_name(&moves::file_name(&entry.path)),
                 song,
             ) {
-                (true, Some(song)) => left.second_names.push((entry.path, song)),
+                (true, Some(song)) => left.second_names.push(SecondName {
+                    name: entry.path,
+                    song,
+                }),
                 (true, None) => unknown.push(moves::below(old, &entry.path)),
                 (false, _) if shared => {}
                 (false, _) => left.others.push(entry),
             }
         }
         Names::of(&unknown).map_or(Ok(left), |names| {
-            Err(stays_in(old, StayReason::UnknownSongs(names)))
+            Err(NoMoves::stays_in(old, StayReason::UnknownSongs(names)))
         })
     }
 
-    // The whole of the album's moves: its songs' and those of the files that go
-    // along from the folders it leaves.
     pub async fn with_companions(
         &self,
         folder: PathBuf,
@@ -113,44 +119,35 @@ impl Planning<'_> {
             folder: &folder,
         };
         let mut companions = Vec::new();
-        let mut second_names = 0;
         for old in left {
             for entry in old.others {
                 let place = entry.path.strip_prefix(&old.folder);
                 let to = folder.join(place.unwrap_or(&entry.path));
                 companions.push(names.place(&old.folder, entry, &to).await?);
             }
-            second_names += old.second_names.len();
-            companions.extend(old.second_names.into_iter().filter_map(|(copy, song)| {
+            companions.extend(old.second_names.into_iter().filter_map(|second| {
                 songs
                     .iter()
-                    .find(|renamed| Path::new(&renamed.file.path) == song)
+                    .find(|renamed| Path::new(&renamed.file.path) == second.song)
                     .map(|renamed| {
                         Companion::Copy(Duplicate {
-                            copy,
+                            copy: second.name,
                             kept: renamed.at.clone(),
                         })
                     })
             }));
         }
-        let moves = AlbumMoves {
-            album_id: self.album.id,
-            home: self.home(),
+        Ok(AlbumMoves::new(
+            self.album.id,
+            self.home(),
             folder,
-            recorded: self.recorded.clone(),
+            self.recorded.clone(),
             songs,
             companions,
-            second_names,
-        };
-        debug_assert!(
-            moves.invariant_held(),
-            "invariant: every new name is its own"
-        );
-        Ok(moves)
+        ))
     }
 }
 
-// The names the album's other files take in its new folder.
 struct CompanionNames<'run> {
     planning: &'run Planning<'run>,
     folder: &'run Path,
@@ -165,9 +162,10 @@ impl CompanionNames<'_> {
     async fn place(
         &mut self,
         old: &Path,
-        FolderEntry { path, identity }: FolderEntry,
+        file: FolderEntry,
         to: &Path,
     ) -> Result<Companion, NoMoves> {
+        let held = || NoMoves::stays_in(old, StayReason::NameHeld(moves::below(old, &file.path)));
         let mut on_the_way: Vec<PathBuf> = to
             .ancestors()
             .skip(1)
@@ -179,18 +177,15 @@ impl CompanionNames<'_> {
             .iter()
             .any(|folder| self.songs.contains(folder) || self.given.contains_key(folder))
         {
-            return Err(stays_in(
-                old,
-                StayReason::NameHeld(moves::below(old, &path)),
-            ));
+            return Err(held());
         }
         self.planning.all_folders(on_the_way).await?;
         let counted = COUNTERS.map(|count| partial::counted_name(to, count));
         for name in std::iter::once(to.to_path_buf()).chain(counted) {
             if !moves::fits(&name) {
-                return Err(stays_in(
+                return Err(NoMoves::stays_in(
                     old,
-                    StayReason::NameTooLong(moves::below(old, &path)),
+                    StayReason::NameTooLong(moves::below(old, &file.path)),
                 ));
             }
             if self.songs.contains(&name) || self.is_folder_of_another(&name) {
@@ -200,29 +195,26 @@ impl CompanionNames<'_> {
                 Some(earlier) => Some(earlier.clone()),
                 None => match self.planning.identity(&name).await? {
                     None => None,
-                    Some(standing) if standing.same_inode(identity) => None,
+                    Some(standing) if standing.same_inode(file.identity) => None,
                     Some(standing) if standing.is_regular_file() => Some(name.clone()),
                     Some(_no_file) => continue,
                 },
             };
             let Some(holder) = holder else {
-                self.given.insert(name.clone(), path.clone());
+                self.given.insert(name.clone(), file.path.clone());
                 return Ok(Companion::Goes {
-                    from: path,
+                    from: file.path,
                     to: name,
                 });
             };
-            if self.same_bytes(&path, holder).await? {
+            if self.same_bytes(&file.path, holder).await? {
                 return Ok(Companion::Copy(Duplicate {
-                    copy: path,
+                    copy: file.path,
                     kept: name,
                 }));
             }
         }
-        Err(stays_in(
-            old,
-            StayReason::NameHeld(moves::below(old, &path)),
-        ))
+        Err(held())
     }
 
     // Whether a file given a place already needs a folder of this name.
