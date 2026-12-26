@@ -490,7 +490,7 @@ async fn a_proven_row_of_an_artist_the_operator_deleted_waits_for_the_operators_
     let listing = &CAMO_AND_KROOKED_CROSS_THE_LINE;
     let artist = seed_artist(&storage, listing.artist_mb, listing.artist).await;
     seed_album(&storage, artist.id, listing.release_group, listing.album).await;
-    storage
+    let _ = storage
         .artists()
         .delete_by_operator(artist.id)
         .await
@@ -570,7 +570,7 @@ async fn a_scan_leaves_a_proven_folder_of_an_artist_the_operator_deleted_to_the_
     let listing = &CAMO_AND_KROOKED_CROSS_THE_LINE;
     let artist = seed_artist(&storage, listing.artist_mb, listing.artist).await;
     seed_album(&storage, artist.id, listing.release_group, listing.album).await;
-    storage
+    let _ = storage
         .artists()
         .delete_by_operator(artist.id)
         .await
@@ -659,7 +659,7 @@ async fn scan_a_removed_confident_pick(
     let listing = &CAMO_AND_KROOKED_CROSS_THE_LINE;
     let artist = seed_artist(&storage, listing.artist_mb, listing.artist).await;
     let album = seed_album(&storage, artist.id, listing.release_group, listing.album).await;
-    if artist_deleted {
+    let _ = if artist_deleted {
         storage.artists().delete_by_operator(artist.id).await
     } else {
         storage.albums().delete_by_operator(album.id).await

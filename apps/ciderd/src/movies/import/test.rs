@@ -1253,7 +1253,7 @@ async fn skip_over_a_deleted_movie() -> (Storage, cider_storage::GrabRecord, Tem
             .expect("grab lookup")
             .expect("grab row"),
     };
-    storage
+    let _ = storage
         .movies()
         .delete(movie_id)
         .await
@@ -1327,7 +1327,7 @@ async fn a_stale_deleted_movie_claim_writes_nothing_against_the_movie_that_took_
             .expect("grab lookup")
             .expect("grab row"),
     };
-    storage
+    let _ = storage
         .movies()
         .delete(movie_id)
         .await

@@ -763,7 +763,7 @@ async fn the_recheck_never_adds_back_an_album_the_operator_deleted() {
         .expect("read the album")
         .expect("the album exists")
         .artist_id;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(album_ids[1])
         .await
@@ -789,7 +789,7 @@ async fn the_recheck_adds_back_an_album_the_scan_removed_again() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album_ids = seed_artist(&storage, &[(ALBUM_RG, true), (ALBUM_RG_2, true)]).await;
     let artist_id = seeded_artist_id(&storage, album_ids[0]).await;
-    storage
+    let _ = storage
         .albums()
         .delete(album_ids[1])
         .await

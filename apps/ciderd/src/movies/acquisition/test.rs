@@ -1486,7 +1486,7 @@ async fn a_movie_deleted_while_its_search_runs_is_not_grabbed() {
     let TestStorage { storage, dir: _dir } = storage().await;
 
     let taken = search_with_the_search_held(&storage, async |movie_id| {
-        storage
+        let _ = storage
             .movies()
             .delete(movie_id)
             .await
