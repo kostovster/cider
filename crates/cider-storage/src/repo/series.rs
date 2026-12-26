@@ -73,7 +73,7 @@ const STATUS_ENDED: &str = "ended";
 const STATUS_UPCOMING: &str = "upcoming";
 
 // The storage-contract string for a `SeriesStatus` — the enum's snake-case serde discriminant, stored bare (not JSON-quoted) in `series.status`.
-const fn status_to_str(status: SeriesStatus) -> &'static str {
+pub const fn status_to_str(status: SeriesStatus) -> &'static str {
     match status {
         SeriesStatus::Continuing => STATUS_CONTINUING,
         SeriesStatus::Ended => STATUS_ENDED,

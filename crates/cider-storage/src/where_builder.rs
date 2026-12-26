@@ -6,11 +6,13 @@
 
 use std::ops::Range;
 
+use cider_core::SeriesStatus;
 use jiff::Timestamp;
 use sqlx::QueryBuilder;
 use sqlx::Sqlite;
 
 use crate::error::StorageError;
+use crate::repo;
 
 const LIKE_ESCAPE: char = '\\';
 
@@ -101,12 +103,6 @@ impl MovieFilter {
 
 /// The optional filter set for a series list query. Every field `None` lists
 /// the whole library; any `Some` narrows it. All filters combine with `AND`.
-///
-/// `status` is matched against the lowercase string discriminant the
-/// `series.status` column stores (mapped by `status_to_str`/`str_to_status` in
-/// `repo::series`); the repo supplies that string, so this type stays free of a
-/// `cider-core` dependency and the value is still `push_bind`-ed rather than
-/// interpolated.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SeriesFilter {
     /// Restrict to the series with these ids, or `None` for any.
@@ -117,10 +113,8 @@ pub struct SeriesFilter {
     pub root_folder_id: Option<i64>,
     /// Restrict to a single quality profile, or `None` for any.
     pub quality_profile_id: Option<i64>,
-    /// Restrict to a single broadcast status (the lowercase string discriminant
-    /// mapped by `status_to_str`/`str_to_status`, e.g. `"continuing"`), or
-    /// `None` for any.
-    pub status: Option<String>,
+    /// Restrict to a single broadcast status, or `None` for any.
+    pub status: Option<SeriesStatus>,
     /// Substring the title must contain, or `None` to match any title. Matched as a `LIKE '%term%'` with
     /// `%`/`_`/`\` in `term` escaped, so the term is treated literally; SQLite's
     /// `LIKE` folds ASCII letters only, so ASCII case is ignored and any other
@@ -173,8 +167,8 @@ impl SeriesFilter {
         if let Some(quality_profile_id) = self.quality_profile_id {
             separated.condition("series.quality_profile_id = ", quality_profile_id);
         }
-        if let Some(status) = &self.status {
-            separated.condition("series.status = ", status.clone());
+        if let Some(status) = self.status {
+            separated.condition("series.status = ", repo::series_status_to_str(status));
         }
         if let Some(term) = &self.title_contains {
             let pattern = format!("%{}%", escape_like(term));
@@ -320,7 +314,7 @@ mod test {
         );
         assert!(
             !SeriesFilter {
-                status: Some("continuing".to_owned()),
+                status: Some(cider_core::SeriesStatus::Continuing),
                 ..SeriesFilter::default()
             }
             .is_empty()

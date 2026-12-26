@@ -32,9 +32,6 @@ const CADENCE_DAILY: &str = "daily";
 const CADENCE_WEEKLY: &str = "weekly";
 const SUPPORTED_CADENCES: &[&str] = &[CADENCE_DAILY, CADENCE_WEEKLY];
 
-const MODE_REPORT: &str = "report";
-const MODE_EXECUTE: &str = "execute";
-
 const PLEX_NOT_CONNECTED: &str = "Watched-media cleanup needs a Plex server. \
                                   Connect one under Settings → Media servers.";
 const ALREADY_RUNNING: &str = "A cleanup is already running. Try again once it has ended.";
@@ -147,7 +144,7 @@ pub struct CleanupRunView {
 }
 
 /// Whether a run only reports or deletes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CleanupRunMode {
     /// Plans and touches nothing.
@@ -260,9 +257,9 @@ impl From<WatchQuorumRule> for QuorumRuleView {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct RunParams {
-    /// `report` (default) or `execute`.
+    /// `report` when absent.
     #[serde(default)]
-    pub mode: Option<String>,
+    pub mode: Option<CleanupRunMode>,
 }
 
 /// A cleanup-action failure surfaced by the [`CleanupPort`].
@@ -335,16 +332,6 @@ impl CleanupPort for NullCleanup {
 
     fn manual_run(&self) -> ManualCleanupRun {
         ManualCleanupRun::Idle
-    }
-}
-
-fn parse_mode(mode: Option<&str>) -> Result<CleanupRunMode, CiderError> {
-    match mode {
-        None | Some(MODE_REPORT) => Ok(CleanupRunMode::Report),
-        Some(MODE_EXECUTE) => Ok(CleanupRunMode::Execute),
-        Some(other) => Err(CiderError::BadRequest(format!(
-            "mode must be one of {MODE_REPORT}, {MODE_EXECUTE}; got `{other}`"
-        ))),
     }
 }
 
@@ -524,7 +511,7 @@ pub async fn run_cleanup(
     State(cleanup): State<Arc<dyn CleanupPort>>,
     params: AppQuery<RunParams>,
 ) -> Result<(StatusCode, Json<ManualCleanupRun>), CiderError> {
-    let mode = parse_mode(params.into_inner().mode.as_deref())?;
+    let mode = params.into_inner().mode.unwrap_or(CleanupRunMode::Report);
     let started = cleanup.start_run(mode).await?;
     Ok((StatusCode::ACCEPTED, Json(started)))
 }

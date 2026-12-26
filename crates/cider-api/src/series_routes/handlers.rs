@@ -97,6 +97,7 @@ async fn grab_for_series(
     params(SeriesListParams),
     responses(
         (status = 200, description = "Tracked series", body = [SeriesView]),
+        (status = 400, description = "An unknown status, or a malformed filter"),
         (status = 503, description = "TV library disabled")
     ),
     security(("api_key" = []))

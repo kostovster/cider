@@ -321,7 +321,7 @@ async fn list_filters_by_monitored_and_status() {
 
     let continuing = repo
         .list(&SeriesFilter {
-            status: Some("continuing".to_owned()),
+            status: Some(SeriesStatus::Continuing),
             ..SeriesFilter::default()
         })
         .await

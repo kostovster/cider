@@ -260,11 +260,10 @@ async fn a_start_in_an_unknown_mode_is_a_400_and_starts_nothing() {
     assert_eq!(
         (
             StatusCode::BAD_REQUEST,
-            json!("mode must be one of report, execute; got `bogus`"),
+            json!({ "code": "bad_request", "message": "invalid query parameters" }),
             json!({ "state": "idle" }),
         ),
-        (status, body["message"].clone(), read),
-        "the refusal names the modes",
+        (status, body, read),
     );
     h.storage.close().await;
 }

@@ -19,7 +19,7 @@ use cider_storage::{
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::library_state;
 use crate::operator_routes::OperatorRoutes;
@@ -91,6 +91,16 @@ impl From<ActivityMedia> for ActivityMediaView {
             ActivityMedia::Movie => Self::Movie,
             ActivityMedia::Series => Self::Series,
             ActivityMedia::Album => Self::Album,
+        }
+    }
+}
+
+impl From<ActivityMediaView> for ActivityMedia {
+    fn from(media: ActivityMediaView) -> Self {
+        match media {
+            ActivityMediaView::Movie => Self::Movie,
+            ActivityMediaView::Series => Self::Series,
+            ActivityMediaView::Album => Self::Album,
         }
     }
 }
@@ -183,19 +193,20 @@ pub struct ActivityPage {
 }
 
 /// Query string for the timeline read.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ActivityQuery {
-    /// A previous page's `nextCursor`.
+    /// A previous page's `nextCursor`; returns older entries.
     #[serde(default)]
     pub cursor: Option<String>,
-    /// Page size, clamped to `1..=50`.
+    /// Page size, clamped to `1..=50` (default 25).
     #[serde(default)]
     pub limit: Option<i64>,
-    /// `movie`, `series` or `album`.
+    /// Only entries for this library.
     #[serde(default)]
-    pub media: Option<String>,
-    /// Comma-separated: `grabbed`, `imported`, `upgraded`, `failed`, `deleted`
-    /// or `auto_unmonitored`.
+    pub media: Option<ActivityMediaView>,
+    /// Only entries of these comma-separated kinds: `grabbed`, `imported`,
+    /// `upgraded`, `failed`, `deleted` or `auto_unmonitored`.
     #[serde(default)]
     pub kind: Option<String>,
 }
@@ -212,12 +223,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     path = "/api/activity",
     tag = "activity",
     operation_id = "listActivity",
-    params(
-        ("cursor" = Option<String>, Query, description = "A previous page's nextCursor; returns older entries"),
-        ("limit" = Option<i64>, Query, description = "Page size, clamped to 1..=50 (default 25)"),
-        ("media" = Option<String>, Query, description = "Only entries for this library: movie, series or album"),
-        ("kind" = Option<String>, Query, description = "Only entries of these comma-separated kinds: grabbed, imported, upgraded, failed, deleted or auto_unmonitored")
-    ),
+    params(ActivityQuery),
     responses(
         (status = 200, description = "One newest-first page of the activity timeline", body = ActivityPage),
         (status = 400, description = "A malformed cursor, or a media or kind the timeline does not serve"),
@@ -251,17 +257,7 @@ pub async fn list_activity(
         .transpose()?
         .and_then(ActivityKinds::new);
     let filter = ActivityFilter {
-        media: query
-            .media
-            .as_deref()
-            .map(|code| {
-                ActivityMedia::parse(code).ok_or_else(|| {
-                    CiderError::BadRequest(
-                        "unknown activity media; expected movie, series or album".to_owned(),
-                    )
-                })
-            })
-            .transpose()?,
+        media: query.media.map(Into::into),
         kinds,
     };
     let rows = storage
@@ -358,18 +354,41 @@ pub struct TitleDaysPage {
     pub next_cursor: Option<String>,
 }
 
+/// Which days of the titles to list.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DayShowInput {
+    /// The days something arrived.
+    Imported,
+    /// The days of failures nothing of the title has arrived on or after.
+    Failed,
+}
+
+impl From<DayShowInput> for DayShow {
+    fn from(input: DayShowInput) -> Self {
+        match input {
+            DayShowInput::Imported => Self::Arrived,
+            DayShowInput::Failed => Self::WithoutArrival,
+        }
+    }
+}
+
 /// Query string for the read by title and day.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct DaysQuery {
-    /// A previous page's `nextCursor`.
+    /// A previous page's `nextCursor`; returns older rows.
     #[serde(default)]
     pub cursor: Option<String>,
-    /// Page size, clamped to `1..=50`.
+    /// Page size, clamped to `1..=50` (default 25).
     #[serde(default)]
     pub limit: Option<i64>,
-    /// `imported` or `failed`; every day when absent.
+    /// Only the days something arrived (`imported`), or only the days of
+    /// failures nothing of the title has arrived on or after (`failed`); every
+    /// day when absent.
     #[serde(default)]
-    pub show: Option<String>,
+    #[param(inline)]
+    pub show: Option<DayShowInput>,
 }
 
 /// `GET /api/activity/days` — what arrived or failed, one row per title and day.
@@ -378,11 +397,7 @@ pub struct DaysQuery {
     path = "/api/activity/days",
     tag = "activity",
     operation_id = "listActivityDays",
-    params(
-        ("cursor" = Option<String>, Query, description = "A previous page's nextCursor; returns older rows"),
-        ("limit" = Option<i64>, Query, description = "Page size, clamped to 1..=50 (default 25)"),
-        ("show" = Option<String>, Query, description = "Only the days something arrived (imported), or only the days of failures nothing of the title has arrived on or after (failed)")
-    ),
+    params(DaysQuery),
     responses(
         (status = 200, description = "One newest-first page of titles by day. A failure of a title the library no longer holds is not listed", body = TitleDaysPage),
         (status = 400, description = "A malformed cursor, or a show the read does not serve"),
@@ -396,16 +411,7 @@ pub async fn list_activity_days(
 ) -> Result<Json<TitleDaysPage>, CiderError> {
     let query = query.into_inner();
     let before = cursor(query.cursor.as_deref())?;
-    let show = match query.show.as_deref() {
-        None => DayShow::All,
-        Some("imported") => DayShow::Arrived,
-        Some("failed") => DayShow::WithoutArrival,
-        Some(_other) => {
-            return Err(CiderError::BadRequest(
-                "unknown show; expected imported or failed".to_owned(),
-            ));
-        }
-    };
+    let show = query.show.map_or(DayShow::All, Into::into);
     let now = time::now_whole_second();
     let page = storage
         .activity()

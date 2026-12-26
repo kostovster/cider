@@ -59,7 +59,7 @@ pub struct CreateSeriesRequest {
 
 /// A request's lifecycle status on the wire, spelled as the storage contract
 /// spells it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestStatusView {
     /// Awaiting an admin decision.
@@ -79,6 +79,17 @@ impl From<RequestStatus> for RequestStatusView {
             RequestStatus::Approved => Self::Approved,
             RequestStatus::Declined => Self::Declined,
             RequestStatus::Completed => Self::Completed,
+        }
+    }
+}
+
+impl From<RequestStatusView> for RequestStatus {
+    fn from(status: RequestStatusView) -> Self {
+        match status {
+            RequestStatusView::Pending => Self::Pending,
+            RequestStatusView::Approved => Self::Approved,
+            RequestStatusView::Declined => Self::Declined,
+            RequestStatusView::Completed => Self::Completed,
         }
     }
 }
