@@ -9,6 +9,7 @@ pub mod auth;
 pub mod auth_routes;
 pub mod blocklist_routes;
 pub mod calendar_routes;
+mod change;
 mod client_queues;
 pub mod config_routes;
 pub mod cookies;

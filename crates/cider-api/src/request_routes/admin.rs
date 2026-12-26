@@ -19,6 +19,7 @@ use cider_requests::Approver;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::change;
 use crate::operator_routes::OperatorRoutes;
 use crate::time;
 use crate::ws::EventHub;
@@ -245,10 +246,11 @@ pub async fn approve_request(
 ) -> Result<Json<AdminRequestView>, CiderError> {
     let ops = Arc::clone(require_request_ops(ops.as_ref())?);
     let owned = storage.clone();
-    let approved = ops::run_to_end(async move {
+    let approved = change::run_to_end(async move {
         ops::request_service(&owned, &event_bus, &ops)
             .approve_request(id, Approver::Operator, time::now_whole_second())
             .await
+            .map_err(CiderError::from)
     })
     .await?;
     let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
