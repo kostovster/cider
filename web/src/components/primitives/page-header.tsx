@@ -41,10 +41,11 @@ export function PageHeader({
         </div>
       ) : null}
       <div data-visual-part="shell" className="min-w-0 flex-1 basis-full lg:basis-0">
-        <div className="mt-1 flex min-h-13 items-center gap-1 lg:mt-0 lg:min-h-0">
+        <div className="mt-1 flex min-h-13 flex-wrap items-center gap-1 lg:mt-0 lg:min-h-0">
           <PageTitle
             tab={tab}
-            className={cn("min-w-0 flex-1", mono && "font-mono font-medium tracking-normal")}
+            // As wide as its longest word at least, so the buttons go under it before it breaks.
+            className={cn("max-w-full flex-1", mono && "font-mono font-medium tracking-normal")}
           >
             {title}
           </PageTitle>

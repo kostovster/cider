@@ -15,6 +15,7 @@ import { ErrorState } from "@/components/primitives/error-state";
 import { PageHeader } from "@/components/primitives/page-header";
 import { PHONE_ICON_BUTTON } from "@/components/primitives/phone-search";
 import { PhoneSearchContext } from "@/components/primitives/phone-search-context";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { TableSkeleton } from "@/components/primitives/skeletons";
 import { Button } from "@/components/ui/button";
 import {
@@ -144,7 +145,7 @@ export function LibraryFirstRun({
       title={title}
       description={description}
       action={
-        <Button className="max-lg:h-11 max-lg:px-4" onClick={() => openAddModal(kind)}>
+        <Button className={cn(WRAPPING_ACTION, "max-lg:px-4")} onClick={() => openAddModal(kind)}>
           {addLabel}
         </Button>
       }
@@ -257,7 +258,11 @@ export function ZeroResults<T, V extends string>({
         title="No matches"
         description={`No ${NOUN[kind]} match the current filters.`}
         action={
-          <Button variant="outline" className="max-lg:h-11 max-lg:px-4" onClick={list.clear}>
+          <Button
+            variant="outline"
+            className={cn(WRAPPING_ACTION, "max-lg:px-4")}
+            onClick={list.clear}
+          >
             Clear filters
           </Button>
         }
@@ -276,20 +281,20 @@ export function ZeroResults<T, V extends string>({
           {elsewhere ? (
             <Button
               variant="outline"
-              className="max-lg:h-11"
+              className={WRAPPING_ACTION}
               onClick={() => list.setLens(elsewhere.value)}
             >
               {`Show ${formatCount(elsewhere.count ?? 0)} in ${elsewhere.label}`}
             </Button>
           ) : (
             <Button
-              className="max-w-full min-w-0 max-lg:h-11"
+              className="max-w-full min-w-0 shrink max-lg:h-11"
               onClick={() => openAddModal(kind, words)}
             >
               <span className="truncate">{`Add “${words}”`}</span>
             </Button>
           )}
-          <Button variant="ghost" className="max-lg:h-11" onClick={() => list.setSearch("")}>
+          <Button variant="ghost" className={WRAPPING_ACTION} onClick={() => list.setSearch("")}>
             Clear search
           </Button>
         </div>

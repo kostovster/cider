@@ -63,7 +63,7 @@ export function SegmentedControl<V extends string>({
             key={option.value}
             value={option.value}
             className={cn(
-              "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-3 text-[13px] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-7 sm:flex-none",
+              "inline-flex min-h-11 flex-1 items-center justify-center gap-1.5 rounded-[7px] px-3 text-[0.8125rem] font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-7 sm:flex-none",
               "data-[state=checked]:bg-card data-[state=unchecked]:text-secondary-foreground",
               option.tone === "danger"
                 ? "data-[state=checked]:text-status-failed"

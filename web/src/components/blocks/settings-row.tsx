@@ -117,7 +117,7 @@ export function SettingsRow({
               "truncate text-body-m lg:text-body lg:font-medium",
               NARROW_WRAP,
               !option && "font-medium",
-              mono && "font-mono max-lg:text-[15px]/6",
+              mono && "font-mono max-lg:text-[0.9375rem]/6",
             )}
           >
             {title}
@@ -132,7 +132,7 @@ export function SettingsRow({
         </span>{" "}
         {reason ? (
           <>
-            <span className={cn("mt-0.5 block text-small", TONE_TEXT[reasonTone])}>
+            <span className={cn("mt-0.5 block text-small wrap-break-word", TONE_TEXT[reasonTone])}>
               {reason}
             </span>{" "}
           </>

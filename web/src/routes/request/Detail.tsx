@@ -35,6 +35,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BackLink } from "@/components/primitives/back-link";
 import { ErrorState } from "@/components/primitives/error-state";
 import { PageTitle } from "@/components/primitives/page-title";
+import { PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { usePreviousPath } from "@/components/primitives/trail-context";
 import { PortalOff } from "@/components/request/PortalOff";
@@ -145,7 +146,7 @@ function TitlePage({
       >
         <Poster posterUrl={posterUrl} kind={kind} className="w-[96px] lg:row-span-2 lg:w-[200px]" />
         <div className="min-w-0">
-          <PageTitle className="text-section break-words lg:text-page-title">{title}</PageTitle>
+          <PageTitle className="text-section lg:text-page-title">{title}</PageTitle>
           <TitleFacts facts={facts} more={more} genres={genres} />
         </div>
         <div className="col-span-2 min-w-0 lg:col-span-1 lg:col-start-2">
@@ -245,9 +246,11 @@ function useAsk<Body>(create: UseMutationResult<RequestView, unknown, Body>, onA
   return { failure, pending: create.isPending, ask: (body: Body) => void ask(body) };
 }
 
-const REQUEST_BUTTON = "h-11 border border-transparent px-4 text-body-m font-medium max-lg:w-full";
-const SWITCH_BUTTON =
-  "mt-1 h-11 px-0 text-body-m text-link hover:bg-transparent max-lg:w-full lg:mt-3 lg:h-auto lg:py-0 lg:text-small";
+const REQUEST_BUTTON = cn(PHONE_WIDE_ACTION, "border border-transparent px-4 lg:w-auto");
+const SWITCH_BUTTON = cn(
+  PHONE_WIDE_ACTION,
+  "mt-1 px-0 text-link hover:bg-transparent lg:mt-3 lg:min-h-0 lg:w-auto lg:py-0 lg:text-small",
+);
 
 function MoviePage({ movie }: { movie: MovieBrowseDetailView }) {
   const { ask, pending, failure } = useAsk(useCreateMovieRequest());
@@ -347,7 +350,7 @@ function SeasonRow({
   );
   if (!choosing) {
     return (
-      <li className="flex min-h-12 items-center justify-between gap-3 px-4 py-2 lg:min-h-11">
+      <li className="flex min-h-12 items-center justify-between gap-x-3 px-4 py-2 lg:min-h-11 @max-[16rem]:flex-wrap">
         {text}
       </li>
     );
@@ -369,7 +372,9 @@ function SeasonRow({
           disabled={taken}
           onCheckedChange={() => onToggle(season.number)}
         />
-        <span className="flex min-w-0 flex-1 items-center justify-between gap-3">{text}</span>
+        <span className="flex min-w-0 flex-1 items-center justify-between gap-x-3 @max-[16rem]:flex-wrap">
+          {text}
+        </span>
       </label>
     </li>
   );
@@ -398,7 +403,7 @@ function SeasonList({
           Seasons
         </h2>
       </div>
-      <ul className="divide-y divide-border rounded-lg border border-border bg-card shadow-card">
+      <ul className="@container divide-y divide-border rounded-lg border border-border bg-card shadow-card">
         <li className="flex min-h-11 items-center justify-between gap-3 px-4 text-body max-lg:hidden">
           <span aria-hidden className="font-semibold">
             Seasons

@@ -49,9 +49,12 @@ export function SettingsSwitchRow({ state, label, description, id }: SettingsSwi
   const descriptionId = `${id}-description`;
 
   return (
-    <div>
-      <label htmlFor={id} className="flex items-start justify-between gap-4">
-        <span className="flex min-w-0 flex-col gap-1">
+    <div className="@container">
+      <label
+        htmlFor={id}
+        className="flex items-start justify-between gap-x-4 @max-[9rem]:flex-wrap @max-[9rem]:justify-end"
+      >
+        <span className="flex min-w-0 flex-col gap-1 @max-[9rem]:basis-full">
           <span id={labelId} className="text-sm font-medium">
             {label}
           </span>

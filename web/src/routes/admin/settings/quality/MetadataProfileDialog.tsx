@@ -132,7 +132,7 @@ export function MetadataProfileDialog({ editing, onClose, onDelete }: MetadataPr
                   })
                 }
                 className={cn(
-                  "inline-flex min-h-6 items-center gap-1 rounded-sm px-2.5 py-1 text-[12px] transition-colors max-sm:min-h-11",
+                  "inline-flex min-h-6 items-center gap-1 rounded-sm px-2.5 py-1 text-[0.75rem] transition-colors max-sm:min-h-11",
                   "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   selected
                     ? "bg-status-available-soft text-foreground"

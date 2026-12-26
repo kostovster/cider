@@ -213,7 +213,7 @@ function DownloadRow({
         <span
           className={cn(
             "block font-mono font-medium wrap-anywhere",
-            layout === "phone" ? "text-[15px] leading-6" : "text-body",
+            layout === "phone" ? "text-[0.9375rem] leading-6" : "text-body",
           )}
         >
           {download.release_title}

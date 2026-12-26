@@ -54,7 +54,7 @@ export function BlocklistSummary() {
           >
             <RowTile icon={Ban} />
             <span className="block min-w-0 flex-1">
-              <span className="block truncate text-body-m font-medium lg:text-body">
+              <span className="block text-body-m font-medium lg:truncate lg:text-body">
                 {blocked(entries.length)}
               </span>{" "}
               <span className="block text-small text-muted-foreground lg:truncate">

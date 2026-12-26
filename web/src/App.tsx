@@ -21,9 +21,12 @@ function Portal() {
 
 // Toasts sit bottom-centre, clear of the phone tab bar and the home indicator.
 const TOAST_OFFSET = { bottom: "var(--toast-bottom)" } as const;
-// A notice's button is a 44 px target on the phone, over sonner's own more specific 24 px.
+// A notice's button is a 44 px target on the phone and grows with the text size, over sonner's
+// own more specific 24 px and 12 px.
 const TOAST_OPTIONS = {
-  classNames: { actionButton: "max-lg:h-11! max-lg:px-4! max-lg:text-small!" },
+  classNames: {
+    actionButton: "max-lg:h-11! max-lg:px-4! max-lg:text-small! lg:h-6! lg:text-[0.75rem]!",
+  },
 } as const;
 
 export function App() {

@@ -9,9 +9,11 @@ import { z } from "zod";
 import { api } from "@/lib/api";
 import type { SeriesAliasInput, SeriesAliasView, SeriesDetailView, SeriesView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { cn } from "@/lib/utils";
 import { invalidateLibrary } from "@/lib/ws";
 import { TextField } from "@/components/blocks/text-field";
 import { useGuardedClose } from "@/components/primitives/guarded-dialog";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { RowError } from "@/components/primitives/row-error";
 import { Button } from "@/components/ui/button";
 import {
@@ -208,7 +210,7 @@ function ReleaseNameRows({ control }: { control: Control<ReleaseNamesValues> }) 
           ref={addButton}
           type="button"
           variant="outline"
-          className="self-start max-lg:h-11"
+          className={cn("self-start", WRAPPING_ACTION)}
           onClick={() => append({ title: "", year: "" })}
         >
           <Plus aria-hidden />

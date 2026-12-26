@@ -38,7 +38,7 @@ export function ErrorState({
         <p className="text-body font-semibold">{title}</p>
         <p className="text-[13px] text-muted-foreground">{message}</p>
       </div>
-      <Button variant="outline" className="text-[13px] max-lg:h-11 max-lg:px-4" onClick={onRetry}>
+      <Button variant="outline" className="max-lg:h-11 max-lg:px-4" onClick={onRetry}>
         {retryLabel}
       </Button>
     </div>

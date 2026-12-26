@@ -3,9 +3,11 @@ import { Link } from "react-router";
 import type { LibraryMediaView, MissingSetting } from "@/lib/api";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import { MEDIA } from "@/lib/libraryMedia";
+import { cn } from "@/lib/utils";
 import { ContentContainer } from "@/components/primitives/content-container";
 import { EmptyState } from "@/components/primitives/empty-state";
 import { PageHeader } from "@/components/primitives/page-header";
+import { WRAPPING_ACTION } from "@/components/primitives/row-action";
 import { Button } from "@/components/ui/button";
 
 const NEEDS = {
@@ -39,7 +41,7 @@ export function LibraryOff({ media, onLeave }: { media: LibraryMediaView; onLeav
       title={title}
       description={description}
       action={
-        <Button asChild className="max-lg:h-11 max-lg:px-4">
+        <Button asChild className={cn(WRAPPING_ACTION, "max-lg:px-4")}>
           <Link to={SETTING_ROUTE} onClick={onLeave}>
             {SETTING_NAMES[setting].action}
           </Link>
