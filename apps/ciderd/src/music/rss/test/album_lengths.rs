@@ -404,6 +404,59 @@ async fn a_folder_whose_songs_are_held_or_too_long_is_not_grabbed_nor_noted_as_h
 }
 
 #[tokio::test]
+async fn a_name_that_is_free_again_is_not_said_to_bring_a_refused_folder_back() {
+    let capture = capture();
+    let lib = library().await;
+    let (album_id, _track) = animals_missing(&lib, SECOND).await;
+    let slskd = slskd_answering(&animals_with("02 - Pigs.flac", Some(FAR_SECS))).await;
+    seed_soulseek_indexer(&lib.storage, &slskd).await;
+    let collaborators = asking(&lib, musicbrainz());
+    let strategy = MusicAcquisition::new(collaborators.as_ref(), &no_clients());
+    let artist = lib
+        .storage
+        .artists()
+        .list()
+        .await
+        .expect("the artists read");
+    let subs = strategy
+        .plan(&artist[0], at(10_000))
+        .await
+        .expect("the artist plans");
+    let folders = collaborators
+        .search_album(artist[0].id, album_id)
+        .await
+        .expect("the release list")
+        .releases;
+    let holder = pigs_name(lib.root.path());
+    std::fs::create_dir_all(holder.parent().expect("the album folder")).expect("mkdir");
+    write_plain_flac(&holder, 2, "Pigs from another album");
+
+    let held = strategy
+        .free_to_land(&subs[0], folders.clone(), None)
+        .await
+        .expect("the folders are judged");
+    std::fs::remove_file(&holder).expect("the name is freed");
+    let freed = strategy
+        .free_to_land(&subs[0], folders, None)
+        .await
+        .expect("the folders are judged");
+
+    let album = format!("album_id={album_id}");
+    let free = [album.as_str(), "a name a missing track would take is free"];
+    assert_eq!(
+        (0, 0, true, false),
+        (
+            held.len(),
+            freed.len(),
+            capture.has_line_with(&free),
+            capture.has_line_with(&[free[0], free[1], "takes an album's folders"]),
+        ),
+        "the folder stays passed over, now for its length, and the line about the name says no more",
+    );
+    lib.storage.close().await;
+}
+
+#[tokio::test]
 async fn the_release_list_still_shows_a_folder_the_loop_passes_over() {
     let lib = library().await;
     let (album_id, _track) = animals_missing(&lib, SECOND).await;

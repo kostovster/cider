@@ -252,7 +252,7 @@ impl HeldNames {
             ),
             None if change == HeldChange::Stopped => tracing::info!(
                 album_id = album.id,
-                "album search takes an album's folders again: a name a missing track would take is free",
+                "album search no longer passes over every folder of an album for held names: a name a missing track would take is free",
             ),
             Some(_) | None => {}
         }
