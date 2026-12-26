@@ -166,7 +166,8 @@ pub async fn delete_album(
 /// folders on disk. Returns the rescan counts and the songs tidied up.
 ///
 /// Duplicate copies are deleted, and files replaced or moved into the album's
-/// folder, as the library scan settles them.
+/// folder, as the library scan settles them. While `tidy_music_folders` is on,
+/// the album's songs then get the folder and names of a new download.
 #[utoipa::path(post, path = "/api/albums/{id}/refresh", tag = "albums",
     params(("id" = i64, Path, description = "Album id")),
     responses(

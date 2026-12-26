@@ -26,11 +26,13 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::sync::MutexGuard;
 
+use cider_api::folder::FolderJudge;
 use cider_api::music_routes::port::{
     AddArtist, AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary,
     ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 use cider_api::time;
+use cider_common::detached;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
@@ -66,6 +68,7 @@ const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
 const SOULSEEK_LEG_FAILED: &str = "Soulseek search failed";
 
+mod album_refresh;
 mod download_lock;
 mod enrich;
 mod fill;
@@ -158,6 +161,7 @@ pub struct MusicCollaborators {
     // The per-download locks the import loop and the manual import share, so the loop never deletes a download a manual import is reading.
     download_locks: download_lock::DownloadLocks,
     adoptions: AdoptionLock,
+    folder_judge: FolderJudge,
     held_names: fill::HeldNames,
 }
 
@@ -210,6 +214,7 @@ impl MusicCollaborators {
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
             adoptions: shared.adoptions.clone(),
+            folder_judge: shared.folder_judge.clone(),
             held_names: fill::HeldNames::default(),
         }
     }
@@ -1077,10 +1082,14 @@ impl ArtistLibrary for MusicCollaborators {
     }
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
-        let _turn = self.adoptions.turn().await;
-        cider_import::rescan_album(&self.storage, album_id, Timestamp::now())
-            .await
-            .map(|rescan| AlbumRefresh { rescan, tidied: 0 })
+        let refresh = album_refresh::Refresh {
+            storage: self.storage.clone(),
+            adoptions: self.adoptions.clone(),
+            folder_judge: self.folder_judge.clone(),
+            notifiers: self.notifiers.clone(),
+        };
+        // A closed browser does not leave the album half moved.
+        detached::run(refresh.run(album_id)).await
     }
 
     async fn set_album_monitored(

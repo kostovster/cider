@@ -274,8 +274,9 @@ pub trait ArtistLibrary: Send + Sync {
 
     /// Reconcile one album's track files against its on-disk folders — the
     /// naming-scheme folder and those holding its recorded files (prune
-    /// vanished, add tag-matched in place, ignore unmatched). Does not move files
-    /// or contact MusicBrainz.
+    /// vanished, add tag-matched, settle copies, ignore unmatched), then, while
+    /// the music folders are to be tidied up, give it the folder and names of a
+    /// new download. Contacts no metadata provider.
     ///
     /// # Errors
     /// Returns [`ImportError::AlbumNotFound`] when absent,
