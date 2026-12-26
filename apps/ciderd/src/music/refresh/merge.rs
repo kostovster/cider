@@ -25,10 +25,9 @@ pub async fn merge_monitored(
     adoptions: &AdoptionLock,
     notifiers: &[Arc<dyn LibraryNotifier>],
     library: &dyn LibraryPublisher,
-    now: Timestamp,
 ) {
     let settled = match storage.artists().list_monitored().await {
-        Ok(artists) => merge_artists(storage, clients, adoptions, &artists, library, now).await,
+        Ok(artists) => merge_artists(storage, clients, adoptions, &artists, library).await,
         Err(err) => {
             tracing::warn!(error = %err, "the album merge could not list the artists with a monitored album");
             false
@@ -52,7 +51,6 @@ async fn merge_artists(
     adoptions: &AdoptionLock,
     artists: &[Artist],
     library: &dyn LibraryPublisher,
-    now: Timestamp,
 ) -> bool {
     let mut settled = false;
     for artist in artists {
@@ -60,7 +58,7 @@ async fn merge_artists(
             Ok(pairs) => {
                 for pair in pairs {
                     let _turn = adoptions.turn().await;
-                    let merge = music::merge_one_work(storage, pair, now).await;
+                    let merge = music::merge_one_work(storage, pair, Timestamp::now()).await;
                     settled |= report(artist.id, &merge);
                     if let Ok(WorkMerge::Merged { downloads, .. }) = merge {
                         cider_search::remove_left_downloads(storage, clients, downloads);

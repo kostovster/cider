@@ -1,9 +1,12 @@
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use cider_core::{AlbumEdition, MbId, Track, TrackMetadata};
 use cider_import::ImportError;
-use cider_metadata::MusicMetadataProviderCore;
+use cider_metadata::{MetadataError, MusicMetadataProviderCore};
 use cider_storage::Storage;
+use jiff::Timestamp;
+
+use super::asked::{Asked, Reply};
 
 // An album takes one or two MusicBrainz requests and a recording one, so a tick,
 // which asks either albums or recordings, spends about a minute at most of the
@@ -12,34 +15,35 @@ const ALBUMS_PER_TICK: usize = 25;
 const RECORDINGS_PER_TICK: usize = 60;
 
 /// The compilations, and the recordings their tracklists lacked, asked for their
-/// artists; asked again only after a restart.
+/// artists since the start.
 #[derive(Debug, Default)]
 pub struct AskedCredits {
-    albums: HashSet<i64>,
-    recordings: HashSet<MbId>,
+    albums: Asked<i64>,
+    recordings: Asked<MbId>,
 }
 
 impl AskedCredits {
     /// Give the compilations' tracks that hold a file and store no credit the
-    /// credit their edition lists, and, once every such album was asked, the one
-    /// their recording has; a call asks a bounded number, and a failure is logged
-    /// and leaves the rest for the next.
+    /// credit their edition lists, and, once no such album is due at `now`, the
+    /// one their recording has; a call asks a bounded number, and a failure is
+    /// logged and leaves the rest for the next.
     pub async fn fill_missing(
         &mut self,
         storage: &Storage,
         provider: &dyn MusicMetadataProviderCore,
+        now: Timestamp,
     ) {
         match storage.tracks().uncredited_compilation_tracks().await {
             Ok(tracks) => {
                 let albums: BTreeSet<i64> = tracks
                     .iter()
                     .map(|track| track.album_id)
-                    .filter(|album_id| !self.albums.contains(album_id))
+                    .filter(|album_id| self.albums.is_due(album_id, now))
                     .collect();
                 let tally = if albums.is_empty() {
-                    self.ask_recordings(storage, provider, &tracks).await
+                    self.ask_recordings(storage, provider, &tracks, now).await
                 } else {
-                    self.ask_albums(storage, provider, &albums).await
+                    self.ask_albums(storage, provider, &albums, now).await
                 };
                 if 0 < tally.asked {
                     tracing::info!(
@@ -61,14 +65,15 @@ impl AskedCredits {
         storage: &Storage,
         provider: &dyn MusicMetadataProviderCore,
         due: &BTreeSet<i64>,
+        now: Timestamp,
     ) -> Tally {
         let mut tally = Tally::default();
         for album_id in due.iter().take(ALBUMS_PER_TICK) {
             let answer = credit_album(storage, provider, *album_id).await;
-            if !tally.counts(answer, &format!("album {album_id}")) {
+            let reply = tally.count(answer, &format!("album {album_id}"));
+            if !self.albums.goes_on_after(reply, *album_id, now) {
                 break;
             }
-            self.albums.insert(*album_id);
         }
         tally
     }
@@ -78,19 +83,20 @@ impl AskedCredits {
         storage: &Storage,
         provider: &dyn MusicMetadataProviderCore,
         tracks: &[Track],
+        now: Timestamp,
     ) -> Tally {
         let mut tally = Tally::default();
         let due: BTreeSet<&MbId> = tracks
             .iter()
             .filter_map(|track| track.mb_id.as_ref())
-            .filter(|recording| !self.recordings.contains(*recording))
+            .filter(|recording| self.recordings.is_due(recording, now))
             .collect();
         for recording in due.into_iter().take(RECORDINGS_PER_TICK) {
             let answer = credit_recording(storage, provider, recording).await;
-            if !tally.counts(answer, &format!("recording {}", recording.as_str())) {
+            let reply = tally.count(answer, &format!("recording {}", recording.as_str()));
+            if !self.recordings.goes_on_after(reply, recording.clone(), now) {
                 break;
             }
-            self.recordings.insert(recording.clone());
         }
         tally
     }
@@ -103,22 +109,25 @@ struct Tally {
 }
 
 impl Tally {
-    // Whether `asked_for` was answered; the provider's refusal is an answer, since
-    // it would refuse again until its own data changes.
-    fn counts(&mut self, answer: Result<u64, ImportError>, asked_for: &str) -> bool {
+    fn count(&mut self, answer: Result<u64, ImportError>, asked_for: &str) -> Reply {
         self.asked += 1;
         match answer {
             Ok(credited) => {
                 self.credited += credited;
-                true
+                Reply::Answered
             }
+            // The provider would refuse again until its own data changes.
             Err(ImportError::Metadata(err)) if !err.is_retryable() => {
                 tracing::info!(asked_for, error = %err, "music track credits: the provider lists none; it is asked again after a restart");
-                true
+                Reply::Answered
+            }
+            Err(ImportError::Metadata(err @ MetadataError::RateLimited)) => {
+                tracing::warn!(asked_for, error = %err, "music track credits could not be read; retrying next tick");
+                Reply::Busy
             }
             Err(err) => {
-                tracing::warn!(asked_for, error = %err, "music track credits could not be read; retrying next tick");
-                false
+                tracing::warn!(asked_for, error = %err, "music track credits could not be read; set aside, to be asked again in an hour, or later after each further failure");
+                Reply::Failed
             }
         }
     }

@@ -17,6 +17,8 @@ use cider_storage::{
 };
 use cider_test_support::fault;
 use jiff::{SignedDuration, Timestamp};
+use proptest::prelude::*;
+use proptest::{collection, option};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -30,6 +32,10 @@ const ROOT: &str = "/music";
 const MUSIC_SECTION: &str = "7";
 const ALBUM: &str = "Animals";
 const DEADLOCK_GUARD: Duration = Duration::from_mins(1);
+const HOUR: i64 = 60 * 60;
+const DAY: i64 = 24 * HOUR;
+const DUE_SECONDS_AFTER_THE_MOVE: [i64; 5] = [10 * 60, HOUR, 6 * HOUR, DAY, 7 * DAY];
+const CASES: u32 = 48;
 
 #[tokio::test]
 async fn an_album_moved_two_hours_ago_is_not_asked_about_between_two_of_its_times() {
@@ -38,7 +44,7 @@ async fn an_album_moved_two_hours_ago_is_not_asked_about_between_two_of_its_time
     one_moved(&storage, now - SignedDuration::from_hours(2)).await;
     let server = plex().await;
 
-    SplitAlbumMerges::new(Some(client(&server)), now - REJUDGE_REPEAT)
+    SplitAlbumMerges::new(Some(client(&server)), now)
         .pass(&storage, now)
         .await
         .expect("the moved albums read");
@@ -72,7 +78,7 @@ async fn a_time_that_came_while_the_albums_could_not_be_read_is_asked_about_on_t
     let now = at(1_000_000);
     one_moved(&storage, now - SignedDuration::from_mins(20)).await;
     let server = plex().await;
-    let mut merges = SplitAlbumMerges::new(Some(client(&server)), now - REJUDGE_REPEAT);
+    let mut merges = SplitAlbumMerges::new(Some(client(&server)), now);
 
     fault::rename_column(&storage, "activity_event", "reason", "gone").await;
     let failed = merges.pass(&storage, now).await;
@@ -90,11 +96,11 @@ async fn a_time_that_came_while_the_albums_could_not_be_read_is_asked_about_on_t
 }
 
 #[tokio::test]
-async fn the_review_loop_starts_with_the_times_of_its_last_repeat() {
+async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
     let TestStorage { storage, dir: _db } = storage().await;
     let artist = artist(&storage).await;
     let now = Timestamp::now();
-    for (title, minutes_ago) in [("Meddle", 60 + 25), (ALBUM, 60 + 5)] {
+    for (title, minutes_ago) in [("Meddle", 60 + 65), (ALBUM, 60 + 55)] {
         let album = album(&storage, artist, title).await;
         let moved_at = now - SignedDuration::from_mins(minutes_ago);
         moved(&storage, album, title, moved_at).await;
@@ -133,9 +139,41 @@ async fn the_review_loop_starts_with_the_times_of_its_last_repeat() {
     assert_eq!(
         Ok(vec![ALBUM.to_owned()]),
         asked,
-        "the hour of the first album came longer before the start than one repeat, \
+        "the first album came to its hour more than an hour before the start, \
          so its next time is six hours after its move",
     );
+}
+
+#[tokio::test]
+async fn a_restart_loses_no_time_that_came_since_the_last_pass() {
+    for (due, stop, down) in [
+        // The last pass was at 0:00, the next was due at 15:00.
+        (5, 14 * 60 + 50, 20),
+        // The pass due at 15:00 still judged its rows at the stop.
+        (5 * 60, 24 * 60, 10),
+    ] {
+        let TestStorage { storage, dir: _db } = storage().await;
+        let last_pass = at(1_000_000);
+        let after = |seconds| last_pass + SignedDuration::from_secs(seconds);
+        one_moved(&storage, after(due) - SignedDuration::from_mins(10)).await;
+        let server = plex().await;
+        let started = after(stop + down);
+
+        SplitAlbumMerges::new(Some(client(&server)), after(-HOUR))
+            .pass(&storage, last_pass)
+            .await
+            .expect("the last pass before the stop");
+        SplitAlbumMerges::new(Some(client(&server)), started)
+            .pass(&storage, started)
+            .await
+            .expect("the first pass after the start");
+
+        assert_eq!(
+            vec![ALBUM.to_owned()],
+            searched_titles(&server).await,
+            "due {due} s after the last pass, stopped after {stop} s for {down} s",
+        );
+    }
 }
 
 #[tokio::test]
@@ -145,10 +183,8 @@ async fn no_plex_client_means_no_merge_pass_work() {
     let server = plex().await;
     let now = Timestamp::now();
 
-    let without_plex = SplitAlbumMerges::new(None, now - REJUDGE_REPEAT)
-        .pass(&storage, now)
-        .await;
-    let with_plex = SplitAlbumMerges::new(Some(client(&server)), now - REJUDGE_REPEAT)
+    let without_plex = SplitAlbumMerges::new(None, now).pass(&storage, now).await;
+    let with_plex = SplitAlbumMerges::new(Some(client(&server)), now)
         .pass(&storage, now)
         .await;
 
@@ -181,30 +217,109 @@ async fn a_failed_read_of_the_moved_albums_is_one_warn() {
     );
 }
 
-// The minutes after an album's move at which Plex was asked about it, once per
-// ask, by passes that `between` keeps apart, over and over, for eight days.
-async fn minutes_asked_at(between: &[i64]) -> Vec<i64> {
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
+
+    #[test]
+    fn each_time_within_reach_is_asked_about_and_again_only_after_a_start(
+        steps in collection::vec((5 * 60..5 * HOUR, option::of(0..2 * HOUR)), 1..12),
+    ) {
+        let passes = eight_days_of_passes(&steps);
+        let asked = on_this_thread(seconds_asked_at(&passes));
+
+        prop_assert!(asked.is_sorted_by(|one, next| one < next), "twice in one pass: {asked:?}");
+        for due in DUE_SECONDS_AFTER_THE_MOVE {
+            let next = passes.iter().find(|pass| due <= pass.at);
+            if let Some(next) = next.filter(|next| next.reaches(due)) {
+                prop_assert!(asked.contains(&next.at), "{due} s after the move: {asked:?}");
+            }
+        }
+        let mut before = 0;
+        for pass in &passes {
+            let starts = pass.first_after_start_at.is_some();
+            let explained = DUE_SECONDS_AFTER_THE_MOVE.iter().any(|due| {
+                *due <= pass.at && (before < *due || (starts && pass.reaches(*due)))
+            });
+            prop_assert!(explained || !asked.contains(&pass.at), "{pass:?} after {before} s");
+            before = pass.at;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Pass {
+    at: i64,
+    first_after_start_at: Option<i64>,
+}
+
+impl Pass {
+    fn reaches(self, due: i64) -> bool {
+        self.first_after_start_at
+            .is_none_or(|started| started - HOUR < due)
+    }
+}
+
+fn eight_days_of_passes(steps: &[(i64, Option<i64>)]) -> Vec<Pass> {
+    let mut passes = Vec::new();
+    let mut before = 0;
+    for (gap, judging) in steps.iter().cycle() {
+        let at = before + gap;
+        if 8 * DAY < at {
+            break;
+        }
+        passes.push(Pass {
+            at,
+            first_after_start_at: judging.map(|judging| (at - judging).max(before)),
+        });
+        before = at;
+    }
+    passes
+}
+
+async fn seconds_asked_at(passes: &[Pass]) -> Vec<i64> {
     let TestStorage { storage, dir: _db } = storage().await;
     // The event keeps whole seconds, a pass its fraction.
     let moved_at = at(1_000_000) + SignedDuration::from_millis(700);
+    let after = |seconds| moved_at + SignedDuration::from_secs(seconds);
     one_moved(&storage, moved_at).await;
     let server = plex().await;
     let mut merges = SplitAlbumMerges::new(Some(client(&server)), moved_at);
     let mut asked = Vec::new();
-    let mut minute = 0;
-    for between in between.iter().cycle() {
-        minute += between;
-        if 8 * 24 * 60 < minute {
-            break;
+    for Pass {
+        at,
+        first_after_start_at,
+    } in passes
+    {
+        if let Some(started) = first_after_start_at {
+            merges = SplitAlbumMerges::new(Some(client(&server)), after(*started));
         }
         merges
-            .pass(&storage, moved_at + SignedDuration::from_mins(minute))
+            .pass(&storage, after(*at))
             .await
             .expect("the moved albums read");
-        let asks = searched_titles(&server).await.len();
-        asked.resize(asks, minute);
+        asked.resize(searched_titles(&server).await.len(), *at);
     }
     asked
+}
+
+async fn minutes_asked_at(between: &[i64]) -> Vec<i64> {
+    let steps: Vec<_> = between.iter().map(|minutes| (minutes * 60, None)).collect();
+    seconds_asked_at(&eight_days_of_passes(&steps))
+        .await
+        .into_iter()
+        .map(|second| second / 60)
+        .collect()
+}
+
+fn on_this_thread<F>(future: F) -> F::Output
+where
+    F: Future,
+{
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(future)
 }
 
 async fn one_moved(storage: &Storage, at: Timestamp) {

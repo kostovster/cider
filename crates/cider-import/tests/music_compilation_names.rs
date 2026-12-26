@@ -59,7 +59,6 @@ struct Library {
 }
 
 impl Library {
-    // An album of `titles` by the artist `mb_id` names, none of whose tracks stores a credit.
     async fn by(mb_id: &str, name: &str, titles: &[&str]) -> Self {
         let TestStorage { storage, dir: db } = storage().await;
         let root = TempDir::new().expect("library root");
