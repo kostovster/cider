@@ -542,7 +542,8 @@ async fn an_old_name_on_a_disk_that_is_not_there_waits_for_the_start_it_is_back(
     let mut steps = 0;
     // Until the move is on record and its old name still there.
     while recorded(&storage, single.tracks[0]).await == [old.display().to_string()] {
-        cut::after(steps, split(&storage)).await;
+        let ended = cut::after(steps, split(&storage)).await;
+        assert_eq!(None, ended, "the split stops before its end");
         steps += 1;
     }
     assert!(old.exists(), "the split stopped before the old name went");

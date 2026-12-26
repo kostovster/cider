@@ -118,7 +118,7 @@ async fn a_run_cut_off_at_any_step_leaves_every_song_playable_and_the_next_ends_
 }
 
 // `Swim` in an old folder with two pictures, one of which the new folder holds
-// too, stopped right after its move is on record.
+// too, and a second name of a song, stopped right after its move is on record.
 async fn stopped_after_the_record() -> (Shelf, Album) {
     let mut steps = 0;
     loop {
@@ -128,9 +128,15 @@ async fn stopped_after_the_record() -> (Shelf, Album) {
         shelf.file("Caribou/Swim/folder.jpg", b"same art");
         shelf.file("Caribou/Swim/.DS_Store", b"system");
         shelf.file("Caribou/Swim (2010)/folder.jpg", b"same art");
+        std::fs::hard_link(
+            shelf.path("Caribou/Swim/02.flac"),
+            shelf.path("Caribou/Swim/sun.flac"),
+        )
+        .expect("a second name");
         let before = shelf.rows().await;
-        cut::after(steps, shelf.tidy(&album)).await;
+        let ended = cut::after(steps, shelf.tidy(&album)).await;
         if before != shelf.rows().await {
+            assert!(ended.is_none(), "the album is stopped before its end");
             return (shelf, album);
         }
         steps += 1;
@@ -145,7 +151,7 @@ async fn an_old_name_a_stop_left_goes_and_so_does_the_folder_it_kept() {
 
     assert_eq!(
         TidiedAlbum {
-            leftovers: 4,
+            leftovers: 5,
             ..IN_PLACE
         },
         tidied,
@@ -182,13 +188,14 @@ async fn a_folder_a_stop_left_empty_goes() {
     let mut steps = 0;
     let (shelf, album) = loop {
         let (shelf, album) = library().await;
-        cut::after(steps, shelf.tidy(&album)).await;
+        let ended = cut::after(steps, shelf.tidy(&album)).await;
+        assert!(ended.is_none(), "a stop came between the two folders");
         if !shelf.path("dan/Swim").exists() {
             break (shelf, album);
         }
         steps += 1;
     };
-    assert!(shelf.path("dan").exists(), "the stop came between the two");
+    assert!(shelf.path("dan").exists(), "the artist's folder is there");
 
     assert_eq!(IN_PLACE, shelf.tidy(&album).await);
 
@@ -231,6 +238,32 @@ async fn what_came_to_an_old_place_since_is_no_leftover() {
 }
 
 #[tokio::test]
+async fn a_song_put_back_as_a_file_of_its_own_before_a_move_is_finished_stays() {
+    let (shelf, album) = stopped_after_the_record().await;
+    let put_back = ["Caribou/Swim/01.flac", "Caribou/Swim/sun.flac"];
+    for below in put_back {
+        let song = std::fs::read(shelf.path(below)).expect("it reads");
+        std::fs::remove_file(shelf.path(below)).expect("the old name goes");
+        shelf.file(below, &song);
+    }
+
+    let tidied = shelf.tidy(&album).await;
+
+    assert_eq!(
+        TidiedAlbum {
+            leftovers: 3,
+            ..IN_PLACE
+        },
+        tidied,
+    );
+    assert!(
+        named(&put_back).is_subset(&shelf.names()),
+        "however alike, neither is a name of the album's file: {:?}",
+        shelf.names(),
+    );
+}
+
+#[tokio::test]
 async fn an_old_name_another_song_is_recorded_under_is_no_leftover() {
     let (shelf, album) = stopped_after_the_record().await;
     let old = "Caribou/Swim/01.flac";
@@ -242,7 +275,7 @@ async fn an_old_name_another_song_is_recorded_under_is_no_leftover() {
 
     assert_eq!(
         TidiedAlbum {
-            leftovers: 3,
+            leftovers: 4,
             ..IN_PLACE
         },
         tidied,
@@ -277,7 +310,7 @@ async fn an_old_name_in_a_library_folder_shut_since_waits_until_it_is_open() {
     let tidied = tidy_album(&shelf.storage, &open, &album, at(9_000)).await;
     assert_eq!(
         TidiedAlbum {
-            leftovers: 4,
+            leftovers: 5,
             ..IN_PLACE
         },
         tidied.expect("the album is tidied"),
@@ -310,19 +343,40 @@ async fn trading_library() -> (Shelf, Album) {
 
 #[tokio::test]
 async fn whatever_the_disk_refuses_once_the_next_run_ends_as_a_run_without_it() {
-    let (whole, _album) = trading_library().await;
+    let refused = refuse_each_step_once(trading_library).await;
+    assert!(30 < refused, "{refused}: hardly anything was refused");
+}
+
+#[tokio::test]
+async fn whatever_the_disk_refuses_once_of_the_one_folder_an_album_leaves_goes_in_the_next_run() {
+    refuse_each_step_once(async || {
+        let shelf = Shelf::new().await;
+        let album = swim(&shelf).await;
+        shelf.file("Caribou/Swim/cover.jpg", b"art");
+        (shelf, album)
+    })
+    .await;
+}
+
+// Refuses every step of a run over the library once, each in a library of its
+// own, and lets another run follow; answers how many steps there were.
+async fn refuse_each_step_once<L>(library: L) -> usize
+where
+    L: AsyncFn() -> (Shelf, Album),
+{
+    let (whole, _album) = library().await;
     let audio = whole.audio().await;
     whole.run().await;
     let end = whole.state().await;
     let mut step = 0;
     loop {
-        let (shelf, _album) = trading_library().await;
+        let (shelf, _album) = library().await;
         let folders = shelf.folders().await;
         let trace = cut::trace_of(run_on(&shelf, &folders)).await;
         if trace.len() <= step {
-            break;
+            break step;
         }
-        let (shelf, _album) = trading_library().await;
+        let (shelf, _album) = library().await;
         let folders = shelf.folders().await;
 
         cut::failing(step, run_on(&shelf, &folders)).await;
@@ -333,7 +387,6 @@ async fn whatever_the_disk_refuses_once_the_next_run_ends_as_a_run_without_it() 
         assert_eq!(end, shelf.state().await, "step {step}: {refused:?}");
         step += 1;
     }
-    assert!(30 < step, "{step}: hardly anything was refused");
 }
 
 // A run that goes on, or ends, whatever fails in it.
