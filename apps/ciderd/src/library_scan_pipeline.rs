@@ -38,10 +38,11 @@ use cider_storage::{
 };
 
 use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
-use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
+use crate::library_scan::{Deferral, RunEnd, ScanError, ScanPipeline, Unanswered, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
 use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 use crate::tv::TvCollaborators;
 
 mod answers;
@@ -144,6 +145,7 @@ pub struct CiderScanPipeline {
     fingerprints: Option<Program>,
     adoptions: AdoptionLock,
     decisions: ReviewDecisionLock,
+    stop: StopSignal,
 }
 
 impl CiderScanPipeline {
@@ -153,6 +155,7 @@ impl CiderScanPipeline {
         library: Arc<dyn LibraryPublisher>,
         collaborators: ScanCollaborators,
         decisions: ReviewDecisionLock,
+        stop: StopSignal,
     ) -> Self {
         Self {
             storage: shared.storage.clone(),
@@ -164,6 +167,7 @@ impl CiderScanPipeline {
             fingerprints: collaborators.fingerprints,
             adoptions: shared.adoptions.clone(),
             decisions,
+            stop,
         }
     }
 
@@ -389,9 +393,19 @@ impl ScanPipeline for CiderScanPipeline {
         Ok(resolved)
     }
 
-    /// One scan-grain refresh per wired media type (never per file), asking
-    /// every media server at once, non-fatal and time-boxed.
-    async fn finalize(&self) {
+    async fn finalize(&self) -> Result<RunEnd, ScanError> {
+        if self.stop.is_given() {
+            Ok(RunEnd::Stopped)
+        } else {
+            self.refresh_media_servers().await;
+            Ok(RunEnd::Finished)
+        }
+    }
+}
+
+impl CiderScanPipeline {
+    // One scan-grain refresh per wired media type (never per file), asking every media server at once, non-fatal and time-boxed.
+    async fn refresh_media_servers(&self) {
         if let Some(bundle) = self.movie.clone() {
             let notifiers = bundle.notifiers();
             cider_mediaserver::refresh_all(

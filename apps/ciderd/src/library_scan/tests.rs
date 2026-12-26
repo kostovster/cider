@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -29,7 +29,7 @@ use super::waits::MAX_CONSECUTIVE_DEFERRALS;
 use super::walk::ScanUnit;
 use super::walk::tests::walk;
 use super::{
-    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, SCAN_MAX_UNITS_PER_TICK,
+    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, RunEnd, SCAN_MAX_UNITS_PER_TICK,
     ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict, run_library_scan_loop,
 };
 
@@ -60,11 +60,18 @@ struct FakePipeline {
     lost_at: Mutex<Option<LostFolder>>,
     // Cider stops while the fake processes this many-th unit.
     stops_at: Mutex<Option<(usize, StopSignal)>>,
+    // From that stop until the next start.
+    stopping: AtomicBool,
+    last_step_fails: bool,
 }
 
 impl FakePipeline {
     fn stops(&self, unit: usize, stop: StopSignal) {
         *self.stops_at.lock().expect("lock") = Some((unit, stop));
+    }
+
+    fn starts_anew(&self) {
+        self.stopping.store(false, Ordering::SeqCst);
     }
 
     fn adopts(&self, units: impl IntoIterator<Item = PathBuf>) {
@@ -132,6 +139,7 @@ impl ScanPipeline for FakePipeline {
             .take_if(|(unit, _)| *unit == nth);
         if let Some((_, stop)) = stops {
             stop.give();
+            self.stopping.store(true, Ordering::SeqCst);
         }
         self.processed_keys
             .lock()
@@ -169,8 +177,15 @@ impl ScanPipeline for FakePipeline {
         Ok(false)
     }
 
-    async fn finalize(&self) {
+    async fn finalize(&self) -> Result<RunEnd, ScanError> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Ok(RunEnd::Stopped);
+        }
+        if self.last_step_fails {
+            return Err(ScanError::Config("the last step failed".to_owned()));
+        }
         self.finalized.fetch_add(1, Ordering::SeqCst);
+        Ok(RunEnd::Finished)
     }
 }
 
@@ -2591,28 +2606,26 @@ async fn a_scan_stopped_at_any_unit_finishes_it_and_goes_on_after_it_at_the_next
         .await;
 
         let stopped = storage.scan_run().get().await.expect("run row");
-        let last = at == units;
         assert_eq!(
             (
                 true,
                 every[..at].to_vec(),
                 i64::try_from(at).expect("a small count"),
-                if last {
-                    ScanPhase::Completed
-                } else {
-                    ScanPhase::Running
-                },
+                ScanPhase::Running,
+                0,
             ),
             (
                 ended.is_ok(),
                 processed_units(&staged.pipeline),
                 stopped.total_seen,
                 stopped.state,
+                staged.pipeline.finalized.load(Ordering::SeqCst),
             ),
-            "stopped at unit {at}: the loop ends with that unit counted, and only the last \
-             one completes the run",
+            "stopped at unit {at}: the loop ends with that unit counted, and the run, its last \
+             unit done or not, waits for the next start",
         );
 
+        staged.pipeline.starts_anew();
         let resumed = restarted(&staged.engine, staged.pipeline.clone());
         let mut now = 1_100;
         while run_state(&resumed).await == ScanPhase::Running {
@@ -2626,16 +2639,51 @@ async fn a_scan_stopped_at_any_unit_finishes_it_and_goes_on_after_it_at_the_next
             (
                 every.clone(),
                 i64::try_from(units).expect("a small count"),
-                1
+                1,
+                vec![(RootWalk::Finished, units - 2), (RootWalk::Finished, 2)],
             ),
             (
                 processed_units(&staged.pipeline),
                 storage.scan_run().get().await.expect("run row").total_seen,
                 staged.pipeline.finalized.load(Ordering::SeqCst),
+                shown(&resumed)
+                    .await
+                    .into_iter()
+                    .map(|root| (root.walk, root.done))
+                    .collect::<Vec<_>>(),
             ),
-            "stopped at unit {at}: the next start does each unit left, and none twice",
+            "stopped at unit {at}: the next start does each unit left, none twice, and the \
+             run reads as if nothing had stopped it",
         );
     }
+}
+
+#[tokio::test]
+async fn a_last_step_that_fails_fails_the_run_with_its_reason() {
+    let staged = two_root_scan(
+        FakePipeline {
+            last_step_fails: true,
+            ..FakePipeline::default()
+        },
+        1,
+        1,
+    )
+    .await;
+
+    staged.engine.advance().await;
+
+    let run = staged
+        .engine
+        .storage
+        .scan_run()
+        .get()
+        .await
+        .expect("run row");
+    assert_eq!(
+        (ScanPhase::Failed, Some("the last step failed"), 2),
+        (run.state, run.error.as_deref(), run.total_seen),
+        "the run ends failed, says why and keeps what it counted",
+    );
 }
 
 // A walk lists every file of its root, which can take long.

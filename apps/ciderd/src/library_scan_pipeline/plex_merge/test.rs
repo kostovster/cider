@@ -21,6 +21,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::acquire::test_support::quiet_bus;
 use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 
 use super::super::rejudge::{self, REJUDGE_REPEAT};
 use super::super::{CiderScanPipeline, ScanCollaborators};
@@ -110,6 +111,7 @@ async fn the_review_loop_starts_with_the_times_of_its_last_repeat() {
             fingerprints: None,
         },
         ReviewDecisionLock::default(),
+        StopSignal::default(),
     );
 
     let repeating = tokio::spawn(rejudge::run_review_rejudge(

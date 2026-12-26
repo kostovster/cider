@@ -479,6 +479,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // `load_config` and threaded in.
     warn_on_insecure_cookie_exposure(&cfg, &trust);
 
+    let mut awaited = AwaitedTasks::default();
+
     // First-run library-scan pipeline: built before the router so
     // its confident-adopt collaborators back BOTH the review-adopt executor the
     // router wires and the background scan engine spawned below (one pipeline, two
@@ -494,6 +496,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             fingerprints: shared.program.clone(),
         },
         scan_review_decisions.clone(),
+        awaited.stop_signal(),
     ));
     let scan_executor: Arc<dyn cider_api::ScanReviewExecutor> = scan_pipeline.clone();
 
@@ -553,7 +556,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_collaborators,
         cleanup_engine,
     );
-    let mut awaited = AwaitedTasks::default();
     loops::start_scan(&mut awaited, &shared, &events, scan_live, scan_pipeline);
     boot_passes::start(
         &mut awaited,

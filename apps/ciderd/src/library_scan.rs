@@ -156,9 +156,22 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError`] on a persistence or blocking-pool failure.
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
-    /// Refresh every media server once per wired media type, best-effort.
-    /// Called once per run, when its walk completes.
-    async fn finalize(&self);
+    /// The run's last step, once its walk is complete: refresh every media server
+    /// once per wired media type, best-effort. Once cider stops it refreshes
+    /// nothing, and a later call goes on with it.
+    ///
+    /// # Errors
+    /// [`ScanError`] when the step cannot go on.
+    async fn finalize(&self) -> Result<RunEnd, ScanError>;
+}
+
+/// How a run's last step ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// Nothing is left to do.
+    Finished,
+    /// cider stops, and the next start finishes the run.
+    Stopped,
 }
 
 // An adopted or skipped row stays terminal, whether the operator or the system resolved it.
@@ -278,10 +291,11 @@ impl LibraryScanEngine {
     /// decided, a bounded number of them, hand at most
     /// [`SCAN_MAX_UNITS_PER_TICK`] others to the pipeline, and save the counters
     /// and the cursor. Once cider stops no further unit starts. The run does not
-    /// reach `completed` while units are left or any root is still waiting.
+    /// reach `completed` while units are left, any root is still waiting or its
+    /// last step is stopped.
     ///
     /// # Errors
-    /// [`ScanError::Storage`] on a persistence failure.
+    /// [`ScanError`] when the run cannot go on.
     // allow-reason: scan_tick is the cohesive per-tick orchestration (resume-cursor resolution, the bounded walk, and the counter/cursor/completion commit) whose phases share the same accumulators; extracting a phase threads more state across the boundary than it removes.
     #[allow(clippy::too_many_lines)]
     pub async fn scan_tick(&self, now: i64) -> Result<TickOutcome, ScanError> {
@@ -458,11 +472,16 @@ impl LibraryScanEngine {
 
         if !outcome.more_remaining {
             self.waits.clear_deferral();
-            self.pipeline.finalize().await;
-            self.storage
-                .scan_run()
-                .finish(ScanEnd::Completed, now, None)
-                .await?;
+            match self.pipeline.finalize().await? {
+                RunEnd::Finished => {
+                    self.storage
+                        .scan_run()
+                        .finish(ScanEnd::Completed, now, None)
+                        .await?;
+                }
+                // The row stays `running` with every folder done, so the next start's first tick comes straight back here.
+                RunEnd::Stopped => {}
+            }
         }
 
         // Push a live progress frame at the tick boundary, reading the
