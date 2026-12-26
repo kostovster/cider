@@ -52,8 +52,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the indexer-health settings.
 #[utoipa::path(
     get, path = "/api/indexer-settings", tag = "indexer-settings",
-    responses((status = 200, description = "The current indexer-health settings", body = IndexerSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current indexer-health settings", body = IndexerSettingsView))
 )]
 pub async fn get_indexer_settings(
     State(storage): State<Storage>,
@@ -69,8 +68,7 @@ pub async fn get_indexer_settings(
     responses(
         (status = 200, description = "The stored settings", body = IndexerSettingsView),
         (status = 400, description = "A field failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_indexer_settings(
     State(storage): State<Storage>,

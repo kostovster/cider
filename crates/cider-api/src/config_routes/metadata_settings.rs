@@ -84,8 +84,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the metadata settings. Secrets are exposed as presence flags only.
 #[utoipa::path(
     get, path = "/api/metadata-settings", tag = "metadata-settings",
-    responses((status = 200, description = "The current metadata settings", body = MetadataSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current metadata settings", body = MetadataSettingsView))
 )]
 pub async fn get_metadata_settings(
     State(storage): State<Storage>,
@@ -118,8 +117,7 @@ fn build_update(
     responses(
         (status = 200, description = "The stored settings", body = MetadataSettingsView),
         (status = 400, description = "A field failed validation or a credential failed to authenticate"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_metadata_settings(
     State(storage): State<Storage>,
@@ -151,8 +149,7 @@ pub async fn update_metadata_settings(
     responses(
         (status = 200, description = "The probe verdict", body = ProbeResult),
         (status = 400, description = "The request body was malformed"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_metadata_settings(
     State(storage): State<Storage>,

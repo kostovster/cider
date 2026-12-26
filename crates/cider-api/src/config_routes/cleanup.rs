@@ -416,8 +416,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the cleanup policy.
 #[utoipa::path(
     get, path = "/api/cleanup", tag = "cleanup",
-    responses((status = 200, description = "The current cleanup policy", body = CleanupSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current cleanup policy", body = CleanupSettingsView))
 )]
 pub async fn get_cleanup_settings(
     State(storage): State<Storage>,
@@ -434,8 +433,7 @@ pub async fn get_cleanup_settings(
     responses(
         (status = 200, description = "The stored policy", body = CleanupSettingsView),
         (status = 400, description = "A field failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_cleanup_settings(
     State(storage): State<Storage>,
@@ -467,8 +465,7 @@ pub async fn update_cleanup_settings(
 /// List the most recent run reports, newest first.
 #[utoipa::path(
     get, path = "/api/cleanup/runs", tag = "cleanup",
-    responses((status = 200, description = "The recent run reports", body = [CleanupRunView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "The recent run reports", body = [CleanupRunView]))
 )]
 pub async fn list_cleanup_runs(
     State(storage): State<Storage>,
@@ -504,8 +501,7 @@ pub async fn list_cleanup_runs(
         (status = 202, description = "The run started; follow it with GET on this path", body = ManualCleanupRun),
         (status = 400, description = "Unsupported mode"),
         (status = 409, description = "Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn run_cleanup(
     State(cleanup): State<Arc<dyn CleanupPort>>,
@@ -519,8 +515,7 @@ pub async fn run_cleanup(
 /// Read where the latest cleanup run started by hand stands.
 #[utoipa::path(
     get, path = "/api/cleanup/run", tag = "cleanup",
-    responses((status = 200, description = "Idle, running or unsaved", body = ManualCleanupRun)),
-    security(("api_key" = []))
+    responses((status = 200, description = "Idle, running or unsaved", body = ManualCleanupRun))
 )]
 // allow-reason: axum handlers must be async even when the body is sync.
 #[allow(clippy::unused_async)]
@@ -536,8 +531,7 @@ pub async fn get_cleanup_run(
     responses(
         (status = 200, description = "The current Plex accounts", body = [CleanupAccount]),
         (status = 409, description = "Plex is not connected"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_cleanup_accounts(
     State(cleanup): State<Arc<dyn CleanupPort>>,

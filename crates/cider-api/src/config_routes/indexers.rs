@@ -391,8 +391,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
     get,
     path = "/api/indexers",
     tag = "indexers",
-    responses((status = 200, description = "Configured indexers", body = [IndexerView])),
-    security(("api_key" = []))
+    responses((status = 200, description = "Configured indexers", body = [IndexerView]))
 )]
 pub async fn list_indexers(
     State(storage): State<Storage>,
@@ -418,8 +417,7 @@ pub async fn list_indexers(
     responses(
         (status = 201, description = "Created indexer", body = IndexerView),
         (status = 409, description = "A soulseek indexer has that address already; nothing was created")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn create_indexer(
     State(storage): State<Storage>,
@@ -464,8 +462,7 @@ fn check_hardlinks_of(view: &IndexerView, hardlinks: &Hardlinks) {
         (status = 200, description = "Updated indexer", body = IndexerView),
         (status = 404, description = "No such indexer"),
         (status = 409, description = "Another slskd has that address already; nothing was changed")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_indexer(
     State(storage): State<Storage>,
@@ -494,8 +491,7 @@ pub async fn update_indexer(
     responses(
         (status = 204, description = "Deleted"),
         (status = 404, description = "No such indexer")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn delete_indexer(
     State(storage): State<Storage>,
@@ -523,8 +519,7 @@ pub async fn delete_indexer(
     responses(
         (status = 200, description = "Probe ran (see status field); a stored URL that is not a permitted egress target reports its refusal without being dialled", body = ProbeResult),
         (status = 404, description = "No such indexer")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_indexer(
     State(storage): State<Storage>,
@@ -564,8 +559,7 @@ pub async fn test_indexer(
         (status = 400, description = "The settings fail a check a save would run; nothing was dialled"),
         (status = 404, description = "No such indexer (`existing` mode)"),
         (status = 409, description = "Another slskd has that address already; nothing was dialled")
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_unsaved_indexer(
     State(storage): State<Storage>,

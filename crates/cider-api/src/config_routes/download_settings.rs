@@ -105,8 +105,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the download policy.
 #[utoipa::path(
     get, path = "/api/download-settings", tag = "download-settings",
-    responses((status = 200, description = "The current download policy", body = DownloadSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current download policy", body = DownloadSettingsView))
 )]
 pub async fn get_download_settings(
     State(storage): State<Storage>,
@@ -123,8 +122,7 @@ pub async fn get_download_settings(
     responses(
         (status = 200, description = "The stored policy", body = DownloadSettingsView),
         (status = 400, description = "A field failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_download_settings(
     State(storage): State<Storage>,
@@ -156,8 +154,7 @@ pub async fn update_download_settings(
     responses(
         (status = 200, description = "What was unmonitored, or on a dry run would be", body = ApplyCutoffView),
         (status = 409, description = "The switch is off"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn apply_cutoff(
     State(storage): State<Storage>,

@@ -86,8 +86,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the Jellyfin settings. The API key is exposed as a presence flag only.
 #[utoipa::path(
     get, path = "/api/jellyfin-settings", tag = "jellyfin-settings",
-    responses((status = 200, description = "The current Jellyfin settings", body = JellyfinSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current Jellyfin settings", body = JellyfinSettingsView))
 )]
 pub async fn get_jellyfin_settings(
     State(storage): State<Storage>,
@@ -144,8 +143,7 @@ async fn checked_update(
     responses(
         (status = 200, description = "The stored settings", body = JellyfinSettingsView),
         (status = 400, description = "A field failed validation or the server failed the Test probe"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_jellyfin_settings(
     State(storage): State<Storage>,
@@ -176,8 +174,7 @@ pub async fn update_jellyfin_settings(
     responses(
         (status = 200, description = "The probe verdict", body = ProbeResult),
         (status = 400, description = "The request body, URL or API key was malformed"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_jellyfin_settings(
     State(storage): State<Storage>,

@@ -13533,11 +13533,6 @@
             "description": "The current browse roots"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the browse settings.",
         "tags": [
           "browse-settings"
@@ -13570,11 +13565,6 @@
             "description": "A root failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the browse roots, validating each at the write boundary.",
         "tags": [
           "browse-settings"
@@ -13760,11 +13750,6 @@
             "description": "The current cleanup policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the cleanup policy.",
         "tags": [
           "cleanup"
@@ -13797,11 +13782,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the cleanup policy. The daily job re-reads it each firing, so\nchanges apply without a restart.",
         "tags": [
           "cleanup"
@@ -13829,11 +13809,6 @@
             "description": "Plex is not connected"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the current Plex accounts for the watcher-rule picker.",
         "tags": [
           "cleanup"
@@ -13855,11 +13830,6 @@
             "description": "Idle, running or unsaved"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read where the latest cleanup run started by hand stands.",
         "tags": [
           "cleanup"
@@ -13896,11 +13866,6 @@
             "description": "Plex is not connected, a cleanup is already running, or execute requested while the policy is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Start a cleanup sweep. `?mode=report` (default) plans without touching\nanything; `?mode=execute` actually cleans. The run outlasts the request; its\nreport joins `GET /api/cleanup/runs` once it ends.",
         "tags": [
           "cleanup"
@@ -13925,11 +13890,6 @@
             "description": "The recent run reports"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the most recent run reports, newest first.",
         "tags": [
           "cleanup"
@@ -13954,11 +13914,6 @@
             "description": "Configured download clients"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/download-clients` — list every configured client.",
         "tags": [
           "download-clients"
@@ -13992,11 +13947,6 @@
             "description": "A soulseek download client has that address already; nothing was created"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients` — create a client; returns the stored view.",
         "tags": [
           "download-clients"
@@ -14038,11 +13988,6 @@
             "description": "Another slskd has that address already; nothing was dialled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients/test` — probe download-client settings before\nthey are saved.",
         "tags": [
           "download-clients"
@@ -14075,11 +14020,6 @@
             "description": "The client, enabled or disabled, is reachable and still has active downloads; nothing was deleted"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/download-clients/{id}` — remove a client.",
         "tags": [
           "download-clients"
@@ -14128,11 +14068,6 @@
             "description": "Another slskd has that address already; nothing was changed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/download-clients/{id}` — partial update; returns the view.",
         "tags": [
           "download-clients"
@@ -14170,11 +14105,6 @@
             "description": "No such download client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/download-clients/{id}/test` — build a live client, probe it, and\npersist the outcome (`last_health_check_at`, `health`, `last_error`) so the\nlist view reflects the most recent probe.",
         "tags": [
           "download-clients"
@@ -14196,11 +14126,6 @@
             "description": "The current download policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the download policy.",
         "tags": [
           "download-settings"
@@ -14233,11 +14158,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the download policy. The import loops re-read it each tick, so\nchanges apply without a restart.",
         "tags": [
           "download-settings"
@@ -14274,11 +14194,6 @@
             "description": "The switch is off"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Apply `unmonitor_at_cutoff` to the existing library.",
         "tags": [
           "download-settings"
@@ -14487,11 +14402,6 @@
             "description": "The current indexer-health settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the indexer-health settings.",
         "tags": [
           "indexer-settings"
@@ -14524,11 +14434,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the indexer-health settings, enforcing the relocated cadence guard.",
         "tags": [
           "indexer-settings"
@@ -14553,11 +14458,6 @@
             "description": "Configured indexers"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/indexers` — list every configured indexer.",
         "tags": [
           "indexers"
@@ -14591,11 +14491,6 @@
             "description": "A soulseek indexer has that address already; nothing was created"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers` — create an indexer; returns the stored view.",
         "tags": [
           "indexers"
@@ -14637,11 +14532,6 @@
             "description": "Another slskd has that address already; nothing was dialled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers/test` — probe indexer settings before they are saved.",
         "tags": [
           "indexers"
@@ -14671,11 +14561,6 @@
             "description": "No such indexer"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/indexers/{id}` — remove an indexer.",
         "tags": [
           "indexers"
@@ -14724,11 +14609,6 @@
             "description": "Another slskd has that address already; nothing was changed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/indexers/{id}` — partial update; returns the stored view.",
         "tags": [
           "indexers"
@@ -14765,11 +14645,6 @@
             "description": "No such indexer"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/indexers/{id}/test` — build a live indexer, probe it, and\nrecord the probe on the indexer's run, so the list view reflects it; a\npass readmits the indexer.",
         "tags": [
           "indexers"
@@ -14791,11 +14666,6 @@
             "description": "The current Jellyfin settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the Jellyfin settings. The API key is exposed as a presence flag only.",
         "tags": [
           "jellyfin-settings"
@@ -14829,11 +14699,6 @@
             "description": "A field failed validation or the server failed the Test probe"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the Jellyfin settings, then restart cider to apply them. The API\nkey follows the omit-keeps-stored merge.",
         "tags": [
           "jellyfin-settings"
@@ -14869,11 +14734,6 @@
             "description": "The request body, URL or API key was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Run the Test probe against the supplied Jellyfin settings WITHOUT\npersisting or restarting.",
         "tags": [
           "jellyfin-settings"
@@ -15628,11 +15488,6 @@
             "description": "The current metadata settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the metadata settings. Secrets are exposed as presence flags only.",
         "tags": [
           "metadata-settings"
@@ -15666,11 +15521,6 @@
             "description": "A field failed validation or a credential failed to authenticate"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the metadata settings, then restart cider to apply them. Provider\nkeys follow the omit-keeps-stored merge; an omitted or blank key is never\nblanked.",
         "tags": [
           "metadata-settings"
@@ -15706,11 +15556,6 @@
             "description": "The request body was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Validate the supplied metadata credentials against the providers WITHOUT\npersisting or restarting.",
         "tags": [
           "metadata-settings"
@@ -16577,11 +16422,6 @@
             "description": "The current Plex settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the Plex settings. The token is exposed as a presence flag only.",
         "tags": [
           "plex-settings"
@@ -16615,11 +16455,6 @@
             "description": "A field failed validation or the token failed to authenticate"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the Plex settings, then restart cider to apply them. The token\nfollows the omit-keeps-stored merge; a supplied URL is shape-validated first.",
         "tags": [
           "plex-settings"
@@ -16658,11 +16493,6 @@
             "description": "The request was malformed, or Plex could not be listed with the supplied URL and token"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "List the Plex server's movie, TV and music library sections with the\nsupplied credential, WITHOUT persisting or restarting, so the settings form\ncan offer each section field as a picker.",
         "tags": [
           "plex-settings"
@@ -16698,11 +16528,6 @@
             "description": "The request body or URL was malformed"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Validate the supplied Plex credential against the server WITHOUT persisting\nor restarting.",
         "tags": [
           "plex-settings"

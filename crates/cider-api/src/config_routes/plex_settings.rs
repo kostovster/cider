@@ -129,8 +129,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the Plex settings. The token is exposed as a presence flag only.
 #[utoipa::path(
     get, path = "/api/plex-settings", tag = "plex-settings",
-    responses((status = 200, description = "The current Plex settings", body = PlexSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current Plex settings", body = PlexSettingsView))
 )]
 pub async fn get_plex_settings(
     State(storage): State<Storage>,
@@ -181,8 +180,7 @@ async fn checked_update(
     responses(
         (status = 200, description = "The stored settings", body = PlexSettingsView),
         (status = 400, description = "A field failed validation or the token failed to authenticate"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_plex_settings(
     State(storage): State<Storage>,
@@ -214,8 +212,7 @@ pub async fn update_plex_settings(
     responses(
         (status = 200, description = "The probe verdict", body = ProbeResult),
         (status = 400, description = "The request body or URL was malformed"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn test_plex_settings(
     State(storage): State<Storage>,
@@ -246,8 +243,7 @@ pub async fn test_plex_settings(
     responses(
         (status = 200, description = "The server's library sections", body = [PlexSectionView]),
         (status = 400, description = "The request was malformed, or Plex could not be listed with the supplied URL and token"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_plex_sections(
     State(storage): State<Storage>,
