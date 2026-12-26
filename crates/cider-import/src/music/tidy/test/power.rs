@@ -185,6 +185,66 @@ async fn no_old_name_goes_before_the_record_is_kept_nor_is_forgotten_before_its_
 }
 
 #[tokio::test]
+async fn old_names_a_power_cut_brings_back_go_again() {
+    let steps = Trace::read().await.steps.len();
+    let (shelf, album) = swim().await;
+    let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+    // The disk refuses to keep that the old names went.
+    cut::failing(
+        steps.strict_sub(1),
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await
+    .expect("the album is moved");
+    assert_eq!(
+        named(&[&NEW_NAMES[..], &[EQUAL]].concat()),
+        shelf.names(),
+        "every old name went",
+    );
+    for (old, new) in [
+        (OLD_NAMES[0], NEW_NAMES[0]),
+        (OLD_NAMES[3], NEW_NAMES[2]),
+        (OLD_NAMES[5], NEW_NAMES[1]),
+    ] {
+        let old = shelf.path(old);
+        std::fs::create_dir_all(old.parent().expect("a folder")).expect("mkdir");
+        std::fs::hard_link(shelf.path(new), old).expect("it is back");
+    }
+
+    assert_eq!(
+        TidiedAlbum {
+            leftovers: 3,
+            ..IN_PLACE
+        },
+        shelf.tidy(&album).await,
+    );
+
+    assert_eq!(end_of_a_whole_turn().await, shelf.state().await);
+    let again = cut::trace_of(finish(&shelf.storage, open.library(), album.id)).await;
+    assert_eq!(Vec::<PathBuf>::new(), again, "nothing is left to go");
+}
+
+#[tokio::test]
+async fn old_names_a_power_cut_forgot_were_gone_are_only_forgotten_again() {
+    let steps = Trace::read().await.steps.len();
+    let (shelf, album) = swim().await;
+    let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+    cut::after(
+        steps.strict_sub(1),
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await;
+    let before = shelf.state().await;
+    assert_eq!(end_of_a_whole_turn().await, before, "every old name went");
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert_eq!(before, shelf.state().await);
+    let left = shelf.storage.left_names().albums().await;
+    assert_eq!(Vec::<i64>::new(), left.expect("the names"));
+}
+
+#[tokio::test]
 async fn a_folder_the_disk_does_not_keep_leaves_the_album_as_it_was() {
     let folders = [
         ("Caribou/Swim (2010)", "01 - Odessa.flac"),

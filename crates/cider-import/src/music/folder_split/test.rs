@@ -9,8 +9,10 @@ use cider_storage::{
 use jiff::Timestamp;
 use tempfile::TempDir;
 
-use super::{SplitSummary, run};
 use crate::AdoptionLock;
+use crate::fs::cut;
+
+use super::{SplitSummary, run};
 
 const ALBUM_RG: &str = "eab4437c-b427-35ed-8cc6-60d364038b2f";
 const SINGLE_RG: &str = "7a44cb00-8637-3545-ac71-627055754c71";
@@ -477,6 +479,85 @@ async fn a_new_name_a_stopped_pass_linked_finishes_the_move() {
         (false, vec![new.display().to_string()]),
         (old.exists(), recorded(&storage, single.tracks[0]).await),
     );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_split_stopped_at_any_step_is_finished_at_the_next_start() {
+    const OLD: &str = "02 - Feel It Out (Daluq mix).flac";
+    let mut steps = 0;
+    loop {
+        let TestStorage { storage, dir: _db } = storage().await;
+        let library = library(&storage).await;
+        let (_album, single) = album_and_single(&storage, &library).await;
+        let audio = bytes_of(&library.path(FOLDER).join(OLD));
+        let read = async || {
+            let path = recorded(&storage, single.tracks[0]).await.remove(0);
+            std::fs::read(path).ok()
+        };
+
+        let ended = cut::after(steps, split(&storage)).await;
+
+        assert_eq!(Some(&audio), read().await.as_ref(), "cut at step {steps}");
+        split(&storage).await;
+        assert_eq!(
+            (
+                Some(audio),
+                BTreeSet::from(
+                    [
+                        "01 - Feel It Out.flac",
+                        "03 - Beautiful.flac",
+                        "04 - Cohiba.flac"
+                    ]
+                    .map(str::to_owned)
+                ),
+                BTreeSet::from([OLD.to_owned()]),
+                Vec::<i64>::new(),
+            ),
+            (
+                read().await,
+                names_in(&library.path(FOLDER)),
+                names_in(&library.path("Phuturistix/Feel It Out (2003) [Single]")),
+                storage.left_names().albums().await.expect("the names"),
+            ),
+            "cut at step {steps}",
+        );
+        storage.close().await;
+        if ended.is_some() {
+            break;
+        }
+        steps += 1;
+    }
+    assert!(8 < steps, "{steps}: the split was hardly cut");
+}
+
+#[tokio::test]
+async fn an_old_name_on_a_disk_that_is_not_there_waits_for_the_start_it_is_back() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let (_album, single) = album_and_single(&storage, &library).await;
+    let old = library
+        .path(FOLDER)
+        .join("02 - Feel It Out (Daluq mix).flac");
+    let mut steps = 0;
+    // Until the move is on record and its old name still there.
+    while recorded(&storage, single.tracks[0]).await == [old.display().to_string()] {
+        cut::after(steps, split(&storage)).await;
+        steps += 1;
+    }
+    assert!(old.exists(), "the split stopped before the old name went");
+    let (mounted, away) = (library.path("Phuturistix"), library.path("away"));
+    std::fs::rename(&mounted, &away).expect("the disk goes");
+
+    split(&storage).await;
+
+    assert_eq!(
+        vec![single.album_id],
+        storage.left_names().albums().await.expect("the names"),
+    );
+    std::fs::rename(&away, &mounted).expect("the disk is back");
+    split(&storage).await;
+    assert!(!old.exists(), "the old name goes once its disk is there");
     storage.close().await;
 }
 

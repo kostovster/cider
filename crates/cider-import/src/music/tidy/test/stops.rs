@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
+use std::sync::atomic::AtomicBool;
 
 use cider_core::{Album, MediaType};
+use cider_storage::AlbumUpdate;
 use cider_storage::test_util::{self, at};
 
 use crate::AdoptionLock;
@@ -11,7 +13,7 @@ use crate::music::relocation::{Refusal, relocate};
 use super::super::planning::moves::AlbumMoves;
 use super::super::planning::{Plan, Planned};
 use super::super::{
-    LibraryFolders, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out,
+    LibraryFolders, Run, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out,
 };
 use super::shelf::{IN_PLACE, Shelf, moved, named};
 
@@ -281,6 +283,124 @@ async fn an_old_name_in_a_library_folder_shut_since_waits_until_it_is_open() {
         tidied.expect("the album is tidied"),
     );
     assert!(old.exists(), "a library folder stays");
+}
+
+// An album whose songs trade names, two of them from a folder it leaves, with
+// pictures that go or meet their equal.
+async fn trading_library() -> (Shelf, Album) {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    for (number, title, below) in [
+        (1, "One", "Caribou/Swim/CD1/1 One.flac"),
+        (2, "Two", "Caribou/Swim (2010)/01 - One.flac"),
+        (3, "Three", "Caribou/Swim/3 Three.flac"),
+    ] {
+        shelf.song(&album, number, title, below).await;
+    }
+    for (below, bytes) in [
+        ("Caribou/Swim (2010)/folder.jpg", "same art"),
+        ("Caribou/Swim/CD1/back.jpg", "back"),
+        ("Caribou/Swim/folder.jpg", "same art"),
+    ] {
+        shelf.file(below, bytes.as_bytes());
+    }
+    (shelf, album)
+}
+
+#[tokio::test]
+async fn whatever_the_disk_refuses_once_the_next_run_ends_as_a_run_without_it() {
+    let (whole, _album) = trading_library().await;
+    let audio = whole.audio().await;
+    whole.run().await;
+    let end = whole.state().await;
+    let mut step = 0;
+    loop {
+        let (shelf, _album) = trading_library().await;
+        let folders = shelf.folders().await;
+        let trace = cut::trace_of(run_on(&shelf, &folders)).await;
+        if trace.len() <= step {
+            break;
+        }
+        let (shelf, _album) = trading_library().await;
+        let folders = shelf.folders().await;
+
+        cut::failing(step, run_on(&shelf, &folders)).await;
+
+        let refused = &trace[step];
+        assert_eq!(audio, shelf.audio().await, "step {step}: {refused:?}");
+        shelf.run().await;
+        assert_eq!(end, shelf.state().await, "step {step}: {refused:?}");
+        step += 1;
+    }
+    assert!(30 < step, "{step}: hardly anything was refused");
+}
+
+// A run that goes on, or ends, whatever fails in it.
+async fn run_on(shelf: &Shelf, folders: &LibraryFolders) {
+    let (adoptions, stopping) = (AdoptionLock::default(), AtomicBool::new(false));
+    if let Ok(mut run) = Run::open(&shelf.storage, folders, &adoptions, &stopping).await {
+        while let Ok(Some(_turn)) = run.next_album(at(9_000)).await {}
+    }
+}
+
+async fn rename(shelf: &Shelf, album: &Album, title: &str) {
+    let update = AlbumUpdate {
+        title: Some(title.to_owned()),
+        release_type: None,
+        monitored: None,
+    };
+    shelf
+        .storage
+        .albums()
+        .update(album.id, &update)
+        .await
+        .expect("the album is renamed");
+}
+
+// `Swim` about to move back into the folder a run brought it out of.
+async fn returning_library() -> Shelf {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/cover.jpg", b"art");
+    shelf.file("Caribou/Swim/scans/back.jpg", b"back");
+    shelf.run().await;
+    rename(&shelf, &album, "Andorra").await;
+    shelf.run().await;
+    rename(&shelf, &album, "Swim").await;
+    shelf
+}
+
+#[tokio::test]
+async fn an_album_that_comes_back_to_a_folder_it_left_ends_the_same_cut_off_or_not() {
+    let whole = returning_library().await;
+    let audio = whole.audio().await;
+    whole.run().await;
+    let end = whole.state().await;
+    assert_eq!(
+        named(&[
+            "Caribou/Swim (2010)/01 - Odessa.flac",
+            "Caribou/Swim (2010)/02 - Sun.flac",
+            "Caribou/Swim (2010)/cover.jpg",
+            "Caribou/Swim (2010)/scans/back.jpg",
+        ]),
+        whole.names(),
+    );
+    let mut steps = 0;
+    loop {
+        let shelf = returning_library().await;
+
+        let ended = cut::after(steps, shelf.run()).await;
+
+        assert_eq!(audio, shelf.audio().await, "cut at step {steps}");
+        shelf.run().await;
+        assert_eq!(end, shelf.state().await, "cut at step {steps}");
+        if ended.is_some() {
+            break;
+        }
+        steps += 1;
+    }
+    assert!(20 < steps, "{steps}: the run was hardly cut");
 }
 
 #[tokio::test]
