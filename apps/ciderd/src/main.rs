@@ -318,8 +318,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // sides, since with two of one the pages would show nothing.
     let hardlinks = Hardlinks::default();
     let scan_live = ScanLive::default();
-    // One for the process too: it logs a closed folder once, whoever asks.
-    let folder_judge = FolderJudge::default();
     let restart = cider_api::RestartTrigger::new();
     // The `library.update` publish port the loops tell open pages through, over
     // the `/ws` hub: a broadcast sender, of which the router keeps its own clone.
@@ -384,6 +382,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         plex,
         jellyfin,
         adoptions: AdoptionLock::default(),
+        folder_judge: FolderJudge::default(),
         program,
     };
 
@@ -486,8 +485,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // trait objects).
     let scan_review_decisions = ReviewDecisionLock::default();
     let scan_pipeline = Arc::new(library_scan_pipeline::CiderScanPipeline::new(
-        shared.storage.clone(),
-        Arc::clone(&shared.events),
+        &shared,
         Arc::clone(&loop_publisher),
         library_scan_pipeline::ScanCollaborators {
             movie: collaborators.clone(),
@@ -495,7 +493,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             music: music_collaborators.clone(),
             fingerprints: shared.program.clone(),
         },
-        shared.adoptions.clone(),
         scan_review_decisions.clone(),
     ));
     let scan_executor: Arc<dyn cider_api::ScanReviewExecutor> = scan_pipeline.clone();
@@ -508,7 +505,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         events: events.clone(),
         hardlinks: hardlinks.clone(),
         scan_live: scan_live.clone(),
-        folder_judge: folder_judge.clone(),
+        folder_judge: shared.folder_judge.clone(),
         adapter_cache: shared.adapter_cache.clone(),
         movies: movie_library,
         cleanup: cleanup_port,
@@ -557,14 +554,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         cleanup_engine,
     );
     let mut awaited = AwaitedTasks::default();
-    loops::start_scan(
-        &mut awaited,
-        &shared,
-        &events,
-        scan_live,
-        folder_judge,
-        scan_pipeline,
-    );
+    loops::start_scan(&mut awaited, &shared, &events, scan_live, scan_pipeline);
     boot_passes::start(
         &mut awaited,
         tv_collaborators.as_ref(),

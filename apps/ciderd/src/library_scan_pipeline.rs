@@ -41,6 +41,7 @@ use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
 use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
+use crate::shared_parts::SharedParts;
 use crate::tv::TvCollaborators;
 
 mod answers;
@@ -148,22 +149,20 @@ pub struct CiderScanPipeline {
 impl CiderScanPipeline {
     #[must_use]
     pub fn new(
-        storage: Storage,
-        events: Arc<EventBus>,
+        shared: &SharedParts,
         library: Arc<dyn LibraryPublisher>,
         collaborators: ScanCollaborators,
-        adoptions: AdoptionLock,
         decisions: ReviewDecisionLock,
     ) -> Self {
         Self {
-            storage,
-            events,
+            storage: shared.storage.clone(),
+            events: Arc::clone(&shared.events),
             library,
             movie: collaborators.movie,
             tv: collaborators.tv,
             music: collaborators.music,
             fingerprints: collaborators.fingerprints,
-            adoptions,
+            adoptions: shared.adoptions.clone(),
             decisions,
         }
     }

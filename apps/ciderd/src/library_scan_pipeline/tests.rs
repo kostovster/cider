@@ -48,7 +48,7 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::rejudge::Rejudged;
-use super::{AdoptionLock, CiderScanPipeline, ScanCollaborators};
+use super::{CiderScanPipeline, ScanCollaborators};
 use crate::library_publisher::test::RecordingLibrary;
 use crate::library_scan::walk::ScanUnit;
 use crate::library_scan::{
@@ -198,11 +198,9 @@ async fn scan_harness(
     }
     let collaborators = wire(&storage, &events);
     let pipeline = CiderScanPipeline::new(
-        storage.clone(),
-        events,
+        &SharedParts::for_tests(storage.clone(), events),
         library,
         collaborators,
-        AdoptionLock::default(),
         ReviewDecisionLock::default(),
     );
     (pipeline, storage, dir)
@@ -1229,7 +1227,6 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let jellyfin = cider_test_support::mocks::jellyfin_mock().await;
     let TestStorage { storage, dir: _dir } = storage().await;
     let (bus, _dispatcher) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-    let events = Arc::new(bus);
     let mut config = boot_config(&plex);
     config.jellyfin = crate::config::JellyfinBlock {
         url: Some(jellyfin.uri()),
@@ -1247,7 +1244,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let shared = SharedParts {
         plex: live_plex,
         jellyfin: live_jellyfin,
-        ..SharedParts::for_tests(storage.clone(), events.clone())
+        ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
     };
     let movie = Some(Arc::new(MovieCollaborators::build(
         &shared,
@@ -1268,11 +1265,9 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         .map(Arc::new);
 
     CiderScanPipeline::new(
-        storage.clone(),
-        events,
+        &shared,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie, tv, music),
-        shared.adoptions.clone(),
         ReviewDecisionLock::default(),
     )
     .finalize()

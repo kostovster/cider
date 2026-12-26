@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use cider_api::folder::FolderJudge;
 use cider_api::{EventHub, Hardlinks, ScanLive};
 use cider_core::GrabTargetKind;
 use cider_events::LibraryPublisher;
@@ -75,7 +74,6 @@ pub fn start_scan(
     shared: &SharedParts,
     hub: &EventHub,
     live: ScanLive,
-    judge: FolderJudge,
     scan: Arc<CiderScanPipeline>,
 ) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
@@ -83,7 +81,7 @@ pub fn start_scan(
         shared.storage.clone(),
         hub.clone(),
         live,
-        judge,
+        shared.folder_judge.clone(),
         scan_seam,
         awaited.stop_signal(),
     );

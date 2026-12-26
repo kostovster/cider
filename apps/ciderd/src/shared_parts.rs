@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use cider_api::folder::FolderJudge;
 use cider_events::EventBus;
 use cider_import::AdoptionLock;
 use cider_import::settle::fingerprint::Program;
@@ -21,6 +22,9 @@ pub struct SharedParts {
     /// The process's one adoption lock. A second one would let two settles judge
     /// the same copies at once.
     pub adoptions: AdoptionLock,
+    /// The process's one judge of the library folders, which logs a closed one
+    /// once, whoever asks.
+    pub folder_judge: FolderJudge,
     /// The binary a video's length and a song's fingerprint are read through.
     /// With none, no movie or episode download whose length must be known lands
     /// and no audio is compared by fingerprint.
@@ -54,6 +58,7 @@ impl SharedParts {
             plex: None,
             jellyfin: None,
             adoptions: AdoptionLock::default(),
+            folder_judge: FolderJudge::default(),
             program: Some(Program::new(
                 cider_test_support::media_files::LENGTH_CHILD.into(),
             )),
