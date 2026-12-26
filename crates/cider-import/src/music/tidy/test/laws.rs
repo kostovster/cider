@@ -1,15 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cider_core::{Album, ReleaseType};
+use cider_storage::AlbumUpdate;
 use proptest::collection::vec;
 use proptest::option;
 use proptest::prelude::{Just, ProptestConfig, Strategy, any, prop_assert_eq, proptest};
 use proptest::sample::{Index, select, subsequence};
 use proptest::test_runner::TestCaseError;
 
+use crate::fs::cut;
+
 use super::super::{StayReason, Tidied, TidiedAlbum};
 use super::shelf::{Shelf, State};
-use crate::fs::cut;
 
 const CASES: u32 = 192;
 
@@ -40,6 +42,23 @@ const SYSTEM_FILES: [&str; 3] = [".DS_Store", "CD1/thumbs.db", "Desktop.ini"];
 struct MadeLibrary {
     albums: Vec<MadeAlbum>,
     files: Vec<MadeFile>,
+    one_cover: Option<OneCover>,
+}
+
+// The same cover in every folder a song lies in.
+#[derive(Debug, Clone, Copy)]
+enum OneCover {
+    // A file of its own in each.
+    Copied,
+    Linked,
+}
+
+// A file that lies again at a name the tidy-up left, put there by somebody.
+#[derive(Debug, Clone)]
+struct PutBack {
+    // Which of the names the events tell of.
+    name: Index,
+    linked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -82,7 +101,7 @@ enum MadeKind {
     Symlink,
 }
 
-fn song(slot: usize) -> impl Strategy<Value = MadeSong> {
+fn song(slot: usize) -> impl Strategy<Value = MadeSong> + use<> {
     let written = move |named: usize| {
         vec![
             format!("{:02} - {}.flac", named + 1, TITLES[named]),
@@ -103,7 +122,7 @@ fn song(slot: usize) -> impl Strategy<Value = MadeSong> {
         })
 }
 
-fn album() -> impl Strategy<Value = MadeAlbum> {
+fn album() -> impl Strategy<Value = MadeAlbum> + use<> {
     (
         any::<bool>(),
         select(vec!["Swim", "Swim", "Andorra"]),
@@ -144,7 +163,7 @@ fn album() -> impl Strategy<Value = MadeAlbum> {
 
 // A compilation, half of them with every credit known and some of the songs
 // under a name that carries artists already, their own or another's.
-fn compilation() -> impl Strategy<Value = MadeAlbum> {
+fn compilation() -> impl Strategy<Value = MadeAlbum> + use<> {
     (
         album(),
         [(); TITLES.len()].map(|()| select(CREDITS.to_vec())),
@@ -174,7 +193,7 @@ fn compilation() -> impl Strategy<Value = MadeAlbum> {
         })
 }
 
-fn file() -> impl Strategy<Value = MadeFile> {
+fn file() -> impl Strategy<Value = MadeFile> + use<> {
     let other = (
         select(vec![
             "cover.jpg",
@@ -198,9 +217,21 @@ fn file() -> impl Strategy<Value = MadeFile> {
     (select(FOLDERS.to_vec()), kind).prop_map(|(folder, kind)| MadeFile { folder, kind })
 }
 
-fn library() -> impl Strategy<Value = MadeLibrary> {
-    (vec(album(), 1..=3), vec(file(), 0..=6))
-        .prop_map(|(albums, files)| MadeLibrary { albums, files })
+fn library() -> impl Strategy<Value = MadeLibrary> + use<> {
+    (vec(album(), 1..=3), vec(file(), 0..=6)).prop_map(|(albums, files)| MadeLibrary {
+        albums,
+        files,
+        one_cover: None,
+    })
+}
+
+fn one_cover() -> impl Strategy<Value = Option<OneCover>> + use<> {
+    option::of(select(vec![OneCover::Copied, OneCover::Linked]))
+}
+
+fn put_back() -> impl Strategy<Value = Vec<PutBack>> + use<> {
+    let one = (any::<Index>(), any::<bool>()).prop_map(|(name, linked)| PutBack { name, linked });
+    vec(one, 0..=4)
 }
 
 fn joined(folder: &str, name: &str) -> String {
@@ -212,9 +243,9 @@ fn joined(folder: &str, name: &str) -> String {
 }
 
 impl MadeLibrary {
-    fn with(mut self, compilation: Option<MadeAlbum>) -> Self {
+    fn with(mut self, compilation: Option<MadeAlbum>, one_cover: Option<OneCover>) -> Self {
         self.albums.extend(compilation);
-        self
+        Self { one_cover, ..self }
     }
 
     // Every album with its row; a name already taken, or below a file, leaves
@@ -255,7 +286,51 @@ impl MadeLibrary {
         for (number, made) in self.files.iter().enumerate() {
             made.shelve(&library, number, &songs);
         }
+        if let Some(cover) = self.one_cover {
+            cover.shelve(&library, &songs);
+        }
         (library, albums)
+    }
+}
+
+impl OneCover {
+    fn shelve(self, library: &Shelf, songs: &[String]) {
+        let covers: BTreeSet<String> = songs
+            .iter()
+            .map(|song| song.rsplit_once('/').map_or("", |(folder, _name)| folder))
+            .map(|folder| joined(folder, "cover.jpg"))
+            .filter(|cover| library.free(cover))
+            .collect();
+        let mut first: Option<&String> = None;
+        for cover in &covers {
+            match (self, first) {
+                (Self::Linked, Some(first)) => {
+                    std::fs::hard_link(library.path(first), library.path(cover)).expect("a link");
+                }
+                (Self::Copied | Self::Linked, _) => library.file(cover, b"content of one cover"),
+            }
+            first = first.or(Some(cover));
+        }
+    }
+}
+
+impl PutBack {
+    // Nothing where the name is taken or the file that stood for it is gone.
+    fn shelve(&self, library: &Shelf, left: &[(String, String)]) {
+        if left.is_empty() {
+            return;
+        }
+        let (old, new) = self.name.get(left);
+        if !library.free(old) || !library.path(new).exists() {
+            return;
+        }
+        if self.linked {
+            let old = library.path(old);
+            std::fs::create_dir_all(old.parent().expect("a folder")).expect("mkdir");
+            std::fs::hard_link(library.path(new), old).expect("a second name");
+        } else {
+            library.file(old, &std::fs::read(library.path(new)).expect("it reads"));
+        }
     }
 }
 
@@ -374,7 +449,7 @@ async fn assert_names_known_artists(
     Ok(())
 }
 
-async fn holds_after_a_run(made: MadeLibrary) -> Result<(), TestCaseError> {
+async fn holds_after_a_run(made: MadeLibrary, put_back: Vec<PutBack>) -> Result<(), TestCaseError> {
     let (shelf, albums) = made.shelve().await;
     let (before, audio) = (shelf.state().await, shelf.audio().await);
     let held = contents(&shelf, &before);
@@ -419,11 +494,12 @@ async fn holds_after_a_run(made: MadeLibrary) -> Result<(), TestCaseError> {
         prop_assert_eq!(&before, &after, "a run that moves no album touches nothing");
     }
     let events = events(&shelf, &albums).await;
+    assert_none_to_go(&shelf).await?;
 
     let again = shelf.run().await;
 
     prop_assert_eq!(&after, &shelf.state().await, "a second run changes nothing");
-    prop_assert_eq!(events, self::events(&shelf, &albums).await);
+    prop_assert_eq!(&events, &self::events(&shelf, &albums).await);
     prop_assert_eq!(
         true,
         again
@@ -432,15 +508,87 @@ async fn holds_after_a_run(made: MadeLibrary) -> Result<(), TestCaseError> {
         "{:?}",
         again
     );
+    for each in &put_back {
+        each.shelve(&shelf, &events);
+    }
+    let after = shelf.state().await;
+
+    shelf.run().await;
+
+    prop_assert_eq!(&after, &shelf.state().await, "what was put back stays");
     Ok(())
 }
 
-async fn events(shelf: &Shelf, albums: &[Album]) -> usize {
-    let mut events = 0;
+// Every old and new name the albums' events tell of.
+async fn events(shelf: &Shelf, albums: &[Album]) -> Vec<(String, String)> {
+    let mut events = Vec::new();
     for album in albums {
-        events += shelf.left_names(album).await.len();
+        let told = shelf.left_names(album).await;
+        events.extend(told.into_iter().map(|(_by, old, new)| (old, new)));
     }
     events
+}
+
+async fn assert_none_to_go(shelf: &Shelf) -> Result<(), TestCaseError> {
+    let to_go = shelf.storage.left_names().albums().await;
+    prop_assert_eq!(
+        Vec::<i64>::new(),
+        to_go.expect("the names"),
+        "nothing is left to go"
+    );
+    Ok(())
+}
+
+// An album had another title for one run, files came back to names it or
+// another left, and it has its title again.
+async fn returning(made: &MadeLibrary, which: Index, put_back: &[PutBack]) -> Shelf {
+    let (shelf, albums) = made.shelve().await;
+    let album = which.get(&albums);
+    let entitle = async |title: &str| {
+        let update = AlbumUpdate {
+            title: Some(title.to_owned()),
+            release_type: None,
+            monitored: None,
+        };
+        let updated = shelf.storage.albums().update(album.id, &update).await;
+        updated.expect("the album has another title");
+    };
+    shelf.run().await;
+    entitle("Our Love").await;
+    shelf.run().await;
+    let left = events(&shelf, &albums).await;
+    for each in put_back {
+        each.shelve(&shelf, &left);
+    }
+    entitle(&album.title).await;
+    shelf
+}
+
+async fn holds_when_an_album_comes_back(
+    made: MadeLibrary,
+    which: Index,
+    put_back: Vec<PutBack>,
+    at: Index,
+) -> Result<(), TestCaseError> {
+    let whole = returning(&made, which, &put_back).await;
+    let (audio, before) = (whole.audio().await, whole.state().await);
+    let held = contents(&whole, &before);
+    let steps = cut::steps_of(whole.run()).await;
+    let end = whole.state().await;
+    assert_nothing_lost(&held, &contents(&whole, &end))?;
+    prop_assert_eq!(&audio, &whole.audio().await, "each row names its audio");
+    assert_none_to_go(&whole).await?;
+    whole.run().await;
+    prop_assert_eq!(&end, &whole.state().await, "a second run changes nothing");
+
+    let shelf = returning(&made, which, &put_back).await;
+    cut::after(at.index(steps), shelf.run()).await;
+
+    prop_assert_eq!(&audio, &shelf.audio().await, "at the cut");
+    assert_nothing_lost(&held, &contents(&shelf, &shelf.state().await))?;
+    shelf.run().await;
+    prop_assert_eq!(&end, &shelf.state().await, "after one more run");
+    assert_none_to_go(&shelf).await
 }
 
 async fn holds_when_cut_off(made: MadeLibrary, at: Index) -> Result<(), TestCaseError> {
@@ -457,7 +605,7 @@ async fn holds_when_cut_off(made: MadeLibrary, at: Index) -> Result<(), TestCase
     shelf.run().await;
     prop_assert_eq!(&end, &shelf.state().await, "after one more run");
     prop_assert_eq!(&audio, &shelf.audio().await);
-    Ok(())
+    assert_none_to_go(&shelf).await
 }
 
 fn on_this_thread<F>(law: F) -> Result<(), TestCaseError>
@@ -479,8 +627,10 @@ proptest! {
         made in library(),
         // Drawn last, so that the kept failures draw the library they did.
         compilation in option::of(compilation()),
+        cover in one_cover(),
+        put_back in put_back(),
     ) {
-        on_this_thread(holds_after_a_run(made.with(compilation)))?;
+        on_this_thread(holds_after_a_run(made.with(compilation, cover), put_back))?;
     }
 
     #[test]
@@ -488,7 +638,21 @@ proptest! {
         made in library(),
         at in any::<Index>(),
         compilation in option::of(compilation()),
+        cover in one_cover(),
     ) {
-        on_this_thread(holds_when_cut_off(made.with(compilation), at))?;
+        on_this_thread(holds_when_cut_off(made.with(compilation, cover), at))?;
+    }
+
+    #[test]
+    fn an_album_that_comes_back_and_files_put_back_lose_nothing_cut_off_or_not(
+        made in library(),
+        compilation in option::of(compilation()),
+        cover in one_cover(),
+        which in any::<Index>(),
+        put_back in put_back(),
+        at in any::<Index>(),
+    ) {
+        let made = made.with(compilation, cover);
+        on_this_thread(holds_when_an_album_comes_back(made, which, put_back, at))?;
     }
 }

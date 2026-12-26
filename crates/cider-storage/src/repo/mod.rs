@@ -75,6 +75,7 @@ mod indexer_health_settings;
 mod indexer_search_outcome;
 #[cfg(feature = "crypto")]
 mod jellyfin_settings;
+mod left_name;
 mod library_settings;
 mod library_title;
 mod metadata_profile;
@@ -124,7 +125,7 @@ pub use activity_days::{
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
-    CutoffSweep, LeftBy, LeftName, SetAsideFile, StoredSearchOutcome,
+    CutoffSweep, SetAsideFile, StoredSearchOutcome,
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
@@ -186,6 +187,7 @@ pub use indexer_search_outcome::{
 };
 #[cfg(feature = "crypto")]
 pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
+pub use left_name::{LeftBy, LeftName, LeftNameRepo};
 pub use library_settings::{LibrarySettings, LibrarySettingsRepo, LibrarySettingsUpdate};
 pub use library_title::{LibraryTitleKind, LibraryTitleRepo, NamedTitle};
 pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};

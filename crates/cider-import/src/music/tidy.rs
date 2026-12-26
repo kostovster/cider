@@ -4,7 +4,6 @@
 //! Songs are linked and renamed, never copied, retagged or deleted, and what
 //! else lies in a folder an album leaves goes along.
 
-mod healing;
 mod planning;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,13 +15,14 @@ use cider_core::{Album, MediaType};
 use cider_storage::Storage;
 use jiff::Timestamp;
 
-use self::planning::moves::AlbumMoves;
-use self::planning::{Plan, Planned};
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs;
 use crate::music::folder::ArtistAlbums;
-use crate::music::relocation;
+use crate::music::relocation::{self, Library};
+
+use self::planning::moves::AlbumMoves;
+use self::planning::{Plan, Planned};
 
 /// The library's music folders, and which of them the tidy-up may touch.
 #[derive(Debug, Clone)]
@@ -62,6 +62,13 @@ impl LibraryFolders {
     pub fn case_blind(&self) -> &[PathBuf] {
         &self.case_blind
     }
+
+    fn library(&self) -> Library<'_> {
+        Library {
+            all: &self.all,
+            open: &self.open,
+        }
+    }
 }
 
 /// How the tidy-up left one album.
@@ -74,7 +81,8 @@ pub enum Tidied {
     Moved { songs: usize, files: usize },
     /// Nothing of it changed.
     Stays(Staying),
-    /// A song of it lies in a library folder the tidy-up may not touch.
+    /// A song of it lies in a library folder the tidy-up may not touch, or its
+    /// new folder would.
     LeftOut,
 }
 
@@ -149,7 +157,7 @@ pub async fn album(
     album: &Album,
     at: Timestamp,
 ) -> Result<TidiedAlbum, ImportError> {
-    let leftovers = healing::finish(storage, folders, album.id).await?;
+    let leftovers = relocation::finish(storage, folders.library(), album.id).await?;
     let planned = Planned::read(storage, folders, album).await?;
     let outcome = tidied(storage, folders, planned.plan, at).await?;
     Ok(TidiedAlbum { leftovers, outcome })
@@ -175,12 +183,13 @@ async fn carry_out(
     moves: &AlbumMoves,
     at: Timestamp,
 ) -> Result<Tidied, ImportError> {
-    if let Err(refusal) = relocation::relocate(storage, &folders.open, &moves.first(), at).await {
+    if let Err(refusal) = relocation::relocate(storage, folders.library(), &moves.first(), at).await
+    {
         return moves.refused(refusal).map(Tidied::Stays);
     }
     let recorded = storage.track_files().by_album(moves.album_id()).await?;
     if let Some(second) = moves.second(&recorded)
-        && let Err(refusal) = relocation::relocate(storage, &folders.open, &second, at).await
+        && let Err(refusal) = relocation::relocate(storage, folders.library(), &second, at).await
     {
         tracing::warn!(
             album_id = moves.album_id(),
@@ -189,7 +198,6 @@ async fn carry_out(
             "songs that traded names keep their counted ones until the next run",
         );
     }
-    healing::remove_left_folders(folders, moves.left()).await;
     tracing::info!(
         album_id = moves.album_id(),
         folder = %moves.folder().display(),
@@ -248,12 +256,12 @@ impl<'run> Run<'run> {
         let albums = storage.albums().holding_files().await?;
         let mut leftovers = BTreeMap::new();
         // Before any plan: one album's leftover is an unknown song to another.
-        for &album in &albums {
+        for album in storage.left_names().albums().await? {
             if stopping.load(Ordering::Acquire) {
                 break;
             }
             let _turn = adoptions.turn().await;
-            let finished = healing::finish(storage, folders, album).await?;
+            let finished = relocation::finish(storage, folders.library(), album).await?;
             if 0 < finished {
                 leftovers.insert(album, finished);
             }
@@ -271,7 +279,8 @@ impl<'run> Run<'run> {
 
     /// Tidy up the next album, read again on its turn of the lock, its moves
     /// dated `at`; `None` once the run is over or stopping. Each album is
-    /// answered once, one that stays only after every album that moves.
+    /// answered once, one that stays only after every album that moves: a run
+    /// that stops before leaves it unanswered.
     ///
     /// # Errors
     /// [`ImportError`] when the album's row cannot be read.
@@ -315,12 +324,14 @@ impl<'run> Run<'run> {
     }
 
     fn next_id(&mut self) -> Option<(usize, i64)> {
-        if self.stopping.load(Ordering::Acquire) && !self.albums.is_empty() {
+        let left = self.albums.len().strict_add(self.waiting.len());
+        if self.stopping.load(Ordering::Acquire) && 0 < left {
             tracing::info!(
-                albums = self.albums.len(),
+                albums = left,
                 "the tidy-up of the music folders is stopped; the next run goes on"
             );
             self.albums.clear();
+            self.waiting.clear();
         }
         self.albums.pop_first()
     }

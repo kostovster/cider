@@ -23,11 +23,11 @@ use crate::repo::{
     BrowseSettingsRepo, CleanupRunRepo, CleanupSettingsRepo, CutoffRepo, DownloadHoldRepo,
     DownloadSettingsRepo, EpisodeFileRepo, EpisodeHistoryRepo, EpisodeRepo, GrabHistoryRepo,
     GrabRefusalRepo, GrabTrackRepo, IndexerHealthSettingsRepo, IndexerSearchOutcomeRepo,
-    LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo,
-    MovieRepo, QualityProfileRepo, ReconcileSettingsRepo, RequestRepo, RootFolderRepo,
-    ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo,
-    SitOutRepo, SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo,
-    WebhooksSettingsRepo,
+    LeftNameRepo, LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo,
+    MovieHistoryRepo, MovieRepo, QualityProfileRepo, ReconcileSettingsRepo, RequestRepo,
+    RootFolderRepo, ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo,
+    SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo,
+    TrackRepo, UserRepo, WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
@@ -209,6 +209,12 @@ impl Storage {
     #[must_use]
     pub const fn browse_settings(&self) -> BrowseSettingsRepo<'_> {
         BrowseSettingsRepo::new(&self.pool)
+    }
+
+    /// The old names of albums' files that are still to go from the disk.
+    #[must_use]
+    pub const fn left_names(&self) -> LeftNameRepo<'_> {
+        LeftNameRepo::new(&self.pool)
     }
 
     /// What cider may do with the library's files on disk (the singleton

@@ -261,20 +261,27 @@ impl Shelf {
 
     // The old and the new name of each `moved` and `removed_copy` event.
     pub async fn left_names(&self, album: &Album) -> Vec<(LeftBy, String, String)> {
-        self.storage
-            .activity_events()
-            .left_names(album.id)
-            .await
-            .expect("the events")
-            .iter()
-            .map(|left| {
-                (
-                    left.by,
-                    self.below(Path::new(&left.name)),
-                    self.below(Path::new(&left.stands)),
-                )
-            })
-            .collect()
+        sqlx::query_as::<_, (bool, String, String)>(
+            "SELECT reason = 'moved', detail ->> '$.from',
+                    coalesce(detail ->> '$.to', detail ->> '$.kept')
+               FROM activity_event
+              WHERE subject_kind = 'album' AND subject_id = ?1
+                AND reason IN ('moved', 'removed_copy')
+              ORDER BY id",
+        )
+        .bind(album.id)
+        .fetch_all(self.storage.pool().read())
+        .await
+        .expect("the events")
+        .iter()
+        .map(|(moved, old, new)| {
+            (
+                if *moved { LeftBy::Move } else { LeftBy::Copy },
+                self.below(Path::new(old)),
+                self.below(Path::new(new)),
+            )
+        })
+        .collect()
     }
 
     pub fn below(&self, path: &Path) -> String {

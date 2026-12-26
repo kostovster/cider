@@ -1,15 +1,16 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cider_core::MediaType;
+use cider_core::{MediaType, ReleaseType};
 use cider_storage::test_util::{self, at};
+
+use crate::AdoptionLock;
 
 use super::super::{
     AlbumChange, Example, Layout, LibraryFolders, Names, Run, StayReason, Staying, StayingAlbum,
     preview,
 };
 use super::shelf::{IN_PLACE, Shelf, moved, named};
-use crate::AdoptionLock;
 
 #[tokio::test]
 async fn a_run_gives_every_album_holding_files_a_turn_artist_by_artist() {
@@ -94,6 +95,148 @@ async fn a_run_that_is_stopping_starts_no_album() {
 }
 
 #[tokio::test]
+async fn a_run_that_is_stopping_answers_no_album_that_waits() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let waits = shelf.album(artist, "Swim", 2010).await;
+    shelf.song(&waits, 1, "One", "Caribou/Swim/01.flac").await;
+    shelf.file("Caribou/Swim/02 Unknown.flac", b"unknown");
+    let moves = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(&moves, 1, "One", "Caribou/Andorra/01.flac")
+        .await;
+    let (folders, adoptions) = (shelf.folders().await, AdoptionLock::default());
+    let stopping = AtomicBool::new(false);
+    let mut run = Run::open(&shelf.storage, &folders, &adoptions, &stopping)
+        .await
+        .expect("the run opens");
+
+    let first = run.next_album(at(9_000)).await.expect("the first album");
+    stopping.store(true, Ordering::Release);
+    let second = run.next_album(at(9_000)).await.expect("no album");
+
+    assert_eq!(Some(moves.id), first.map(|turn| turn.album.id));
+    assert!(
+        second.is_none(),
+        "a stop ends the run at once, not after every album that stays: {second:?}",
+    );
+}
+
+// Two editions of one release, each folder with the same cover: the one moves
+// out of the folder the other moves into.
+#[tokio::test]
+async fn a_second_run_leaves_the_cover_an_album_brought_where_another_left_its_equal() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let full = shelf
+        .release(
+            artist,
+            "Swim",
+            2010,
+            ReleaseType::Album,
+            Some("7a44cb00-0000-4000-8000-000000000001"),
+        )
+        .await;
+    let single = shelf
+        .release(
+            artist,
+            "Swim",
+            2010,
+            ReleaseType::Single,
+            Some("7b44cb00-0000-4000-8000-000000000001"),
+        )
+        .await;
+    for (album, number, title, below) in [
+        (
+            &full,
+            1,
+            "One",
+            "Caribou/Swim (2010) [Single]/01 - One.flac",
+        ),
+        (&full, 2, "Two", "Caribou/Swim/02 - Two.flac"),
+        (&single, 1, "One", "Caribou/Swim single/01 - One.flac"),
+    ] {
+        shelf.song(album, number, title, below).await;
+    }
+    for folder in ["Swim (2010) [Single]", "Swim", "Swim single"] {
+        shelf.file(&format!("Caribou/{folder}/cover.jpg"), b"one art");
+    }
+    shelf.run().await;
+    let end = shelf.state().await;
+    assert!(
+        end.files
+            .contains_key("Caribou/Swim (2010) [Single]/cover.jpg"),
+        "the single brought its cover: {end:?}",
+    );
+
+    shelf.run().await;
+
+    assert_eq!(end, shelf.state().await);
+}
+
+#[tokio::test]
+async fn a_second_run_leaves_a_picture_two_folders_link_in_both() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let swim = shelf.album(artist, "Swim", 2010).await;
+    shelf
+        .song(&swim, 1, "Sun", "Caribou/Andorra (2007)/02 - Sun.flac")
+        .await;
+    let andorra = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(
+            &andorra,
+            1,
+            "Melody Day",
+            "Caribou/Andorra/01 - Melody Day.flac",
+        )
+        .await;
+    shelf.file("Caribou/Andorra (2007)/artist.jpg", b"picture");
+    std::fs::hard_link(
+        shelf.path("Caribou/Andorra (2007)/artist.jpg"),
+        shelf.path("Caribou/Andorra/artist.jpg"),
+    )
+    .expect("a second name");
+    shelf.run().await;
+    let end = shelf.state().await;
+    assert!(
+        end.files.contains_key("Caribou/Andorra (2007)/artist.jpg")
+            && end.files.contains_key("Caribou/Swim (2010)/artist.jpg"),
+        "each album has the picture: {end:?}",
+    );
+
+    shelf.run().await;
+
+    assert_eq!(end, shelf.state().await);
+}
+
+#[tokio::test]
+async fn a_picture_put_back_in_a_folder_two_albums_traded_stays() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let swim = shelf.album(artist, "Swim", 2010).await;
+    let andorra = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(&swim, 1, "Odessa", "Caribou/Andorra (2007)/s1.flac")
+        .await;
+    shelf
+        .song(&andorra, 1, "Melody", "Caribou/Swim (2010)/a1.flac")
+        .await;
+    for folder in ["Andorra (2007)", "Swim (2010)"] {
+        shelf.file(&format!("Caribou/{folder}/artist.jpg"), b"the artist");
+    }
+    shelf.run().await;
+    for folder in ["Andorra (2007)", "Swim (2010)"] {
+        shelf.file(&format!("Caribou/{folder}/artist.jpg"), b"the artist");
+    }
+    let before = shelf.state().await;
+
+    shelf.run().await;
+
+    assert_eq!(before, shelf.state().await, "each album keeps its picture");
+}
+
+#[tokio::test]
 async fn a_run_waits_for_its_turn_of_the_lock_and_plans_on_it() {
     let shelf = Shelf::new().await;
     let artist = shelf.artist("Caribou").await;
@@ -110,7 +253,10 @@ async fn a_run_waits_for_its_turn_of_the_lock_and_plans_on_it() {
 
     let (ended, ()) = tokio::join!(run.next_album(at(9_000)), async {
         tokio::task::yield_now().await;
-        assert!(shelf.path("Caribou/Swim/01.flac").exists());
+        assert!(
+            shelf.path("Caribou/Swim/01.flac").exists(),
+            "nothing moves before the run has its turn",
+        );
         // A song lands while the run waits.
         shelf.song(&album, 2, "Sun", "Caribou/Swim/02.flac").await;
         drop(turn);

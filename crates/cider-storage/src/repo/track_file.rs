@@ -16,6 +16,7 @@ use super::convert::{
     datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb_opt, str_to_quality_opt, u64_to_i64,
     unix_to_datetime, write_error,
 };
+use super::left_name::{self, LeftName};
 use super::on_delete::OnDelete;
 use super::track_history::{self, NewTrackHistory};
 use crate::error::StorageError;
@@ -251,50 +252,30 @@ impl<'a> TrackFileRepo<'a> {
     /// [`StorageError::MalformedData`] or [`StorageError::Query`] when a write
     /// fails.
     pub async fn record_settled(&self, unit: &SettledUnit<'_>) -> Result<bool, StorageError> {
+        self.record_relocated(unit, &[]).await
+    }
+
+    /// Record a settled unit whose files left the names `left`, each still to go
+    /// from the disk; one that stands now is to go no longer, whoever left it.
+    /// `false`, writing nothing, when a row changed since read.
+    ///
+    /// # Errors
+    /// [`StorageError`] when a write fails, on a path another row holds
+    /// included; nothing is written then.
+    pub async fn record_relocated(
+        &self,
+        unit: &SettledUnit<'_>,
+        left: &[LeftName],
+    ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let mut unchanged = true;
-        for replacement in unit.replacements {
-            unchanged &= delete_row_with(&mut tx, &replacement.replaced).await?;
-        }
-        for relocation in unit.relocations {
-            unchanged &= relocate_with(
-                &mut *tx,
-                &relocation.file,
-                &relocation.path,
-                relocation.size_bytes,
-                relocation.file.quality,
-            )
-            .await?;
-        }
-        for reassignment in unit.reassignments {
-            unchanged &= reassign_with(&mut tx, reassignment).await?;
-        }
-        for removed in unit.removals {
-            unchanged &= delete_row_with(&mut tx, removed).await?;
-        }
-        if !unchanged {
+        let recorded = settled_with(&mut tx, unit).await?;
+        if recorded {
+            left_name::record_with(&mut tx, unit.album_id, left).await?;
+            tx.commit().await?;
+        } else {
             tx.rollback().await?;
-            return Ok(false);
         }
-        for replacement in unit.replacements {
-            insert_with_history(&mut tx, &replacement.by, TrackHistoryKind::Upgraded).await?;
-        }
-        for file in unit.landed {
-            insert_with_history(&mut tx, file, TrackHistoryKind::Imported).await?;
-        }
-        for settled in unit.settled {
-            activity_event::record_copy_settled(
-                &mut tx,
-                ActivitySubject::Album(unit.album_id),
-                settled,
-                unit.at,
-            )
-            .await?;
-        }
-        if unit.monitors_album {
-            album::set_monitored_with(&mut *tx, unit.album_id, true).await?;
-        }
-        tx.commit().await.map(|()| true).map_err(StorageError::from)
+        Ok(recorded)
     }
 
     /// Record a re-judged set in one transaction, monitoring again an album cider
@@ -761,6 +742,54 @@ impl<'a> TrackFileRepo<'a> {
             grab_id: row.grab_id,
         })
     }
+}
+
+async fn settled_with(
+    conn: &mut SqliteConnection,
+    unit: &SettledUnit<'_>,
+) -> Result<bool, StorageError> {
+    let mut unchanged = true;
+    for replacement in unit.replacements {
+        unchanged &= delete_row_with(&mut *conn, &replacement.replaced).await?;
+    }
+    for relocation in unit.relocations {
+        unchanged &= relocate_with(
+            &mut *conn,
+            &relocation.file,
+            &relocation.path,
+            relocation.size_bytes,
+            relocation.file.quality,
+        )
+        .await?;
+    }
+    for reassignment in unit.reassignments {
+        unchanged &= reassign_with(&mut *conn, reassignment).await?;
+    }
+    for removed in unit.removals {
+        unchanged &= delete_row_with(&mut *conn, removed).await?;
+    }
+    if !unchanged {
+        return Ok(false);
+    }
+    for replacement in unit.replacements {
+        insert_with_history(&mut *conn, &replacement.by, TrackHistoryKind::Upgraded).await?;
+    }
+    for file in unit.landed {
+        insert_with_history(&mut *conn, file, TrackHistoryKind::Imported).await?;
+    }
+    for settled in unit.settled {
+        activity_event::record_copy_settled(
+            &mut *conn,
+            ActivitySubject::Album(unit.album_id),
+            settled,
+            unit.at,
+        )
+        .await?;
+    }
+    if unit.monitors_album {
+        album::set_monitored_with(&mut *conn, unit.album_id, true).await?;
+    }
+    Ok(true)
 }
 
 async fn insert_with_history(

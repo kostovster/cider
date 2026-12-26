@@ -31,9 +31,7 @@ pub enum StorageError {
     /// What was committed could not be brought onto the disk for good.
     #[error("sync {}: {source}", path.display())]
     MakeDurable {
-        /// The file the disk did not sync.
         path: PathBuf,
-        /// The underlying I/O error.
         #[source]
         source: io::Error,
     },

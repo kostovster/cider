@@ -2,15 +2,15 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cider_core::Album;
-use cider_storage::DB_FILE_NAME;
 use cider_storage::test_util::at;
+
+use crate::fs::cut;
+use crate::music::relocation::{finish, relocate};
 
 use super::super::planning::moves::AlbumMoves;
 use super::super::planning::{Plan, Planned};
-use super::super::{StayReason, Staying, Tidied, TidiedAlbum, carry_out, healing};
+use super::super::{StayReason, Staying, Tidied, TidiedAlbum, carry_out};
 use super::shelf::{IN_PLACE, Shelf, State, moved, named};
-use crate::fs::cut;
-use crate::music::relocation::relocate;
 
 const OLD_NAMES: [&str; 6] = [
     "Caribou/Swim/01.flac",
@@ -74,16 +74,20 @@ struct Trace {
 impl Trace {
     async fn read() -> Self {
         let (shelf, album) = swim().await;
-        let moves = moves(&shelf, &album).await;
-        let roots = [shelf.root.clone()];
-        let steps = cut::trace_of(relocate(&shelf.storage, &roots, &moves.first(), at(9_000)))
-            .await
-            .iter()
-            .map(|path| match path.strip_prefix(&shelf.root) {
-                Ok(below) => below.to_path_buf(),
-                Err(_outside) => PathBuf::from("the database"),
-            })
-            .collect();
+        let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+        let steps = cut::trace_of(relocate(
+            &shelf.storage,
+            open.library(),
+            &moves.first(),
+            at(9_000),
+        ))
+        .await
+        .iter()
+        .map(|path| match path.strip_prefix(&shelf.root) {
+            Ok(below) => below.to_path_buf(),
+            Err(_outside) => PathBuf::from("the database"),
+        })
+        .collect();
         Self {
             steps,
             recorded_at: Self::steps_before_the_record().await,
@@ -95,11 +99,10 @@ impl Trace {
         loop {
             let (shelf, album) = swim().await;
             let before = shelf.rows().await;
-            let moves = moves(&shelf, &album).await;
-            let roots = [shelf.root.clone()];
+            let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
             cut::after(
                 steps,
-                relocate(&shelf.storage, &roots, &moves.first(), at(9_000)),
+                relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
             )
             .await;
             if before != shelf.rows().await {
@@ -109,24 +112,19 @@ impl Trace {
         }
     }
 
-    // Each path when it is first worked on, the record between them.
-    fn story(&self) -> Vec<&str> {
+    // Each path worked on before the record, once.
+    fn before_the_record(&self) -> Vec<&str> {
         let mut told = BTreeSet::new();
-        let mut story = Vec::new();
-        for (step, path) in self.steps.iter().enumerate() {
-            if step == self.recorded_at {
-                story.push("the record");
-            }
-            if told.insert(path) {
-                story.push(path.to_str().expect("a plain name"));
-            }
-        }
-        story
+        self.steps[..self.recorded_at]
+            .iter()
+            .filter(|path| told.insert(*path))
+            .map(|path| path.to_str().expect("a plain name"))
+            .collect()
     }
 }
 
 #[tokio::test]
-async fn a_new_name_is_kept_before_the_record_and_the_record_before_an_old_name_goes() {
+async fn every_new_name_is_kept_before_the_record() {
     let trace = Trace::read().await;
 
     assert_eq!(
@@ -138,19 +136,111 @@ async fn a_new_name_is_kept_before_the_record_and_the_record_before_an_old_name_
                 "",
                 "Caribou/Swim (2010)/art",
                 "Caribou/Swim (2010)/scans",
-                "the record",
-                "the database",
-                "Caribou/Swim/art/disc.jpg",
-                "Caribou/Swim/back.jpg",
-                "Caribou/Swim/scans/cover.jpg",
-                "Caribou/Swim/scans/second.flac",
-                "Caribou/Swim/01.flac",
-                "Caribou/Swim/02.flac",
             ],
         ]
         .concat(),
-        trace.story(),
+        trace.before_the_record(),
     );
+}
+
+#[tokio::test]
+async fn no_old_name_goes_before_the_record_is_kept_nor_is_forgotten_before_its_going_is() {
+    let trace = Trace::read().await;
+    let mut gone = Vec::new();
+    for steps in trace.recorded_at..=trace.steps.len() {
+        let (shelf, album) = swim().await;
+        let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+        cut::after(
+            steps,
+            relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+        )
+        .await;
+        let done = &trace.steps[..steps];
+        let standing = OLD_NAMES.iter().filter(|name| shelf.path(name).exists());
+        let standing = standing.count();
+        if done.iter().all(|path| path != Path::new("the database")) {
+            assert_eq!(OLD_NAMES.len(), standing, "{done:?}");
+        }
+        let to_go = shelf.storage.left_names().of_album(album.id).await;
+        let to_go = to_go.expect("the names").len();
+        assert_eq!(
+            if steps < trace.steps.len() {
+                OLD_NAMES.len()
+            } else {
+                0
+            },
+            to_go,
+            "{done:?}",
+        );
+        gone.push(OLD_NAMES.len().strict_sub(standing));
+    }
+
+    assert!(gone.is_sorted(), "{gone:?}: no name comes back");
+    assert_eq!(
+        Some(Path::new("Caribou")),
+        trace.steps.last().map(PathBuf::as_path),
+        "the folder the album's old one went from is kept last",
+    );
+}
+
+#[tokio::test]
+async fn old_names_a_power_cut_brings_back_go_again() {
+    let steps = Trace::read().await.steps.len();
+    let (shelf, album) = swim().await;
+    let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+    // The disk refuses to keep that the old names went.
+    cut::failing(
+        steps.strict_sub(1),
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await
+    .expect("the album is moved");
+    assert_eq!(
+        named(&[&NEW_NAMES[..], &[EQUAL]].concat()),
+        shelf.names(),
+        "every old name went",
+    );
+    for (old, new) in [
+        (OLD_NAMES[0], NEW_NAMES[0]),
+        (OLD_NAMES[3], NEW_NAMES[2]),
+        (OLD_NAMES[5], NEW_NAMES[1]),
+    ] {
+        let old = shelf.path(old);
+        std::fs::create_dir_all(old.parent().expect("a folder")).expect("mkdir");
+        std::fs::hard_link(shelf.path(new), old).expect("it is back");
+    }
+
+    assert_eq!(
+        TidiedAlbum {
+            leftovers: 3,
+            ..IN_PLACE
+        },
+        shelf.tidy(&album).await,
+    );
+
+    assert_eq!(end_of_a_whole_turn().await, shelf.state().await);
+    let again = cut::trace_of(finish(&shelf.storage, open.library(), album.id)).await;
+    assert_eq!(Vec::<PathBuf>::new(), again, "nothing is left to go");
+}
+
+#[tokio::test]
+async fn old_names_a_power_cut_forgot_were_gone_are_only_forgotten_again() {
+    let steps = Trace::read().await.steps.len();
+    let (shelf, album) = swim().await;
+    let (moves, open) = (moves(&shelf, &album).await, shelf.folders().await);
+    cut::after(
+        steps.strict_sub(1),
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await;
+    let before = shelf.state().await;
+    assert_eq!(end_of_a_whole_turn().await, before, "every old name went");
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert_eq!(before, shelf.state().await);
+    let left = shelf.storage.left_names().albums().await;
+    assert_eq!(Vec::<i64>::new(), left.expect("the names"));
 }
 
 #[tokio::test]
@@ -189,27 +279,6 @@ async fn a_folder_the_disk_does_not_keep_leaves_the_album_as_it_was() {
     }
 }
 
-// The database's WAL under another name, and in its place a device no sync of
-// succeeds: SQLite goes on with the file it has open.
-struct UnkeptDatabase {
-    wal: PathBuf,
-    aside: PathBuf,
-}
-
-impl UnkeptDatabase {
-    fn of(shelf: &Shelf) -> Self {
-        let wal = shelf.storage.data_dir().join(format!("{DB_FILE_NAME}-wal"));
-        let aside = wal.with_extension("aside");
-        std::fs::rename(&wal, &aside).expect("the WAL goes aside");
-        std::os::unix::fs::symlink("/dev/null", &wal).expect("a symlink");
-        Self { wal, aside }
-    }
-
-    fn mend(self) {
-        std::fs::rename(self.aside, self.wal).expect("the WAL is back");
-    }
-}
-
 async fn end_of_a_whole_turn() -> State {
     let (shelf, album) = swim().await;
     shelf.tidy(&album).await;
@@ -221,14 +290,26 @@ async fn a_record_the_disk_does_not_keep_lets_no_old_name_go_until_the_next_turn
     let (shelf, album) = swim().await;
     let (audio, before) = (shelf.audio().await, shelf.names());
     let moves = moves(&shelf, &album).await;
-    let (roots, open) = ([shelf.root.clone()], shelf.folders().await);
-    let unkept = UnkeptDatabase::of(&shelf);
-
-    relocate(&shelf.storage, &roots, &moves.first(), at(9_000))
+    let open = shelf.folders().await;
+    let refused = Trace::read()
         .await
-        .expect("the album is moved");
-    let finished = healing::finish(&shelf.storage, &open, album.id).await;
-    unkept.mend();
+        .steps
+        .iter()
+        .position(|path| path == Path::new("the database"))
+        .expect("the record is kept");
+
+    cut::failing(
+        refused,
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await
+    .expect("the album is moved");
+    // Past the look at each old name.
+    let finished = cut::failing(
+        OLD_NAMES.len(),
+        finish(&shelf.storage, open.library(), album.id),
+    )
+    .await;
 
     assert_eq!(0, finished.expect("storage answers"));
     assert_eq!(audio, shelf.audio().await);
@@ -257,16 +338,16 @@ async fn the_record_is_kept_once_before_the_old_names_a_stop_left_go() {
     let (shelf, album) = swim().await;
     let recorded_at = Trace::steps_before_the_record().await;
     let whole = moves(&shelf, &album).await;
-    let (roots, open) = ([shelf.root.clone()], shelf.folders().await);
+    let open = shelf.folders().await;
     let stopped = cut::after(
         recorded_at,
-        relocate(&shelf.storage, &roots, &whole.first(), at(9_000)),
+        relocate(&shelf.storage, open.library(), &whole.first(), at(9_000)),
     )
     .await;
-    assert!(stopped.is_none());
+    assert!(stopped.is_none(), "the move is stopped before its end");
 
-    let finishing = cut::trace_of(healing::finish(&shelf.storage, &open, album.id)).await;
-    let again = cut::trace_of(healing::finish(&shelf.storage, &open, album.id)).await;
+    let finishing = cut::trace_of(finish(&shelf.storage, open.library(), album.id)).await;
+    let again = cut::trace_of(finish(&shelf.storage, open.library(), album.id)).await;
 
     let kept = |steps: &[PathBuf]| -> Vec<usize> {
         steps
@@ -278,6 +359,6 @@ async fn the_record_is_kept_once_before_the_old_names_a_stop_left_go() {
     };
     // Each of the names is looked at once before.
     assert_eq!(vec![OLD_NAMES.len()], kept(&finishing), "{finishing:?}");
-    assert_eq!(Vec::<usize>::new(), kept(&again), "nothing is left to go");
+    assert_eq!(Vec::<PathBuf>::new(), again, "nothing is left to go");
     assert_eq!(end_of_a_whole_turn().await, shelf.state().await);
 }

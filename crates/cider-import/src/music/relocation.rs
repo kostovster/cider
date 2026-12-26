@@ -1,12 +1,15 @@
 //! Giving an album's recorded files new names, all of them or none: each is
 //! linked under its new name, recorded there, and only then loses the old one.
 
+mod healing;
+
 use std::collections::BTreeSet;
-use std::error::Error as _;
 use std::path::{Path, PathBuf};
 
 use cider_core::TrackFile;
-use cider_storage::{CopySettled, Relocation, SettledUnit, Storage, StorageError};
+use cider_storage::{
+    CopySettled, LeftBy, LeftName, Relocation, SettledUnit, Storage, StorageError,
+};
 use jiff::Timestamp;
 
 use crate::error::ImportError;
@@ -16,7 +19,8 @@ use crate::fs::prune::EmptiedFolder;
 use crate::fs::{self, FileOpError};
 use crate::{landing, place};
 
-/// One album's files to move, and what goes with them.
+pub use self::healing::{Library, finish};
+
 pub struct Relocating<'album> {
     pub album_id: i64,
     /// Every recorded file of the album, as the caller read it.
@@ -42,8 +46,7 @@ pub enum Companion {
 }
 
 impl Companion {
-    /// The name it has before the move.
-    pub fn old_name(&self) -> &Path {
+    fn old_name(&self) -> &Path {
         match self {
             Self::Goes { from, .. } => from,
             Self::Copy(Duplicate { copy, .. }) => copy,
@@ -54,6 +57,20 @@ impl Companion {
         match self {
             Self::Goes { to, .. } => to,
             Self::Copy(Duplicate { kept, .. }) => kept,
+        }
+    }
+
+    fn left(&self) -> LeftName {
+        let name = self.old_name();
+        // A song goes along only as a second name of its own file.
+        let is_song = || fs::prune::is_media_name(&name.to_string_lossy());
+        LeftName {
+            name: name.to_path_buf(),
+            stands: self.kept_name().to_path_buf(),
+            by: match self {
+                Self::Copy(_) if !is_song() => LeftBy::Copy,
+                Self::Goes { .. } | Self::Copy(_) => LeftBy::Move,
+            },
         }
     }
 
@@ -71,7 +88,6 @@ impl Companion {
     }
 }
 
-/// Why an album's files kept their names.
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
     #[error("a file it moves is gone")]
@@ -96,55 +112,47 @@ pub enum Refusal {
     Record(#[source] StorageError),
 }
 
-/// Move the album's songs to their new names inside `roots` and take its
-/// companions along; an old name that cannot be removed afterwards is only
-/// logged. A power cut leaves each row naming a file that holds its audio.
+impl Relocating<'_> {
+    // What it leaves, the songs last.
+    fn left(&self) -> Vec<LeftName> {
+        self.companions
+            .iter()
+            .map(Companion::left)
+            .chain(self.songs.iter().map(|song| LeftName {
+                name: PathBuf::from(&song.file.path),
+                stands: song.to.to_path_buf(),
+                by: LeftBy::Move,
+            }))
+            .collect()
+    }
+}
+
+/// Move the album's songs to their new names inside the open folders of
+/// `library`, take its companions along and remove the folders that leaves with
+/// nothing in them; an old name the disk does not give up is still to go. A
+/// power cut leaves each row naming a file that holds its audio.
 ///
 /// # Errors
-/// [`Refusal`], with every file under its old name alone and every row as it
-/// was.
+/// [`Refusal`], with every row as it was and the new names this move made gone
+/// again; one that linked a file of the album before it stands.
 pub async fn relocate(
     storage: &Storage,
-    roots: &[PathBuf],
+    library: Library<'_>,
     moving: &Relocating<'_>,
     at: Timestamp,
 ) -> Result<(), Refusal> {
     let mut placed = Vec::new();
-    match place_and_record(storage, roots, moving, at, &mut placed).await {
-        Ok(()) => {
-            if record_is_durable(storage, moving.album_id).await {
-                leave(roots, moving).await;
-            }
-            Ok(())
-        }
-        Err(refusal) => {
-            withdraw(roots, moving.album_id, placed).await;
-            Err(refusal)
-        }
-    }
-}
-
-/// Bring what is recorded of `album_id` onto the disk for good, which an old
-/// name of its files must wait for; `false`, logged, when the disk refuses.
-pub async fn record_is_durable(storage: &Storage, album_id: i64) -> bool {
-    let durable = make_durable(storage).await;
-    if let Err(err) = &durable {
+    let recorded = place_and_record(storage, library.open, moving, at, &mut placed).await;
+    if recorded.is_err() {
+        withdraw(library.open, moving.album_id, placed).await;
+    } else if let Err(err) = finish(storage, library, moving.album_id).await {
         tracing::warn!(
-            album_id,
+            album_id = moving.album_id,
             error = %err,
-            "the old names of an album's files stay: its record is not on the disk for good",
+            "the old names of an album's files are still to go",
         );
     }
-    durable.is_ok()
-}
-
-async fn make_durable(storage: &Storage) -> Result<(), ImportError> {
-    #[cfg(test)]
-    fs::cut::step(storage.data_dir()).await?;
-    storage
-        .make_commits_durable()
-        .await
-        .map_err(ImportError::from)
+    recorded
 }
 
 async fn place_and_record<'album>(
@@ -159,28 +167,32 @@ async fn place_and_record<'album>(
     record(storage, moving, at).await
 }
 
-struct Placed<'album> {
+// A file and the new name it is linked under.
+#[derive(Clone, Copy)]
+struct Link<'album> {
     from: &'album Path,
     to: &'album Path,
-    // The folders made for the name, or its own when a stopped move had placed it.
-    folder: Option<EmptiedFolder>,
 }
 
-fn links<'album>(moving: &Relocating<'album>) -> Vec<(&'album Path, &'album Path)> {
-    moving
-        .songs
+// A link the move made, and the folders made for it.
+struct Placed<'album> {
+    link: Link<'album>,
+    made: Option<EmptiedFolder>,
+}
+
+fn links<'album>(moving: &Relocating<'album>) -> Vec<Link<'album>> {
+    let songs = moving.songs.iter().map(|song| Link {
+        from: Path::new(&song.file.path),
+        to: song.to,
+    });
+    let companions = moving
+        .companions
         .iter()
-        .map(|song| (Path::new(&song.file.path), song.to))
-        .chain(
-            moving
-                .companions
-                .iter()
-                .filter_map(|companion| match companion {
-                    Companion::Goes { from, to } => Some((from.as_path(), to.as_path())),
-                    Companion::Copy(_) => None,
-                }),
-        )
-        .collect()
+        .filter_map(|companion| match companion {
+            Companion::Goes { from, to } => Some(Link { from, to }),
+            Companion::Copy(_) => None,
+        });
+    songs.chain(companions).collect()
 }
 
 async fn place<'album>(
@@ -188,7 +200,8 @@ async fn place<'album>(
     moving: &Relocating<'album>,
     placed: &mut Vec<Placed<'album>>,
 ) -> Result<(), Refusal> {
-    for (from, to) in links(moving) {
+    for link in links(moving) {
+        let Link { from, to } = link;
         let Linked { made } = fs::links::link(roots.to_vec(), from.to_path_buf(), to.to_path_buf())
             .await
             .map_err(|refusal| match refusal {
@@ -200,13 +213,16 @@ async fn place<'album>(
                     source,
                 },
             })?;
-        let folder = to.parent().unwrap_or(to).to_path_buf();
-        let top = made.map_or_else(|| Some(folder.clone()), |made| made.into_iter().next());
-        placed.push(Placed {
-            from,
-            to,
-            folder: top.map(|top| EmptiedFolder::new(folder, top)),
-        });
+        // A name that stood before is not the move's to take back.
+        if let Some(made) = made {
+            placed.push(Placed {
+                link,
+                made: made
+                    .into_iter()
+                    .next()
+                    .map(|top| EmptiedFolder::new(to.parent().unwrap_or(to).to_path_buf(), top)),
+            });
+        }
     }
     Ok(())
 }
@@ -273,72 +289,47 @@ async fn record(storage: &Storage, moving: &Relocating<'_>, at: Timestamp) -> Re
         });
     }
     settled.extend(moving.companions.iter().map(Companion::settled));
+    let unit = SettledUnit {
+        album_id: moving.album_id,
+        landed: &[],
+        replacements: &[],
+        relocations: &relocations,
+        reassignments: &[],
+        removals: &[],
+        settled: &settled,
+        monitors_album: false,
+        at,
+    };
     storage
         .track_files()
-        .record_settled(&SettledUnit {
-            album_id: moving.album_id,
-            landed: &[],
-            replacements: &[],
-            relocations: &relocations,
-            reassignments: &[],
-            removals: &[],
-            settled: &settled,
-            monitors_album: false,
-            at,
-        })
+        .record_relocated(&unit, &moving.left())
         .await
         .map_err(Refusal::Record)?
         .then_some(())
         .ok_or(Refusal::Changed)
 }
 
-async fn leave(roots: &[PathBuf], moving: &Relocating<'_>) {
-    for companion in moving.companions {
-        let removed = match companion {
-            Companion::Goes { from, to } => remove_name(roots, from, to).await,
-            Companion::Copy(duplicate) => {
-                fs::delete::delete_equal_copy(roots.to_vec(), duplicate.clone()).await
-            }
-        };
-        warn_if_left(moving.album_id, companion.old_name(), removed);
-    }
-    for SongMove { file, to } in &moving.songs {
-        let old = Path::new(&file.path);
-        warn_if_left(moving.album_id, old, remove_name(roots, old, to).await);
-    }
-}
-
-// Every new name goes while it links the file it was made for, and so does each
-// folder that leaves empty: the last made first, since it may lie in an earlier
-// one.
+// Every name the move made goes while it links the file it was made for, and so
+// does each folder that leaves empty: the last made first, since it may lie in
+// an earlier one.
 async fn withdraw(roots: &[PathBuf], album_id: i64, placed: Vec<Placed<'_>>) {
     let mut folders = Vec::new();
-    for Placed { from, to, folder } in placed.into_iter().rev() {
-        warn_if_left(album_id, to, remove_name(roots, to, from).await);
-        folders.extend(folder);
+    for Placed { link, made } in placed.into_iter().rev() {
+        let (name, kept) = (link.to.to_path_buf(), link.from.to_path_buf());
+        let removed = fs::delete::delete_second_name(roots.to_vec(), name, kept).await;
+        if !matches!(removed, Ok(true)) {
+            tracing::warn!(
+                album_id,
+                name = %link.to.display(),
+                error = removed.err().map(tracing::field::display),
+                "a name made for an album that stays could not be taken back",
+            );
+        }
+        folders.extend(made);
     }
     if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), folders).await {
         tracing::warn!(album_id, error = %err, "a folder made for an album that stays could not be removed");
     }
-}
-
-async fn remove_name(roots: &[PathBuf], name: &Path, kept: &Path) -> Result<bool, FileOpError> {
-    fs::delete::delete_second_name(roots.to_vec(), name.to_path_buf(), kept.to_path_buf()).await
-}
-
-fn warn_if_left(album_id: i64, name: &Path, removed: Result<bool, FileOpError>) {
-    let error = match removed {
-        Ok(true) => return,
-        Ok(false) => None,
-        Err(err) => Some(err),
-    };
-    tracing::warn!(
-        album_id,
-        name = %name.display(),
-        error = error.as_ref().map(tracing::field::display),
-        cause = error.as_ref().and_then(|err| err.source()).map(tracing::field::display),
-        "a second name of an album's file stays",
-    );
 }
 
 fn named(files: &[TrackFile]) -> BTreeSet<(i64, &str)> {
