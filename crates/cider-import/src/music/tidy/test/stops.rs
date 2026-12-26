@@ -3,11 +3,25 @@ use std::collections::BTreeSet;
 use cider_core::{Album, MediaType};
 use cider_storage::test_util::{self, at};
 
+use super::super::planning::moves::AlbumMoves;
 use super::super::planning::{Plan, Planned};
-use super::super::{StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out};
+use super::super::{
+    LibraryFolders, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out,
+};
 use super::shelf::{IN_PLACE, Shelf, moved, named};
 use crate::fs::cut;
 use crate::music::relocation::{Refusal, relocate};
+
+async fn moves_of(shelf: &Shelf, folders: &LibraryFolders, album: &Album) -> AlbumMoves {
+    match Planned::read(&shelf.storage, folders, album)
+        .await
+        .expect("the plan")
+        .plan
+    {
+        Plan::Moves(moves) => moves,
+        _other => panic!("the album has moves"),
+    }
+}
 
 async fn swim(shelf: &Shelf) -> Album {
     let artist = shelf.artist("Caribou").await;
@@ -197,13 +211,7 @@ async fn an_album_whose_rows_changed_since_its_plan_stays_until_the_next_turn() 
     let shelf = Shelf::new().await;
     let album = swim(&shelf).await;
     let folders = shelf.folders().await;
-    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
-        .await
-        .expect("the plan")
-        .plan
-    else {
-        panic!("the album has moves");
-    };
+    let moves = moves_of(&shelf, &folders, &album).await;
     shelf.song(&album, 3, "Kaili", "Caribou/Swim/03.flac").await;
     let before = shelf.state().await;
 
@@ -223,28 +231,28 @@ async fn an_album_whose_rows_changed_since_its_plan_stays_until_the_next_turn() 
 }
 
 #[tokio::test]
-async fn a_refused_move_takes_back_what_a_stopped_one_had_placed_too() {
+async fn a_refused_move_leaves_a_new_name_a_stop_left_until_a_later_run_takes_it_over() {
     let shelf = Shelf::new().await;
     let album = swim(&shelf).await;
-    let before = shelf.state().await;
     let cut_off = cut::after(
         // Past both links, before the record.
         steps_until_linked().await,
         tidy_album(&shelf.storage, &shelf.folders().await, &album, at(9_000)),
     )
     .await;
-    assert!(cut_off.is_none());
-    assert!(shelf.path("Caribou/Swim (2010)/02 - Sun.flac").exists());
+    assert!(cut_off.is_none(), "the move is stopped before its end");
+    let new_names = [
+        "Caribou/Swim (2010)/01 - Odessa.flac",
+        "Caribou/Swim (2010)/02 - Sun.flac",
+    ];
+    assert!(
+        named(&new_names).is_subset(&shelf.names()),
+        "both songs are linked"
+    );
     let folders = shelf.folders().await;
-    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
-        .await
-        .expect("the plan")
-        .plan
-    else {
-        panic!("the album has moves");
-    };
-    std::fs::remove_file(shelf.path("Caribou/Swim/02.flac")).expect("a song goes");
-    std::fs::remove_file(shelf.path("Caribou/Swim (2010)/02 - Sun.flac")).expect("and its link");
+    let moves = moves_of(&shelf, &folders, &album).await;
+    std::fs::rename(shelf.path("Caribou/Swim/02.flac"), shelf.path("aside")).expect("a song goes");
+    let before = shelf.state().await;
 
     let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
 
@@ -252,9 +260,40 @@ async fn a_refused_move_takes_back_what_a_stopped_one_had_placed_too() {
         matches!(refused, Err(Refusal::SourceGone(_))),
         "{refused:?}"
     );
-    let mut expected = before;
-    expected.files.remove("Caribou/Swim/02.flac");
-    assert_eq!(expected, shelf.state().await);
+    assert_eq!(
+        before,
+        shelf.state().await,
+        "the stopped move's names stand"
+    );
+    std::fs::rename(shelf.path("aside"), shelf.path("Caribou/Swim/02.flac")).expect("it is back");
+    assert_eq!(moved(2, 0), shelf.tidy(&album).await);
+    assert_eq!(named(&new_names), shelf.names());
+}
+
+#[tokio::test]
+async fn a_refused_move_leaves_a_name_that_linked_a_file_of_the_album_before() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/cover.jpg", b"art");
+    shelf.file("Caribou/Swim/scans/back.jpg", b"back");
+    std::fs::create_dir_all(shelf.path("Caribou/Swim (2010)")).expect("mkdir");
+    std::fs::hard_link(
+        shelf.path("Caribou/Swim/cover.jpg"),
+        shelf.path("Caribou/Swim (2010)/cover.jpg"),
+    )
+    .expect("one cover in both folders");
+    let folders = shelf.folders().await;
+    let moves = moves_of(&shelf, &folders, &album).await;
+    std::fs::remove_file(shelf.path("Caribou/Swim/scans/back.jpg")).expect("a picture goes");
+    let before = shelf.state().await;
+
+    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+
+    assert!(
+        matches!(refused, Err(Refusal::SourceGone(_))),
+        "{refused:?}"
+    );
+    assert_eq!(before, shelf.state().await);
 }
 
 #[tokio::test]
@@ -264,13 +303,7 @@ async fn a_refused_move_leaves_no_folder_it_made_below_another() {
     shelf.file("Caribou/Swim/scans/back.jpg", b"back");
     shelf.file("Caribou/Swim/scans/cover.jpg", b"cover");
     let folders = shelf.folders().await;
-    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
-        .await
-        .expect("the plan")
-        .plan
-    else {
-        panic!("the album has moves");
-    };
+    let moves = moves_of(&shelf, &folders, &album).await;
     std::fs::remove_file(shelf.path("Caribou/Swim/scans/cover.jpg")).expect("a picture goes");
     let before = shelf.state().await;
 
