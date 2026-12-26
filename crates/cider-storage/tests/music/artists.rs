@@ -705,7 +705,7 @@ async fn artist_delete_removes_the_row() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let id = seed_artist(&storage, ARTIST_MB, "Radiohead").await;
     let repo = storage.artists();
-    repo.delete(id).await.expect("delete");
+    let _ = repo.delete(id).await.expect("delete");
     assert_eq!(None, repo.by_id(id).await.expect("by_id"));
 }
 

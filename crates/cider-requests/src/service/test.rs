@@ -257,7 +257,8 @@ impl LibraryRows {
 
     async fn delete_movie(&self, tmdb_id: TmdbId) {
         let id = self.movie_id(tmdb_id).await.expect("movie row");
-        self.storage
+        let _ = self
+            .storage
             .movies()
             .delete(id)
             .await
@@ -266,7 +267,8 @@ impl LibraryRows {
 
     async fn delete_series(&self, tvdb_id: TvdbId) {
         let id = self.series_id(tvdb_id).await.expect("series row");
-        self.storage
+        let _ = self
+            .storage
             .series()
             .delete(id)
             .await

@@ -1026,7 +1026,7 @@ async fn delete_removes_the_row() {
         .create(&sample(550, "Fight Club", root, profile))
         .await
         .expect("create");
-    repo.delete(created.id).await.expect("delete");
+    let _ = repo.delete(created.id).await.expect("delete");
     assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
 }
 
@@ -1064,7 +1064,7 @@ async fn a_movie_delete_that_fails_leaves_its_grabs_and_blocklist_rows_as_they_w
     let after_failure = grab_rows::read_back(&storage).await;
     grab_rows::clear_delete_fault(&storage, "movies").await;
 
-    storage
+    let _ = storage
         .movies()
         .delete(doomed)
         .await

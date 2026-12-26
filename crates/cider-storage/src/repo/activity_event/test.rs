@@ -273,17 +273,17 @@ async fn deleting_a_title_deletes_its_subjects_events_through_the_cascade() {
         auto_unmonitor(&storage, subject, 500).await;
     }
 
-    storage
+    let _ = storage
         .movies()
         .delete(library.movie)
         .await
         .expect("delete the movie");
-    storage
+    let _ = storage
         .series()
         .delete(library.series)
         .await
         .expect("delete the series, cascading to its season and episode");
-    storage
+    let _ = storage
         .artists()
         .delete(library.artist)
         .await
@@ -305,7 +305,7 @@ async fn deleting_one_album_leaves_its_siblings_events() {
     auto_unmonitor(&storage, ActivitySubject::Album(library.album), 500).await;
     auto_unmonitor(&storage, ActivitySubject::Album(sibling), 600).await;
 
-    storage
+    let _ = storage
         .albums()
         .delete(library.album)
         .await

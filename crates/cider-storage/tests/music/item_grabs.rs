@@ -495,7 +495,7 @@ where
 #[tokio::test]
 async fn an_album_delete_retires_its_open_item_grab_with_no_blocklist_entry_or_failed_row() {
     let retired = retired_item_grab(|storage, _kept, removed| async move {
-        storage
+        let _ = storage
             .albums()
             .delete(removed)
             .await

@@ -1468,7 +1468,8 @@ async fn a_waiting_request_and_one_whose_title_is_gone_just_go() {
     let movie = home.movie(false).await;
     let orphan = home.ask(home.member, movie_target(), None).await;
     home.approve(orphan, added(movie)).await;
-    home.storage
+    let _ = home
+        .storage
         .movies()
         .delete(movie)
         .await
@@ -1493,7 +1494,8 @@ async fn a_title_added_again_by_hand_since_is_left_alone() {
     let movie = home.movie(false).await;
     let request = home.ask(home.member, movie_target(), None).await;
     home.approve(request, added(movie)).await;
-    home.storage
+    let _ = home
+        .storage
         .movies()
         .delete(movie)
         .await

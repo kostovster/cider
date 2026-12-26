@@ -63,7 +63,7 @@ async fn an_artist_delete_that_fails_leaves_its_albums_grab_rows_as_they_were() 
     let after_failure = grab_rows::read_back(&storage).await;
     grab_rows::clear_delete_fault(&storage, "artists").await;
 
-    storage
+    let _ = storage
         .artists()
         .delete(library.doomed_artist)
         .await
@@ -91,7 +91,7 @@ async fn an_album_delete_that_fails_leaves_its_grab_rows_as_they_were() {
     let after_failure = grab_rows::read_back(&storage).await;
     grab_rows::clear_delete_fault(&storage, "albums").await;
 
-    storage
+    let _ = storage
         .albums()
         .delete(doomed)
         .await
@@ -150,14 +150,14 @@ async fn an_operator_album_delete_remembers_its_release_group_for_its_artist() {
     let meddle = seed_album(&storage, artist, SECOND_ALBUM_MB, "Meddle").await;
     let theirs = seed_album(&storage, other, THIRD_ALBUM_MB, "Camembert").await;
     for album in [animals, untagged, meddle, theirs] {
-        storage
+        let _ = storage
             .albums()
             .delete_by_operator(album)
             .await
             .expect("delete");
     }
     let again = seed_album(&storage, artist, ALBUM_MB, "Animals").await;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(again)
         .await
@@ -191,7 +191,7 @@ async fn a_plain_album_delete_remembers_no_release_group() {
     let artist = seed_artist(&storage, ARTIST_MB, "Pink Floyd").await;
     let animals = seed_album(&storage, artist, ALBUM_MB, "Animals").await;
 
-    storage
+    let _ = storage
         .albums()
         .delete(animals)
         .await
@@ -251,13 +251,13 @@ async fn an_artist_delete_forgets_its_deleted_release_groups() {
         .expect("artist")
         .id;
     let animals = seed_album(&storage, artist, ALBUM_MB, "Animals").await;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(animals)
         .await
         .expect("delete album");
 
-    storage
+    let _ = storage
         .artists()
         .delete(artist)
         .await
@@ -300,12 +300,12 @@ async fn only_the_operators_artist_delete_records_the_artist_as_removed() {
     let rolled_back = add_artist(&storage, fixtures, SECOND_ARTIST_MB, "Rolled Back").await;
     seed_album(&storage, rolled_back, SECOND_ALBUM_MB, "Added and Removed").await;
 
-    storage
+    let _ = storage
         .artists()
         .delete_by_operator(deleted)
         .await
         .expect("the operator's delete");
-    storage
+    let _ = storage
         .artists()
         .delete(rolled_back)
         .await
@@ -334,19 +334,19 @@ async fn a_removed_artist_or_release_group_reads_removed_until_it_is_stored_agai
     let fixtures = artist_fixtures(&storage).await;
     let artist = add_artist(&storage, fixtures, SECOND_ARTIST_MB, "Kept").await;
     let deleted = seed_album(&storage, artist, ALBUM_MB, "Deleted Album").await;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(deleted)
         .await
         .expect("the operator's album delete");
     let rolled_back = seed_album(&storage, artist, SECOND_ALBUM_MB, "Added and Removed").await;
-    storage
+    let _ = storage
         .albums()
         .delete(rolled_back)
         .await
         .expect("a delete undoing an adoption's add");
     let gone = add_artist(&storage, fixtures, ARTIST_MB, "Gone").await;
-    storage
+    let _ = storage
         .artists()
         .delete_by_operator(gone)
         .await
@@ -422,7 +422,7 @@ async fn an_operator_deleted_release_group_reads_removed_for_another_credited_ar
     let holder = add_artist(&storage, fixtures, SECOND_ARTIST_MB, "Voltage").await;
     add_artist(&storage, fixtures, ARTIST_MB, "Shy FX").await;
     let album = seed_album(&storage, holder, ALBUM_MB, "Amazing").await;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(album)
         .await
@@ -452,7 +452,7 @@ async fn the_operators_delete_of_a_kept_album_also_removes_the_groups_merged_int
         .expect("merge");
     let after_merge = reads_removed(&storage, SECOND_ARTIST_MB, SECOND_ALBUM_MB).await;
 
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(kept)
         .await
