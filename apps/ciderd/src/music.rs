@@ -27,8 +27,8 @@ use jiff::Timestamp;
 use tokio::sync::MutexGuard;
 
 use cider_api::music_routes::port::{
-    AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
-    ArtistPatch, ManualImportDownload, TrackWantOutcome,
+    AddArtist, AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary,
+    ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 use cider_api::time;
 use cider_core::{
@@ -40,7 +40,7 @@ use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
 use cider_import::music::rejudge::RejudgeSources;
 use cider_import::settle::fingerprint::Program;
-use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError, TitleLevel, reference};
+use cider_import::{AdoptionLock, ImportError, TitleLevel, reference};
 use cider_mediaserver::LibraryNotifier;
 use cider_metadata::wikimedia::ArtistEnrichmentSource;
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup};
@@ -1074,9 +1074,11 @@ impl ArtistLibrary for MusicCollaborators {
         Ok(())
     }
 
-    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRescanSummary, ImportError> {
+    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         let _turn = self.adoptions.turn().await;
-        cider_import::rescan_album(&self.storage, album_id, Timestamp::now()).await
+        cider_import::rescan_album(&self.storage, album_id, Timestamp::now())
+            .await
+            .map(|rescan| AlbumRefresh { rescan, tidied: 0 })
     }
 
     async fn set_album_monitored(

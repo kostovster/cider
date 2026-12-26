@@ -314,7 +314,7 @@ export interface paths {
         put?: never;
         /**
          * `POST /api/albums/{id}/refresh` — reconcile the album's track files with its
-         *     folders on disk. Returns the rescan counts.
+         *     folders on disk. Returns the rescan counts and the songs tidied up.
          * @description Duplicate copies are deleted, and files replaced or moved into the album's
          *     folder, as the library scan settles them.
          */
@@ -3502,7 +3502,7 @@ export interface components {
              */
             track_count: number;
         };
-        /** @description Result of an album rescan: the reconcile counts. */
+        /** @description Result of an album refresh: the rescan's counts, and the songs tidied up. */
         AlbumRescanView: {
             /**
              * Format: int32
@@ -3528,6 +3528,8 @@ export interface components {
              *     files a better copy replaced.
              */
             removed: number;
+            /** @description Songs of the album that got the folder and name of a new download. */
+            tidied: number;
         };
         /** @description Read view of one album. */
         AlbumView: {

@@ -163,7 +163,7 @@ pub async fn delete_album(
 }
 
 /// `POST /api/albums/{id}/refresh` — reconcile the album's track files with its
-/// folders on disk. Returns the rescan counts.
+/// folders on disk. Returns the rescan counts and the songs tidied up.
 ///
 /// Duplicate copies are deleted, and files replaced or moved into the album's
 /// folder, as the library scan settles them.
@@ -178,11 +178,11 @@ pub async fn refresh_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumRescanView>, CiderError> {
-    let summary = require(library)?
+    let refresh = require(library)?
         .refresh_album(id)
         .await
         .map_err(map_import_error)?;
-    Ok(Json(AlbumRescanView::from(summary)))
+    Ok(Json(AlbumRescanView::from(refresh)))
 }
 
 /// `GET /api/albums` — every album across the library, each with its artist,

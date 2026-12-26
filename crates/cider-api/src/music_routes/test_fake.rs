@@ -14,16 +14,16 @@ use cider_core::{
     Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra, MbId,
     TrackHistory,
 };
+use cider_import::ImportError;
 use cider_import::music::{DownloadFile, FileMapping, MappedFile, MappedOutcome};
-use cider_import::{AlbumRescanSummary, ImportError};
 use cider_search::{
     GrabRelease, IndexerFailureView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
 };
 use cider_storage::AlbumCounts;
 
 use crate::music_routes::port::{
-    AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
-    ArtistPatch, ManualImportDownload, TrackWantOutcome,
+    AddArtist, AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary,
+    ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 
 #[derive(Default)]
@@ -42,7 +42,7 @@ pub struct FakeArtistLibrary {
     last_delete_artist: Mutex<Option<(i64, bool)>>,
     last_delete_album: Mutex<Option<(i64, bool)>>,
     last_refresh_album: Mutex<Option<i64>>,
-    refresh_summary: Mutex<AlbumRescanSummary>,
+    refresh: Mutex<AlbumRefresh>,
     history: Mutex<HashMap<i64, Vec<TrackHistory>>>,
     albums: Mutex<HashMap<(i64, i64), Album>>,
     // Each seeded track's edition mark, keyed by `(artist, album, track)`.
@@ -224,8 +224,8 @@ impl FakeArtistLibrary {
         }
     }
     #[must_use]
-    pub fn seed_refresh_summary(self, summary: AlbumRescanSummary) -> Self {
-        *self.refresh_summary.lock().expect("lock") = summary;
+    pub fn seed_refresh(self, refresh: AlbumRefresh) -> Self {
+        *self.refresh.lock().expect("lock") = refresh;
         self
     }
     pub fn last_refresh_album(&self) -> Option<i64> {
@@ -407,12 +407,12 @@ impl ArtistLibrary for FakeArtistLibrary {
         Ok(())
     }
 
-    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRescanSummary, ImportError> {
+    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         *self.last_refresh_album.lock().expect("lock") = Some(album_id);
         if let Some(err) = self.take_error() {
             return Err(err);
         }
-        Ok(*self.refresh_summary.lock().expect("lock"))
+        Ok(*self.refresh.lock().expect("lock"))
     }
 
     async fn set_album_monitored(

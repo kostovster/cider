@@ -1020,7 +1020,7 @@
         "type": "object"
       },
       "AlbumRescanView": {
-        "description": "Result of an album rescan: the reconcile counts.",
+        "description": "Result of an album refresh: the rescan's counts, and the songs tidied up.",
         "properties": {
           "added": {
             "description": "Track-file rows added for matched files, where they lie or moved into\nthe album's folder, a better copy replacing a file included.",
@@ -1045,13 +1045,19 @@
             "format": "int32",
             "minimum": 0,
             "type": "integer"
+          },
+          "tidied": {
+            "description": "Songs of the album that got the folder and name of a new download.",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
           "pruned",
           "added",
           "ignored",
-          "removed"
+          "removed",
+          "tidied"
         ],
         "type": "object"
       },
@@ -12347,7 +12353,7 @@
             "description": "Music library disabled"
           }
         },
-        "summary": "`POST /api/albums/{id}/refresh` — reconcile the album's track files with its\nfolders on disk. Returns the rescan counts.",
+        "summary": "`POST /api/albums/{id}/refresh` — reconcile the album's track files with its\nfolders on disk. Returns the rescan counts and the songs tidied up.",
         "tags": [
           "albums"
         ]
