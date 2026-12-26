@@ -611,6 +611,7 @@ impl LibraryScanEngine {
                 confident: run.confident,
                 needs_review: run.needs_review,
                 no_match: run.no_match,
+                tidied_albums: run.tidied_albums,
                 current_root,
                 current_unit,
                 deferred: deferral.deferred,

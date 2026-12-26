@@ -836,6 +836,33 @@ async fn the_scan_progress_frame_carries_the_deferral() {
 }
 
 #[tokio::test]
+async fn the_scan_progress_frame_carries_the_albums_the_run_tidied_up() {
+    let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
+    let engine = &staged.engine;
+    for _album in 0..2 {
+        engine
+            .storage
+            .scan_run()
+            .add_tidied_album(1_050)
+            .await
+            .expect("an album is counted");
+    }
+    let mut frames = engine.hub.subscribe();
+
+    engine.scan_tick(1_100).await.expect("tick");
+
+    let cider_api::ServerEvent::ScanProgress(progress) =
+        frames.try_recv().expect("the tick sent its frame")
+    else {
+        panic!("a tick sends a scan.progress frame alone");
+    };
+    assert_eq!(
+        2, progress.tidied_albums,
+        "the tick's own counts leave the albums' alone and the frame tells them",
+    );
+}
+
+#[tokio::test]
 async fn the_scan_progress_frame_carries_each_root_s_progress() {
     let staged = two_root_scan(FakePipeline::unconfigured(&[MediaType::Movies]), 2, 3).await;
     let roots = staged

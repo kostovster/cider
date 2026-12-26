@@ -93,6 +93,7 @@ fn sample_progress() -> ScanProgressPayload {
         confident: 7,
         needs_review: 4,
         no_match: 1,
+        tidied_albums: 3,
         current_root: Some("/movies".to_owned()),
         current_unit: Some("/movies/The.Matrix.1999".to_owned()),
         deferred: 0,
@@ -110,6 +111,7 @@ fn scan_progress_serializes_with_dotted_type_tag() {
     assert_eq!("scan.progress", json["type"]);
     assert_eq!(12, json["payload"]["total_seen"]);
     assert_eq!(7, json["payload"]["confident"]);
+    assert_eq!(3, json["payload"]["tidied_albums"]);
     assert_eq!("running", json["payload"]["state"]);
 }
 
