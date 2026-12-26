@@ -67,7 +67,6 @@ async fn the_shutdown_waits_for_the_passes_of_every_configured_library() {
     shared.storage.close().await;
 }
 
-// Each pass a shutdown named as still running at its deadline, in the log's order.
 fn left_behind(capture: &LogCapture) -> Vec<String> {
     capture
         .text()

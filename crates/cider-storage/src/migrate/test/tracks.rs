@@ -503,9 +503,6 @@ async fn s2_0075_the_schema_guard_refuses_an_extra_index_trigger_or_referrer() {
     );
 }
 
-// Migration 0137: a track stores the artists MusicBrainz credits it to
-// (`tracks.artist_credit`), NULL where they are not known.
-
 const TRACK_ARTIST_CREDIT_VERSION: i64 = 137;
 
 #[tokio::test]

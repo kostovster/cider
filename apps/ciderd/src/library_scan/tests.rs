@@ -58,7 +58,6 @@ struct FakePipeline {
     adopted_keys: Mutex<HashSet<String>>,
     // A folder that goes away while the tick looks at a unit, so after it walked the unit's root.
     lost_at: Mutex<Option<LostFolder>>,
-    // Cider stops while the fake processes this many-th unit.
     stops_at: Mutex<Option<(usize, StopSignal)>>,
 }
 
