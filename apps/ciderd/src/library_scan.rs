@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use cider_api::folder::{FolderAccess, FolderJudge};
 use cider_api::{EventHub, ScanDeferral, ScanLive, ScanProgressPayload, ScanRootView};
 use cider_core::{MediaType, RootFolder};
+use cider_import::ImportError;
 use cider_import::fs::FileOpError;
 use cider_metadata::MetadataError;
 use cider_storage::{
@@ -156,12 +157,14 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError`] on a persistence or blocking-pool failure.
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
-    /// The run's last step, once its walk is complete: refresh every media server
-    /// once per wired media type, best-effort. Once cider stops it refreshes
-    /// nothing, and a later call goes on with it.
+    /// The run's last step, once its walk is complete: tidy up the music folders
+    /// while the switch for it is on, then refresh every media server once per
+    /// wired media type, best-effort. Once cider stops it starts no album and
+    /// refreshes nothing, and a later call goes on with it.
     ///
     /// # Errors
-    /// [`ScanError`] when the step cannot go on.
+    /// [`ScanError`] when storage fails or a music folder cannot be read any
+    /// more.
     async fn finalize(&self) -> Result<RunEnd, ScanError>;
 }
 
@@ -231,6 +234,10 @@ pub enum ScanError {
     /// data.
     #[error("{0}")]
     Config(String),
+    /// A music folder found fit for the tidy-up could not be read a moment
+    /// later.
+    #[error("the music folders could not be tidied up: {0}")]
+    TidyUp(#[source] ImportError),
     /// One match unit was deferred [`waits::MAX_CONSECUTIVE_DEFERRALS`] times in
     /// a row because its metadata provider never answered. The run fails rather than
     /// staying `running` with frozen counters forever.

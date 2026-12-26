@@ -74,6 +74,7 @@ mod manual_import;
 mod refresh;
 mod rejudge_plan;
 mod rss;
+mod staying;
 
 pub use download_lock::DownloadKey;
 use fill::OpenGrabs;
@@ -83,6 +84,7 @@ pub use refresh::run_track_refresh_loop;
 pub use refresh::{ListedTracks, Tracklist, edition_takes_every_file, ensure_album_tracks};
 pub use rejudge_plan::print_rejudge_plan;
 pub use rss::run_music_search_loop;
+pub use staying::log as log_staying;
 
 /// The album [`MusicCollaborators::add_album`] resolved a release group to.
 pub enum AlbumAdd {

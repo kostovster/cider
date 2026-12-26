@@ -75,6 +75,7 @@ mod rejudge;
 mod review_pass;
 mod review_screen;
 mod series;
+mod tidy_up;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
 
@@ -1287,7 +1288,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     )
     .finalize()
     .await
-    .expect("nothing fails");
+    .expect("the switch reads");
 
     assert_eq!(
         (RunEnd::Stopped, 0, RunEnd::Finished),

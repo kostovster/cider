@@ -21,6 +21,7 @@ use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 use jiff::Timestamp;
 
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
+use cider_api::folder::FolderJudge;
 use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanReviewError, YearAgreement};
 use cider_core::{Album, CandidateRef, MediaType, RootFolder};
 use cider_events::{EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher};
@@ -52,6 +53,7 @@ mod plex_merge;
 mod reading;
 pub mod rejudge;
 mod review;
+mod tidy_up;
 mod video;
 
 const REFRESH_SITE: &str = "scan";
@@ -144,6 +146,7 @@ pub struct CiderScanPipeline {
     music: Option<Arc<MusicCollaborators>>,
     fingerprints: Option<Program>,
     adoptions: AdoptionLock,
+    folder_judge: FolderJudge,
     decisions: ReviewDecisionLock,
     stop: StopSignal,
 }
@@ -166,6 +169,7 @@ impl CiderScanPipeline {
             music: collaborators.music,
             fingerprints: collaborators.fingerprints,
             adoptions: shared.adoptions.clone(),
+            folder_judge: shared.folder_judge.clone(),
             decisions,
             stop,
         }
@@ -394,12 +398,15 @@ impl ScanPipeline for CiderScanPipeline {
     }
 
     async fn finalize(&self) -> Result<RunEnd, ScanError> {
-        if self.stop.is_given() {
-            Ok(RunEnd::Stopped)
+        let end = if self.stop.is_given() {
+            RunEnd::Stopped
         } else {
+            self.tidy_music_folders().await?
+        };
+        if matches!(end, RunEnd::Finished) {
             self.refresh_media_servers().await;
-            Ok(RunEnd::Finished)
         }
+        Ok(end)
     }
 }
 
