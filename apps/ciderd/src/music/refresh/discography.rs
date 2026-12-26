@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use cider_core::{AlbumMetadata, DAY, MbId, MediaType, MetadataProfile};
+use cider_core::{AlbumMetadata, DAY, MbId, MediaType, MetadataProfile, VARIOUS_ARTISTS_MBID};
 use cider_events::{LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_metadata::{MetadataError, MusicMetadataProviderCore};
 use cider_storage::{DueDiscography, Storage, StorageError};
@@ -23,6 +23,7 @@ const RECHECK_DAYS: i32 = 7;
 /// mark each of an artist's albums as listed or left out by what was read, and
 /// add each group the library neither holds nor had deleted as an album,
 /// telling `library` of each artist that gained one; nothing is removed.
+/// Various Artists is only stamped as checked.
 pub async fn recheck_due(
     storage: &Storage,
     provider: &dyn MusicMetadataProviderCore,
@@ -55,6 +56,11 @@ async fn recheck(
     artist: &DueDiscography,
     now: Timestamp,
 ) -> TickMetrics {
+    // Its list is far too long to read. The stamp still goes on: a track-less
+    // album is tried again only once its artist's is newer.
+    if artist.mb_id.as_str() == VARIOUS_ARTISTS_MBID {
+        return add_and_stamp(storage, library, artist, Vec::new(), now).await;
+    }
     match provider.artist_release_groups(&artist.mb_id).await {
         Ok(release_groups) => {
             note_add_and_stamp(storage, library, artist, release_groups, now).await
