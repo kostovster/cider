@@ -10,17 +10,19 @@ use cider_storage::{CopySettled, Relocation, SettledUnit, Storage, StorageError}
 use jiff::Timestamp;
 
 use crate::error::ImportError;
+use crate::fs::delete::Duplicate;
 use crate::fs::links::{LinkRefusal, Linked};
 use crate::fs::prune::EmptiedFolder;
 use crate::fs::{self, FileOpError};
 use crate::landing;
 
-/// One album's files to move.
+/// One album's files to move, and what goes with them.
 pub struct Relocating<'album> {
     pub album_id: i64,
     /// Every recorded file of the album, as the caller read it.
     pub recorded: &'album [TrackFile],
     pub songs: Vec<SongMove<'album>>,
+    pub companions: &'album [Companion],
 }
 
 /// A recorded file and the name it takes, which no other file holds.
@@ -28,6 +30,38 @@ pub struct Relocating<'album> {
 pub struct SongMove<'album> {
     pub file: &'album TrackFile,
     pub to: &'album Path,
+}
+
+/// A file no row records that goes with the album's songs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Companion {
+    /// It moves to `to`, a name no other file holds.
+    Goes { from: PathBuf, to: PathBuf },
+    /// It is deleted: the file at the kept name is itself or holds its bytes.
+    Copy(Duplicate),
+}
+
+impl Companion {
+    /// The name it has before the move.
+    pub fn old_name(&self) -> &Path {
+        match self {
+            Self::Goes { from, .. } => from,
+            Self::Copy(Duplicate { copy, .. }) => copy,
+        }
+    }
+
+    fn settled(&self) -> CopySettled {
+        match self {
+            Self::Goes { from, to } => CopySettled::Moved {
+                from: landing::display(from),
+                to: landing::display(to),
+            },
+            Self::Copy(Duplicate { copy, kept }) => CopySettled::RemovedCopy {
+                copy: landing::display(copy),
+                kept: landing::display(kept),
+            },
+        }
+    }
 }
 
 /// Why an album's files kept their names.
@@ -55,8 +89,9 @@ pub enum Refusal {
     Record(#[source] StorageError),
 }
 
-/// Move the album's songs to their new names inside `roots`; an old name that
-/// cannot be removed afterwards is only logged.
+/// Move the album's songs to their new names inside `roots` and take its
+/// companions along; an old name that cannot be removed afterwards is only
+/// logged.
 ///
 /// # Errors
 /// [`Refusal`], with every file under its old name alone and every row as it
@@ -91,13 +126,29 @@ struct Placed<'album> {
     folder: Option<EmptiedFolder>,
 }
 
+fn links<'album>(moving: &Relocating<'album>) -> Vec<(&'album Path, &'album Path)> {
+    moving
+        .songs
+        .iter()
+        .map(|song| (Path::new(&song.file.path), song.to))
+        .chain(
+            moving
+                .companions
+                .iter()
+                .filter_map(|companion| match companion {
+                    Companion::Goes { from, to } => Some((from.as_path(), to.as_path())),
+                    Companion::Copy(_) => None,
+                }),
+        )
+        .collect()
+}
+
 async fn place<'album>(
     roots: &[PathBuf],
     moving: &Relocating<'album>,
     placed: &mut Vec<Placed<'album>>,
 ) -> Result<(), Refusal> {
-    for &SongMove { file, to } in &moving.songs {
-        let from = Path::new(&file.path);
+    for (from, to) in links(moving) {
         let Linked { made } = fs::links::link(roots.to_vec(), from.to_path_buf(), to.to_path_buf())
             .await
             .map_err(|refusal| match refusal {
@@ -130,7 +181,7 @@ async fn record(storage: &Storage, moving: &Relocating<'_>, at: Timestamp) -> Re
         return Err(Refusal::Changed);
     }
     let mut relocations = Vec::with_capacity(moving.songs.len());
-    let mut settled = Vec::with_capacity(moving.songs.len());
+    let mut settled = Vec::with_capacity(moving.songs.len() + moving.companions.len());
     for SongMove { file, to } in &moving.songs {
         let size_bytes = landing::file_size(to).await.map_err(Refusal::ReadSize)?;
         if size_bytes != file.size_bytes {
@@ -152,6 +203,7 @@ async fn record(storage: &Storage, moving: &Relocating<'_>, at: Timestamp) -> Re
             size_bytes,
         });
     }
+    settled.extend(moving.companions.iter().map(Companion::settled));
     storage
         .track_files()
         .record_settled(&SettledUnit {
@@ -172,6 +224,15 @@ async fn record(storage: &Storage, moving: &Relocating<'_>, at: Timestamp) -> Re
 }
 
 async fn leave(roots: &[PathBuf], moving: &Relocating<'_>) {
+    for companion in moving.companions {
+        let removed = match companion {
+            Companion::Goes { from, to } => remove_name(roots, from, to).await,
+            Companion::Copy(duplicate) => {
+                fs::delete::delete_equal_copy(roots.to_vec(), duplicate.clone()).await
+            }
+        };
+        warn_if_left(moving.album_id, companion.old_name(), removed);
+    }
     for SongMove { file, to } in &moving.songs {
         let old = Path::new(&file.path);
         warn_if_left(moving.album_id, old, remove_name(roots, old, to).await);

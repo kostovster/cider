@@ -24,8 +24,10 @@ use crate::music::tags::RetagError;
 
 pub(crate) mod aside;
 pub(crate) mod compare;
+pub(crate) mod contents;
 pub(crate) mod delete;
 mod leftover;
+pub(crate) mod letter_case;
 pub(crate) mod links;
 pub(crate) mod moves;
 pub(crate) mod orphans;

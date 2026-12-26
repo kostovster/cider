@@ -7,8 +7,8 @@ use crate::fs::FileOpError;
 use crate::fs::test::{outside_path, roots, write};
 
 use super::{
-    Duplicate, delete_copy_within_roots, delete_partial_within_roots, delete_second_name,
-    delete_within_roots,
+    Duplicate, delete_copy_within_roots, delete_equal_copy, delete_partial_within_roots,
+    delete_second_name, delete_within_roots,
 };
 
 #[tokio::test]
@@ -150,6 +150,65 @@ async fn a_second_name_of_an_empty_file_goes_too() {
         (true, false, true),
         (deleted, linked.exists(), kept.exists()),
         "one file needs no bytes to be known as itself",
+    );
+}
+
+#[tokio::test]
+async fn an_equal_copy_goes_and_one_of_other_bytes_or_the_file_itself_stays() {
+    let root = TempDir::new().expect("root");
+    let kept = root.path().join("New/cover.jpg");
+    let empty_kept = root.path().join("New/empty.nfo");
+    let equal = root.path().join("Old/cover.jpg");
+    let other = root.path().join("Old/back.jpg");
+    let empty = root.path().join("Old/empty.nfo");
+    for (path, bytes) in [
+        (&kept, &b"art"[..]),
+        (&empty_kept, b""),
+        (&equal, b"art"),
+        (&other, b"tra"),
+        (&empty, b""),
+    ] {
+        fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir folder");
+        write(path, bytes);
+    }
+    let linked_folder = root.path().join("Linked");
+    std::os::unix::fs::symlink(root.path().join("New"), &linked_folder).expect("symlink");
+    let mut deleted = Vec::new();
+    for (copy, kept) in [
+        (&equal, &kept),
+        (&other, &kept),
+        (&empty, &empty_kept),
+        (&linked_folder.join("cover.jpg"), &kept),
+        (&root.path().join("Old/gone.jpg"), &kept),
+    ] {
+        deleted.push(
+            delete_equal_copy(
+                roots(&[&root]),
+                Duplicate {
+                    copy: copy.clone(),
+                    kept: kept.clone(),
+                },
+            )
+            .await
+            .expect("the pair is judged"),
+        );
+    }
+
+    assert_eq!(
+        (
+            vec![true, false, true, false, false],
+            (false, true, false, true),
+        ),
+        (
+            deleted,
+            (
+                equal.exists(),
+                other.exists(),
+                empty.exists(),
+                kept.exists()
+            ),
+        ),
+        "the kept file reached through a linked folder is the file itself",
     );
 }
 

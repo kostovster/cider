@@ -106,6 +106,7 @@ impl Mover {
                 .zip(&self.names)
                 .map(|(file, to)| SongMove { file, to })
                 .collect(),
+            companions: &[],
         }
     }
 }
