@@ -1,23 +1,26 @@
-// What a landing finds when another holder of the adoption turn changed the library while it waited, against a real `Storage` and real files on disk.
-
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cider_core::{Album, AlbumEdition, MbId, MediaType, QualityTier, ReleaseType, Track};
+use cider_core::{
+    Album, AlbumEdition, GrabTargetKind, MbId, MediaType, QualityTier, ReleaseType, Track,
+};
 use cider_import::music::{
-    AlbumMatchHint, FileMapping, Listings, MappedOutcome, MusicImportOutcome, MusicImportPipeline,
+    AlbumMatchHint, CoveredTrack, FileMapping, ItemHint, Listings, MappedOutcome,
+    MusicImportOutcome, MusicImportPipeline,
 };
 use cider_import::{AdoptionLock, ImportError};
-use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
+use cider_storage::test_util::{TestStorage, at, new_grab, quality_profile, storage};
 use cider_storage::{
-    EditionRewrite, EditionTrack, KeptTrack, NewAlbum, Relocation, SettledUnit, Storage,
+    EditionRewrite, EditionTrack, GrabTarget, KeptTrack, NewAlbum, NewGrab, Relocation,
+    SettledUnit, Storage,
 };
 use cider_test_support::FakeDownloadClient;
 use cider_test_support::media_files::{self, AudioTags};
-use lofty::tag::TagType;
+use lofty::file::TaggedFileExt as _;
+use lofty::tag::{Accessor, TagType};
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
@@ -111,8 +114,6 @@ impl Library {
         .await;
     }
 
-    // Moves every recorded file of the album into `NEW_FOLDER`, disk and rows, as
-    // a holder of the turn does.
     async fn move_album(&self) {
         let files = self
             .storage
@@ -155,6 +156,61 @@ impl Library {
                 .expect("the rows move"),
             "every row still is as read",
         );
+    }
+
+    async fn keep_lucky_alone_at_five(&self) {
+        let rewrite = EditionRewrite {
+            edition: AlbumEdition::Standard,
+            kept: vec![KeptTrack {
+                id: self.tracks[1].id,
+                to: EditionTrack {
+                    mb_id: None,
+                    disc_number: 1,
+                    track_number: 5,
+                    title: "Lucky".to_owned(),
+                    duration_ms: None,
+                    artist_credit: None,
+                    optional: false,
+                },
+            }],
+            dropped: vec![self.tracks[0].id, self.tracks[2].id],
+            added: Vec::new(),
+        };
+        assert!(
+            self.storage
+                .tracks()
+                .rewrite_edition(self.album.id, &rewrite, at(4_000))
+                .await
+                .expect("the tracklist is rewritten"),
+            "the album lists the tracks the rewrite was planned for",
+        );
+    }
+
+    async fn grabbed_alone(&self, tracks: &[usize]) -> ItemHint {
+        let grab = self
+            .storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some(HANDLE.to_owned()),
+                media_target: Some(GrabTarget {
+                    kind: GrabTargetKind::Album,
+                    id: self.album.id,
+                }),
+                ..new_grab("release", "the release", 1_000)
+            })
+            .await
+            .expect("the grab");
+        ItemHint {
+            album_id: self.album.id,
+            grab_id: grab.id,
+            covered: tracks
+                .iter()
+                .map(|&track| CoveredTrack {
+                    track_id: self.tracks[track].id,
+                    file: format!("{}.flac", TITLES[track]),
+                })
+                .collect(),
+        }
     }
 
     async fn paths(&self) -> Vec<Vec<PathBuf>> {
@@ -237,7 +293,6 @@ fn import(
     })
 }
 
-// Whether `import` still runs once it had far more turns than a free one needs.
 async fn waits<T>(import: &JoinHandle<T>) -> bool {
     const TURNS_A_FREE_IMPORT_NEEDS: usize = 100_000;
     for _ in 0..TURNS_A_FREE_IMPORT_NEEDS {
@@ -475,7 +530,6 @@ async fn a_song_whose_album_was_deleted_while_it_waited_lands_nowhere() {
     );
 }
 
-// The scan rewrites a tracklist on the turn: Lucky moves to number 5 and Lull goes.
 #[tokio::test]
 async fn a_song_lands_on_its_track_as_the_turn_finds_it() {
     let library = Library::new().await;
@@ -484,32 +538,7 @@ async fn a_song_lands_on_its_track_as_the_turn_finds_it() {
 
     let landing = import(&library, client);
     let waited = waits(&landing).await;
-    let rewrite = EditionRewrite {
-        edition: AlbumEdition::Standard,
-        kept: vec![KeptTrack {
-            id: library.tracks[1].id,
-            to: EditionTrack {
-                mb_id: None,
-                disc_number: 1,
-                track_number: 5,
-                title: "Lucky".to_owned(),
-                duration_ms: None,
-                artist_credit: None,
-                optional: false,
-            },
-        }],
-        dropped: vec![library.tracks[0].id, library.tracks[2].id],
-        added: Vec::new(),
-    };
-    assert!(
-        library
-            .storage
-            .tracks()
-            .rewrite_edition(library.album.id, &rewrite, at(4_000))
-            .await
-            .expect("the tracklist is rewritten"),
-        "the album lists the tracks the rewrite was planned for",
-    );
+    library.keep_lucky_alone_at_five().await;
     drop(turn);
     let landed = landing.await.expect("the import joins");
 
@@ -522,4 +551,48 @@ async fn a_song_lands_on_its_track_as_the_turn_finds_it() {
         ),
         "Lucky lands under its new number, and Lull, whose track is gone, nowhere: {landed:?}",
     );
+}
+
+#[tokio::test]
+async fn a_song_grabbed_alone_lands_on_its_track_as_the_turn_finds_it() {
+    let library = Library::new().await;
+    let (_download, client) = download(&[1, 2]);
+    let hint = library.grabbed_alone(&[1, 2]).await;
+    let turn = library.adoptions.turn().await;
+
+    let landing = tokio::spawn({
+        let library = Arc::clone(&library);
+        async move {
+            let (bus, _dispatch) = common::quiet_bus();
+            MusicImportPipeline::new(&library.storage, &bus, &[], library.adoptions.clone())
+                .on_item_download_complete(&client, HANDLE, &hint, Listings::StoredOnly, at(5_000))
+                .await
+        }
+    });
+    let waited = waits(&landing).await;
+    library.keep_lucky_alone_at_five().await;
+    drop(turn);
+    let landed = landing.await.expect("the import joins");
+
+    let lucky = library.at(NEW_FOLDER, "05 - Lucky.flac");
+    let files = library.files_on_disk();
+    let numbers: Vec<Option<u32>> = files.iter().map(|file| tagged_number(file)).collect();
+    assert_eq!(
+        (true, true, vec![lucky], vec![Some(5)]),
+        (
+            waited,
+            matches!(landed, Err(ImportError::InvalidReference { .. })),
+            files,
+            numbers,
+        ),
+        "Lucky takes its new number in its name and its tag, and Lull, whose track is gone, \
+         lands nowhere: {landed:?}",
+    );
+}
+
+fn tagged_number(file: &Path) -> Option<u32> {
+    lofty::read_from_path(file)
+        .expect("the file reads")
+        .primary_tag()
+        .and_then(Accessor::track)
 }
