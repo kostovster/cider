@@ -408,18 +408,17 @@ fn stem_readings(stem: &str) -> Vec<StemReading<'_>> {
 
 fn field_pair<'stem>(tokens: &[NameToken<'stem>]) -> Option<StemReading<'stem>> {
     match tokens {
-        [disc, between, track, after, _title, ..] if between.is_dash() && after.is_dash() => {
-            disc.field_number()
-                .zip(track.field_number())
-                .map(|(disc_number, track_number)| StemReading {
-                    reading: NameReading {
-                        disc: Some(disc_number),
-                        track: track_number,
-                        leads: true,
-                    },
-                    after: &track.tail[track.raw.len()..],
-                })
-        }
+        [disc, between, track, after, _title, ..] if between.is_dash() && after.is_dash() => disc
+            .field_number()
+            .zip(track.field_number())
+            .map(|(disc_number, track_number)| StemReading {
+                reading: NameReading {
+                    disc: Some(disc_number),
+                    track: track_number,
+                    leads: true,
+                },
+                after: &track.tail[track.raw.len()..],
+            }),
         _ => None,
     }
 }
