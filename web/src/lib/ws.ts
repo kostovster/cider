@@ -9,7 +9,7 @@ import type {
   QueueItemView,
   ScanStatusView,
 } from "@/lib/api";
-import { libraryMediaOf } from "@/lib/libraryMedia";
+import { LIBRARY_MEDIA, libraryMediaOf } from "@/lib/libraryMedia";
 import { forgetInLookups, REMOVED_KIND } from "@/lib/lookups";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -113,17 +113,17 @@ const LIBRARY_KEYS: Readonly<Record<LibraryMediaView, readonly QueryKey[]>> = {
 };
 
 /**
- * Re-reads what a change to one of `media`'s titles can move: that library's
- * lists and pages, the search over the library, the calendar, Home, Downloads, the
- * blocklist, the root folders' free space and the settings that count titles. Never
- * rejects: a failed re-read lands in that query's error state.
+ * Re-reads what a change to a title of `libraries` can move: their lists and pages,
+ * the search over the library, the calendar, Home, Downloads, the blocklist, the root
+ * folders' free space and the settings that count titles. Never rejects: a failed
+ * re-read lands in that query's error state.
  */
 export async function invalidateLibrary(
   queryClient: QueryClient,
-  media: LibraryMediaView,
+  ...libraries: readonly LibraryMediaView[]
 ): Promise<void> {
   const keys = [
-    ...LIBRARY_KEYS[media],
+    ...libraries.flatMap((media) => LIBRARY_KEYS[media]),
     queryKeys.librarySearchAll(),
     queryKeys.calendarAll(),
     queryKeys.home(),
@@ -188,11 +188,27 @@ function applyMissingSearchProgress(queryClient: QueryClient, progress: MissingS
   }
 }
 
+// Reads again what the frames of a lost connection could have told. The reads no frame moves
+// are left alone: an open release list would ask every indexer again, a connection check would
+// probe while a save still waits for cider's restart.
+function catchUp(queryClient: QueryClient): void {
+  // invalidateQueries never rejects: a failed read lands in its query's error state.
+  void invalidateLibrary(queryClient, ...LIBRARY_MEDIA);
+  void queryClient.invalidateQueries({ queryKey: queryKeys.scanStatus() });
+  // The server tells a new socket of a search of everything missing that still runs, and
+  // nothing of one that has ended.
+  const search = queryClient.getQueryData<MissingSearchProgress>(queryKeys.missingSearch());
+  if (search !== undefined && search.artists_done < search.artists_total) {
+    void queryClient.resetQueries({ queryKey: queryKeys.missingSearch() });
+  }
+}
+
 /**
  * Subscribes to the `/ws` live-event channel. The socket authenticates by the
  * same-origin `cider_session` cookie, which the browser sends on the WebSocket
  * upgrade automatically — so the only subprotocol is the `cider.v1` marker.
- * Reconnects with exponential backoff until unmount.
+ * Reconnects with exponential backoff until unmount; once a lost connection is back, the
+ * libraries and the scan are read again.
  *
  * Returns the downloads of the last `queue.update` frame, `null` before the first;
  * `library.update` frames invalidate the changed library's react-query list caches so
@@ -213,6 +229,7 @@ export function useQueueSocket(enabled = true): QueueItemView[] | null {
     let socket: WebSocket | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryMs = RECONNECT_BASE_MS;
+    let wasOpen = false;
 
     const scheduleReconnect = () => {
       if (!unmounted) {
@@ -232,6 +249,10 @@ export function useQueueSocket(enabled = true): QueueItemView[] | null {
       socket = ws;
       ws.onopen = () => {
         retryMs = RECONNECT_BASE_MS;
+        if (wasOpen) {
+          catchUp(queryClient);
+        }
+        wasOpen = true;
       };
       ws.onmessage = (event) => {
         const parsed = parseServerEvent(event.data);

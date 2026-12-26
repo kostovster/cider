@@ -1,4 +1,10 @@
-import { QueryClient, QueryClientProvider, useQuery, type QueryKey } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQueries,
+  useQuery,
+  type QueryKey,
+} from "@tanstack/react-query";
 import { renderHook } from "@testing-library/react";
 import { act, createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -466,6 +472,91 @@ describe("useQueueSocket", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["artists"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["albums"] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["home"] });
+  });
+
+  describe("a connection that is lost and comes back", () => {
+    const comeBack = async () => {
+      act(() => sockets[0]?.onclose?.());
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await act(async () => {
+        sockets[1]?.onopen?.();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+
+    it("has what the page shows of the library and the scan read again, once, where a first one reads nothing", async () => {
+      const shown = {
+        artists: queryKeys.artists(),
+        home: queryKeys.home(),
+        movies: queryKeys.movies(),
+        releases: queryKeys.releasePicker.movie(4),
+        scan: queryKeys.scanStatus(),
+        series: queryKeys.seriesList(),
+      };
+      const reads: string[] = [];
+      renderHook(
+        () => {
+          useQueueSocket();
+          useQueries({
+            queries: Object.entries(shown).map(([name, queryKey]) => ({
+              queryKey,
+              queryFn: () => {
+                reads.push(name);
+                return Promise.resolve(name);
+              },
+              initialData: name,
+              staleTime: Infinity,
+            })),
+          });
+        },
+        { wrapper },
+      );
+
+      await act(async () => {
+        sockets[0]?.onopen?.();
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(reads, "the page was read as it opened").toEqual([]);
+
+      await comeBack();
+
+      expect(reads.sort(), "an open release list asks every indexer and is left alone").toEqual([
+        "artists",
+        "home",
+        "movies",
+        "scan",
+        "series",
+      ]);
+    });
+
+    it.each([
+      { name: "forgets a search of everything missing that ran", artists_done: 12, kept: false },
+      { name: "keeps how a search of everything missing ended", artists_done: 106, kept: true },
+    ])("$name", async ({ artists_done, kept }) => {
+      const progress = {
+        artists_total: 106,
+        artists_done,
+        tally: {
+          considered: 30,
+          grabbed: 4,
+          rejected: 0,
+          unmatched: 0,
+          unreached: 2,
+          errored: 1,
+        },
+      };
+      renderSocket();
+      act(() => sockets[0]?.onopen?.());
+      deliver({ type: "missing_search.progress", payload: progress });
+
+      await comeBack();
+
+      expect(queryClient.getQueryData(queryKeys.missingSearch())).toEqual(
+        kept ? progress : undefined,
+      );
+    });
   });
 });
 
