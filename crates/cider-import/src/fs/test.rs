@@ -26,12 +26,12 @@ struct Recorded {
 }
 
 impl EventRecorder {
-    pub fn warnings(&self) -> Vec<String> {
+    pub fn messages_at(&self, level: tracing::Level) -> Vec<String> {
         self.events
             .lock()
             .expect("recorder lock")
             .iter()
-            .filter(|recorded| recorded.level == tracing::Level::WARN)
+            .filter(|recorded| recorded.level == level)
             .map(|recorded| recorded.message.clone())
             .collect()
     }
@@ -98,7 +98,10 @@ async fn blocking_work_carries_the_callers_subscriber_onto_the_pool() {
         .await
         .expect("the blocking task completes");
 
-        (recorder.warnings(), recorder.emitted_off_thread(caller))
+        (
+            recorder.messages_at(tracing::Level::WARN),
+            recorder.emitted_off_thread(caller),
+        )
     };
 
     assert!(
