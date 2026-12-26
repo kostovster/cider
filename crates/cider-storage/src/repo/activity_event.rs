@@ -207,6 +207,24 @@ pub struct SetAsideFile {
     pub to: String,
 }
 
+/// How a file left the name a `copy_settled` event names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftBy {
+    /// It moved to the name that stands.
+    Move,
+    /// It was a copy of the file at the name that stands.
+    Copy,
+}
+
+/// A name cider took off the disk, and the name its content stands under, as
+/// one event of an album recorded them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftName {
+    pub name: String,
+    pub stands: String,
+    pub by: LeftBy,
+}
+
 #[derive(Deserialize)]
 struct SetAsideNames {
     from: String,
@@ -403,6 +421,35 @@ impl<'pool> ActivityEventRepo<'pool> {
             }
         }
         Ok(files)
+    }
+
+    /// Every name the `moved` and `removed_copy` events of album `album_id` left,
+    /// oldest first; a name the event cut to its end is left out.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn left_names(&self, album_id: i64) -> Result<Vec<LeftName>, StorageError> {
+        let rows = sqlx::query!(
+            r#"SELECT detail ->> '$.from' AS "name!: String",
+                      coalesce(detail ->> '$.to', detail ->> '$.kept') AS "stands!: String",
+                      reason = 'moved' AS "moved!: bool"
+               FROM activity_event
+               WHERE subject_kind = 'album' AND subject_id = ?1 AND kind = 'copy_settled'
+                 AND reason IN ('moved', 'removed_copy')
+               ORDER BY id"#,
+            album_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| !row.name.starts_with(ELLIPSIS) && !row.stands.starts_with(ELLIPSIS))
+            .map(|row| LeftName {
+                name: row.name,
+                stands: row.stands,
+                by: if row.moved { LeftBy::Move } else { LeftBy::Copy },
+            })
+            .collect())
     }
 
     /// Record that a search of `subject` at `at` ended as `end` says, when the

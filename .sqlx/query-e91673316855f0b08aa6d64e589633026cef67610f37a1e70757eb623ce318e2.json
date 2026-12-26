@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT t.album_id AS \"album_id!: i64\", f.path AS \"path!: String\"\n               FROM track_files f\n               JOIN tracks t ON t.id = f.track_id\n               WHERE f.path >= ?1 AND f.path < ?2\n               ORDER BY f.path",
+  "describe": {
+    "columns": [
+      {
+        "name": "album_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "album_id"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "track_files",
+            "name": "path"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e91673316855f0b08aa6d64e589633026cef67610f37a1e70757eb623ce318e2"
+}

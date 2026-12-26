@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT detail ->> '$.from' AS \"name!: String\",\n                      coalesce(detail ->> '$.to', detail ->> '$.kept') AS \"stands!: String\",\n                      reason = 'moved' AS \"moved!: bool\"\n               FROM activity_event\n               WHERE subject_kind = 'album' AND subject_id = ?1 AND kind = 'copy_settled'\n                 AND reason IN ('moved', 'removed_copy')\n               ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "name!: String",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "stands!: String",
+        "ordinal": 1,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "moved!: bool",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "0065b653a4e7347f4f19f3a26f0622a816192dd1ea17aca4f28477d346a14cd1"
+}

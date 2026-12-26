@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id!: i64\" FROM albums a\n               WHERE EXISTS (SELECT 1 FROM tracks t\n                               JOIN track_files f ON f.track_id = t.id\n                              WHERE t.album_id = a.id)\n               ORDER BY a.artist_id, a.id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "17fad39d2818da4a8849ba4ef36e3d40e35318cbda4d2b96953553d9ca8823ee"
+}

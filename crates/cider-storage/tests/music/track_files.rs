@@ -1,8 +1,9 @@
 use cider_core::{GrabStatus, QualityTier, TrackFile, TrackHistoryKind};
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
-    CopySettled, FolderOwnFile, NewBlocklistEntry, NewGrab, NewTrackFile, NewTrackHistory,
-    OnDelete, Reassignment, RecordingFile, Rejection, Replacement, SettledUnit, Storage,
+    CopySettled, FolderOwnFile, LeftBy, LeftName, NewBlocklistEntry, NewGrab, NewTrackFile,
+    NewTrackHistory, OnDelete, Reassignment, RecordedUnder, RecordingFile, Rejection, Replacement,
+    SettledUnit, Storage,
 };
 use std::collections::HashSet;
 
@@ -955,6 +956,98 @@ async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders(
         ),
         "an own file in a subfolder counts, with its album and recording; a surplus \
          file and a sibling folder sharing the name prefix do not",
+    );
+    assert_eq!(
+        vec![
+            RecordedUnder {
+                album_id: albums.second,
+                path: "/data/music/Radiohead/OK Computer/01 Airbag (copy).flac".to_owned(),
+            },
+            RecordedUnder {
+                album_id: albums.first,
+                path: "/data/music/Radiohead/OK Computer/CD 01/01 Airbag.flac".to_owned(),
+            },
+        ],
+        files
+            .recorded_under("/data/music/Radiohead/OK Computer")
+            .await
+            .expect("recorded files under the folder"),
+        "every recorded file of the folder with its album, a surplus one included",
+    );
+}
+
+#[tokio::test]
+async fn the_names_a_settle_left_read_back_beside_the_ones_that_stand() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_two_albums(&storage).await;
+    let record = async |album_id: i64, settled: &[CopySettled]| {
+        let recorded = storage
+            .track_files()
+            .record_settled(&SettledUnit {
+                album_id,
+                landed: &[],
+                replacements: &[],
+                relocations: &[],
+                reassignments: &[],
+                removals: &[],
+                settled,
+                monitors_album: false,
+                at: at(9_000),
+            })
+            .await
+            .expect("the events record");
+        assert!(recorded, "a unit changing no row is never refused");
+    };
+    record(
+        albums.first,
+        &[
+            CopySettled::Moved {
+                from: "/music/old/01.flac".to_owned(),
+                to: "/music/new/01.flac".to_owned(),
+            },
+            CopySettled::RemovedCopy {
+                copy: "/music/old/cover.jpg".to_owned(),
+                kept: "/music/new/cover.jpg".to_owned(),
+            },
+            CopySettled::KeptBeside {
+                landed: "/music/new/02.flac".to_owned(),
+                beside: "/music/new/02 (1).flac".to_owned(),
+            },
+            CopySettled::Moved {
+                from: format!("/music/{}/03.flac", "o".repeat(2_000)),
+                to: "/music/new/03.flac".to_owned(),
+            },
+        ],
+    )
+    .await;
+    record(
+        albums.second,
+        &[CopySettled::Moved {
+            from: "/music/other/01.flac".to_owned(),
+            to: "/music/another/01.flac".to_owned(),
+        }],
+    )
+    .await;
+
+    assert_eq!(
+        vec![
+            LeftName {
+                name: "/music/old/01.flac".to_owned(),
+                stands: "/music/new/01.flac".to_owned(),
+                by: LeftBy::Move,
+            },
+            LeftName {
+                name: "/music/old/cover.jpg".to_owned(),
+                stands: "/music/new/cover.jpg".to_owned(),
+                by: LeftBy::Copy,
+            },
+        ],
+        storage
+            .activity_events()
+            .left_names(albums.first)
+            .await
+            .expect("the left names read"),
+        "the album's moves and deleted copies alone, never a name its event cut",
     );
 }
 

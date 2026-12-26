@@ -123,7 +123,7 @@ pub use activity_days::{
 };
 pub use activity_event::{
     ActivityEventRepo, ActivitySubject, ActivitySubjectKind, AutoUnmonitorReason, CopySettled,
-    CutoffSweep, SetAsideFile, StoredSearchOutcome,
+    CutoffSweep, LeftBy, LeftName, SetAsideFile, StoredSearchOutcome,
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
@@ -244,8 +244,8 @@ pub use track::{
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
 };
 pub use track_file::{
-    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordingFile, Refile, RejudgedSet,
-    Relocation, Replacement, SettledUnit, TrackFileRepo,
+    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordedUnder, RecordingFile, Refile,
+    RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
 pub use track_history::{
     AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,

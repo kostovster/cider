@@ -284,6 +284,23 @@ impl AlbumRepo<'_> {
         .map_err(StorageError::from)
     }
 
+    /// The ids of the albums holding a file, on any track, by artist then id.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn holding_files(&self) -> Result<Vec<i64>, StorageError> {
+        sqlx::query_scalar!(
+            r#"SELECT a.id AS "id!: i64" FROM albums a
+               WHERE EXISTS (SELECT 1 FROM tracks t
+                               JOIN track_files f ON f.track_id = t.id
+                              WHERE t.album_id = a.id)
+               ORDER BY a.artist_id, a.id"#
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
     /// The ids of the albums holding a file, on any track, while a track that
     /// makes its album wanted holds none, monitored or not, in id order.
     ///

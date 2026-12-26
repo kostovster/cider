@@ -140,6 +140,14 @@ pub struct FolderOwnFile {
     pub recording: Option<MbId>,
 }
 
+/// A recorded file found under a folder, and the album its track belongs to,
+/// returned by [`TrackFileRepo::recorded_under`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedUnder {
+    pub album_id: i64,
+    pub path: String,
+}
+
 /// The half-open range `[lower, upper)` every path under a directory falls in:
 /// a path under `folder/` sorts from `folder/` up to, not including, `folder0`
 /// ('0' is the byte after '/', and SQLite compares TEXT bytewise under the
@@ -582,6 +590,28 @@ impl<'a> TrackFileRepo<'a> {
                 })
                 .collect()
         })
+    }
+
+    /// Every recorded file anywhere under the directory `folder` (given without
+    /// a trailing `/`), by path.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn recorded_under(&self, folder: &str) -> Result<Vec<RecordedUnder>, StorageError> {
+        let paths = PathsUnder::new(folder);
+        sqlx::query_as!(
+            RecordedUnder,
+            r#"SELECT t.album_id AS "album_id!: i64", f.path AS "path!: String"
+               FROM track_files f
+               JOIN tracks t ON t.id = f.track_id
+               WHERE f.path >= ?1 AND f.path < ?2
+               ORDER BY f.path"#,
+            paths.lower,
+            paths.upper,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
     }
 
     /// Delete the file `file_id` at `path` owned by `history.track_id` and
