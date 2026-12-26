@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cider_core::Album;
-use cider_storage::DB_FILE_NAME;
 use cider_storage::test_util::at;
 
 use crate::fs::cut;
@@ -280,27 +279,6 @@ async fn a_folder_the_disk_does_not_keep_leaves_the_album_as_it_was() {
     }
 }
 
-// The database's WAL under another name, and in its place a device no sync of
-// succeeds: SQLite goes on with the file it has open.
-struct UnkeptDatabase {
-    wal: PathBuf,
-    aside: PathBuf,
-}
-
-impl UnkeptDatabase {
-    fn of(shelf: &Shelf) -> Self {
-        let wal = shelf.storage.data_dir().join(format!("{DB_FILE_NAME}-wal"));
-        let aside = wal.with_extension("aside");
-        std::fs::rename(&wal, &aside).expect("the WAL goes aside");
-        std::os::unix::fs::symlink("/dev/null", &wal).expect("a symlink");
-        Self { wal, aside }
-    }
-
-    fn mend(self) {
-        std::fs::rename(self.aside, self.wal).expect("the WAL is back");
-    }
-}
-
 async fn end_of_a_whole_turn() -> State {
     let (shelf, album) = swim().await;
     shelf.tidy(&album).await;
@@ -313,13 +291,25 @@ async fn a_record_the_disk_does_not_keep_lets_no_old_name_go_until_the_next_turn
     let (audio, before) = (shelf.audio().await, shelf.names());
     let moves = moves(&shelf, &album).await;
     let open = shelf.folders().await;
-    let unkept = UnkeptDatabase::of(&shelf);
-
-    relocate(&shelf.storage, open.library(), &moves.first(), at(9_000))
+    let refused = Trace::read()
         .await
-        .expect("the album is moved");
-    let finished = finish(&shelf.storage, open.library(), album.id).await;
-    unkept.mend();
+        .steps
+        .iter()
+        .position(|path| path == Path::new("the database"))
+        .expect("the record is kept");
+
+    cut::failing(
+        refused,
+        relocate(&shelf.storage, open.library(), &moves.first(), at(9_000)),
+    )
+    .await
+    .expect("the album is moved");
+    // Past the look at each old name.
+    let finished = cut::failing(
+        OLD_NAMES.len(),
+        finish(&shelf.storage, open.library(), album.id),
+    )
+    .await;
 
     assert_eq!(0, finished.expect("storage answers"));
     assert_eq!(audio, shelf.audio().await);
