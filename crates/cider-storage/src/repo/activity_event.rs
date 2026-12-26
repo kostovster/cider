@@ -24,7 +24,6 @@ use crate::error::StorageError;
 use crate::pool::Pool;
 
 use super::convert::{datetime_to_unix, unix_to_datetime};
-use super::left_name::{LeftBy, LeftName};
 use super::search_outcome::{SearchEnd, SourceNames, TargetSearchOutcome};
 
 /// A movie, episode, season or album an activity event is about, by id.
@@ -404,39 +403,6 @@ impl<'pool> ActivityEventRepo<'pool> {
             }
         }
         Ok(files)
-    }
-
-    /// Every name the `moved` and `removed_copy` events of album `album_id` left,
-    /// oldest first; a name the event cut to its end is left out.
-    ///
-    /// # Errors
-    /// [`StorageError::Query`] on a query failure.
-    pub async fn left_names(&self, album_id: i64) -> Result<Vec<LeftName>, StorageError> {
-        let rows = sqlx::query!(
-            r#"SELECT detail ->> '$.from' AS "name!: String",
-                      coalesce(detail ->> '$.to', detail ->> '$.kept') AS "stands!: String",
-                      reason = 'moved' AS "moved!: bool"
-               FROM activity_event
-               WHERE subject_kind = 'album' AND subject_id = ?1 AND kind = 'copy_settled'
-                 AND reason IN ('moved', 'removed_copy')
-               ORDER BY id"#,
-            album_id,
-        )
-        .fetch_all(self.pool.read())
-        .await?;
-        Ok(rows
-            .into_iter()
-            .filter(|row| !row.name.starts_with(ELLIPSIS) && !row.stands.starts_with(ELLIPSIS))
-            .map(|row| LeftName {
-                name: row.name.into(),
-                stands: row.stands.into(),
-                by: if row.moved {
-                    LeftBy::Move
-                } else {
-                    LeftBy::Copy
-                },
-            })
-            .collect())
     }
 
     /// Record that a search of `subject` at `at` ended as `end` says, when the
