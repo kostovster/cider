@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use cider_core::{Album, Artist};
 use jiff::Timestamp;
 
-use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource, Verdict};
+use super::duplicates::{FileClaim, HeldFiles, TaggedSource, Verdict};
 use super::import::MusicImportPipeline;
 use super::matching::{self, AlbumClaim, AlbumIdentity, CandidateTrack, FileSite};
 use super::outcome::MusicImportOutcome;
@@ -121,7 +121,7 @@ impl MusicImportPipeline<'_> {
                     candidates,
                 );
                 let as_written = claim.slot().is_some_and(|slot| {
-                    duplicates::title_as_written(source, &facts.tags, &slot.track, candidates)
+                    matching::title_as_written(source, &facts.tags, &slot.track, candidates)
                 });
                 Adoptee::Tagged(Box::new(TaggedFile {
                     source,

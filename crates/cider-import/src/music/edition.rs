@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use cider_core::{EditionSummary, MbId, Track, TrackMetadata};
 
-use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource};
+use super::duplicates::{FileClaim, HeldFiles, TaggedSource};
 use super::matching::{self, AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use super::parse::{self, FilePlacement, MusicTags};
 use crate::error::ImportError;
@@ -231,7 +231,7 @@ impl UnitFiles {
                         &file.tags,
                         size,
                         &slot.track,
-                        duplicates::title_as_written(
+                        matching::title_as_written(
                             &file.source,
                             &file.tags,
                             &slot.track,
