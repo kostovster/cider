@@ -38,6 +38,9 @@ pub const CIDERD_FILTER_DIRECTIVES: &[&str] = &[
     // Its INFO lines say what the boot re-judge of recorded album files plans,
     // and each file it leaves on its track at every start.
     "cider_import::music::rejudge=info",
+    // Its INFO lines name each album the tidy-up of the music folders moves and
+    // each old name it finishes for a stopped run.
+    "cider_import::music::tidy=info",
     // Its INFO lines name each file the boot pass over unrecorded album files
     // records, and each it leaves at a missing track's name with the reason.
     "cider_import::music::unrecorded=info",

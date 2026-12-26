@@ -1,0 +1,299 @@
+use std::collections::BTreeSet;
+
+use cider_core::{Album, MediaType};
+use cider_storage::test_util::{self, at};
+
+use super::super::planning::{Plan, Planned};
+use super::super::{StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out};
+use super::shelf::{IN_PLACE, Shelf, moved, named};
+use crate::fs::cut;
+use crate::music::relocation::{Refusal, relocate};
+
+async fn swim(shelf: &Shelf) -> Album {
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    shelf
+        .song(&album, 1, "Odessa", "Caribou/Swim/01.flac")
+        .await;
+    shelf.song(&album, 2, "Sun", "Caribou/Swim/02.flac").await;
+    album
+}
+
+// Everything the mover does in one library: an album gathered from two folders
+// whose songs trade names, with covers that go, meet their equal or need a
+// counter, a second name of a song, disc and system files; one that shares a
+// folder with it; one that stays.
+async fn busy_library() -> Shelf {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let swim = shelf.album(artist, "Swim", 2010).await;
+    for (number, title, below) in [
+        (1, "One", "Caribou/Swim (2010)/02 - Two.flac"),
+        (2, "Two", "Caribou/Swim (2010)/01 - One.flac"),
+        (3, "Three", "Caribou/Swim/CD1/03 Three.flac"),
+        (4, "Four", "Dan Snaith/Mixed/04 Four.flac"),
+    ] {
+        shelf.song(&swim, number, title, below).await;
+    }
+    let andorra = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(&andorra, 1, "One", "Dan Snaith/Mixed/11 One.flac")
+        .await;
+    let staying = shelf.album(artist, "Our Love", 2014).await;
+    shelf
+        .song(&staying, 1, "One", "Caribou/Our Love/01 One.flac")
+        .await;
+    for (below, bytes) in [
+        ("Caribou/Our Love/02 Unknown.flac", "unknown"),
+        ("Caribou/Swim (2010)/cover.jpg", "new folder's art"),
+        ("Caribou/Swim (2010)/folder.jpg", "same art"),
+        ("Caribou/Swim/cover.jpg", "old folder's art"),
+        ("Caribou/Swim/folder.jpg", "same art"),
+        ("Caribou/Swim/CD1/back.jpg", "back"),
+        ("Caribou/Swim/CD1/.DS_Store", "system"),
+        ("Dan Snaith/Mixed/notes.txt", "notes"),
+        ("Dan Snaith/.DS_Store", "system"),
+    ] {
+        shelf.file(below, bytes.as_bytes());
+    }
+    std::fs::hard_link(
+        shelf.path("Caribou/Swim/CD1/03 Three.flac"),
+        shelf.path("Caribou/Swim/Three.flac"),
+    )
+    .expect("a second name");
+    shelf
+}
+
+#[tokio::test]
+async fn a_run_cut_off_at_any_step_leaves_every_song_playable_and_the_next_ends_the_same() {
+    let whole = busy_library().await;
+    let audio = whole.audio().await;
+    let bytes: BTreeSet<Vec<u8>> = whole
+        .files()
+        .into_values()
+        .filter(|bytes| bytes != b"system")
+        .collect();
+    whole.run().await;
+    let end = whole.state().await;
+    let mut steps = 0;
+    loop {
+        let shelf = busy_library().await;
+
+        let ended = cut::after(steps, shelf.run()).await;
+
+        assert_eq!(audio, shelf.audio().await, "cut at step {steps}");
+        let left: BTreeSet<Vec<u8>> = shelf.files().into_values().collect();
+        assert!(
+            bytes.is_subset(&left),
+            "cut at step {steps}: a file is gone from {:?}",
+            shelf.names(),
+        );
+        shelf.run().await;
+        assert_eq!(end, shelf.state().await, "cut at step {steps}");
+        if ended.is_some() {
+            break;
+        }
+        steps += 1;
+    }
+    assert!(60 < steps, "{steps}: the run was hardly cut");
+}
+
+#[tokio::test]
+async fn an_old_name_a_stop_left_goes_and_so_does_the_folder_it_kept() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/cover.jpg", b"art");
+    shelf.file("Caribou/Swim/folder.jpg", b"same art");
+    shelf.file("Caribou/Swim (2010)/folder.jpg", b"same art");
+    shelf.tidy(&album).await;
+    // As a stop right after the record leaves it.
+    let link = |new: &str, old: &str| {
+        std::fs::create_dir_all(shelf.path("Caribou/Swim")).expect("mkdir");
+        std::fs::hard_link(
+            shelf.path(&format!("Caribou/Swim (2010)/{new}")),
+            shelf.path(&format!("Caribou/Swim/{old}")),
+        )
+        .expect("an old name");
+    };
+    link("01 - Odessa.flac", "01.flac");
+    link("cover.jpg", "cover.jpg");
+    shelf.file("Caribou/Swim/folder.jpg", b"same art");
+    shelf.file("Caribou/Swim/.DS_Store", b"system");
+
+    let tidied = shelf.tidy(&album).await;
+
+    assert_eq!(
+        TidiedAlbum {
+            leftovers: 3,
+            ..IN_PLACE
+        },
+        tidied,
+    );
+    assert_eq!(
+        named(&["Caribou", "Caribou/Swim (2010)"]),
+        shelf.subfolders(),
+    );
+}
+
+#[tokio::test]
+async fn a_folder_a_stop_left_empty_goes() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    shelf.song(&album, 1, "Odessa", "dan/Swim/01.flac").await;
+    shelf.tidy(&album).await;
+    // As a stop between the album's folder and its artist's leaves it.
+    shelf.file("dan/.DS_Store", b"system");
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert!(!shelf.path("dan").exists());
+}
+
+#[tokio::test]
+async fn what_came_to_an_old_place_since_is_no_leftover() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/cover.jpg", b"art");
+    shelf.tidy(&album).await;
+    let song = std::fs::read(shelf.path("Caribou/Swim (2010)/01 - Odessa.flac")).expect("reads");
+    shelf.file("Caribou/Swim/01.flac", &song);
+    shelf.file("Caribou/Swim/02.flac", b"another song");
+    shelf.file("Caribou/Swim/cover.jpg", b"another cover");
+    let other = shelf.album(album.artist_id, "Andorra", 2007).await;
+    let track = shelf.track(&other, 1, 1, "Melody Day").await;
+    shelf.record(track, "Caribou/Swim/01.flac").await;
+    let before = shelf.state().await;
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert_eq!(before, shelf.state().await);
+}
+
+#[tokio::test]
+async fn an_old_name_another_song_is_recorded_under_is_no_leftover() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.tidy(&album).await;
+    let old = "Caribou/Swim/01.flac";
+    std::fs::create_dir_all(shelf.path("Caribou/Swim")).expect("mkdir");
+    std::fs::hard_link(
+        shelf.path("Caribou/Swim (2010)/01 - Odessa.flac"),
+        shelf.path(old),
+    )
+    .expect("the same file under its old name");
+    let other = shelf.album(album.artist_id, "Andorra", 2007).await;
+    let track = shelf.track(&other, 1, 1, "Melody Day").await;
+    shelf.record(track, old).await;
+    let before = shelf.state().await;
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert_eq!(before, shelf.state().await);
+}
+
+#[tokio::test]
+async fn an_album_whose_rows_changed_since_its_plan_stays_until_the_next_turn() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    let folders = shelf.folders().await;
+    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
+        .await
+        .expect("the plan")
+        .plan
+    else {
+        panic!("the album has moves");
+    };
+    shelf.song(&album, 3, "Kaili", "Caribou/Swim/03.flac").await;
+    let before = shelf.state().await;
+
+    let refused = carry_out(&shelf.storage, &folders, &moves, at(9_000))
+        .await
+        .expect("no write fails");
+
+    assert_eq!(
+        Tidied::Stays(Staying {
+            folder: shelf.path("Caribou/Swim"),
+            reason: StayReason::Changed,
+        }),
+        refused,
+    );
+    assert_eq!(before, shelf.state().await);
+    assert_eq!(moved(3, 0), shelf.tidy(&album).await);
+}
+
+#[tokio::test]
+async fn a_refused_move_takes_back_what_a_stopped_one_had_placed_too() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    let before = shelf.state().await;
+    let cut_off = cut::after(
+        // Past both links, before the record.
+        steps_until_linked().await,
+        tidy_album(&shelf.storage, &shelf.folders().await, &album, at(9_000)),
+    )
+    .await;
+    assert!(cut_off.is_none());
+    assert!(shelf.path("Caribou/Swim (2010)/02 - Sun.flac").exists());
+    let folders = shelf.folders().await;
+    let Plan::Moves(moves) = Planned::read(&shelf.storage, &folders, &album)
+        .await
+        .expect("the plan")
+        .plan
+    else {
+        panic!("the album has moves");
+    };
+    std::fs::remove_file(shelf.path("Caribou/Swim/02.flac")).expect("a song goes");
+    std::fs::remove_file(shelf.path("Caribou/Swim (2010)/02 - Sun.flac")).expect("and its link");
+
+    let refused = relocate(&shelf.storage, &folders.open, &moves.first(), at(9_000)).await;
+
+    assert!(
+        matches!(refused, Err(Refusal::SourceGone(_))),
+        "{refused:?}"
+    );
+    let mut expected = before;
+    expected.files.remove("Caribou/Swim/02.flac");
+    assert_eq!(expected, shelf.state().await);
+}
+
+// How many file steps bring the album's songs under both names, found on a
+// library of its own.
+async fn steps_until_linked() -> usize {
+    let mut steps = 0;
+    loop {
+        let trial = Shelf::new().await;
+        let album = swim(&trial).await;
+        let folders = trial.folders().await;
+        cut::after(
+            steps,
+            tidy_album(&trial.storage, &folders, &album, at(9_000)),
+        )
+        .await;
+        if trial.path("Caribou/Swim (2010)/02 - Sun.flac").exists() {
+            return steps;
+        }
+        steps += 1;
+    }
+}
+
+#[tokio::test]
+async fn a_library_folder_that_is_shut_is_no_empty_folder_to_remove() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    shelf.song(&album, 1, "Odessa", "dan/Swim/01.flac").await;
+    // As a disk that is not mounted leaves its folder.
+    let shut = shelf.path("dan/Archive");
+    std::fs::create_dir_all(&shut).expect("mkdir");
+    test_util::seed_root_folder(
+        &shelf.storage,
+        &shut.display().to_string(),
+        MediaType::Music,
+    )
+    .await;
+
+    assert_eq!(moved(1, 0), shelf.tidy(&album).await);
+
+    assert!(shut.exists() && !shelf.path("dan/Swim").exists());
+}

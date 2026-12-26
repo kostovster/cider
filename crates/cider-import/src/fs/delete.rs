@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::roots::ReachableRoots;
-use super::{self as fs, FileIdentity, FileOpError};
+use super::{self as fs, FileIdentity, FileOpError, compare};
 
 /// A library file to delete as a copy, and the file its content stays in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,8 +40,8 @@ pub async fn delete_within_roots(
 }
 
 /// Delete the duplicate's copy inside `roots`; `false`, deleting nothing,
-/// unless its kept file is a non-empty regular file and the copy another
-/// regular file.
+/// unless its kept file is a regular file, non-empty or the copy's own under
+/// another name, and the copy another regular file.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when the copy lies in no root;
@@ -76,6 +76,24 @@ pub async fn delete_second_name(
         return Ok(false);
     }
     delete_copy_within_roots(roots, Duplicate { copy: name, kept }).await
+}
+
+/// Delete the duplicate's copy inside `roots` while it and its kept file are two
+/// names of one regular file, or two holding the same bytes; `false`, deleting
+/// nothing, otherwise. Two empty files are the same.
+///
+/// # Errors
+/// [`FileOpError::OutsideLibrary`] when the copy lies in no root;
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a read or the
+/// removal fails.
+pub async fn delete_equal_copy(
+    roots: Vec<PathBuf>,
+    duplicate: Duplicate,
+) -> Result<bool, FileOpError> {
+    fs::blocking(&duplicate.copy.clone(), move || {
+        delete_equal_copy_blocking(roots, &duplicate)
+    })
+    .await
 }
 
 /// Delete the partial download `partial.copy` inside `roots`.
@@ -182,21 +200,53 @@ enum CopyRefusal {
 fn copy_stands_apart_blocking(copy: &Path, kept: &Path) -> Result<(), CopyRefusal> {
     let kept_meta = std::fs::metadata(kept).map_err(CopyRefusal::KeptUnreadable)?;
     let copy_meta = std::fs::symlink_metadata(copy).map_err(CopyRefusal::CopyUnreadable)?;
-    if !kept_meta.is_file() || kept_meta.len() == 0 {
+    let (kept_id, copy_id) = (FileIdentity::of(&kept_meta), FileIdentity::of(&copy_meta));
+    let one_file = kept_id.same_inode(copy_id);
+    // An empty file says nothing of another one, only of itself.
+    if !kept_meta.is_file() || (kept_meta.len() == 0 && !one_file) {
         return Err(CopyRefusal::KeptNotStanding);
     }
     if !copy_meta.is_file() {
         return Err(CopyRefusal::CopyNotAFile);
     }
-    let (kept_id, copy_id) = (FileIdentity::of(&kept_meta), FileIdentity::of(&copy_meta));
-    if kept_id.same_inode(copy_id) && !kept_id.is_shared() {
+    if one_file && !kept_id.is_shared() {
         return Err(CopyRefusal::SoleName);
     }
-    let resolve = |path: &Path| std::fs::canonicalize(path).map_err(CopyRefusal::Unresolved);
-    if resolve(copy)? == resolve(kept)? {
+    if one_path_blocking(copy, kept).map_err(CopyRefusal::Unresolved)? {
         return Err(CopyRefusal::Itself);
     }
     Ok(())
+}
+
+fn one_path_blocking(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
+}
+
+fn delete_equal_copy_blocking(
+    roots: Vec<PathBuf>,
+    Duplicate { copy, kept }: &Duplicate,
+) -> Result<bool, FileOpError> {
+    let (Some(copy_id), Some(kept_id)) =
+        (fs::identity_blocking(copy)?, fs::identity_blocking(kept)?)
+    else {
+        return Ok(false);
+    };
+    let equal = copy_id.is_regular_file()
+        && kept_id.is_regular_file()
+        && !one_path_blocking(copy, kept).map_err(|err| FileOpError::from_io(copy, err))?
+        && if copy_id.same_inode(kept_id) {
+            copy_id.is_shared()
+        } else {
+            compare::same_bytes_blocking(copy, kept)?
+        };
+    if !equal {
+        return Ok(false);
+    }
+    let Some(target) = ReachableRoots::resolve_blocking(roots).target_blocking(copy)? else {
+        return Ok(false);
+    };
+    Doomed::Copy.deleting(&target, kept);
+    delete_blocking(&target).map(|()| true)
 }
 
 pub(super) fn delete_blocking(path: &Path) -> Result<(), FileOpError> {
