@@ -25,6 +25,8 @@ use crate::music::tags::RetagError;
 pub(crate) mod aside;
 pub(crate) mod compare;
 pub(crate) mod contents;
+#[cfg(test)]
+pub(crate) mod cut;
 pub(crate) mod delete;
 mod leftover;
 pub(crate) mod letter_case;
@@ -203,6 +205,8 @@ where
     T: Send + 'static,
     E: From<FileOpError> + Send + 'static,
 {
+    #[cfg(test)]
+    cut::step().await;
     let span = tracing::Span::current();
     let dispatch = tracing::dispatcher::get_default(tracing::Dispatch::clone);
     let joined = tokio::task::spawn_blocking(move || {

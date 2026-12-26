@@ -404,3 +404,6 @@ pub async fn preview(storage: &Storage, folders: &LibraryFolders) -> Result<Layo
         .sort_by(|a, b| a.staying.folder.cmp(&b.staying.folder));
     Ok(layout)
 }
+
+#[cfg(test)]
+mod test;
