@@ -23,10 +23,10 @@ use crate::repo::{
     BrowseSettingsRepo, CleanupRunRepo, CleanupSettingsRepo, CutoffRepo, DownloadHoldRepo,
     DownloadSettingsRepo, EpisodeFileRepo, EpisodeHistoryRepo, EpisodeRepo, GrabHistoryRepo,
     GrabRefusalRepo, GrabTrackRepo, IndexerHealthSettingsRepo, IndexerSearchOutcomeRepo,
-    LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo, MovieRepo,
-    QualityProfileRepo, ReconcileSettingsRepo, RequestRepo, RootFolderRepo, ScanReviewItemRepo,
-    ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo, SitOutRepo,
-    SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo,
+    LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo, MovieHistoryRepo,
+    MovieRepo, QualityProfileRepo, ReconcileSettingsRepo, RequestRepo, RootFolderRepo,
+    ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo, SetupSettingsRepo,
+    SitOutRepo, SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo,
     WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
@@ -199,6 +199,13 @@ impl Storage {
     #[must_use]
     pub const fn browse_settings(&self) -> BrowseSettingsRepo<'_> {
         BrowseSettingsRepo::new(&self.pool)
+    }
+
+    /// What cider may do with the library's files on disk (the singleton
+    /// `library_settings` row). Holds no secret.
+    #[must_use]
+    pub const fn library_settings(&self) -> LibrarySettingsRepo<'_> {
+        LibrarySettingsRepo::new(&self.pool)
     }
 
     /// Grab-history repository. Holds no secrets, so it needs no encryptor.

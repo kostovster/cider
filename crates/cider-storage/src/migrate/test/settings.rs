@@ -6,7 +6,7 @@ use crate::pool::Pool;
 use super::super::{MIGRATOR, run};
 use super::{
     applied_versions, apply_through_version, migrated_pool, run_soft_rollback, schema_objects,
-    soft_rollback_through,
+    seed_track_library, soft_rollback_through,
 };
 
 // The quorum it held is derived from `watch_accounts` afterwards, so the drop must not disturb that JSON — or any other surviving field — on an upgraded row.
@@ -628,4 +628,92 @@ async fn s2_0131_soft_rollback_keeps_the_policy_and_drops_the_rule() {
              redeploy reads at least half again",
     );
     pool.close().await;
+}
+
+// Migration 0138: whether cider tidies up the music folders is a singleton
+// settings row, off, and a scan run counts the albums it tidied up.
+
+const PRE_LIBRARY_SETTINGS_VERSION: i64 = 137;
+
+#[tokio::test]
+async fn the_library_settings_come_switched_off_and_go_leaving_every_scan_and_track() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, PRE_LIBRARY_SETTINGS_VERSION).await;
+    seed_track_library(&pool).await;
+    for statement in [
+        "UPDATE tracks SET artist_credit = 'Artist ' || id",
+        "UPDATE scan_run SET state = 'completed', started_at = 1, finished_at = 2, cursor = '{}',
+                total_seen = 9, confident = 7, needs_review = 1, no_match = 1, updated_at = 2",
+    ] {
+        sqlx::query(statement)
+            .execute(pool.write())
+            .await
+            .expect("the library holds a scan and credits");
+    }
+    let earlier = (
+        applied_versions(&pool).await,
+        schema_objects(&pool).await,
+        scanned(&pool).await,
+        credited(&pool).await,
+    );
+
+    run(&pool).await.expect("0138 applies");
+    let seeded: (i64, Option<i64>, i64) = sqlx::query_as(
+        "SELECT tidy_music_folders, l.updated_at, tidied_albums
+             FROM library_settings l, scan_run",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("one row of each");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE library_settings SET tidy_music_folders = 1, updated_at = 3",
+        "UPDATE library_settings SET tidy_music_folders = 2",
+        "INSERT INTO library_settings (id) VALUES (2)",
+        "UPDATE scan_run SET tidied_albums = 5",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
+    let oldest = u32::try_from(PRE_LIBRARY_SETTINGS_VERSION + 1).expect("a version is small");
+    run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+
+    assert_eq!(
+        ((0, None, 0), vec![true, false, false, true], earlier),
+        (
+            seeded,
+            taken,
+            (
+                applied_versions(&pool).await,
+                schema_objects(&pool).await,
+                scanned(&pool).await,
+                credited(&pool).await,
+            ),
+        ),
+        "the switch is off and nothing tidied up, the one row takes on or off alone, and the \
+             rollback drops both with every other column and row kept, 0137's too",
+    );
+    pool.close().await;
+}
+
+// The scan's row as `(state, cursor, total_seen, confident, needs_review, no_match, updated_at)`.
+type ScannedTuple = (String, Option<String>, i64, i64, i64, i64, Option<i64>);
+
+async fn scanned(pool: &Pool) -> Vec<ScannedTuple> {
+    sqlx::query_as(
+        "SELECT state, cursor, total_seen, confident, needs_review, no_match, updated_at
+             FROM scan_run",
+    )
+    .fetch_all(pool.read())
+    .await
+    .expect("the scan's row reads")
+}
+
+async fn credited(pool: &Pool) -> Vec<(i64, Option<String>)> {
+    sqlx::query_as("SELECT id, artist_credit FROM tracks ORDER BY id")
+        .fetch_all(pool.read())
+        .await
+        .expect("the credits read")
 }
