@@ -250,7 +250,8 @@ pub(super) fn season_numbers(partial: Option<SeasonPartial>) -> Vec<u16> {
         (status = 422, description = "No such movie"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "Movie library disabled, or missing its root folder or quality profile on auto-approve")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn create_movie_request(
     State(storage): State<cider_storage::Storage>,
@@ -293,7 +294,8 @@ pub async fn create_movie_request(
         (status = 422, description = "No such series, or a season asked for that neither the provider nor the library lists, and then no request is created; on auto-approve also a season the provider stopped listing since it was last read, and then the request stays pending"),
         (status = 502, description = "Metadata provider failure, or a library add failure on auto-approve"),
         (status = 503, description = "TV library disabled, or missing its root folder or quality profile on auto-approve")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn create_series_request(
     State(storage): State<cider_storage::Storage>,
@@ -391,7 +393,8 @@ impl Asked {
     responses(
         (status = 200, description = "The caller's own requests", body = [RequestView]),
         (status = 401, description = "No active request session")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn my_requests(
     State(storage): State<cider_storage::Storage>,
@@ -429,7 +432,8 @@ pub async fn my_requests(
         (status = 403, description = "CSRF check failed"),
         (status = 404, description = "The caller has no such request"),
         (status = 409, description = "Something it asks for has already arrived or is being added right now, or the request was declined; nothing changed")
-    )
+    ),
+    security(("session_cookie" = []))
 )]
 pub async fn cancel_my_request(
     State(storage): State<cider_storage::Storage>,

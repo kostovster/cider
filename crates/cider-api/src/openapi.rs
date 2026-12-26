@@ -11,7 +11,11 @@ const API_KEY_HEADER: &str = "X-API-Key";
 const SECURITY_SCHEME_SESSION: &str = "session_cookie";
 const SESSION_COOKIE: &str = "cider_session";
 
-// Registers the `api_key` and `session_cookie` security schemes on the generated document so the `security(...)` references on the handlers resolve.
+const SESSION_DESCRIPTION: &str = "The session a sign-in sets. A request that changes something \
+                                   also sends the `cider_csrf` cookie's value in the \
+                                   `X-CSRF-Token` header.";
+
+// Registers the `api_key` and `session_cookie` security schemes, so the `security(...)` references of the document and the handlers resolve.
 struct SecurityAddon;
 
 impl Modify for SecurityAddon {
@@ -23,7 +27,10 @@ impl Modify for SecurityAddon {
             );
             components.add_security_scheme(
                 SECURITY_SCHEME_SESSION,
-                SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::new(SESSION_COOKIE))),
+                SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                    SESSION_COOKIE,
+                    SESSION_DESCRIPTION,
+                ))),
             );
         }
     }
@@ -153,7 +160,10 @@ impl Modify for SecurityAddon {
         crate::config_routes::library_scan::handlers::search_scan_review,
         crate::config_routes::library_scan::handlers::apply_scan_review,
     ),
-    modifiers(&SecurityAddon)
+    modifiers(&SecurityAddon),
+    // What every operation takes that states no sign-in of its own: a route of
+    // the administrator's says nothing.
+    security(("api_key" = []), ("session_cookie" = []))
 )]
 pub struct ApiDoc;
 
@@ -238,10 +248,7 @@ pub struct SeriesApiDoc;
 ))]
 pub struct MusicApiDoc;
 
-/// The request-portal paths and schemas.
-///
-/// These routes authenticate via the unified `cider_session` cookie, not the
-/// `api_key` scheme, so they carry no `security(...)` reference.
+/// The request paths and schemas, the portal's and the administrator's.
 #[derive(OpenApi)]
 #[openapi(paths(
     crate::request_routes::handlers::logout,

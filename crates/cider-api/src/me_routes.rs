@@ -45,9 +45,7 @@ pub struct OperatorIdentity {
 /// Returns the identity of the authenticated operator. Responds 401 when the
 /// request is unauthenticated; 500 if the resolved credential maps to no account.
 ///
-/// The two `security` requirements are alternatives (OR): a `cider_session`
-/// cookie OR an `api_key` header satisfies the endpoint, matching the
-/// `require_either` layer it runs behind.
+/// Takes any account's key or session, not an administrator's alone.
 #[utoipa::path(
     get,
     path = "/api/me",
@@ -56,8 +54,7 @@ pub struct OperatorIdentity {
     responses(
         (status = 200, description = "The authenticated operator's identity", body = Identity),
         (status = 401, description = "The request is unauthenticated")
-    ),
-    security(("session_cookie" = []), ("api_key" = []))
+    )
 )]
 pub async fn me(
     State(storage): State<Storage>,

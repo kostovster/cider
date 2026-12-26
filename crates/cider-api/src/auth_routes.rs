@@ -197,7 +197,8 @@ pub struct AuthenticatedSession {
         (status = 429, description = "Too many failed attempts from this address; the body and \
             the `Retry-After` header name the seconds to wait", body = LoginRateLimited,
             headers(("Retry-After" = i64, description = "Seconds until a sign-in is tried again")))
-    )
+    ),
+    security(())
 )]
 pub async fn login(
     State(state): State<ApiState>,
@@ -299,7 +300,8 @@ pub async fn logout(
     operation_id = "bootstrapStatus",
     responses(
         (status = 200, description = "Whether first-run admin bootstrap is still open", body = BootstrapStatus)
-    )
+    ),
+    security(())
 )]
 pub async fn bootstrap_status(State(state): State<ApiState>) -> Response {
     match state.storage.users().credentialed_admin_exists().await {
@@ -322,7 +324,8 @@ pub async fn bootstrap_status(State(state): State<ApiState>) -> Response {
             body carries the discriminator `code: \"admin_exists\"`; a missing or wrong one-time \
             token returns the generic `code: \"forbidden\"` body with no discriminator."),
         (status = 409, description = "The username already exists (e.g. a migrated user)")
-    )
+    ),
+    security(())
 )]
 pub async fn bootstrap(
     State(state): State<ApiState>,
