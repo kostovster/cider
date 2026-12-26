@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use tokio::sync::MutexGuard;
 
 use cider_api::music_routes::port::{
     AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
@@ -217,8 +218,7 @@ impl MusicCollaborators {
         &self.held_names
     }
 
-    /// The lock an album rescan and an import's replacement of a held file take
-    /// their turn on.
+    /// The lock every landing, rescan and delete of music files takes its turn on.
     #[must_use]
     pub fn adoptions(&self) -> AdoptionLock {
         self.adoptions.clone()
@@ -801,6 +801,17 @@ impl MusicCollaborators {
             .map_err(acquire::map_search_error)
     }
 
+    // Held from the read of the paths to the delete of the rows, so no file moves
+    // in between and stays on disk with no row; a delete that keeps the files
+    // reads no path.
+    async fn turn_to_delete_files(&self, delete_files: bool) -> Option<MutexGuard<'_, ()>> {
+        if delete_files {
+            Some(self.adoptions.turn().await)
+        } else {
+            None
+        }
+    }
+
     async fn remove_album_files_from_disk(
         &self,
         level: TitleLevel,
@@ -1030,6 +1041,7 @@ impl ArtistLibrary for MusicCollaborators {
         // `delete_from_disk` every album's on-disk track files are removed first
         // (files-first-then-rows), then the artist row cascade drops the rows.
         // Absence is a clear not-found.
+        let _turn = self.turn_to_delete_files(delete_from_disk).await;
         if self.storage.artists().by_id(id).await?.is_none() {
             return Err(ImportError::ArtistNotFound { id });
         }
@@ -1050,6 +1062,7 @@ impl ArtistLibrary for MusicCollaborators {
     }
 
     async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<(), ImportError> {
+        let _turn = self.turn_to_delete_files(delete_files).await;
         if self.storage.albums().by_id(album_id).await?.is_none() {
             return Err(ImportError::AlbumNotFound { id: album_id });
         }
