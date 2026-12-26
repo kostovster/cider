@@ -158,7 +158,6 @@ pub async fn run_track_refresh_loop(
                 &collaborators.adoptions(),
                 collaborators.notifiers(),
                 library,
-                now,
             )
             .await;
             // The fill-if-null enrichment pass runs only when an enrichment source is

@@ -19,6 +19,7 @@ use cider_storage::{
 };
 use cider_test_support::FakeMusicMetadataProvider;
 use cider_test_support::media_files;
+use jiff::Timestamp;
 use lofty::config::WriteOptions;
 use lofty::prelude::{Accessor as _, ItemKey, TagExt as _};
 use lofty::tag::{Tag, TagType};
@@ -227,7 +228,6 @@ impl Library {
             &AdoptionLock::default(),
             &notifiers,
             &self.open_pages,
-            at(5_000),
         )
         .await;
         server.0.load(Ordering::SeqCst)
@@ -368,6 +368,32 @@ async fn a_merge_that_settled_a_file_refreshes_the_music_libraries_once() {
         (library.albums().await, refreshes),
         "the merge deletes the other album's copy and the tick asks the music library to \
              refresh once",
+    );
+}
+
+#[tokio::test]
+async fn a_moved_file_s_event_is_dated_when_the_file_moves() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = Library::new(storage).await;
+    let kept = library.album(KEPT_RG, "Find Your Rhythm", 2).await;
+    let removed = library
+        .album(REMOVED_RG, "Find Your Rhythm (Remixes)", 2)
+        .await;
+    library.holds(&kept, 0).await;
+    library.holds(&removed, 1).await;
+    let before = Timestamp::now();
+
+    library.merge().await;
+
+    assert_eq!(
+        vec![kept.id],
+        library
+            .storage
+            .activity_events()
+            .albums_last_moved_between(before, Timestamp::now())
+            .await
+            .expect("the moves read"),
+        "Plex is asked about the album from its move on, however long the tick had run",
     );
 }
 
