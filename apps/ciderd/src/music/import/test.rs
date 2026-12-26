@@ -2856,7 +2856,7 @@ async fn an_album_deleted_mid_download_retires_its_grab_without_blocklisting() {
     super::import_completed_with_client(&collaborators, &client, &mut tracker)
         .await
         .expect("counting tick");
-    storage
+    let _ = storage
         .albums()
         .delete(album_id)
         .await
@@ -2901,7 +2901,7 @@ async fn an_unmatched_drain_of_a_gone_album_is_not_blocklisted() {
     let (storage, album_id, _tracks, provider, _dirs) = seed_populated_album().await;
     insert_album_grab(&storage, album_id, "hash-gone", GrabStatus::Grabbed).await;
     let claimed = grab_of(&storage, "hash-gone").await;
-    storage
+    let _ = storage
         .albums()
         .delete(album_id)
         .await

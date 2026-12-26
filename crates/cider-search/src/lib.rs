@@ -30,7 +30,7 @@ mod torrent_meta;
 
 pub use adapters::cached_download_client;
 pub use album_match::{
-    AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack,
+    AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TakenFile, TrackCandidate, WantedTrack,
     match_albums, match_track_files, seen_folders,
 };
 pub use cider_download::CategoryWrites;
@@ -50,7 +50,7 @@ pub use probe::{
 pub use release_fetch::{
     classify_release_for_indexer, parse_release_url, resolve_release_content_for_indexer,
 };
-pub use removal::remove_from_client;
+pub use removal::{remove_from_client, remove_left_downloads};
 pub use routing::{ClientRouter, RoutedClient, StoredClients, unserviceable_release_message};
 pub use scoring::{
     MarkerScope, MatchScore, ReleaseSignals, TierSource, UnmatchedReason, score, unmatched_reason,

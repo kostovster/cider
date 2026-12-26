@@ -22,7 +22,6 @@ use cider_core::{
     Request, RequestStatus, RequestTarget, RequestTargetKind, SeasonPartial, TmdbId, TvdbId,
 };
 use cider_events::EventBus;
-use cider_requests::RequestService;
 use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -257,7 +256,8 @@ pub async fn create_movie_request(
     create(
         &storage,
         &hub,
-        ops::request_service(&storage, &event_bus, ops),
+        event_bus,
+        Arc::clone(ops),
         session.user_id,
         target,
         None,
@@ -314,7 +314,8 @@ pub async fn create_series_request(
     create(
         &storage,
         &hub,
-        ops::request_service(&storage, &event_bus, ops),
+        event_bus,
+        Arc::clone(ops),
         session.user_id,
         target,
         partial,
@@ -325,21 +326,26 @@ pub async fn create_series_request(
 async fn create(
     storage: &cider_storage::Storage,
     hub: &EventHub,
-    service: RequestService<'_>,
+    event_bus: Arc<EventBus>,
+    ops: Arc<dyn RequestOps>,
     user_id: i64,
     target: RequestTarget,
     partial: Option<SeasonPartial>,
 ) -> Result<(StatusCode, Json<RequestView>), CiderError> {
     let in_flight = InFlight::read(storage, hub).await?;
-    let created = service
-        .create_request(
-            user_id,
-            target,
-            partial,
-            in_flight.titles(),
-            time::now_whole_second(),
-        )
-        .await?;
+    let owned = storage.clone();
+    let created = ops::run_to_end(async move {
+        ops::request_service(&owned, &event_bus, &ops)
+            .create_request(
+                user_id,
+                target,
+                partial,
+                in_flight.titles(),
+                time::now_whole_second(),
+            )
+            .await
+    })
+    .await?;
     let reads = ProgressReads::read(storage, hub, time::now_whole_second()).await;
     Ok((
         StatusCode::CREATED,
@@ -426,7 +432,7 @@ pub async fn cancel_my_request(
     let taken_back = ops::request_service(&storage, &event_bus, ops)
         .take_back(id, session.user_id)
         .await?;
-    take_back::follow_up(storage, clients, taken_back);
+    take_back::follow_up(&storage, &clients, taken_back);
     Ok(StatusCode::NO_CONTENT)
 }
 

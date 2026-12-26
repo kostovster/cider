@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 
 import { stubLists } from "@/test/add-title";
+import { holdClosing } from "@/test/closing";
 import { apiError } from "@/test/fixtures";
 import {
   albumHit,
@@ -19,6 +20,7 @@ import {
   stubLibrary,
   stubTmdb,
 } from "@/test/command-palette";
+import { stubDesktop } from "@/test/music";
 import { server } from "@/test/server";
 import { useUiStore } from "@/store";
 
@@ -258,5 +260,64 @@ describe("CommandPalette, what Enter does", () => {
 
     expect(await screen.findByRole("option", { name: /^Dune/ })).toBeInTheDocument();
     expect(lookups).toEqual([]);
+  });
+});
+
+describe("CommandPalette while it closes", () => {
+  it.each(["phone", "desktop"])("keeps its field and its rows on the %s", async (width) => {
+    if (width === "desktop") {
+      stubDesktop();
+    }
+    holdClosing();
+    stubLibrary({ tulsa: [movieHit({ id: 42, title: "Tulsa King" })] });
+    const user = userEvent.setup();
+    renderOpenPalette();
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    await user.type(field(), "tulsa");
+    const row = await screen.findByRole("option", { name: /^Tulsa King/ });
+
+    await user.keyboard("{Escape}");
+
+    expect(palette).toHaveAttribute("data-state", "closed");
+    expect(within(palette).getByPlaceholderText(/Search library/)).toHaveValue("tulsa");
+    expect(palette).toContainElement(row);
+    expect(row.closest("[inert]")).not.toBeNull();
+  });
+
+  it("runs no Enter that still waited for the library", async () => {
+    let answer: (() => void) | undefined;
+    const asked = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.get("/api/library/search", async () => {
+        await asked;
+        return HttpResponse.json([movieHit({ id: 42, title: "Home" })]);
+      }),
+    );
+    holdClosing();
+    const user = userEvent.setup();
+    renderOpenPalette();
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    await user.type(field(), "home{Enter}{Escape}");
+    expect(palette).toHaveAttribute("data-state", "closed");
+
+    answer?.();
+
+    expect(await within(palette).findByText("Movie · 2024")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/movies$/);
+  });
+
+  it("starts anew when it is opened again before it is gone", async () => {
+    holdClosing();
+    const user = userEvent.setup();
+    renderOpenPalette();
+    await user.type(field(), "tulsa{Escape}");
+
+    act(() => useUiStore.getState().setCommandPaletteOpen(true));
+
+    expect(field()).toHaveValue("");
+    expect(field()).toHaveFocus();
+    expect(field().closest("[inert]")).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 //! Taking an approved request back: what its approval switched on goes off, and
 //! the title it added goes with it.
 
+use std::collections::BTreeSet;
+
 use cider_core::{
     EpisodeHistoryKind, FailureReason, GrabStatus, MovieHistoryKind, Request, RequestStatus,
     RequestTarget, SeasonPartial,
@@ -10,7 +12,7 @@ use sqlx::SqliteConnection;
 use super::monitoring::{self, Subject};
 use crate::error::StorageError;
 use crate::repo::convert;
-use crate::repo::title_delete::{LeftDownload, RetiredGrab};
+use crate::repo::title_delete::{LeftDownload, LeftDownloads, RetiredGrab};
 use crate::repo::{movie, series};
 
 /// How taking a request back ended; every outcome but the first wrote nothing.
@@ -33,7 +35,7 @@ pub struct TakenBack {
     /// had left the library.
     pub title: Option<TitleChange>,
     /// The downloads of the grabs it retired, for the caller to remove.
-    pub downloads: Vec<LeftDownload>,
+    pub downloads: LeftDownloads,
 }
 
 /// What became of the title of a request taken back.
@@ -158,23 +160,23 @@ async fn undo_on(
         RequestTarget::Movie { .. } => stop_movie(conn, request, title, &others).await?,
         RequestTarget::Series { .. } => stop_series(conn, request, title, &others).await?,
     };
-    let mut downloads: Vec<LeftDownload> = retired
+    let mut downloads: BTreeSet<LeftDownload> = retired
         .into_iter()
         .filter_map(RetiredGrab::into_download)
         .collect();
     let change = if !others.active && is_only_this_requests(conn, request, title).await? {
-        let retired = match request.target {
+        let LeftDownloads(left) = match request.target {
             RequestTarget::Movie { .. } => movie::delete_with(conn, title).await?,
             RequestTarget::Series { .. } => series::delete_with(conn, title).await?,
         };
-        downloads.extend(retired.into_downloads());
+        downloads.extend(left);
         TitleChange::Removed(title)
     } else {
         TitleChange::Stopped(title)
     };
     Ok(TakenBack {
         title: Some(change),
-        downloads,
+        downloads: LeftDownloads(downloads),
     })
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -82,7 +82,7 @@ function SeriesPage({ detail }: { detail: SeriesDetailView }) {
   const { series, seasons } = detail;
   const layout = useLayout();
   const [params] = useSearchParams();
-  const now = useMemo(() => new Date(), []);
+  const now = new Date();
   const episodes = useQuery({
     queryKey: queryKeys.seriesEpisodes(series.id),
     queryFn: ({ signal }) => api.listEpisodes(series.id, signal),

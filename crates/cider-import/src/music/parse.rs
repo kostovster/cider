@@ -377,10 +377,20 @@ struct StemReading<'stem> {
 
 fn stem_readings(stem: &str) -> Vec<StemReading<'_>> {
     let tokens: Vec<NameToken<'_>> = name_tokens(stem).collect();
+    // Found once: a peer's name has any length, and fields counted anew at each
+    // token would cost its square.
+    let pairs_after = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(at, token)| token.is_dash().then_some(at))
+        .nth(FIELDS_BEFORE_PAIR - 1);
     let read_at = |at: usize| {
         let token = tokens.get(at)?;
         let leads = at == 0 || tokens[at - 1].is_dash();
-        Some(field_pair(&tokens, at, leads).map_or_else(
+        let pair = (leads && pairs_after.is_some_and(|dash| dash < at))
+            .then(|| field_pair(&tokens[at..]))
+            .flatten();
+        Some(pair.map_or_else(
             || {
                 let read = (!token.is_dash())
                     .then(|| token_reading(token, leads))
@@ -396,30 +406,19 @@ fn stem_readings(stem: &str) -> Vec<StemReading<'_>> {
         .collect()
 }
 
-fn field_pair<'stem>(
-    tokens: &[NameToken<'stem>],
-    at: usize,
-    leads: bool,
-) -> Option<StemReading<'stem>> {
-    let fields_before = tokens[..at].iter().filter(|field| field.is_dash()).count();
-    match tokens.get(at..) {
-        Some([disc, between, track, after, _title, ..])
-            if leads
-                && fields_before >= FIELDS_BEFORE_PAIR
-                && between.is_dash()
-                && after.is_dash() =>
-        {
-            disc.field_number()
-                .zip(track.field_number())
-                .map(|(disc_number, track_number)| StemReading {
-                    reading: NameReading {
-                        disc: Some(disc_number),
-                        track: track_number,
-                        leads: true,
-                    },
-                    after: &track.tail[track.raw.len()..],
-                })
-        }
+fn field_pair<'stem>(tokens: &[NameToken<'stem>]) -> Option<StemReading<'stem>> {
+    match tokens {
+        [disc, between, track, after, _title, ..] if between.is_dash() && after.is_dash() => disc
+            .field_number()
+            .zip(track.field_number())
+            .map(|(disc_number, track_number)| StemReading {
+                reading: NameReading {
+                    disc: Some(disc_number),
+                    track: track_number,
+                    leads: true,
+                },
+                after: &track.tail[track.raw.len()..],
+            }),
         _ => None,
     }
 }

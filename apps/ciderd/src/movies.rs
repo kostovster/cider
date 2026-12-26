@@ -201,9 +201,12 @@ impl cider_api::MovieLibrary for MovieCollaborators {
     async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError> {
         let clients = self.clients();
         let search = self.search_port(&clients);
-        self.service(&self.metadata, &search)
+        let left = self
+            .service(&self.metadata, &search)
             .delete(id, delete_from_disk)
-            .await
+            .await?;
+        cider_search::remove_left_downloads(&self.storage, &self.adapter_cache, left);
+        Ok(())
     }
 
     async fn search(&self, id: i64, now: Timestamp) -> Result<ReleaseSearchView, ImportError> {

@@ -365,6 +365,7 @@ fn album_candidate_view(
     );
     view.files = GrabFiles::AlbumFolder {
         extensions: candidate.audio_extensions.clone(),
+        taken: candidate.taken.clone(),
     };
     view
 }

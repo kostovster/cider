@@ -1,5 +1,5 @@
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cider_core::{MbId, QualityTier, Track};
 use cider_test_support::media_files;
@@ -549,6 +549,26 @@ fn four_digits_and_inner_pairs_are_read_but_do_not_lead() {
         vec![(Some(2), 1, false)],
         readings("Orchestral Manoeuvres in the Dark_02-01_Bonus")
     );
+}
+
+#[test]
+fn a_name_of_any_length_reads_promptly() {
+    // Read in proportion to its length this takes a fraction of a second, by
+    // the square of it a minute.
+    const PROMPT: Duration = Duration::from_secs(5);
+    const WORDS: usize = 100_000;
+
+    for word in [" a", " -"] {
+        let name = format!("04 - I Dream{}", word.repeat(WORDS));
+        let started = Instant::now();
+        let read = readings(&name);
+        let took = started.elapsed();
+        assert_eq!(vec![(None, 4, true)], read, "the number leads the name");
+        assert!(
+            took < PROMPT,
+            "a peer's name ending in {WORDS} times `{word}` holds a worker for {took:?}",
+        );
+    }
 }
 
 fn placement(stem: &str) -> FilePlacement {

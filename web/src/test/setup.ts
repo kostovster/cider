@@ -34,16 +34,17 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 // Default to light (matches: false); a test can install its own mock to
 // simulate a dark OS or to assert listener subscription.
 if (typeof window !== "undefined" && typeof window.matchMedia === "undefined") {
-  window.matchMedia = (query: string): MediaQueryList => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    dispatchEvent: () => false,
-  });
+  window.matchMedia = (query) => {
+    const list: Partial<MediaQueryList> = {
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      dispatchEvent: () => false,
+    };
+    return list as MediaQueryList;
+  };
 }
 
 // jsdom has no idle callback, so a shell would fetch the other parts of the app 2 s into a test

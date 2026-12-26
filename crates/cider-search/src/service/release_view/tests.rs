@@ -208,6 +208,7 @@ fn only_a_pack_fallback_candidate_is_served_as_a_pack() {
             super::GrabFiles::Whole,
             super::GrabFiles::AlbumFolder {
                 extensions: BTreeSet::from(["flac".to_owned()]),
+                taken: Vec::new(),
             },
             super::GrabFiles::Track("02 - Pigs.flac".to_owned()),
             super::GrabFiles::Pack(FileSelection::Whole),

@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use cider_download::{DownloadClient, DownloadHandle, ProtectedPaths};
-use cider_storage::Storage;
+use cider_storage::{LeftDownload, LeftDownloads, Storage};
+use tracing::Instrument as _;
 
+use crate::client_cache::AdapterCache;
 use crate::error::SearchServiceError;
+use crate::service::SearchService;
 
 /// Remove `handle`'s download from `client`, with its files when `delete_files`.
 /// A finished job's completed output goes too, except in or around a library root
@@ -44,6 +48,49 @@ pub async fn remove_on_request(
         .remove(handle, delete_files)
         .await
         .map_err(SearchServiceError::Download)
+}
+
+/// Remove each download of `left` from its client with its files, on a task of its
+/// own, and log how each removal ended. One an open grab waits on stays.
+pub fn remove_left_downloads(
+    storage: &Storage,
+    clients: &AdapterCache,
+    LeftDownloads(left): LeftDownloads,
+) {
+    if !left.is_empty() {
+        tokio::spawn(remove_each(storage.clone(), clients.clone(), left).in_current_span());
+    }
+}
+
+async fn remove_each(storage: Storage, clients: AdapterCache, left: BTreeSet<LeftDownload>) {
+    let service = SearchService::new(&storage, clients);
+    for LeftDownload {
+        download_client,
+        external_id,
+    } in left
+    {
+        match service
+            .remove_on_client(download_client, &external_id, true)
+            .await
+        {
+            Ok(()) => tracing::info!(
+                download_client,
+                external_id,
+                "a download nobody waits for any more left its client with its files",
+            ),
+            Err(SearchServiceError::StillGrabbed) => tracing::info!(
+                download_client,
+                external_id,
+                "a download stays on its client: another grab waits on it",
+            ),
+            Err(err) => tracing::warn!(
+                download_client,
+                external_id,
+                error = %err,
+                "a download nobody waits for any more could not be removed and stays on its client, remove it there by hand",
+            ),
+        }
+    }
 }
 
 async fn delete_finished_output(
@@ -98,6 +145,7 @@ async fn protected_paths(storage: &Storage) -> Result<ProtectedPaths, SearchServ
 
 #[cfg(test)]
 mod test {
+    use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
@@ -105,7 +153,7 @@ mod test {
     use cider_core::{DownloadClientAuthKind, DownloadClientKind};
     use cider_download::{DownloadClient, DownloadHandle};
     use cider_storage::test_util::{self, TestStorage, storage};
-    use cider_storage::{NewDownloadClient, NewGrab, PathMappingPair, Storage};
+    use cider_storage::{LeftDownload, NewDownloadClient, NewGrab, PathMappingPair, Storage};
     use cider_test_support::FakeDownloadClient;
     use serde_json::{Value, json};
     use tempfile::TempDir;
@@ -351,6 +399,21 @@ mod test {
             "the finished output is deleted and the job removed: {removed:?}",
         );
         storage.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_left_download_that_had_finished_leaves_with_its_files() {
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let job = FinishedJob::listed().await;
+        let left = BTreeSet::from([LeftDownload {
+            download_client: job.client_row(&storage, "SABnzbd").await,
+            external_id: JOB.to_owned(),
+        }]);
+        let clients = AdapterCache::with_policy(EgressPolicy::new(true));
+
+        super::remove_each(storage, clients, left).await;
+
+        assert!(!job.folder.exists(), "the finished output goes too");
     }
 
     #[tokio::test]

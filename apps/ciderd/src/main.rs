@@ -463,6 +463,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // run-now, an idle loop otherwise).
     let cleanup_engine = cleanup::CleanupEngine::new(
         shared.storage.clone(),
+        shared.adapter_cache.clone(),
         Arc::clone(&shared.events),
         Arc::clone(&loop_publisher),
         shared.plex.clone(),

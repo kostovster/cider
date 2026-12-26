@@ -61,8 +61,9 @@ pub use ports::{GrabRequest, MovieSearchPort, SearchResult};
 pub use service::{AddMovie, MovieMetadataService, MoviePatch, MovieService};
 pub use tv::{HeldFileKept, SeriesGrab, TvImportOutcome, TvImportPipeline};
 
-/// The one turn every adoption, album rescan, album merge, import replacement
-/// and take-back of a request takes.
+/// The turn held while library files are judged or moved, whether by an import,
+/// an adoption or a pass at start: one holder at a time, so no two judge or
+/// move the same files at once.
 #[derive(Debug, Clone, Default)]
 pub struct AdoptionLock(Arc<Mutex<()>>);
 

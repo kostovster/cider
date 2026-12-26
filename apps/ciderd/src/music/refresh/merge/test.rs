@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_core::{
-    AlbumMetadata, MbId, MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseType,
+    AlbumMetadata, GrabTargetKind, MbId, MediaType, ProfileLanguage, QualityProfile, QualityTier,
+    ReleaseType,
 };
 use cider_events::NoopLibraryPublisher;
 use cider_import::AdoptionLock;
 use cider_mediaserver::{LibraryNotifier, RefreshError, RefreshOutcome};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
-    NewAlbum, NewArtist, NewQualityProfile, NewRootFolder, NewTrack, NewTrackFile, Storage,
+    GrabTarget, NewAlbum, NewArtist, NewQualityProfile, NewRootFolder, NewTrack, NewTrackFile,
+    Storage,
 };
 use cider_test_support::FakeMusicMetadataProvider;
 use cider_test_support::media_files;
@@ -21,8 +23,10 @@ use lofty::config::WriteOptions;
 use lofty::prelude::{Accessor as _, ItemKey, TagExt as _};
 use lofty::tag::{Tag, TagType};
 use tempfile::TempDir;
+use wiremock::ResponseTemplate;
 
 use super::{LibraryChange, LibraryChangeAction, merge_monitored};
+use crate::acquire::test_support::{TorrentUnderWay, dialling_cache};
 use crate::library_publisher::test::RecordingLibrary;
 
 const ARTIST_MB: &str = "4f0a5ad8-7b1c-4c9e-9d1a-6b0f3c2e1a01";
@@ -219,6 +223,7 @@ impl Library {
         let notifiers: Vec<Arc<dyn LibraryNotifier>> = vec![server.clone()];
         merge_monitored(
             &self.storage,
+            &dialling_cache(),
             &AdoptionLock::default(),
             &notifiers,
             &self.open_pages,
@@ -242,6 +247,26 @@ fn write_flac(path: &Path, number: u32, title: &str, recording: &str, album: &st
     tag.insert_text(ItemKey::MusicBrainzRecordingId, recording.to_owned());
     tag.save_to_path(path, WriteOptions::default())
         .expect("save the tags");
+}
+
+#[tokio::test]
+async fn the_album_that_goes_takes_its_download_from_the_client() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = Library::new(storage).await;
+    library.album(KEPT_RG, "Find Your Rhythm", 1).await;
+    let removed = library
+        .album(REMOVED_RG, "Find Your Rhythm (Remixes)", 1)
+        .await;
+    let removed = GrabTarget {
+        kind: GrabTargetKind::Album,
+        id: removed.id,
+    };
+    let torrent =
+        TorrentUnderWay::grabbed_for(&library.storage, removed, ResponseTemplate::new(200)).await;
+
+    library.merge().await;
+
+    torrent.is_removed_with_its_files().await;
 }
 
 #[tokio::test]

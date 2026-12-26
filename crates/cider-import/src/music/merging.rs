@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use cider_core::{Album, Artist, MediaType, QualityProfile, Track, TrackFile};
 use cider_storage::{
-    AlbumMerge, CopySettled, NewTrackFile, OneWorkPair, Reassignment, Replacement, SettledUnit,
-    Storage,
+    AlbumMerge, CopySettled, LeftDownloads, NewTrackFile, OneWorkPair, Reassignment, Replacement,
+    SettledUnit, Storage,
 };
 use jiff::Timestamp;
 
@@ -32,13 +32,15 @@ use super::settling::{self, Naming, Placing, Staging, Target};
 pub enum WorkMerge {
     /// `removed` was merged into `kept`: of its files, `moved` took `kept`'s
     /// empty tracks, `deleted` were copies of `kept`'s files and `replaced`
-    /// replaced them.
+    /// replaced them. `downloads` are those its open grabs left, for the caller
+    /// to remove.
     Merged {
         kept: i64,
         removed: i64,
         moved: usize,
         deleted: usize,
         replaced: usize,
+        downloads: LeftDownloads,
     },
     /// The file of `removed` at `path` is not a copy of its counterpart's file,
     /// or its track or its counterpart holds several, so neither album changed.
@@ -557,17 +559,16 @@ impl Merging<'_> {
             settling::prune_emptied(self.album.id, self.held.roots(), home, &gone).await;
         }
         let count = |of: fn(&Fate) -> bool| fates.iter().filter(|fate| of(fate)).count();
-        Ok(if merged {
-            WorkMerge::Merged {
+        Ok(
+            merged.map_or(WorkMerge::Changed, |downloads| WorkMerge::Merged {
                 kept: self.album.id,
                 removed,
                 moved: count(|fate| matches!(fate, Fate::Moves { .. })),
                 deleted: count(|fate| matches!(fate, Fate::Deleted { .. })),
                 replaced: count(|fate| matches!(fate, Fate::Replaces { .. })),
-            }
-        } else {
-            WorkMerge::Changed
-        })
+                downloads,
+            }),
+        )
     }
 
     async fn undo(&self, fates: &[Fate], pending: Vec<PendingReplacement>) {

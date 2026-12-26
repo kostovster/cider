@@ -70,7 +70,9 @@ function useCalendarFeed() {
       return refresh();
     },
   });
-  return { links, made, setMade, make, revoke };
+  // Once the dialog or sheet is off the screen, so that it closes with the link it showed.
+  const forgetMade = () => setMade(null);
+  return { links, made, forgetMade, make, revoke };
 }
 
 type Feed = ReturnType<typeof useCalendarFeed>;
@@ -261,6 +263,7 @@ function FeedDialog({ feed, open, onClose }: { feed: Feed; open: boolean; onClos
         scrollBody
         data-visual-scope
         {...(made ? revealLockProps : {})}
+        onCloseAutoFocus={feed.forgetMade}
         className="top-30 max-h-[calc(100dvh-10rem)] translate-y-0 gap-0 p-0 sm:max-w-140"
       >
         <DialogHeader chrome={false} className="px-6 pt-5 pb-3 text-left">
@@ -294,17 +297,13 @@ function FeedDialog({ feed, open, onClose }: { feed: Feed; open: boolean; onClos
 export function CalendarFeedButton() {
   const feed = useCalendarFeed();
   const [open, setOpen] = useState(false);
-  const handleClose = () => {
-    setOpen(false);
-    feed.setMade(null);
-  };
   return (
     <>
       <Button variant="outline" className={SM_BUTTON} onClick={() => setOpen(true)}>
         <Calendar className="size-4" aria-hidden />
         Calendar feed
       </Button>
-      <FeedDialog feed={feed} open={open} onClose={handleClose} />
+      <FeedDialog feed={feed} open={open} onClose={() => setOpen(false)} />
     </>
   );
 }
@@ -341,10 +340,6 @@ function SheetBody({ feed, children }: { feed: Feed; children: ReactNode }) {
 export function CalendarFeedRow() {
   const feed = useCalendarFeed();
   const [open, setOpen] = useState(false);
-  const handleClose = () => {
-    setOpen(false);
-    feed.setMade(null);
-  };
   return (
     <>
       <CardRow
@@ -353,11 +348,12 @@ export function CalendarFeedRow() {
         line={rowSummary(feed.links.data, new Date())}
         onOpen={() => setOpen(true)}
       />
-      <Sheet open={open} onOpenChange={(next) => (next ? setOpen(true) : handleClose())}>
+      <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent
           side="bottom"
           data-visual-scope
           {...(feed.made ? revealLockProps : { showCloseButton: false })}
+          onCloseAutoFocus={feed.forgetMade}
           className="top-14 gap-0 rounded-t-2xl border-border bg-card pb-[calc(16px+var(--inset-bottom))]"
         >
           <div className="flex min-h-0 flex-1 flex-col px-4">
@@ -365,7 +361,11 @@ export function CalendarFeedRow() {
             <div className="flex h-14 items-center justify-between">
               <SheetTitle className="text-subsection">Calendar feed</SheetTitle>
               <SheetDescription className="sr-only">{INTRO}</SheetDescription>
-              <Button variant="link" className="-mr-2 h-11 px-2 text-body-m" onClick={handleClose}>
+              <Button
+                variant="link"
+                className="-mr-2 h-11 px-2 text-body-m"
+                onClick={() => setOpen(false)}
+              >
                 Done
               </Button>
             </div>

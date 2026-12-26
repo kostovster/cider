@@ -52,14 +52,29 @@ export function MovieEditDialog({
   onOpenChange: (open: boolean) => void;
   movie: MovieView;
 }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent data-visual-scope>
+        <DialogHeader>
+          <DialogTitle>Edit “{movie.title}”</DialogTitle>
+          <DialogDescription>The quality profile and the root folder.</DialogDescription>
+        </DialogHeader>
+        <MovieEditForm movie={movie} onClose={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Mounted anew each time the dialog opens, so it starts from the movie as it is now.
+function MovieEditForm({ movie, onClose }: { movie: MovieView; onClose: () => void }) {
   const queryClient = useQueryClient();
   const form = useForm<MovieEditValues>({
     resolver: zodResolver(movieEditSchema),
     defaultValues: editDefaults(movie),
   });
 
-  const profiles = useQuery({ ...queries.qualityProfiles(), enabled: open });
-  const roots = useQuery({ ...queries.rootFolders(), enabled: open });
+  const profiles = useQuery(queries.qualityProfiles());
+  const roots = useQuery(queries.rootFolders());
 
   const save = useMutation({
     mutationFn: (values: MovieEditValues) =>
@@ -71,101 +86,80 @@ export function MovieEditDialog({
       queryClient.setQueryData(queryKeys.movie(movie.id), updated);
       void invalidateLibrary(queryClient, "movies");
       toast.success("Movie updated");
-      onOpenChange(false);
+      onClose();
     },
   });
 
-  const handleOpenChange = (next: boolean) => {
-    if (next) {
-      form.reset(editDefaults(movie));
-      save.reset();
-    }
-    onOpenChange(next);
-  };
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent data-visual-scope>
-        <DialogHeader>
-          <DialogTitle>Edit “{movie.title}”</DialogTitle>
-          <DialogDescription>The quality profile and the root folder.</DialogDescription>
-        </DialogHeader>
-        <Form {...form}>
-          <form
-            className="flex flex-col gap-4"
-            onSubmit={(event) => {
-              // save.mutate shows its own failure in the dialog, so handleSubmit never rejects.
-              void form.handleSubmit((values) => save.mutate(values))(event);
-            }}
-          >
-            <Controller
-              control={form.control}
-              name="quality_profile_id"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Quality profile</FormLabel>
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select a profile" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {movieOptions(profiles.data, movie.quality_profile_id).map((profile) => (
-                        <SelectItem key={profile.id} value={String(profile.id)}>
-                          {profile.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <Controller
-              control={form.control}
-              name="root_folder_id"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Root folder</FormLabel>
-                  <Select value={field.value} onValueChange={field.onChange}>
-                    <FormControl>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Select a root folder" />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      {rootOptions(roots.data, movie.root_folder_id).map((root) => (
-                        <SelectItem key={root.id} value={String(root.id)}>
-                          {root.path}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            {save.isError ? (
-              <RowError error={save.error} fallback="The movie could not be saved." />
-            ) : null}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                className="max-lg:h-11"
-                onClick={() => handleOpenChange(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" className="max-lg:h-11" disabled={save.isPending}>
-                {save.isPending ? "Saving…" : "Save"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+    <Form {...form}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          // save.mutate shows its own failure in the dialog, so handleSubmit never rejects.
+          void form.handleSubmit((values) => save.mutate(values))(event);
+        }}
+      >
+        <Controller
+          control={form.control}
+          name="quality_profile_id"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Quality profile</FormLabel>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select a profile" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {movieOptions(profiles.data, movie.quality_profile_id).map((profile) => (
+                    <SelectItem key={profile.id} value={String(profile.id)}>
+                      {profile.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        <Controller
+          control={form.control}
+          name="root_folder_id"
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>Root folder</FormLabel>
+              <Select value={field.value} onValueChange={field.onChange}>
+                <FormControl>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select a root folder" />
+                  </SelectTrigger>
+                </FormControl>
+                <SelectContent>
+                  {rootOptions(roots.data, movie.root_folder_id).map((root) => (
+                    <SelectItem key={root.id} value={String(root.id)}>
+                      {root.path}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+        {save.isError ? (
+          <RowError error={save.error} fallback="The movie could not be saved." />
+        ) : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" className="max-lg:h-11" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" className="max-lg:h-11" disabled={save.isPending}>
+            {save.isPending ? "Saving…" : "Save"}
+          </Button>
+        </DialogFooter>
+      </form>
+    </Form>
   );
 }
 

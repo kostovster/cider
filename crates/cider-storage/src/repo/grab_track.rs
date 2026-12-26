@@ -10,7 +10,7 @@ use sqlx::{Executor, Sqlite, SqliteConnection};
 
 use super::convert;
 use super::grab_history::{self, GrabRecord, NewGrab};
-use super::title_delete::{RetiredGrab, RetiredOpenGrabs};
+use super::title_delete::RetiredGrab;
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -169,16 +169,32 @@ where
     })
 }
 
-const TRACK_DELETE_LEFT_ON_CLIENT: &str = "a track delete retired the open grab of that track; \
-                                           the download stays on its client, remove it there by \
-                                           hand";
+/// The open item grabs a track delete retired, their downloads still on their
+/// clients.
+#[must_use = "log the downloads left on their clients once the delete commits"]
+pub struct RetiredItemGrabs(Vec<RetiredGrab>);
+
+impl RetiredItemGrabs {
+    /// Log, at WARN, the download client and handle of each retired grab's
+    /// download.
+    pub fn log_left_on_client(self) {
+        for grab in self.0 {
+            tracing::warn!(
+                grab_id = grab.id,
+                download_client = grab.download_client,
+                external_id = ?grab.external_id,
+                "a track delete retired the open grab of that track; its download leaves its client once it has finished, remove one that never finishes there by hand",
+            );
+        }
+    }
+}
 
 // Runs on the caller's transaction after its track deletes: no blocklist entry
 // and no history row, as a title delete's retirement.
 pub(super) async fn retire_uncovered(
     conn: &mut SqliteConnection,
     at: Timestamp,
-) -> Result<RetiredOpenGrabs, StorageError> {
+) -> Result<RetiredItemGrabs, StorageError> {
     let at = convert::datetime_to_unix(at);
     let reason = FailureReason::TrackDeleted.to_string();
     let retired = sqlx::query_as!(
@@ -196,5 +212,5 @@ pub(super) async fn retire_uncovered(
     )
     .fetch_all(&mut *conn)
     .await?;
-    Ok(RetiredOpenGrabs::new(retired, TRACK_DELETE_LEFT_ON_CLIENT))
+    Ok(RetiredItemGrabs(retired))
 }

@@ -83,7 +83,7 @@ function PaletteFooter({ enterHint }: { enterHint: string }) {
   );
 }
 
-function CommandPaletteBody({ onClose }: { onClose: () => void }) {
+function CommandPaletteBody({ open, onClose }: { open: boolean; onClose: () => void }) {
   const phone = useLayout() === "phone";
   const [typed, setTyped] = useState("");
   const words = useDebouncedValue(typed.trim(), DEBOUNCE_MS);
@@ -112,7 +112,8 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
       ...answers.music.map(({ kind }) => wholeValue(kind)),
     ],
   });
-  const enter = useEnterKey({ settled, failed: library.failed, leader });
+  // An Enter that still waits as the palette closes runs nothing.
+  const enter = useEnterKey({ settled: open && settled, failed: library.failed, leader });
 
   const adds = picks.filter((pick) => libraryPath(pick) === null);
   const enterHint = searches.some(({ value }) => value === selected)
@@ -127,7 +128,7 @@ function CommandPaletteBody({ onClose }: { onClose: () => void }) {
   const actionsGroup = <ActionsGroup words={words} actions={actions} />;
   const settingsGroup = <SettingsGroup settings={settings} />;
   return (
-    <div className="contents" {...hand}>
+    <div className="contents" inert={!open} {...hand}>
       <CommandMenu
         shouldFilter={false}
         loop
@@ -161,6 +162,12 @@ export function CommandPalette() {
   const open = useUiStore((s) => s.commandPaletteOpen);
   const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
   const layout = useLayout();
+  // The palette is drawn until its closing animation ends; opened again before that, it
+  // starts anew.
+  const [last, setLast] = useState({ open, opening: 0 });
+  if (last.open !== open) {
+    setLast({ open, opening: open ? last.opening + 1 : last.opening });
+  }
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -180,7 +187,7 @@ export function CommandPalette() {
             Search your library, add a title, or jump to a page.
           </DialogDescription>
         </DialogHeader>
-        {open ? <CommandPaletteBody onClose={() => setOpen(false)} /> : null}
+        <CommandPaletteBody key={last.opening} open={open} onClose={() => setOpen(false)} />
       </DialogContent>
     </Dialog>
   );

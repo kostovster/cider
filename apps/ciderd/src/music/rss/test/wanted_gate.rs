@@ -361,7 +361,7 @@ async fn album_re_opens_after_its_grab_fails() {
 async fn an_album_deleted_after_planning_is_not_wanted() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let (_artist_id, album_id, _tracks) = seed_artist_album_tracks(&storage, 2).await;
-    storage
+    let _ = storage
         .albums()
         .delete(album_id)
         .await

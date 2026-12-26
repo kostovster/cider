@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 
 use cider_api::CleanupReport;
-use cider_core::{EpisodeHistoryKind, MediaType, QualityTier};
+use cider_core::{EpisodeHistoryKind, GrabTargetKind, MediaType, QualityTier};
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
 use cider_storage::test_util::{TestStorage, at, storage};
-use cider_storage::{ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia, Storage};
+use cider_storage::{
+    ActivityFilter, ActivityKind, ActivityKinds, ActivityMedia, GrabTarget, Storage,
+};
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::{MockServer, ResponseTemplate};
 
+use crate::acquire::test_support::TorrentUnderWay;
 use crate::library_publisher::test::RecordingLibrary;
 
 use super::{
@@ -414,6 +417,32 @@ async fn execute_mode_removes_the_season_and_series_folders_a_cleaned_episode_le
         "the cleaned episode's file and the season and series folders it emptied go; the \
              tv root stays",
     );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_cleaned_movie_takes_the_copy_it_was_downloading_from_the_client() {
+    let TestStorage { storage, dir } = storage().await;
+    let (movie_id, _path) = seed_movie(&storage, &dir).await;
+    let movie = GrabTarget {
+        kind: GrabTargetKind::Movie,
+        id: movie_id,
+    };
+    let torrent = TorrentUnderWay::grabbed_for(&storage, movie, ResponseTemplate::new(200)).await;
+    let server = MockServer::start().await;
+    mount_plex(&server, watched_by_quorum()).await;
+
+    let report = run_once(
+        &storage,
+        &event_bus(),
+        &NoopLibraryPublisher,
+        &plex_for(&server),
+        &policy(false),
+    )
+    .await;
+
+    assert_eq!(1, report.movies.len(), "the watched movie is cleaned");
+    torrent.is_removed_with_its_files().await;
     storage.close().await;
 }
 

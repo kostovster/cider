@@ -92,9 +92,9 @@ pub enum PlanOutcome {
     },
     /// The search found `candidates` releases and refused every one, never for
     /// naming another target: for its quality or language, for files that do
-    /// not hold the target, or for files whose names other files hold.
-    /// Tallied exactly like an empty search;
-    /// recorded as every release refused.
+    /// not hold the target, or for files that could not land, their names held
+    /// by other files or their stated lengths refused. Tallied exactly like an
+    /// empty search; recorded as every release refused.
     NoneAcceptable {
         /// Releases the search found.
         candidates: usize,

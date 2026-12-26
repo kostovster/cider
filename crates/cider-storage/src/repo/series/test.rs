@@ -826,7 +826,7 @@ async fn delete_removes_the_row() {
         .create(&sample(81189, "Breaking Bad", root, profile))
         .await
         .expect("create");
-    repo.delete(created.id).await.expect("delete");
+    let _ = repo.delete(created.id).await.expect("delete");
     assert_eq!(None, repo.by_id(created.id).await.expect("by_id"));
 }
 
@@ -867,7 +867,7 @@ async fn a_series_delete_that_fails_leaves_its_grabs_and_blocklist_rows_as_they_
     let after_failure = grab_rows::read_back(&storage).await;
     grab_rows::clear_delete_fault(&storage, "series").await;
 
-    storage
+    let _ = storage
         .series()
         .delete(doomed)
         .await
@@ -901,7 +901,7 @@ async fn delete_sweeps_exclusively_owned_episode_files() {
         .await
         .expect("attach");
 
-    storage.series().delete(series_id).await.expect("delete");
+    let _ = storage.series().delete(series_id).await.expect("delete");
 
     assert_eq!(
         None,
@@ -927,7 +927,7 @@ async fn delete_keeps_a_file_shared_with_another_series() {
         .await
         .expect("attach");
 
-    storage.series().delete(series_a).await.expect("delete");
+    let _ = storage.series().delete(series_a).await.expect("delete");
 
     assert!(
         storage
@@ -1043,7 +1043,7 @@ async fn delete_leaves_a_preexisting_orphan_untouched() {
         .await
         .expect("orphan");
 
-    storage.series().delete(series_id).await.expect("delete");
+    let _ = storage.series().delete(series_id).await.expect("delete");
 
     assert!(
         storage

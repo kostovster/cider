@@ -8,7 +8,7 @@ use cider_core::{Album, Artist, MediaType, TrackFile};
 use cider_storage::Storage;
 use jiff::Timestamp;
 
-use super::duplicates::{self, FileClaim, HeldFiles, TaggedSource, Verdict};
+use super::duplicates::{FileClaim, HeldFiles, TaggedSource, Verdict};
 use super::matching::{self, AlbumIdentity, CandidateTrack, FileSite, SlotMatch};
 use super::outcome::MusicImportOutcome;
 use super::parse::{self, MusicTags};
@@ -293,7 +293,7 @@ pub async fn unrecorded_files(
         )
         .into_slot();
         let as_written = claim.as_ref().is_some_and(|slot| {
-            duplicates::title_as_written(&source, &facts.tags, &slot.track, candidates)
+            matching::title_as_written(&source, &facts.tags, &slot.track, candidates)
         });
         unrecorded.push(RescanFile {
             source,

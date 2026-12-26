@@ -249,6 +249,25 @@ pub fn placed(
     })
 }
 
+pub fn title_as_written(
+    source: &Path,
+    tags: &MusicTags,
+    track: &Track,
+    candidates: &[CandidateTrack],
+) -> bool {
+    let placement = FilePlacement::read(source, &landing::file_stem_lossy(source));
+    let slot = placed(candidates, &placement, tags);
+    slot.disc == track.disc_number
+        && slot.track == Some(track.track_number)
+        && tags
+            .title
+            .as_deref()
+            .and_then(|title| FileTitle::new(title, slot.track))
+            .is_some_and(|title| {
+                title.decorations_to_agree(&SlotTitle::new(&track.title)) == Some(AS_WRITTEN)
+            })
+}
+
 pub fn track_refusal<'c>(
     candidates: &'c [CandidateTrack],
     album_present: bool,

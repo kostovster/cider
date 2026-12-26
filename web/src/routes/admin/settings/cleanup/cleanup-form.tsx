@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Controller, useController, useFormState, useWatch } from "react-hook-form";
 import { TriangleAlert } from "lucide-react";
 
-import type { CleanupAccount, CleanupRunView, CleanupSettingsView } from "@/lib/api";
+import type { CleanupAccount, CleanupSettingsView } from "@/lib/api";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { cleanupMode, type CleanupMode } from "@/lib/cleanup";
 import { cn } from "@/lib/utils";
@@ -18,6 +18,7 @@ import { SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { Runs } from "@/routes/admin/settings/cleanup/cleanup-queries";
 import {
   MODE_LABELS,
   cadenceLead,
@@ -350,6 +351,10 @@ function DesktopFields({ edit, settings, mode }: FieldsProps) {
   );
 }
 
+function deleteTitle(settings: CleanupSettingsView): string {
+  return `Delete watched media ${cadenceWord(settings)}?`;
+}
+
 function deleteConfirm({
   settings,
   values: { accountIds, scheduleTime, marginHours, quorumRule },
@@ -357,7 +362,7 @@ function deleteConfirm({
 }: {
   settings: CleanupSettingsView;
   values: FormValues;
-  runs: readonly CleanupRunView[];
+  runs: Runs;
 }): PlainConfirm {
   const quorum = quorumOf(settings, accountIds, quorumRule);
   const ticked = formatCountOf(accountIds.length, { one: "account", many: "accounts" });
@@ -366,13 +371,14 @@ function deleteConfirm({
     accountIds.length === 0
       ? `No account is ticked, so from the next run at ${scheduleTime} cider deletes nothing until you tick the accounts whose watches count.`
       : `From the next run at ${scheduleTime}, cider deletes the files of movies and episodes that ${who} watched, ${marginHours} hours after the latest watch.`;
+  const finding = runs.isSuccess ? lastRunFinding(runs.data) : "The last run could not be read.";
   return {
-    title: `Delete watched media ${cadenceWord(settings)}?`,
+    title: deleteTitle(settings),
     description: (
       <>
         <span className="block text-body-m text-foreground">{effect}</span>
         <span className="mt-2 block text-small text-muted-foreground">
-          {`${lastRunFinding(runs)} Music is never deleted.`}
+          {`${finding} Music is never deleted.`}
         </span>
       </>
     ),
@@ -408,7 +414,18 @@ export function CleanupForm({
   const confirmDelete = () => {
     setConfirmError(null);
     const values = cleanupForm.form.getValues();
-    return confirm(deleteConfirm({ settings, values, runs: queries.runs.data ?? [] }));
+    const question = (runs: Runs) => deleteConfirm({ settings, values, runs });
+    const { runs } = queries;
+    return confirm(
+      runs.isPending
+        ? {
+            title: deleteTitle(settings),
+            drawn: true,
+            // While the first read is on its way refetch waits for it, and it never rejects.
+            load: async () => question(await runs.refetch()),
+          }
+        : question(runs),
+    );
   };
   const chooseMode = async (next: CleanupMode, select: (mode: CleanupMode) => void) => {
     try {

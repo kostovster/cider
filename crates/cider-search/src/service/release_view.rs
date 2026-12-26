@@ -16,6 +16,7 @@ use url::Url;
 use utoipa::ToSchema;
 use utoipa::openapi::{ObjectBuilder, Type};
 
+use crate::album_match::TakenFile;
 use crate::error::SearchServiceError;
 use crate::orchestrator::RankedRelease;
 use crate::release_fetch;
@@ -306,6 +307,8 @@ pub enum GrabFiles {
     AlbumFolder {
         /// The extensions of its audio files, as the files write them.
         extensions: BTreeSet<String>,
+        /// The files the album's wanted titles take.
+        taken: Vec<TakenFile>,
     },
     /// The wanted album's files of an artist pack, with their folder's
     /// non-audio files.

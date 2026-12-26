@@ -13,6 +13,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use jiff::Timestamp;
 
+use cider_common::detached;
 use cider_core::{
     Album, Artist, GrabTargetKind, QualityProfile, SearchTurn, SearchedItem, Sought, Track,
 };
@@ -123,19 +124,17 @@ impl<'album> NameHolders<'album> {
         Ok(holder.is_some())
     }
 
-    /// Whether a copy in one of `extensions` of one of `tracks` would land on
-    /// a name no other file holds.
+    /// Whether a copy of `track` in one of `extensions` would land on a name
+    /// no other file holds.
     pub async fn any_free(
         &mut self,
-        tracks: &[Track],
+        track: &Track,
         extensions: &BTreeSet<String>,
     ) -> Result<bool, ImportError> {
         let mut free = false;
-        for track in tracks {
-            for extension in extensions {
-                if !free {
-                    free = !self.holds(track, extension).await?;
-                }
+        for extension in extensions {
+            if !free {
+                free = !self.holds(track, extension).await?;
             }
         }
         Ok(free)
@@ -254,7 +253,7 @@ impl HeldNames {
             ),
             None if change == HeldChange::Stopped => tracing::info!(
                 album_id = album.id,
-                "album search takes an album's folders again: a name a missing track would take is free",
+                "album search no longer passes over every folder of an album for held names: a name a missing track would take is free",
             ),
             Some(_) | None => {}
         }
@@ -495,7 +494,7 @@ impl MediaAcquisition for TrackFillAcquisition<'_> {
         let (album_id, track_id) = (sub.album.id, sub.track.id);
         let release = release.clone();
         // The grab outlives this call, so it searches through the clones it owns.
-        acquire::run_detached(async move {
+        detached::run(async move {
             grab_track(
                 &SearchService::new(&storage, adapter_cache),
                 &storage,

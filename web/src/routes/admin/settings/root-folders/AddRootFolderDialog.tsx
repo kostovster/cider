@@ -135,6 +135,7 @@ export function AddRootFolderDialog({
               control={form.control}
               example={EXAMPLE_PATHS[mediaType]}
               folders={folders}
+              adding={create.isPending}
               refusal={create.error}
               onType={create.reset}
               onBrowse={handleBrowse}
@@ -210,6 +211,7 @@ function PathField({
   control,
   example,
   folders,
+  adding,
   refusal,
   onType,
   onBrowse,
@@ -217,6 +219,8 @@ function PathField({
   control: Control<RootFolderValues>;
   example: string;
   folders: readonly { path: string }[];
+  adding: boolean;
+  // None while an add runs, so neither are the folders offered under it.
   refusal: Error | null;
   onType: () => void;
   onBrowse: (at?: string) => void;
@@ -240,6 +244,7 @@ function PathField({
                 field.onChange(event);
                 onType();
               }}
+              disabled={adding}
               placeholder={example}
               className="flex-1 basis-32 font-mono"
             />
@@ -248,6 +253,7 @@ function PathField({
                 type="button"
                 variant="outline"
                 className="max-lg:h-11"
+                disabled={adding}
                 onClick={() => onBrowse()}
               >
                 Browse

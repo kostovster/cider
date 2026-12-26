@@ -8,7 +8,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{
     AlbumEdition, AlbumMetadata, ArtistMetadata, EditionExtra, MbId, MediaType, QualityTier,
-    ReleaseType, TrackMetadata,
+    ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID,
 };
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
@@ -763,7 +763,7 @@ async fn the_recheck_never_adds_back_an_album_the_operator_deleted() {
         .expect("read the album")
         .expect("the album exists")
         .artist_id;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(album_ids[1])
         .await
@@ -789,7 +789,7 @@ async fn the_recheck_adds_back_an_album_the_scan_removed_again() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let album_ids = seed_artist(&storage, &[(ALBUM_RG, true), (ALBUM_RG_2, true)]).await;
     let artist_id = seeded_artist_id(&storage, album_ids[0]).await;
-    storage
+    let _ = storage
         .albums()
         .delete(album_ids[1])
         .await
@@ -997,6 +997,25 @@ async fn an_artist_over_the_release_group_limit_is_stamped_and_not_due_again() {
             due_artists(&storage, now).await,
         ),
         "the check counts, adds nothing and stamps the artist",
+    );
+}
+
+#[tokio::test]
+async fn various_artists_is_stamped_without_asking_for_its_discography() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    seed_candidates(&storage, &[VARIOUS_ARTISTS_MBID]).await;
+    let now = at(1_794_600_000);
+    let provider = gone_provider();
+
+    super::discography::recheck_due(&storage, &provider, &NoopLibraryPublisher, now).await;
+
+    assert_eq!(
+        (0, Vec::<i64>::new()),
+        (
+            provider.calls(MusicCall::ArtistReleaseGroups),
+            due_artists(&storage, now).await,
+        ),
+        "the provider is asked nothing and the artist is not due again this week",
     );
 }
 

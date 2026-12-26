@@ -7,14 +7,16 @@ use cider_core::{
 };
 use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{TestStorage, storage};
-use cider_storage::{GrabTarget, GrabbedBy, NewGrab};
+use cider_storage::{GrabTarget, GrabbedBy, NewGrab, UserUpdate};
 use std::sync::Arc;
 use tower::ServiceExt;
 
 use crate::client_queues::ClientQueue;
+use crate::request_routes::test_fake::FakeRequestOps;
 use crate::request_routes::test_harness::{
-    PORTAL_SENTENCE, SESSION_COOKIE, json_body, router_with_portal, router_with_request_ops,
-    seed_approved_movie_waiting_for_cinemas, seed_library_movie, seed_user_session, waiting_line,
+    PORTAL_SENTENCE, SESSION_COOKIE, is_monitored, json_body, leave_during_the_add,
+    router_with_portal, router_with_request_ops, seed_approved_movie_waiting_for_cinemas,
+    seed_library_movie, seed_user_session, waiting_line,
 };
 use crate::router::test_harness::deps;
 use crate::router::{RouterDeps, build_router};
@@ -143,6 +145,53 @@ async fn create_movie_request_uses_the_session_user_not_the_body() {
         "requester is the session user, never the body's 9999",
     );
     assert_eq!(RequestStatus::Pending, rows[0].status);
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_request_whose_browser_left_during_the_add_is_still_approved() {
+    let ops = Arc::new(FakeRequestOps::new());
+    let gate = ops.hold_the_add();
+    let (app, _key, storage, _dir) = router_with_request_ops(Some(ops)).await;
+    let (session, csrf, user_id) = seed_user_session(&storage, 7).await;
+    storage
+        .users()
+        .update_guarded(
+            user_id,
+            &UserUpdate {
+                auto_approve: Some(true),
+                ..UserUpdate::default()
+            },
+        )
+        .await
+        .expect("the member's requests approve themselves");
+    seed_library_movie(&storage, 550, false, false).await;
+
+    leave_during_the_add(
+        app.oneshot(authed_mutation(
+            "POST",
+            "/api/request/movies",
+            &session,
+            &csrf,
+            Some(r#"{"tmdb_id":550}"#),
+        )),
+        gate,
+    )
+    .await;
+
+    let statuses: Vec<RequestStatus> = storage
+        .requests()
+        .history(user_id, 10)
+        .await
+        .expect("history")
+        .into_iter()
+        .map(|request| request.status)
+        .collect();
+    assert_eq!(
+        (vec![RequestStatus::Approved], true),
+        (statuses, is_monitored(&storage, 550).await),
+        "the stored request is approved and its movie monitored",
+    );
     storage.close().await;
 }
 
@@ -316,7 +365,6 @@ async fn unknown_target_is_422() {
     // A metadata provider that reports the id absent → the create 422s
     // (UnknownTarget → Unprocessable). Build a router whose wired
     // request-ops fake marks tmdb 550 absent.
-    use crate::request_routes::test_fake::FakeRequestOps;
     let fake = Arc::new(FakeRequestOps::new());
     fake.mark_movie_absent(550);
     let TestStorage { storage, dir: _dir } = storage().await;

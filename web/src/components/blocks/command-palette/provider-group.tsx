@@ -43,6 +43,7 @@ function PickRow({ pick, onLeave }: { pick: AddPick; onLeave: () => void }) {
   const navigate = useNavigate();
   const openAddPick = useUiStore((s) => s.openAddPick);
   const { choose, adding, refusal } = useAddTitle(pick, {
+    open: useUiStore((s) => s.commandPaletteOpen),
     onAdded: onLeave,
     onAsk: () => {
       onLeave();

@@ -39,22 +39,23 @@ function refusalMessage(pick: AddPick, error: unknown): string {
  * something to ask; `add` adds it with the answers given. While an add of the same title
  * runs, wherever it was started, both do nothing and `adding` holds. What the add ends in
  * opens the title's page, after `onAdded`, or stays as `refusal`, while the caller is
- * shown; once it is gone a notice alone says it.
+ * `open`. Once it closes or is gone nothing opens and nothing is asked: a notice says what
+ * was added or refused.
  */
 export function useAddTitle(
   pick: AddPick,
-  { onAdded, onAsk }: { onAdded: () => void; onAsk?: () => void },
+  { open = true, onAdded, onAsk }: { open?: boolean; onAdded: () => void; onAsk?: () => void },
 ) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const getAlbum = useGetAlbum();
   const shown = useRef(false);
   useEffect(() => {
-    shown.current = true;
+    shown.current = open;
     return () => {
       shown.current = false;
     };
-  }, []);
+  }, [open]);
 
   const getFrom = async (artistId: number, releaseGroup: string): Promise<Outcome> => {
     const { id } = await getAlbum.mutateAsync({ artistId, releaseGroup });

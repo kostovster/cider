@@ -87,7 +87,7 @@ async fn an_album_the_operator_deleted_can_be_added_back() {
     let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
     let animals = album_meta("01", "Animals", ReleaseType::Album);
     let held = held_album(&storage, artist_id, animals.clone()).await;
-    storage
+    let _ = storage
         .albums()
         .delete_by_operator(held.id)
         .await

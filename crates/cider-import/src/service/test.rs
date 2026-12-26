@@ -515,7 +515,7 @@ async fn delete_without_disk_leaves_files_and_removes_rows() {
         .await
         .expect("file row");
 
-    fx.service().delete(movie.id, false).await.expect("delete");
+    let _ = fx.service().delete(movie.id, false).await.expect("delete");
 
     assert!(on_disk.exists(), "default delete leaves the on-disk file");
     assert_eq!(
@@ -557,7 +557,7 @@ async fn delete_with_disk_removes_files_and_rows() {
             .expect("file row");
     }
 
-    fx.service().delete(movie.id, true).await.expect("delete");
+    let _ = fx.service().delete(movie.id, true).await.expect("delete");
 
     assert!(
         !a.exists(),
@@ -695,7 +695,8 @@ async fn delete_with_disk_succeeds_when_file_already_gone() {
         .await
         .expect("file row");
 
-    fx.service()
+    let _ = fx
+        .service()
         .delete(movie.id, true)
         .await
         .expect("delete is idempotent on an already-missing file");
@@ -711,7 +712,8 @@ async fn delete_with_disk_no_files_succeeds() {
     let (root, profile) = movie_fixtures(&fx.storage).await;
     let movie = seed_movie(&fx.storage, root, profile).await;
 
-    fx.service()
+    let _ = fx
+        .service()
         .delete(movie.id, true)
         .await
         .expect("delete with zero files succeeds");
@@ -783,7 +785,7 @@ async fn delete_with_disk_removes_a_recorded_file_under_another_movies_root() {
     std::fs::write(&file, b"bytes").expect("write file");
     record_movie_file(&fx.storage, movie.id, &file).await;
 
-    fx.service().delete(movie.id, true).await.expect("delete");
+    let _ = fx.service().delete(movie.id, true).await.expect("delete");
 
     assert_eq!(
         (false, None),
@@ -807,7 +809,7 @@ async fn delete_with_disk_removes_the_movie_folder_it_emptied() {
     std::fs::write(&file, b"bytes").expect("write file");
     record_movie_file(&fx.storage, movie.id, &file).await;
 
-    fx.service().delete(movie.id, true).await.expect("delete");
+    let _ = fx.service().delete(movie.id, true).await.expect("delete");
 
     assert_eq!(
         (false, true),

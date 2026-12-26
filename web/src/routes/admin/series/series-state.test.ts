@@ -153,6 +153,11 @@ describe("comingWords", () => {
       series: { next_airing: { ...next, at: "soon" }, announced_season: 3 },
       words: "Season 3 announced, no date yet",
     },
+    {
+      what: "nothing of an episode that has aired since it was served",
+      series: { next_airing: { ...next, at: now.toISOString() } },
+      words: null,
+    },
     { what: "nothing when nothing is to come", series: {}, words: null },
   ])("says $what", ({ series, words }) => {
     expect(comingWords(makeSeriesView(series), now)).toBe(words);

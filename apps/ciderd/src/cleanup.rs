@@ -37,8 +37,10 @@ use cider_import::TitleLevel;
 use cider_mediaserver::{
     PlexAccount, PlexClient, PlexError, PlexHistoryEntry, PlexItemMeta, PlexWatchKind,
 };
+use cider_search::AdapterCache;
 use cider_storage::{
-    CleanupSettings, NewCleanupRun, NewEpisodeHistory, REMOVED_AFTER_WATCHING, Storage,
+    CleanupSettings, LeftDownloads, NewCleanupRun, NewEpisodeHistory, REMOVED_AFTER_WATCHING,
+    Storage,
 };
 use jiff::civil::{Time, Weekday};
 use jiff::{Timestamp, Zoned};
@@ -280,6 +282,7 @@ struct CleanupPlan {
 
 async fn run_once(
     storage: &Storage,
+    clients: &AdapterCache,
     event_bus: &EventBus,
     library: &dyn LibraryPublisher,
     plex: &PlexClient,
@@ -362,7 +365,7 @@ async fn run_once(
     let executed = if policy.report_only {
         Executed::default()
     } else {
-        execute_plan(storage, library, &plan).await
+        execute_plan(storage, clients, library, &plan).await
     };
     let report = plan_report(&plan, &executed, account_views);
     finish(storage, event_bus, ran_at, &date, mode, report).await
@@ -897,17 +900,21 @@ impl Executed {
 
 async fn execute_plan(
     storage: &Storage,
+    clients: &AdapterCache,
     library: &dyn LibraryPublisher,
     plan: &CleanupPlan,
 ) -> Executed {
     let mut executed = Executed::default();
     for movie in &plan.movies {
         match delete_movie(storage, movie).await {
-            Ok(()) => library.publish_library(LibraryChange::new(
-                MediaType::Movies,
-                LibraryChangeAction::Removed,
-                movie.movie_id,
-            )),
+            Ok(left) => {
+                cider_search::remove_left_downloads(storage, clients, left);
+                library.publish_library(LibraryChange::new(
+                    MediaType::Movies,
+                    LibraryChangeAction::Removed,
+                    movie.movie_id,
+                ));
+            }
             Err(err) => {
                 tracing::warn!(
                     movie_id = movie.movie_id,
@@ -947,7 +954,7 @@ async fn execute_plan(
 
 // Disk first, so a failed removal never leaves the library pointing at files it
 // could not delete; the same guard as an operator's movie delete.
-async fn delete_movie(storage: &Storage, movie: &MoviePlan) -> Result<(), PlanError> {
+async fn delete_movie(storage: &Storage, movie: &MoviePlan) -> Result<LeftDownloads, PlanError> {
     let roots = storage.root_folders().paths_for(MediaType::Movies).await?;
     let paths = movie
         .files
@@ -957,8 +964,11 @@ async fn delete_movie(storage: &Storage, movie: &MoviePlan) -> Result<(), PlanEr
     cider_import::delete_from_library(TitleLevel::Movie, roots, paths)
         .await
         .map_err(|err| PlanError::File(err.to_string()))?;
-    storage.movies().delete(movie.movie_id).await?;
-    Ok(())
+    storage
+        .movies()
+        .delete(movie.movie_id)
+        .await
+        .map_err(PlanError::from)
 }
 
 async fn clean_episode(
@@ -1136,6 +1146,7 @@ enum PlanError {
 #[derive(Clone)]
 pub struct CleanupEngine {
     storage: Storage,
+    clients: AdapterCache,
     event_bus: Arc<EventBus>,
     library: Arc<dyn LibraryPublisher>,
     plex: Option<Arc<PlexClient>>,
@@ -1149,12 +1160,14 @@ impl CleanupEngine {
     #[must_use]
     pub fn new(
         storage: Storage,
+        clients: AdapterCache,
         event_bus: Arc<EventBus>,
         library: Arc<dyn LibraryPublisher>,
         plex: Option<Arc<PlexClient>>,
     ) -> Self {
         Self {
             storage,
+            clients,
             event_bus,
             library,
             plex,
@@ -1186,7 +1199,15 @@ impl CleanupEngine {
     }
 
     async fn run(&self, plex: &PlexClient, policy: &CleanupPolicy) -> Result<(), ReportUnsaved> {
-        run_once(&self.storage, &self.event_bus, &*self.library, plex, policy).await
+        run_once(
+            &self.storage,
+            &self.clients,
+            &self.event_bus,
+            &*self.library,
+            plex,
+            policy,
+        )
+        .await
     }
 
     fn manual(&self) -> MutexGuard<'_, ManualCleanupRun> {

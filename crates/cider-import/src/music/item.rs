@@ -1,3 +1,4 @@
+use std::error::Error as _;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
@@ -351,7 +352,7 @@ impl ItemFile<'_> {
             }
             Err(ImportError::File(FileOpError::DestinationExists { .. })) => Ok(Arrival::Taken),
             Err(ImportError::File(err @ FileOpError::Retag { .. })) => {
-                tracing::warn!(source = %self.source.display(), error = %err, "an item file stays in its download: its retag could not be checked");
+                tracing::warn!(source = %self.source.display(), error = %err, cause = err.source(), "an item file stays in its download: its retag could not be checked");
                 Ok(Arrival::Unchecked)
             }
             Err(err) => Err(err),

@@ -20,13 +20,12 @@ interface Progress extends Pick<ConfirmState, "cancelButtonRef" | "cancel" | "ac
   failure: string | null;
 }
 
-/** A plain question; with no `options` what its dialog holds while it closes. */
 export function PlainConfirmContent({
   options,
   loading,
   progress,
 }: {
-  options: Partial<PlainConfirm>;
+  options: PlainConfirm;
   loading: boolean;
   progress: Progress;
 }) {

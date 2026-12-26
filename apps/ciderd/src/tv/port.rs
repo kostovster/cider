@@ -247,11 +247,9 @@ impl SeriesLibrary for TvCollaborators {
         if delete_from_disk {
             self.remove_series_files_from_disk(id).await?;
         }
-        self.storage()
-            .series()
-            .delete(id)
-            .await
-            .map_err(ImportError::from)
+        let left = self.storage().series().delete(id).await?;
+        cider_search::remove_left_downloads(self.storage(), self.adapter_cache(), left);
+        Ok(())
     }
 
     async fn set_season_monitored(

@@ -13,14 +13,6 @@ export type ResolvedTheme = "light" | "dark";
 const THEME_KEY = "cider.theme";
 const VALID: readonly Theme[] = ["light", "dark", "system"];
 
-function prefersDark(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-}
-
 function isTheme(s: string): s is Theme {
   return VALID.some((theme) => theme === s);
 }
@@ -69,26 +61,17 @@ export interface ThemeSlice {
 }
 
 export const createThemeSlice: StateCreator<ThemeSlice, [], [], ThemeSlice> = (set, get) => {
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    const mql = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = (e: MediaQueryListEvent): void => {
-      set({ systemDark: e.matches });
-      if (get().theme === "system") {
-        applyTheme(e.matches ? "dark" : "light");
-      }
-    };
-    /* eslint-disable @typescript-eslint/no-deprecated -- older Safari only has addListener */
-    if (typeof mql.addEventListener === "function") {
-      mql.addEventListener("change", onChange);
-    } else if (typeof mql.addListener === "function") {
-      mql.addListener(onChange);
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
+  prefersDark.addEventListener("change", (e) => {
+    set({ systemDark: e.matches });
+    if (get().theme === "system") {
+      applyTheme(e.matches ? "dark" : "light");
     }
-    /* eslint-enable @typescript-eslint/no-deprecated */
-  }
+  });
 
   return {
     theme: readStoredTheme(),
-    systemDark: prefersDark(),
+    systemDark: prefersDark.matches,
     setTheme: (theme) => {
       mirrorTheme(theme);
       set({ theme });

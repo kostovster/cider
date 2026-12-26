@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use jiff::Timestamp;
 use proptest::prelude::*;
@@ -11,7 +12,7 @@ use cider_core::{
 use cider_download::WantedFiles;
 use cider_indexers::Release;
 
-use super::{AlbumCandidate, Credit, ExpectedAlbum, match_albums, seen_folders};
+use super::{AlbumCandidate, Credit, ExpectedAlbum, TakenFile, match_albums, seen_folders};
 use crate::torrent_meta::parse_torrent_meta;
 
 fn epoch() -> Timestamp {
@@ -108,12 +109,27 @@ const FLAC: &[&str] = &["flac"];
 const FLAC_AND_MP3: &[&str] = &["flac", "mp3"];
 const MP3_AND_OGG: &[&str] = &["mp3", "ogg"];
 
+// The titles One and Two, each with the file of folder `D` that takes it.
+const ONE_AND_TWO: &[(&str, &str)] = &[("One", "D/01 One.flac"), ("Two", "D/02 Two.flac")];
+const REMASTERED: &[(&str, &str)] = &[
+    ("One", "D/01 One (Remastered).flac"),
+    ("Two", "D/02 Two (Remastered).flac"),
+];
+// What the titles of a `two_disc_album` take, whatever its disc folders' names.
+const TWO_DISCS: &[(&str, &str)] = &[
+    ("One", "Album/Disc 1/01 One.flac"),
+    ("Two", "Album/Disc 1/02 Two.flac"),
+    ("Three", "Album/Disc 2/01 Three.flac"),
+    ("Four", "Album/Disc 2/02 Four.flac"),
+];
+
 fn candidate(
     remote_dir: &str,
     tier: QualityTier,
     audio_file_count: u32,
     total_size_bytes: u64,
     extensions: &[&str],
+    taken: &[(&str, &str)],
 ) -> AlbumCandidate {
     disc_candidate(
         remote_dir,
@@ -122,6 +138,7 @@ fn candidate(
         audio_file_count,
         total_size_bytes,
         extensions,
+        taken,
     )
 }
 
@@ -132,6 +149,7 @@ fn disc_candidate(
     audio_file_count: u32,
     total_size_bytes: u64,
     extensions: &[&str],
+    taken: &[(&str, &str)],
 ) -> AlbumCandidate {
     AlbumCandidate {
         peer: "p".to_owned(),
@@ -151,6 +169,14 @@ fn disc_candidate(
         audio_extensions: extensions
             .iter()
             .map(|extension| (*extension).to_owned())
+            .collect(),
+        taken: taken
+            .iter()
+            .map(|(title, path)| TakenFile {
+                title: (*title).to_owned(),
+                path: (*path).to_owned(),
+                length_secs: None,
+            })
             .collect(),
         total_size_bytes,
         source_signals: None,
@@ -218,7 +244,7 @@ fn a_folder_with_a_bonus_track_is_the_album_when_every_title_matches() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC)],
+        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC, ONE_AND_TWO)],
         got,
         "the folder is offered whole, its extra counted for the enqueue",
     );
@@ -234,7 +260,14 @@ fn an_extra_of_another_version_or_a_lower_tier_leaves_the_album_alone() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate("D", QualityTier::Flac, 4, 4, FLAC_AND_MP3)],
+        vec![candidate(
+            "D",
+            QualityTier::Flac,
+            4,
+            4,
+            FLAC_AND_MP3,
+            ONE_AND_TWO
+        )],
         got,
         "only the files the album's titles take are judged for version and tier",
     );
@@ -249,7 +282,7 @@ fn a_live_bonus_track_does_not_refuse_a_remastered_album() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC)],
+        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC, REMASTERED)],
         got,
         "the (Live) bonus track leaves the title One to the album's own file",
     );
@@ -264,7 +297,14 @@ fn an_mp3_bonus_track_does_not_refuse_a_remastered_flac_album() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC_AND_MP3)],
+        vec![candidate(
+            "D",
+            QualityTier::Flac,
+            3,
+            3,
+            FLAC_AND_MP3,
+            REMASTERED
+        )],
         got,
         "the MP3 bonus track leaves the title One to the album's own FLAC file",
     );
@@ -283,7 +323,14 @@ fn a_lower_tier_bonus_track_leaves_the_folder_at_the_albums_own_tier() {
         &[QualityTier::Flac, QualityTier::Mp3_320],
     );
     assert_eq!(
-        vec![candidate("D", QualityTier::Flac, 3, 3, FLAC_AND_MP3)],
+        vec![candidate(
+            "D",
+            QualityTier::Flac,
+            3,
+            3,
+            FLAC_AND_MP3,
+            REMASTERED
+        )],
         got,
         "the album's FLAC files take its titles, so the MP3 bonus does not lower its tier",
     );
@@ -304,7 +351,7 @@ fn a_pack_folder_and_a_soulseek_folder_both_take_a_bonus_track_as_an_extra() {
     let album = expected(&["One", "Two"]);
     assert_eq!(
         (
-            vec![candidate("D", QualityTier::Flac, 3, 3, FLAC)],
+            vec![candidate("D", QualityTier::Flac, 3, 3, FLAC, ONE_AND_TWO)],
             WantedFiles::new(vec!["D/01 One.flac".to_owned(), "D/02 Two.flac".to_owned()]),
         ),
         (
@@ -380,7 +427,8 @@ fn an_album_split_into_disc_folders_is_one_candidate_for_its_folder() {
                 QualityTier::Flac,
                 4,
                 4,
-                FLAC
+                FLAC,
+                TWO_DISCS
             )],
             got,
             "{first}/{second}: the album folder is the candidate, every disc's files counted \
@@ -405,7 +453,8 @@ fn audio_beside_the_disc_folders_belongs_to_the_album() {
             QualityTier::Flac,
             5,
             5,
-            FLAC
+            FLAC,
+            TWO_DISCS
         )],
         got,
         "the folder's own audio is counted with its discs' for the enqueue, the album folder \
@@ -483,7 +532,14 @@ fn a_subfolder_not_named_for_a_disc_stays_a_folder_of_its_own() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate(r"Music\Album", QualityTier::Flac, 2, 2, FLAC)],
+        vec![candidate(
+            r"Music\Album",
+            QualityTier::Flac,
+            2,
+            2,
+            FLAC,
+            &[("One", "Album/01 One.flac"), ("Two", "Album/02 Two.flac")]
+        )],
         got,
         "a `Bonus` folder is not a disc, so its file is not the album's",
     );
@@ -497,7 +553,14 @@ fn a_disc_folder_with_no_parent_folder_stays_its_own_folder() {
     ];
     let got = match_titles(&releases, &expected(&["One", "Two"]), &[QualityTier::Flac]);
     assert_eq!(
-        vec![candidate("CD1", QualityTier::Flac, 2, 2, FLAC)],
+        vec![candidate(
+            "CD1",
+            QualityTier::Flac,
+            2,
+            2,
+            FLAC,
+            &[("One", "CD1/01 One.flac"), ("Two", "CD1/02 Two.flac")]
+        )],
         got,
         "a disc folder at the top of a share is an album folder of its own",
     );
@@ -655,7 +718,14 @@ fn a_folder_mixing_mp3_v0_and_vorbis_tiers_as_its_last_resort_files() {
         ],
     );
     assert_eq!(
-        vec![candidate("M", QualityTier::Mp3_V0, 2, 2, MP3_AND_OGG)],
+        vec![candidate(
+            "M",
+            QualityTier::Mp3_V0,
+            2,
+            2,
+            MP3_AND_OGG,
+            &[("One", "M/01 One.mp3"), ("Two", "M/02 Two.ogg")]
+        )],
         got,
         "a folder is only as good as its worst file by the profile's ranking",
     );
@@ -680,9 +750,91 @@ fn a_folder_holding_vorbis_and_mp3_v0_sets_takes_the_vorbis_files_first() {
         ],
     );
     assert_eq!(
-        vec![candidate("M", QualityTier::Vorbis_High, 4, 4, MP3_AND_OGG)],
+        vec![candidate(
+            "M",
+            QualityTier::Vorbis_High,
+            4,
+            4,
+            MP3_AND_OGG,
+            &[("One", "M/01 One.ogg"), ("Two", "M/02 Two.ogg")]
+        )],
         got,
         "the profile ranks Vorbis above its last resort, so the Vorbis set takes the titles",
+    );
+}
+
+fn as_long(length_secs: Option<u32>, release: Release) -> Release {
+    Release {
+        audio: Some(AudioAttributes {
+            bitrate_kbps: None,
+            bit_depth: None,
+            sample_rate_hz: None,
+            length_secs,
+        }),
+        ..release
+    }
+}
+
+fn taken(title: &str, path: &str, length_secs: Option<u32>) -> TakenFile {
+    TakenFile {
+        title: title.to_owned(),
+        path: path.to_owned(),
+        length_secs: length_secs.and_then(NonZeroU32::new),
+    }
+}
+
+#[test]
+fn a_folder_says_which_file_takes_each_title_and_how_long_its_peer_states_it() {
+    let releases = [
+        as_long(
+            Some(258),
+            release("p", r"Music\Album\CD2\01 - Three.flac", None, 1, None),
+        ),
+        as_long(
+            None,
+            release("p", r"Music\Album\CD1\02 - Two.flac", None, 1, None),
+        ),
+        as_long(
+            Some(0),
+            release("p", r"Music\Album\CD1\01 - One.flac", None, 1, None),
+        ),
+        as_long(
+            Some(99),
+            release("p", r"Music\Album\CD1\03 - Bonus.flac", None, 1, None),
+        ),
+    ];
+    let got = match_titles(
+        &releases,
+        &expected(&["Two", "Three", "One"]),
+        &[QualityTier::Flac],
+    );
+    assert_eq!(
+        vec![vec![
+            taken("Two", "Album/Disc 1/02 - Two.flac", None),
+            taken("Three", "Album/Disc 2/01 - Three.flac", Some(258)),
+            taken("One", "Album/Disc 1/01 - One.flac", None),
+        ]],
+        got.into_iter()
+            .map(|candidate| candidate.taken)
+            .collect::<Vec<_>>(),
+        "the titles' order, each file where a grab lands it; a length of nothing is no length",
+    );
+}
+
+#[test]
+fn of_two_discs_files_of_one_name_a_title_takes_the_same_whatever_their_order() {
+    let mut releases = vec![
+        release("p", r"Music\Album\CD1\01 - Intro.flac", None, 1, None),
+        release("p", r"Music\Album\CD2\01 - Intro.flac", None, 1, None),
+        release("p", r"Music\Album\CD2\02 - One.flac", None, 1, None),
+    ];
+    let album = expected(&["Intro", "One"]);
+    let forward = match_titles(&releases, &album, &[QualityTier::Flac]);
+    releases.reverse();
+    assert_eq!(
+        forward,
+        match_titles(&releases, &album, &[QualityTier::Flac]),
+        "the rows' order decides nothing",
     );
 }
 

@@ -309,7 +309,7 @@ async fn carry_sets(
                 tracing::warn!(
                     ?files,
                     reason = %refusal,
-                    cause = ?refusal.source().map(ToString::to_string),
+                    cause = refusal.source(),
                     "re-judge of recorded files refused a set; the next start plans it again"
                 );
             }

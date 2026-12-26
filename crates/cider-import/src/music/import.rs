@@ -16,6 +16,7 @@ use cider_mediaserver::LibraryNotifier;
 use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
+use super::arrival;
 use super::folder::{AlbumContext, AlbumHomes, LandingFolder};
 use super::item::{self, ItemHint};
 use super::matching::{self, CandidateTrack, Claim, ReadFile, SlotAgreement, SlotMatch};
@@ -23,7 +24,6 @@ use super::outcome::{LandedTrack, MusicImportOutcome, TrackRefusal};
 use super::own_length::{self, Listings};
 use super::parse::{FilePlacement, MusicTags, read_tags};
 use super::settling::TitlePlacement;
-use super::{arrival, duplicates};
 use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
@@ -918,7 +918,7 @@ impl Landing<'_> {
 
     pub fn title_as_written(&self, tracks: Vec<Track>) -> bool {
         let candidates = CandidateTrack::prepare(tracks, &BTreeSet::new());
-        duplicates::title_as_written(self.source, self.tags, self.track, &candidates)
+        matching::title_as_written(self.source, self.tags, self.track, &candidates)
     }
 }
 

@@ -1,7 +1,6 @@
 //! Whether imports from each enabled download client into each root folder
-//! hard-link or copy. The copy fallback's per-file `WARN` rotates out of a
-//! capped container log within minutes, so a deployment can copy every import
-//! for months unnoticed; this check states it once per pair, for Home.
+//! hard-link or copy, stated once per pair in the log and for Home. An import
+//! logs each file it copies at `DEBUG` alone, so nothing else warns of it.
 
 use std::future::Future;
 use std::path::Path;

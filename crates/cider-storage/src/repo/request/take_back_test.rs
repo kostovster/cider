@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::{
     ApprovedTitle, DecideOutcome, NewRequest, RequestDecision, TakeBack, TakenBack, TitleChange,
 };
-use crate::repo::title_delete::LeftDownload;
+use crate::repo::title_delete::{LeftDownload, LeftDownloads};
 use crate::repo::{
     GrabTarget, GrabbedBy, NewEpisode, NewEpisodeHistory, NewGrab, NewMovie, NewMovieHistory,
     NewSeason, NewSeasonWithEpisodes, SeriesMetadataPatch,
@@ -417,13 +417,15 @@ const fn a_series(id: i64) -> GrabTarget {
 fn taken_back(title: TitleChange, handles: &[&str]) -> TakeBack {
     TakeBack::TakenBack(TakenBack {
         title: Some(title),
-        downloads: handles
-            .iter()
-            .map(|&handle| LeftDownload {
-                download_client: 1,
-                external_id: handle.to_owned(),
-            })
-            .collect(),
+        downloads: LeftDownloads(
+            handles
+                .iter()
+                .map(|&handle| LeftDownload {
+                    download_client: 1,
+                    external_id: handle.to_owned(),
+                })
+                .collect(),
+        ),
     })
 }
 
@@ -1466,7 +1468,8 @@ async fn a_waiting_request_and_one_whose_title_is_gone_just_go() {
     let movie = home.movie(false).await;
     let orphan = home.ask(home.member, movie_target(), None).await;
     home.approve(orphan, added(movie)).await;
-    home.storage
+    let _ = home
+        .storage
         .movies()
         .delete(movie)
         .await
@@ -1491,7 +1494,8 @@ async fn a_title_added_again_by_hand_since_is_left_alone() {
     let movie = home.movie(false).await;
     let request = home.ask(home.member, movie_target(), None).await;
     home.approve(request, added(movie)).await;
-    home.storage
+    let _ = home
+        .storage
         .movies()
         .delete(movie)
         .await

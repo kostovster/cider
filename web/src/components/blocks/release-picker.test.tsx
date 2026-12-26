@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,6 +24,7 @@ import {
 } from "@/test/fixtures";
 import { PIRATE_BAY, makeReleasePickerMockup } from "@/test/mockups/release-picker";
 import { ReleasePickerDialog, type ReleaseTarget } from "@/components/blocks/release-picker";
+import { holdClosing } from "@/test/closing";
 import { classesOf, expectText, surfaceOf } from "@/test/contrast";
 
 const INDEXER: IndexerView = {
@@ -53,6 +55,18 @@ const MOVIE: ReleaseTarget = { kind: "movie", id: 4 };
 
 function Picker({ target }: { target: ReleaseTarget }) {
   return <ReleasePickerDialog target={target} subject="Wildwood · 2025" onClose={() => {}} />;
+}
+
+// Asks for a release of the movie, as a page does: what it asks for goes as the dialog closes.
+function PickerOfPage() {
+  const [target, setTarget] = useState<ReleaseTarget | null>(MOVIE);
+  return (
+    <ReleasePickerDialog
+      target={target}
+      subject={target === null ? "" : "Wildwood · 2025"}
+      onClose={() => setTarget(null)}
+    />
+  );
 }
 
 const TIMED_OUT: IndexerFailureView = { indexer: "MixtapeTorrent", reason: "deadline has elapsed" };
@@ -107,6 +121,30 @@ describe("ReleasePickerDialog", () => {
       expect(screen.getByText("MixtapeTorrent").closest("li")).toHaveTextContent(
         "MixtapeTorrent · deadline has elapsed",
       );
+    },
+  );
+
+  it.each(["phone", "desktop"] as const)(
+    "keeps its subject and its releases while it closes, on the %s",
+    async (width) => {
+      if (width === "desktop") {
+        stubDesktop();
+      }
+      holdClosing();
+      server.use(
+        http.post("/api/movies/4/search", () =>
+          HttpResponse.json(makeReleaseSearch([makeReleaseView()])),
+        ),
+      );
+      renderWithProviders(<PickerOfPage />);
+      await screen.findByText(makeReleaseView().title);
+      const dialog = screen.getByRole("dialog", { name: "Releases" });
+
+      await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+
+      expect(dialog).toHaveAttribute("data-state", "closed");
+      expect(dialog).toHaveAccessibleDescription("Wildwood · 2025");
+      expect(within(dialog).getByText(makeReleaseView().title)).toBeInTheDocument();
     },
   );
 

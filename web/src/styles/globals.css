@@ -276,9 +276,9 @@
   --text-page-title--letter-spacing: -0.02em;
 
   /* Every dialog, sheet, menu and select opens and closes with these two, in place
-   * of tw-animate-css's own, which also animate a filter: blur(0): an animated
-   * filter crashes WebKit's page now and then. So the blur-in and blur-out
-   * utilities do nothing here. */
+   * of tw-animate-css's own, which also carry a filter: an animated filter crashes
+   * WebKit's page now and then. So the blur-in and blur-out utilities do nothing
+   * here. */
   @keyframes enter {
     from {
       opacity: var(--tw-enter-opacity, 1);

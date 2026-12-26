@@ -14,6 +14,7 @@ use cider_requests::{
     LibraryError, MetadataLookupError, RequestLibrary, RequestMetadata, SeriesListing, TitleHold,
 };
 use cider_storage::ApprovedTitle;
+use tokio::sync::oneshot;
 
 use super::ops::RequestOps;
 
@@ -32,6 +33,19 @@ pub struct FakeRequestInner {
     absent_movies: Mutex<BTreeSet<u32>>,
     movie_adds: Mutex<Vec<TmdbId>>,
     series_adds: Mutex<Vec<(TvdbId, Option<SeasonPartial>)>>,
+    held_add: Mutex<Option<HeldAdd>>,
+    searched: Mutex<Option<oneshot::Sender<()>>>,
+}
+
+struct HeldAdd {
+    begun: oneshot::Sender<()>,
+    go: oneshot::Receiver<()>,
+}
+
+pub struct AddGate {
+    pub begun: oneshot::Receiver<()>,
+    pub go: oneshot::Sender<()>,
+    pub searched: oneshot::Receiver<()>,
 }
 
 impl FakeRequestOps {
@@ -49,6 +63,24 @@ impl FakeRequestOps {
             .lock()
             .expect("absent_movies lock")
             .insert(tmdb_id);
+    }
+
+    // Makes the next movie add wait until the gate lets it go.
+    #[must_use]
+    pub fn hold_the_add(&self) -> AddGate {
+        let (begun_tx, begun) = oneshot::channel();
+        let (go, go_rx) = oneshot::channel();
+        let (searched_tx, searched) = oneshot::channel();
+        *self.inner.held_add.lock().expect("held_add lock") = Some(HeldAdd {
+            begun: begun_tx,
+            go: go_rx,
+        });
+        *self.inner.searched.lock().expect("searched lock") = Some(searched_tx);
+        AddGate {
+            begun,
+            go,
+            searched,
+        }
     }
 
     #[must_use]
@@ -118,6 +150,11 @@ impl RequestLibrary for FakeRequestInner {
             .lock()
             .expect("movie_adds lock")
             .push(tmdb_id);
+        let held = self.held_add.lock().expect("held_add lock").take();
+        if let Some(HeldAdd { begun, go }) = held {
+            begun.send(()).expect("the test awaits the add");
+            go.await.expect("the test lets the add go");
+        }
         Ok(FAKE_LIBRARY_ROW)
     }
     async fn add_series(
@@ -134,7 +171,12 @@ impl RequestLibrary for FakeRequestInner {
     async fn hold(&self, _target: RequestTarget) -> Result<Box<dyn TitleHold + '_>, LibraryError> {
         Ok(Box::new(QuietTitle))
     }
-    fn start_search(&self, _target: RequestTarget, _id: i64) {}
+    fn start_search(&self, _target: RequestTarget, _id: i64) {
+        let searched = self.searched.lock().expect("searched lock").take();
+        if let Some(searched) = searched {
+            searched.send(()).expect("the test awaits the search");
+        }
+    }
 }
 
 struct QuietTitle;

@@ -287,6 +287,41 @@ describe("AddRootFolderDialog", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
+    it("takes no other path while the folder is being added, so it is added once", async () => {
+      serveFolders({ "": ["/srv"] });
+      let release: () => void = () => {};
+      const answered = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let adds = 0;
+      server.use(
+        http.post("/api/root-folders", async () => {
+          adds += 1;
+          await answered;
+          return HttpResponse.json({ ...MOVIE_ROOT, path: "/srv/media" });
+        }),
+      );
+      const { user, dialog } = await openAddDialog();
+      const path = within(dialog).getByLabelText("Path");
+      const browse = await within(dialog).findByRole("button", { name: "Browse" });
+      await user.type(path, "/srv/media");
+      await user.click(within(dialog).getByRole("button", { name: "Add" }));
+      const adding = await within(dialog).findByRole("button", { name: "Adding…" });
+
+      await user.type(path, "-4k");
+
+      expect(path).toHaveValue("/srv/media");
+      expect(browse).toBeDisabled();
+      expect(adding).toHaveTextContent("Adding…");
+      expect(adding).toBeDisabled();
+
+      release();
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog", { name: "Add root folder" })).not.toBeInTheDocument(),
+      );
+      expect(adds).toBe(1);
+    });
+
     it("stays open through Escape while the folder is being added", async () => {
       let release: () => void = () => {};
       const created = new Promise<void>((resolve) => {

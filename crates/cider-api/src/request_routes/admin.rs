@@ -253,10 +253,14 @@ pub async fn approve_request(
     State(ops): State<Option<Arc<dyn RequestOps>>>,
     Path(id): Path<i64>,
 ) -> Result<Json<AdminRequestView>, CiderError> {
-    let ops = require_request_ops(ops.as_ref())?;
-    let approved = ops::request_service(&storage, &event_bus, ops)
-        .approve_request(id, Approver::Operator, time::now_whole_second())
-        .await?;
+    let ops = Arc::clone(require_request_ops(ops.as_ref())?);
+    let owned = storage.clone();
+    let approved = ops::run_to_end(async move {
+        ops::request_service(&owned, &event_bus, &ops)
+            .approve_request(id, Approver::Operator, time::now_whole_second())
+            .await
+    })
+    .await?;
     let reads = ProgressReads::read(&storage, &hub, time::now_whole_second()).await;
     Ok(Json(admin_view(&storage, &reads, approved).await))
 }

@@ -18,6 +18,8 @@ use tempfile::TempDir;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use crate::acquire::test_support::dialling_cache;
+
 use super::CleanupPolicy;
 
 mod deletions;
@@ -332,7 +334,7 @@ async fn run_once(
     plex: &PlexClient,
     policy: &CleanupPolicy,
 ) -> CleanupReport {
-    super::run_once(storage, event_bus, library, plex, policy)
+    super::run_once(storage, &dialling_cache(), event_bus, library, plex, policy)
         .await
         .expect("the report is saved");
     let recorded = storage.cleanup_runs().recent(1).await.expect("runs");

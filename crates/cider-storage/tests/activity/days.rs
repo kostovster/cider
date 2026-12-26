@@ -287,7 +287,7 @@ async fn a_failure_whose_title_left_the_library_is_not_listed() {
         .fail_by_id(untitled, REFUSED, TENTH)
         .await
         .expect("the grab fails");
-    storage
+    let _ = storage
         .movies()
         .delete(movie)
         .await

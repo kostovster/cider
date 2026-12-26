@@ -9,6 +9,7 @@ use cider_core::{Album, MbId};
 use super::AlbumRepo;
 use crate::error::StorageError;
 use crate::repo::convert::str_to_mb;
+use crate::repo::title_delete::LeftDownloads;
 
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,11 +37,12 @@ pub struct HoldingAlbum {
 impl AlbumRepo<'_> {
     /// Delete album `id` as the operator does: everything an album delete
     /// removes goes, and its release group, with every group merged into it, is
-    /// recorded as removed by the operator, in one transaction.
+    /// recorded as removed by the operator, in one transaction. Answers what an
+    /// album delete does.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete_by_operator(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete_by_operator(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         sqlx::query(
             "INSERT INTO deleted_release_groups (artist_id, mb_id, by_operator)
@@ -54,10 +56,9 @@ impl AlbumRepo<'_> {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let retired = super::remove_with(&mut tx, id).await?;
+        let left = super::remove_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(left)
     }
 
     /// The release groups of `artist_id`'s deleted albums.
@@ -223,13 +224,16 @@ impl AlbumRepo<'_> {
 
     /// Carry out `merge` in one transaction: retire the removed album's open
     /// grabs, record its release group as merged into the album kept, monitor
-    /// the album kept when the removed one was, delete the removed one. `false`,
-    /// writing nothing, while the removed album holds a file or when the two are
-    /// not albums of one artist.
+    /// the album kept when the removed one was, delete the removed one. Answers
+    /// the downloads left to remove; `None`, writing nothing, while the removed
+    /// album holds a file or the two are not of one artist.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn merge_into(&self, merge: AlbumMerge) -> Result<bool, StorageError> {
+    pub async fn merge_into(
+        &self,
+        merge: AlbumMerge,
+    ) -> Result<Option<LeftDownloads>, StorageError> {
         debug_assert_ne!(
             merge.removed, merge.kept,
             "precondition: an album is never merged into itself"
@@ -248,7 +252,7 @@ impl AlbumRepo<'_> {
         )
         .fetch_optional(&mut *tx)
         .await?;
-        let retired = match state.filter(|state| !state.holds_files) {
+        let left = match state.filter(|state| !state.holds_files) {
             Some(state) => {
                 if state.monitored {
                     super::set_monitored_with(&mut *tx, merge.kept, true).await?;
@@ -268,10 +272,6 @@ impl AlbumRepo<'_> {
             None => None,
         };
         tx.commit().await?;
-        let merged = retired.is_some();
-        if let Some(retired) = retired {
-            retired.log_left_on_client();
-        }
-        Ok(merged)
+        Ok(left)
     }
 }
