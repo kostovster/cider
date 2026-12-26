@@ -1,4 +1,4 @@
-import * as React from "react";
+import type * as React from "react";
 import { RadioGroup as RadioGroupPrimitive } from "radix-ui";
 
 // [kit-shadcn] Customized: the CLI resolved the `cn` util to the unrelated npm package
