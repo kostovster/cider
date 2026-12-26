@@ -1,6 +1,7 @@
 //! SQLite connection pools: a query-only reader and a one-connection writer.
 
 use std::fmt::Display;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use sqlx::sqlite::{
     SqliteAutoVacuum, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous,
 };
 use sqlx::{ConnectOptions as _, Connection as _, Sqlite, SqlitePool, Transaction};
+use tokio::fs::File;
 
 use crate::error::StorageError;
 
@@ -34,6 +36,7 @@ const WAL_SUFFIX: &str = "-wal";
 pub struct Pool {
     reader: SqlitePool,
     writer: SqlitePool,
+    wal: PathBuf,
 }
 
 impl Pool {
@@ -61,7 +64,14 @@ impl Pool {
         let writer = connect(path_ref, WRITER_CONNECTIONS, writer_opts).await?;
         let reader_opts = connection_options(path_ref).pragma(PRAGMA_QUERY_ONLY, PRAGMA_ON);
         let reader = connect(path_ref, MAX_READER_CONNECTIONS, reader_opts).await?;
-        Ok(Self { reader, writer })
+        // SQLite keeps the WAL of a symlinked database beside the file it names.
+        let file = std::fs::canonicalize(path_ref)
+            .map_err(|e| StorageError::PoolInit(format!("resolve {}: {e}", path_ref.display())))?;
+        Ok(Self {
+            reader,
+            writer,
+            wal: wal_of(&file),
+        })
     }
 
     /// The reader pool. Its connections are query-only: a write through it fails.
@@ -89,6 +99,22 @@ impl Pool {
             .begin_with(BEGIN_IMMEDIATE)
             .await
             .map_err(StorageError::from)
+    }
+
+    // SQLite syncs the WAL before a checkpoint copies it, and the database
+    // before it starts the WAL over or deletes it: what this file does not hold
+    // is in the database for good. The database and its `-shm` are never opened
+    // here, since closing either drops the locks SQLite holds on it.
+    pub(crate) async fn make_commits_durable(&self) -> Result<(), StorageError> {
+        match sync(&self.wal).await {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => {
+                Err(StorageError::MakeDurable {
+                    path: self.wal.clone(),
+                    source,
+                })
+            }
+            _synced_or_deleted => Ok(()),
+        }
     }
 
     pub async fn close(&self) {
@@ -131,6 +157,10 @@ pub(crate) async fn copy(from: &Path, to: &Path) -> Result<(), StorageError> {
         .execute(&mut connection)
         .await?;
     connection.close().await.map_err(StorageError::from)
+}
+
+async fn sync(file: &Path) -> io::Result<()> {
+    File::open(file).await?.sync_all().await
 }
 
 fn wal_of(path: &Path) -> PathBuf {

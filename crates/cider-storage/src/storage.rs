@@ -113,6 +113,16 @@ impl Storage {
         }
     }
 
+    /// Bring everything committed so far onto the disk for good; without it a
+    /// power cut may undo the last commits.
+    ///
+    /// # Errors
+    /// [`StorageError::MakeDurable`] when the disk refuses; what was committed
+    /// still stands.
+    pub async fn make_commits_durable(&self) -> Result<(), StorageError> {
+        self.pool.make_commits_durable().await
+    }
+
     /// The directory holding the database file.
     #[must_use]
     pub fn data_dir(&self) -> &Path {

@@ -1,5 +1,8 @@
 //! Storage-layer error types.
 
+use std::io;
+use std::path::PathBuf;
+
 use cider_common::error::CiderError;
 use thiserror::Error;
 
@@ -23,6 +26,16 @@ pub enum StorageError {
         /// Underlying sqlx error.
         #[from]
         source: sqlx::Error,
+    },
+
+    /// What was committed could not be brought onto the disk for good.
+    #[error("sync {}: {source}", path.display())]
+    MakeDurable {
+        /// The file the disk did not sync.
+        path: PathBuf,
+        /// The underlying I/O error.
+        #[source]
+        source: io::Error,
     },
 
     /// A write violated a UNIQUE constraint — the row already exists (e.g. a
@@ -120,9 +133,10 @@ impl StorageError {
 impl From<StorageError> for CiderError {
     fn from(err: StorageError) -> Self {
         match err {
-            StorageError::PoolInit(_) | StorageError::Migrate(_) | StorageError::Query { .. } => {
-                Self::Internal(err.to_string())
-            }
+            StorageError::PoolInit(_)
+            | StorageError::Migrate(_)
+            | StorageError::Query { .. }
+            | StorageError::MakeDurable { .. } => Self::Internal(err.to_string()),
             StorageError::AlreadyExists(_) | StorageError::OpenGrabs(_) => {
                 Self::Conflict(err.to_string())
             }
