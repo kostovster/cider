@@ -187,7 +187,7 @@ pub use indexer_search_outcome::{
 };
 #[cfg(feature = "crypto")]
 pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
-pub use left_name::{LeftBy, LeftName};
+pub use left_name::{LeftBy, LeftName, LeftNameRepo};
 pub use library_settings::{LibrarySettings, LibrarySettingsRepo, LibrarySettingsUpdate};
 pub use library_title::{LibraryTitleKind, LibraryTitleRepo, NamedTitle};
 pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};

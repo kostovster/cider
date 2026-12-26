@@ -559,6 +559,64 @@ async fn a_track_s_artist_credit_comes_and_goes_and_every_track_stays() {
     pool.close().await;
 }
 
+// Migration 0139: the old names of an album's files that are still to go
+// (`left_names`), none at first.
+
+const LEFT_NAMES_VERSION: i64 = 139;
+
+#[tokio::test]
+async fn the_names_still_to_go_come_empty_and_go_leaving_every_file() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, LEFT_NAMES_VERSION - 1).await;
+    seed_track_library(&pool).await;
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+    let files = track_file_tuples(&pool).await;
+
+    run(&pool).await.expect("0139 applies");
+    let mut taken = Vec::new();
+    // The album, the old name, the one that stands and whether it is a copy.
+    for (album, name, stands, equal_copy) in [
+        ("1", "x'2f61'", "x'2f62'", "0"),
+        ("1", "x'2f61'", "x'2f63'", "0"),
+        ("1", "x'2f64'", "x'2f64'", "0"),
+        ("1", "x'2f65'", "x'2f62'", "2"),
+        ("1", "'/f'", "x'2f62'", "0"),
+        ("99", "x'2f67'", "x'2f62'", "0"),
+    ] {
+        let statement = format!(
+            "INSERT INTO left_names (album_id, name, stands, equal_copy)
+                 VALUES ({album}, {name}, {stands}, {equal_copy})"
+        );
+        taken.push(
+            sqlx::query(sqlx::AssertSqlSafe(statement))
+                .execute(pool.write())
+                .await
+                .is_ok(),
+        );
+    }
+    let oldest = u32::try_from(LEFT_NAMES_VERSION).expect("a version is small");
+    run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+
+    assert_eq!(
+        (
+            vec![true, false, false, false, false, false],
+            earlier,
+            files
+        ),
+        (
+            taken,
+            (applied_versions(&pool).await, schema_objects(&pool).await),
+            track_file_tuples(&pool).await,
+        ),
+        "a name goes once, never for itself, as a link or a copy, as bytes and for an album \
+             there is, and the rollback drops the table alone",
+    );
+    pool.close().await;
+}
+
 async fn pre_track_rebuild_pool(dir: &TempDir) -> Pool {
     let pool = Pool::open(dir.path().join("c.db")).await.expect("open");
     apply_through_version(&pool, PRE_TRACK_REBUILD_VERSION).await;
