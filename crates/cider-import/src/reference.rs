@@ -1,13 +1,14 @@
 //! A title and the grab behind its download, its root folder and quality profile,
-//! and an album and its artist, looked up by id.
+//! and an album, its artist and its tracks, looked up by id.
 
 use std::path::PathBuf;
 
-use cider_core::{Album, Artist, GrabTargetKind, MediaType, QualityProfile, RootFolder};
+use cider_core::{Album, Artist, GrabTargetKind, MediaType, QualityProfile, RootFolder, Track};
 use cider_storage::{GrabTarget, Storage};
 
 use crate::error::ImportError;
 
+const TRACK: &str = "track";
 const ROOT_FOLDER: &str = "root_folder";
 const QUALITY_PROFILE: &str = "quality_profile";
 
@@ -110,6 +111,29 @@ pub(crate) async fn album(storage: &Storage, id: i64) -> Result<Album, ImportErr
         .by_id(id)
         .await?
         .ok_or(ImportError::AlbumNotFound { id })
+}
+
+/// The track `id` of album `album_id`.
+///
+/// # Errors
+/// [`ImportError::AlbumNotFound`] when no such album exists,
+/// [`ImportError::InvalidReference`] when it lists no such track, or
+/// [`ImportError::Storage`] on a persistence failure.
+pub(crate) async fn track(storage: &Storage, album_id: i64, id: i64) -> Result<Track, ImportError> {
+    let listed = storage
+        .tracks()
+        .by_id(id)
+        .await?
+        .filter(|track| track.album_id == album_id);
+    match listed {
+        Some(track) => Ok(track),
+        None => album(storage, album_id).await.and_then(|album| {
+            Err(ImportError::InvalidReference {
+                kind: TRACK,
+                detail: format!("track {id} is not on album {}", album.id),
+            })
+        }),
+    }
 }
 
 /// The path of the root folder `id`.

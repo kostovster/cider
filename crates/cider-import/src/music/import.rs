@@ -17,7 +17,7 @@ use cider_storage::{NewTrackFile, Storage};
 use jiff::Timestamp;
 
 use super::arrival;
-use super::folder::{AlbumContext, AlbumHomes, LandingFolder};
+use super::folder::{AlbumContext, LandingFolder};
 use super::item::{self, ItemHint};
 use super::matching::{self, CandidateTrack, Claim, ReadFile, SlotAgreement, SlotMatch};
 use super::outcome::{LandedTrack, MusicImportOutcome, TrackRefusal};
@@ -66,7 +66,7 @@ pub struct MusicImportPipeline<'a> {
 }
 
 impl<'a> MusicImportPipeline<'a> {
-    /// A pipeline that replaces a held file only on a turn of `adoptions`, the
+    /// A pipeline that lands each download's file on a turn of `adoptions`, the
     /// library's lock.
     #[must_use]
     pub fn new(
@@ -150,20 +150,12 @@ impl<'a> MusicImportPipeline<'a> {
                 .filter_map(|(file, resolved)| resolved.claim(file)),
         );
         let mut outcomes = Vec::with_capacity(files.len());
-        let mut homes = AlbumHomes::default();
         for (index, (source, file)) in files.iter().zip(resolved).enumerate() {
             let outcome = match refused.remove(&index) {
                 Some(refusal) => refusal.outcome(source),
                 None => {
-                    self.land_resolved(
-                        source,
-                        file,
-                        contested.contains(&index),
-                        hint.grab_id,
-                        now,
-                        &mut homes,
-                    )
-                    .await?
+                    self.land_resolved(source, file, contested.contains(&index), hint.grab_id, now)
+                        .await?
                 }
             };
             outcomes.push(outcome);
@@ -284,7 +276,6 @@ impl<'a> MusicImportPipeline<'a> {
         yields: bool,
         grab_id: Option<i64>,
         now: Timestamp,
-        homes: &mut AlbumHomes,
     ) -> Result<MusicImportOutcome, ImportError> {
         let Some(found) = resolved.slot else {
             return Ok(MusicImportOutcome::NoTrackMatch {
@@ -309,7 +300,6 @@ impl<'a> MusicImportPipeline<'a> {
                 grab_id,
                 now,
             },
-            homes,
             HeldTrack::Settle,
         )
         .await
@@ -485,18 +475,22 @@ impl<'a> MusicImportPipeline<'a> {
         Ok(album.filter(|album| album.monitored))
     }
 
-    // The album event is NOT emitted here. A file of an album holding files lands
-    // in the album's folder as the pass first read it, so one pass never splits
-    // its files between two folders.
+    // The album event is NOT emitted here. One turn, held by no caller, covers
+    // the whole landing, so no file moves between the read of the folder and the
+    // row; the track is read again on it, since it may have gone meanwhile.
     pub(super) async fn land_track(
         &self,
         landing: &Landing<'_>,
-        homes: &mut AlbumHomes,
         held: HeldTrack,
     ) -> Result<MusicImportOutcome, ImportError> {
+        let _turn = self.adoptions.turn().await;
+        let track = reference::track(self.storage, landing.album.id, landing.track.id).await?;
+        let landing = &Landing {
+            track: &track,
+            ..*landing
+        };
         let context = self.album_context(landing.album).await?;
-        let replaced = if held == HeldTrack::Settle && self.holds_a_file(landing.track.id).await? {
-            let _turn = self.adoptions.turn().await;
+        let replaced = if held == HeldTrack::Settle && self.holds_a_file(track.id).await? {
             arrival::replace(
                 self.storage,
                 landing,
@@ -510,14 +504,17 @@ impl<'a> MusicImportPipeline<'a> {
         if let Some(replaced) = replaced {
             Ok(replaced)
         } else {
-            let destination = match homes.of(self.storage, landing.album, &context).await? {
+            let folder =
+                LandingFolder::read(self.storage, landing.album, &context.artist, &context.root)
+                    .await?;
+            let destination = match folder {
                 LandingFolder::Home(home) => {
-                    arrival::home_destination(self.storage, landing, home, &context.artist).await?
+                    arrival::home_destination(self.storage, landing, &home, &context.artist).await?
                 }
                 LandingFolder::Scheme(folder) => {
                     let placement =
                         TitlePlacement::read(self.storage, landing.album, &context.artist).await?;
-                    destination_for(landing, &placement, folder)?
+                    destination_for(landing, &placement, &folder)?
                 }
             };
             self.land_at(landing, &destination, &context).await
