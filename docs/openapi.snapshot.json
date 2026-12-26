@@ -4650,7 +4650,7 @@
         "description": "The library folders a tidy-up leaves alone.",
         "properties": {
           "albums": {
-            "description": "Albums with a song in one of `folders`; none of them is in another list.",
+            "description": "Albums with a song in, or whose new folder would lie in, one of\n`folders`; none of them is in another list.",
             "minimum": 0,
             "type": "integer"
           },
@@ -4738,7 +4738,7 @@
         "type": "object"
       },
       "LibraryLayoutView": {
-        "description": "What a tidy-up would do with the music folders. A folder is named below its\nlibrary folder, and each list goes by artist and album.",
+        "description": "What a tidy-up would do with the music folders. A folder is named below its\nlibrary folder, and each list goes by `folder` whatever its case: the lists\nof albums that would change by artist and album, `staying` by where each\nalbum lies now.",
         "properties": {
           "albums": {
             "description": "Albums that would change: those of `folders` and of `song_names`.",
@@ -11429,7 +11429,7 @@
       },
       "UpdateLibrarySettingsRequest": {
         "additionalProperties": false,
-        "description": "The `PUT /api/library-settings` body. `deny_unknown_fields` so a stray key\nis a 400, not a silently-dropped field.",
+        "description": "The `PUT /api/library-settings` body.",
         "properties": {
           "tidy_music_folders": {
             "description": "Bring the songs cider knows into the folders and under the names of new\ndownloads.",

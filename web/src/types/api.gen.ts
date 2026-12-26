@@ -5385,7 +5385,10 @@ export interface components {
         LeftOutReason: "missing" | "no_access" | "read_only" | "case_blind";
         /** @description The library folders a tidy-up leaves alone. */
         LeftOutView: {
-            /** @description Albums with a song in one of `folders`; none of them is in another list. */
+            /**
+             * @description Albums with a song in, or whose new folder would lie in, one of
+             *     `folders`; none of them is in another list.
+             */
             albums: number;
             /** @description Each with its reason, in library-folder order. */
             folders: components["schemas"]["LeftOutFolder"][];
@@ -5432,7 +5435,9 @@ export interface components {
         };
         /**
          * @description What a tidy-up would do with the music folders. A folder is named below its
-         *     library folder, and each list goes by artist and album.
+         *     library folder, and each list goes by `folder` whatever its case: the lists
+         *     of albums that would change by artist and album, `staying` by where each
+         *     album lies now.
          */
         LibraryLayoutView: {
             /** @description Albums that would change: those of `folders` and of `song_names`. */
@@ -8520,10 +8525,7 @@ export interface components {
             /** @description Base URL, or `null` for unconfigured. Validated when present. */
             url?: string | null;
         };
-        /**
-         * @description The `PUT /api/library-settings` body. `deny_unknown_fields` so a stray key
-         *     is a 400, not a silently-dropped field.
-         */
+        /** @description The `PUT /api/library-settings` body. */
         UpdateLibrarySettingsRequest: {
             /**
              * @description Bring the songs cider knows into the folders and under the names of new
