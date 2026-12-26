@@ -257,16 +257,12 @@ impl<'a> TrackFileRepo<'a> {
     }
 
     /// Record a settled unit whose files left the names `left`, each still to go
-    /// from the disk, in one transaction; `false`, writing nothing, when a row it
-    /// replaces, relocates, reassigns or removes changed since read.
-    ///
-    /// A name that stands now is to go no longer, whichever album left it.
+    /// from the disk; one that stands now is to go no longer, whoever left it.
+    /// `false`, writing nothing, when a row changed since read.
     ///
     /// # Errors
-    /// [`StorageError::AlreadyExists`] on a duplicate path,
-    /// [`StorageError::Json`] when an event's detail cannot be encoded,
-    /// [`StorageError::MalformedData`] or [`StorageError::Query`] when a write
-    /// fails.
+    /// [`StorageError`] when a write fails, on a path another row holds
+    /// included; nothing is written then.
     pub async fn record_relocated(
         &self,
         unit: &SettledUnit<'_>,

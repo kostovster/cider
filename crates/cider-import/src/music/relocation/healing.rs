@@ -35,15 +35,12 @@ impl Library<'_> {
 }
 
 /// Remove every old name still to go of album `album_id`, then each folder that
-/// leaves with nothing in it; answers how many names went.
-///
-/// A name that holds nothing of the move any more, or that a row records,
-/// stays and is to go no longer. One the disk does not give up, or that lies in
-/// a folder the caller may not change, is still to go. Any failure of the disk
-/// is only logged.
+/// leaves with nothing in it; answers how many names went. A name that holds
+/// nothing of the move any more, or that a row records, stays and is to go no
+/// longer; one the disk or a shut folder keeps is still to go.
 ///
 /// # Errors
-/// [`ImportError`] when storage fails.
+/// [`ImportError`] when storage fails; a failure of the disk is only logged.
 pub async fn finish(
     storage: &Storage,
     library: Library<'_>,
