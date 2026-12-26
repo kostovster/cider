@@ -1,14 +1,14 @@
-// The line has to reach the production log, whose filter holds every crate but `ciderd` at WARN unless a directive raises it.
+// A repo cannot reach a download client, so each delete answers what its caller has to remove.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-use cider_common::log_capture::LogCapture;
-use cider_core::{GrabTargetKind, MediaType};
+use cider_core::{GrabTargetKind, MediaType, ReleaseType};
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
-use cider_storage::{GrabTarget, LeftDownload, LeftDownloads, NewGrab, NewMovie, Storage};
+use cider_storage::{
+    GrabTarget, LeftDownload, LeftDownloads, NewAlbum, NewGrab, NewMovie, Storage,
+};
 
-// Distinctive enough that a line carrying it names the client, not a stray number.
-const CLIENT: i64 = 7_319;
+const CLIENT: i64 = 7;
 
 #[tokio::test]
 async fn a_movie_delete_answers_each_download_its_open_grabs_left_once() {
@@ -48,27 +48,48 @@ async fn a_series_delete_answers_the_download_its_open_grab_left() {
 }
 
 #[tokio::test]
-async fn an_artist_delete_logs_the_client_and_handle_of_its_albums_retired_open_grab() {
-    let capture = LogCapture::ciderd();
+async fn each_way_an_album_goes_answers_the_download_its_open_grab_left() {
     let TestStorage { storage, dir: _dir } = storage().await;
-    let (artist_id, album_id) = artist_with_album(&storage).await;
-    open_grab(
-        &storage,
-        GrabTarget {
-            kind: GrabTargetKind::Album,
-            id: album_id,
-        },
-        "MARK_artist_delete_handle",
-    )
-    .await;
+    let artist = artist(&storage).await;
+    let mut titles = Vec::new();
+    for title in ["Meddle", "Obscured by Clouds"] {
+        let id = album(&storage, artist, title).await;
+        open_grab(&storage, album_target(id), title).await;
+        titles.push(id);
+    }
+    let albums = storage.albums();
 
-    storage.artists().delete(artist_id).await.expect("delete");
+    let deleted = albums.delete(titles[0]).await.expect("delete");
+    let by_operator = albums
+        .delete_by_operator(titles[1])
+        .await
+        .expect("the operator's delete");
 
-    assert!(
-        capture.has_line_with(&["MARK_artist_delete_handle", &CLIENT.to_string()]),
-        "the delete logs the client and handle of the album torrent it left behind; log:\n{}",
-        capture.text(),
+    assert_eq!(
+        (
+            left_on_the_client(&["Meddle"]),
+            left_on_the_client(&["Obscured by Clouds"]),
+        ),
+        (deleted, by_operator),
     );
+}
+
+#[tokio::test]
+async fn an_artist_delete_answers_the_downloads_of_every_album() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = artist(&storage).await;
+    for title in ["Animals", "Meddle"] {
+        let id = album(&storage, artist, title).await;
+        open_grab(&storage, album_target(id), title).await;
+    }
+
+    let left = storage
+        .artists()
+        .delete_by_operator(artist)
+        .await
+        .expect("delete");
+
+    assert_eq!(left_on_the_client(&["Animals", "Meddle"]), left);
 }
 
 async fn movie(storage: &Storage) -> i64 {
@@ -84,40 +105,47 @@ async fn movie(storage: &Storage) -> i64 {
         .id
 }
 
-async fn artist_with_album(storage: &Storage) -> (i64, i64) {
-    use cider_core::{MbId, ReleaseType};
-    use cider_storage::{NewAlbum, NewArtist};
-
+async fn artist(storage: &Storage) -> i64 {
     let placement = Placement::on_seeded_profile(storage, MediaType::Music, "/data/music").await;
-    let metadata_profile_id = storage
+    let metadata_profile = storage
         .metadata_profiles()
-        .list()
+        .default_profile()
         .await
-        .expect("metadata profiles")
-        .first()
-        .expect("a seeded metadata profile")
+        .expect("the default metadata profile")
         .id;
-    let artist = storage
+    storage
         .artists()
-        .create(&NewArtist {
-            mb_id: Some(MbId::try_from("b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d").expect("mbid")),
-            ..test_util::new_artist("Pink Floyd", placement, metadata_profile_id)
-        })
+        .create(&test_util::new_artist(
+            "Pink Floyd",
+            placement,
+            metadata_profile,
+        ))
         .await
-        .expect("artist");
-    let album = storage
+        .expect("artist")
+        .id
+}
+
+async fn album(storage: &Storage, artist_id: i64, title: &str) -> i64 {
+    storage
         .albums()
         .create(&NewAlbum {
-            artist_id: artist.id,
-            mb_id: Some(MbId::try_from("f22942a1-6f70-4f48-866e-238cb2308fbd").expect("mbid")),
-            title: "Animals".to_owned(),
+            artist_id,
+            mb_id: None,
+            title: title.to_owned(),
             release_type: ReleaseType::Album,
             released_at: None,
             monitored: true,
         })
         .await
-        .expect("album");
-    (artist.id, album.id)
+        .expect("album")
+        .id
+}
+
+const fn album_target(id: i64) -> GrabTarget {
+    GrabTarget {
+        kind: GrabTargetKind::Album,
+        id,
+    }
 }
 
 fn left_on_the_client(handles: &[&str]) -> LeftDownloads {

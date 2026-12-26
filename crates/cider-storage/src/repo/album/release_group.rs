@@ -9,6 +9,7 @@ use cider_core::{Album, MbId};
 use super::AlbumRepo;
 use crate::error::StorageError;
 use crate::repo::convert::str_to_mb;
+use crate::repo::title_delete::LeftDownloads;
 
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,11 +37,12 @@ pub struct HoldingAlbum {
 impl AlbumRepo<'_> {
     /// Delete album `id` as the operator does: everything an album delete
     /// removes goes, and its release group, with every group merged into it, is
-    /// recorded as removed by the operator, in one transaction.
+    /// recorded as removed by the operator, in one transaction. Answers what an
+    /// album delete does.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn delete_by_operator(&self, id: i64) -> Result<(), StorageError> {
+    pub async fn delete_by_operator(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
         sqlx::query(
             "INSERT INTO deleted_release_groups (artist_id, mb_id, by_operator)
@@ -56,8 +58,7 @@ impl AlbumRepo<'_> {
             .await?;
         let retired = super::remove_with(&mut tx, id).await?;
         tx.commit().await?;
-        retired.log_left_on_client();
-        Ok(())
+        Ok(retired.into_downloads())
     }
 
     /// The release groups of `artist_id`'s deleted albums.

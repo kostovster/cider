@@ -49,8 +49,8 @@ use cider_search::{
     ReleaseView, SearchService, SearchTarget, TargetedSearch,
 };
 use cider_storage::{
-    AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, GrabbedBy, NewAlbum,
-    NewArtist, NewTrackHistory, Storage, StorageError, StudioMonitoring,
+    AlbumCounts, AlbumUpdate, ArtistUpdate, ArtistWrite, GrabTarget, GrabbedBy, LeftDownloads,
+    NewAlbum, NewArtist, NewTrackHistory, Storage, StorageError, StudioMonitoring,
 };
 
 use crate::acquire::query::SearchCategories;
@@ -287,6 +287,12 @@ impl MusicCollaborators {
         SearchService::new(&self.storage, self.adapter_cache.clone())
     }
 
+    /// Remove the downloads a deleted artist or album left on their clients, on a
+    /// task of its own.
+    pub fn remove_left_downloads(&self, left: LeftDownloads) {
+        cider_search::remove_left_downloads(&self.storage, &self.adapter_cache, left);
+    }
+
     /// The running webhook bus.
     pub(super) fn events(&self) -> &EventBus {
         &self.events
@@ -407,7 +413,9 @@ impl MusicCollaborators {
                     // Best-effort rollback; if the cleanup delete itself fails,
                     // the original insert error is still the one returned (the
                     // more actionable cause).
-                    let _ = self.storage.artists().delete(artist.id).await;
+                    if let Ok(left) = self.storage.artists().delete(artist.id).await {
+                        self.remove_left_downloads(left);
+                    }
                     return Err(ImportError::from(err));
                 }
             }
@@ -1037,11 +1045,8 @@ impl ArtistLibrary for MusicCollaborators {
             self.remove_album_files_from_disk(TitleLevel::Artist, &album_ids)
                 .await?;
         }
-        self.storage
-            .artists()
-            .delete_by_operator(id)
-            .await
-            .map_err(ImportError::from)
+        self.remove_left_downloads(self.storage.artists().delete_by_operator(id).await?);
+        Ok(())
     }
 
     async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<(), ImportError> {
@@ -1052,11 +1057,8 @@ impl ArtistLibrary for MusicCollaborators {
             self.remove_album_files_from_disk(TitleLevel::Album, &[album_id])
                 .await?;
         }
-        self.storage
-            .albums()
-            .delete_by_operator(album_id)
-            .await
-            .map_err(ImportError::from)
+        self.remove_left_downloads(self.storage.albums().delete_by_operator(album_id).await?);
+        Ok(())
     }
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRescanSummary, ImportError> {
