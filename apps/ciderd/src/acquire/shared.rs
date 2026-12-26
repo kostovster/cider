@@ -2,9 +2,8 @@
 //! import loops.
 
 use std::borrow::Cow;
-use std::fmt::Display;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::Timestamp;
 
@@ -18,7 +17,6 @@ use cider_search::{
     AdapterCache, PushError, ReleaseView, SearchServiceError, StoredClients, UnmatchedRelease,
 };
 use cider_storage::{GrabRecord, GrabTarget, NewGrabRefusal, Refusal, Storage};
-use tracing::Instrument as _;
 
 /// Max "seen but unmatched" release samples logged at `info` per search tick.
 pub const UNMATCHED_SAMPLE_PER_TICK: usize = 5;
@@ -369,98 +367,6 @@ pub async fn enabled_video_clients(
                 .filter(|client| client.kind.accepts_any(&VIDEO_TRANSPORTS))
                 .collect()
         })
-}
-
-/// Run `grab` to its end whatever happens to the caller, and return its outcome.
-///
-/// Dropping the returned future stops only the wait, never `grab`. A process
-/// shutdown mid-grab can still leave an unrecorded download or a paused pack.
-/// A grab that fails once its caller is gone has nobody left to log the error
-/// or record the failure, so its error is logged here, at `warn`. A panic in
-/// `grab` resumes in the caller.
-pub async fn run_detached<F, E>(grab: F) -> Result<(), E>
-where
-    F: Future<Output = Result<(), E>> + Send + 'static,
-    E: Display + Send + 'static,
-{
-    let caller = WaitingCaller(Handoff(Arc::default()));
-    let handoff = Handoff(Arc::clone(&caller.0.0));
-    let grab = async move {
-        if let Err(err) = grab.await {
-            handoff.fail(err);
-        }
-    };
-    // Only a panic in `grab` fails the join: the handle is never aborted, and
-    // once the runtime shuts down it cancels the task but no longer polls this
-    // caller, so a cancelled join never reaches `into_panic`.
-    tokio::spawn(grab.in_current_span())
-        .await
-        .unwrap_or_else(|joined| std::panic::resume_unwind(joined.into_panic()));
-    caller.0.take()
-}
-
-struct Handoff<E>(Arc<Mutex<HandoffState<E>>>);
-
-#[derive(Default)]
-enum HandoffState<E> {
-    #[default]
-    Waiting,
-    Failed(E),
-    CallerGone,
-}
-
-impl<E> Handoff<E>
-where
-    E: Display,
-{
-    fn state(&self) -> MutexGuard<'_, HandoffState<E>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn fail(&self, err: E) {
-        let mut state = self.state();
-        if matches!(*state, HandoffState::CallerGone) {
-            drop(state);
-            log_unheard_failure(&err);
-        } else {
-            *state = HandoffState::Failed(err);
-        }
-    }
-
-    fn take(&self) -> Result<(), E> {
-        let left = std::mem::take(&mut *self.state());
-        match left {
-            HandoffState::Failed(err) => Err(err),
-            HandoffState::Waiting | HandoffState::CallerGone => Ok(()),
-        }
-    }
-}
-
-// Dropping it marks the caller gone, and logs a failure the grab left that it never took.
-struct WaitingCaller<E>(Handoff<E>)
-where
-    E: Display;
-
-impl<E> Drop for WaitingCaller<E>
-where
-    E: Display,
-{
-    fn drop(&mut self) {
-        let left = std::mem::replace(&mut *self.0.state(), HandoffState::CallerGone);
-        if let HandoffState::Failed(err) = left {
-            log_unheard_failure(&err);
-        }
-    }
-}
-
-fn log_unheard_failure<E>(err: &E)
-where
-    E: Display,
-{
-    tracing::warn!(
-        error = %err,
-        "a grab failed after its request was dropped; its failure is not recorded",
-    );
 }
 
 /// End every open grab on `client`'s download `external_id`, imported for `title`: as

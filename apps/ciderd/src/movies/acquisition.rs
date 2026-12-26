@@ -8,6 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
+use cider_common::detached;
 use cider_core::{
     BetterCopy, FailureReason, GrabTargetKind, ImdbId, LeafWant, Movie, MovieHistoryKind,
     SearchTurn, SearchedItem, Sought, TitledWork,
@@ -340,7 +341,7 @@ impl MediaAcquisition for MovieAcquisition<'_> {
         let clients = Arc::clone(&self.clients);
         let movie_id = sub.movie.id;
         let chosen = to_search_result(release);
-        acquire::run_detached(async move {
+        detached::run(async move {
             collaborators
                 .grab_routed(clients.as_ref(), movie_id, &chosen, GrabbedBy::Cider, now)
                 .await

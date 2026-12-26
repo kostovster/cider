@@ -1,3 +1,4 @@
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use axum::Router;
@@ -15,7 +16,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use crate::request_routes::RequestOps;
-use crate::request_routes::test_fake::FakeRequestOps;
+use crate::request_routes::test_fake::{AddGate, FakeRequestOps};
 use crate::router::RouterDeps;
 use crate::router::test_harness::{authed_router_over, deps};
 pub use crate::test_util::seed_session;
@@ -143,6 +144,40 @@ pub async fn seed_approved_movie_waiting_for_cinemas(
         .await
         .expect("approve");
     in_cinemas
+}
+
+// Drops `answer` while the library add waits at `gate`, as a closed connection
+// and the router's time limit do, then lets the add go and waits for the search
+// that follows an approval.
+pub async fn leave_during_the_add<A>(answer: A, gate: AddGate)
+where
+    A: Future<Output = Result<Response, Infallible>>,
+{
+    let AddGate {
+        begun,
+        go,
+        searched,
+    } = gate;
+    let mut answer = Box::pin(answer);
+    tokio::select! {
+        early = &mut answer => panic!("the answer waits for the add, got {early:?}"),
+        begun = begun => begun.expect("the add begins"),
+    }
+    drop(answer);
+    go.send(()).expect("the add outlives the answer");
+    searched
+        .await
+        .expect("the approval commits and starts the search");
+}
+
+pub async fn is_monitored(storage: &Storage, tmdb_id: u32) -> bool {
+    storage
+        .movies()
+        .by_tmdb_id(TmdbId::try_from(tmdb_id).expect("tmdb id"))
+        .await
+        .expect("the movie reads")
+        .expect("the movie is in the library")
+        .monitored
 }
 
 pub async fn json_body(resp: Response) -> Value {

@@ -2,13 +2,15 @@
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use cider_core::{Request as CoreRequest, RequestStatus, RequestTarget, TmdbId, TvdbId};
-use cider_storage::Storage;
+use cider_storage::{NewRequest, Storage};
 use jiff::Timestamp;
+use std::sync::Arc;
 use tower::ServiceExt;
 
+use crate::request_routes::test_fake::FakeRequestOps;
 use crate::request_routes::test_harness::{
-    json_body, router_with_portal, seed_approved_movie_waiting_for_cinemas, seed_library_movie,
-    seed_user, waiting_line,
+    is_monitored, json_body, leave_during_the_add, router_with_portal, router_with_request_ops,
+    seed_approved_movie_waiting_for_cinemas, seed_library_movie, seed_user, waiting_line,
 };
 
 use super::{AdminRequestView, searchable};
@@ -109,6 +111,56 @@ async fn admin_approve_records_operator_and_adds_to_library() {
     assert_eq!(
         None, stored.decided_by,
         "an operator approval stores no decider user FK",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_approval_whose_operator_left_during_the_add_still_commits() {
+    let ops = Arc::new(FakeRequestOps::new());
+    let gate = ops.hold_the_add();
+    let (app, key, storage, _dir) = router_with_request_ops(Some(ops)).await;
+    let user_id = seed_user(&storage, "sam").await;
+    seed_library_movie(&storage, 550, false, false).await;
+    let created = storage
+        .requests()
+        .create(&NewRequest {
+            requester_id: user_id,
+            target: RequestTarget::Movie {
+                tmdb_id: TmdbId::try_from(550_u32).expect("tmdb"),
+            },
+            target_title: "Fight Club".to_owned(),
+            target_year: Some(1999),
+            target_poster_url: None,
+            partial: None,
+            created_at: 1,
+        })
+        .await
+        .expect("create");
+
+    leave_during_the_add(
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/admin/requests/{}/approve", created.id))
+                .header(header::AUTHORIZATION, format!("Bearer {key}"))
+                .body(Body::empty())
+                .expect("a request"),
+        ),
+        gate,
+    )
+    .await;
+
+    let stored = storage
+        .requests()
+        .by_id(created.id)
+        .await
+        .expect("by_id")
+        .expect("present");
+    assert_eq!(
+        (RequestStatus::Approved, true),
+        (stored.status, is_monitored(&storage, 550).await),
+        "the approval that began commits and monitors the movie",
     );
     storage.close().await;
 }

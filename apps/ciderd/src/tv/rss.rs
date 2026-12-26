@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 
+use cider_common::detached;
 use cider_core::{
     BetterCopy, Episode, EpisodeHistoryKind, EpisodeIndex, GrabTargetKind, QualityProfile,
     SearchTurn, SearchedItem, Series, Sought,
@@ -1067,7 +1068,7 @@ impl MediaAcquisition for TvAcquisition {
         let planned = self.covered(sub);
         let sub = sub.clone();
         let release = release.clone();
-        acquire::run_detached(async move {
+        detached::run(async move {
             let (claims, left) = grab::claim_siblings(
                 grabs.storage(),
                 kind,

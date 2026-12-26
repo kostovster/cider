@@ -190,6 +190,13 @@ impl CiderError {
         }
     }
 
+    /// Whether this refuses the request, a `4xx` or a [`Self::Unavailable`],
+    /// rather than reports a failure.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        self.status().is_client_error() || matches!(self, Self::Unavailable(_))
+    }
+
     /// The text a log line names this error by: its message, then each
     /// source's, joined by `: `, escaped and length-bounded.
     #[must_use]
@@ -212,17 +219,17 @@ impl IntoResponse for CiderError {
         // A 5xx cider caused logs at error. A 4xx is the caller's doing and a
         // disabled surface waits on the operator; any client can drive either
         // at will, so both log at info, below the production default filter.
-        if status.is_server_error() && !unconfigured {
-            tracing::error!(
-                code = self.code(),
-                error = %self.log_text(),
-                "request failed"
-            );
-        } else {
+        if self.is_refusal() {
             tracing::info!(
                 code = self.code(),
                 error = %self.log_text(),
                 "request rejected"
+            );
+        } else {
+            tracing::error!(
+                code = self.code(),
+                error = %self.log_text(),
+                "request failed"
             );
         }
         let body = ErrorBody {
@@ -345,6 +352,25 @@ mod test {
             StatusCode::INTERNAL_SERVER_ERROR,
             CiderError::Internal("oops".into()).status(),
         );
+    }
+
+    #[test]
+    fn a_4xx_and_a_surface_not_set_up_are_refusals_and_a_failure_is_none() {
+        for refusal in [
+            CiderError::NotFound,
+            CiderError::Conflict("dup".into()),
+            CiderError::Unavailable("svc"),
+        ] {
+            assert!(refusal.is_refusal(), "{refusal} refuses the request");
+        }
+        for failure in [
+            CiderError::Upstream("u".into()),
+            CiderError::NoAnswer("n".into()),
+            CiderError::TimedOut,
+            CiderError::Internal("i".into()),
+        ] {
+            assert!(!failure.is_refusal(), "{failure} is a failure");
+        }
     }
 
     #[test]

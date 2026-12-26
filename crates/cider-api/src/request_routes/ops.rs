@@ -6,9 +6,11 @@
 
 use std::sync::Arc;
 
+use cider_common::detached;
 use cider_common::error::CiderError;
+use cider_core::Request;
 use cider_events::{EventBus, LibraryPublisher};
-use cider_requests::{RequestLibrary, RequestMetadata, RequestService};
+use cider_requests::{RequestError, RequestLibrary, RequestMetadata, RequestService};
 use cider_storage::Storage;
 
 /// The reason the request portal refuses while no metadata provider is
@@ -52,4 +54,20 @@ pub(crate) fn request_service<'a>(
         ops.library(),
         ops.library_publisher(),
     )
+}
+
+/// Run a request's `change` to its end, also once nobody waits for the answer.
+/// A refusal is an answer, so one nobody waits for is no failure to log.
+pub(crate) async fn run_to_end<F>(change: F) -> Result<Request, CiderError>
+where
+    F: Future<Output = Result<Request, RequestError>> + Send + 'static,
+{
+    detached::run(async move {
+        match change.await.map_err(CiderError::from) {
+            Err(refusal) if refusal.is_refusal() => Ok(Err(refusal)),
+            ended => ended.map(Ok),
+        }
+    })
+    .await
+    .flatten()
 }
