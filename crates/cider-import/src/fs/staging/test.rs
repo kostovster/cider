@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
+use tracing::Level;
 
 use crate::fs::FileOpError;
 use crate::fs::test::{EventRecorder, write};
@@ -58,7 +59,7 @@ fn explicit_copy_fallback_via_two_filesystems_when_available() {
 // **Serialized, never in the parallel default run.** `set_default` installs a *thread-local* subscriber, but tracing caches callsite interest *globally*.
 #[ignore = "installs a thread-local subscriber: tracing's callsite-interest cache is global, so a sibling test hitting the same callsite with no subscriber gets it cached as uninteresting and the event is never emitted. Runs serialized via `cargo xtask test:serial`."]
 #[tokio::test]
-async fn cross_device_fallback_warns_instead_of_silently_copying() {
+async fn a_cross_device_copy_logs_one_debug_line_and_no_warning() {
     let shm = PathBuf::from("/dev/shm");
     if !shm.is_dir() {
         return;
@@ -67,36 +68,38 @@ async fn cross_device_fallback_warns_instead_of_silently_copying() {
         .or_else(|_| TempDir::new_in("."))
         .expect("src tempdir on a disk-backed mount");
     let dst_dir = TempDir::new_in(&shm).expect("shm tempdir");
-    let src = src_dir.path().join("warned.mkv");
-    write(&src, b"warned-payload");
-    let dst_final = dst_dir.path().join("lib/Warned.mkv");
+    let src = src_dir.path().join("copied.mkv");
+    write(&src, b"copied-payload");
+    let dst_final = dst_dir.path().join("lib/Copied.mkv");
 
     if std::fs::hard_link(&src, dst_dir.path().join("probe")).is_ok() {
         // The two dirs share a filesystem here, so no EXDEV fallback fires;
-        // the warn contract is only meaningful on a genuine cross-device link.
+        // the line is only logged on a genuine cross-device link.
         return;
     }
 
     let recorder = EventRecorder::default();
-    let warnings = {
+    {
         let _subscriber = tracing::subscriber::set_default(recorder.clone());
-        // A test that called the sync core directly would keep passing even if the shipped path emitted its WARN into a thread with no subscriber.
+        // A test that called the sync core directly would keep passing even if the shipped path logged into a thread with no subscriber.
         stage_and_commit(&src, &dst_final)
             .await
             .expect("copy fallback stages and commits");
-        recorder.warnings()
-    };
+    }
 
     assert_eq!(
-        b"warned-payload".to_vec(),
+        b"copied-payload".to_vec(),
         fs::read(&dst_final).expect("read"),
         "fallback still copies the bytes",
     );
+    let warnings = recorder.messages_at(Level::WARN);
+    let details = recorder.messages_at(Level::DEBUG);
     assert!(
-        warnings
-            .iter()
-            .any(|message| message.contains("cross-device")),
-        "EXDEV fallback must emit a cross-device WARN, got {warnings:?}",
+        warnings.is_empty()
+            && details
+                .iter()
+                .any(|message| message.contains("cross-device")),
+        "a copy is a DEBUG line and no WARN, got {warnings:?} and {details:?}",
     );
 }
 

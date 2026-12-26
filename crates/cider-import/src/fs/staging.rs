@@ -47,7 +47,6 @@ pub(super) fn land_blocking(src: &Path, dst: &Path, check: CopyCheck) -> Result<
         .and_then(|()| commit_blocking(&tmp, dst).inspect_err(|_err| remove_staged_blocking(&tmp)))
 }
 
-// A cross-device fallback logs a `WARN` (it doubles disk usage and loses hardlink dedup) so the degradation is observable rather than silent.
 pub(super) fn hardlink_or_copy_blocking(
     src: &Path,
     dst_tmp: &Path,
@@ -57,10 +56,12 @@ pub(super) fn hardlink_or_copy_blocking(
     match std::fs::hard_link(src, dst_tmp) {
         Ok(()) => Ok(()),
         Err(err) if is_cross_device(&err) => {
-            tracing::warn!(
+            // A copy is right where the library lies on another filesystem; the
+            // hard-link check warns once per client and root folder.
+            tracing::debug!(
                 src = %src.display(),
                 dst = %dst_tmp.display(),
-                "cross-device link (EXDEV): source and library live on different filesystems, falling back to a full byte copy (2x disk, no hardlink dedup) — co-locate downloads and library on one mount to restore hardlinks",
+                "cross-device link (EXDEV): the file is copied, not hard-linked",
             );
             match check {
                 CopyCheck::Unchecked => copy_fallback_blocking(src, dst_tmp),

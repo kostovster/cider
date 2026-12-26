@@ -5,6 +5,7 @@
 //! removed.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error as _;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Album, AlbumEdition, Artist, MbId, MediaType, Track, TrackFile};
@@ -1260,14 +1261,14 @@ where
         match fs::moves::stage_moves(roots.to_vec(), staging.moves()).await {
             Ok(pending) => return pending,
             Err(
-                FileOpError::Retag { path, .. }
-                | FileOpError::SourceChanged { path }
-                | FileOpError::DestinationExists { path },
-            ) if staging.set_aside(Path::new(&path)) => {
-                tracing::warn!(path = %path, "a settled file stays where it is: it could not be placed");
+                ref err @ (FileOpError::Retag { ref path, .. }
+                | FileOpError::SourceChanged { ref path }
+                | FileOpError::DestinationExists { ref path }),
+            ) if staging.set_aside(Path::new(path)) => {
+                tracing::warn!(path = %path, error = %err, cause = err.source(), "a settled file stays where it is: it could not be placed");
             }
             Err(err) => {
-                tracing::warn!(album_id, error = %err, "the settled files stay where they are");
+                tracing::warn!(album_id, error = %err, cause = err.source(), "the settled files stay where they are");
                 staging.set_all_aside();
                 return Vec::new();
             }
