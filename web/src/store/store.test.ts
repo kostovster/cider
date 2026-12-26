@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 
 import { createUiStore, useUiStore } from "@/store";
 
@@ -44,5 +44,24 @@ describe("ui store", () => {
     expect(state.theme).toBe("dark");
     // Transient slices reset on reload — the open palette is not restored.
     expect(state.commandPaletteOpen).toBe(false);
+  });
+
+  it("follows the system's colours only while no theme is chosen", () => {
+    const system = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => system);
+    const turn = (matches: boolean) =>
+      system.dispatchEvent(Object.assign(new Event("change"), { matches }));
+    const store = createUiStore();
+    const { classList } = document.documentElement;
+
+    turn(true);
+    expect(store.getState().systemDark).toBe(true);
+    expect(classList.contains("dark")).toBe(true);
+
+    store.getState().setTheme("light");
+    turn(false);
+    turn(true);
+    expect(store.getState().systemDark).toBe(true);
+    expect(classList.contains("dark")).toBe(false);
   });
 });
