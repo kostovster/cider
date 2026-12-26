@@ -6,6 +6,7 @@ import { Toaster } from "sonner";
 
 import type { CalendarTokenView, CreatedCalendarToken } from "@/lib/api";
 import { CalendarFeedButton, CalendarFeedRow } from "@/components/blocks/calendar-feed-dialog";
+import { holdClosing } from "@/test/closing";
 import { renderedEdgeStripes } from "@/test/edge-stripes";
 import { apiError, makeCalendarTokenView, makeCreatedCalendarToken } from "@/test/fixtures";
 import { renderWithProviders } from "@/test/render";
@@ -88,6 +89,28 @@ function stubClipboard() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("a calendar feed that closes on a new link", () => {
+  it.each([
+    ["dialog", CalendarFeedButton],
+    ["sheet", CalendarFeedRow],
+  ])("keeps the link in the %s until it is gone", async (_shape, Feed) => {
+    holdClosing();
+    const user = userEvent.setup();
+    serveLinks([FAMILY]);
+    renderWithProviders(<Feed />);
+    await user.click(await screen.findByRole("button", { name: "Calendar feed" }));
+    const feed = await screen.findByRole("dialog", { name: "Calendar feed" });
+    await user.click(within(feed).getByRole("button", { name: "New feed link" }));
+    await within(feed).findByText("Feed link made");
+
+    await user.click(within(feed).getByRole("button", { name: "Done" }));
+
+    expect(feed).toHaveAttribute("data-state", "closed");
+    expect(within(feed).getByText("Feed link made")).toBeInTheDocument();
+    expect(within(feed).getByRole("button", { name: "Another link" })).toBeInTheDocument();
+  });
 });
 
 describe("CalendarFeedButton", () => {

@@ -108,7 +108,8 @@ type Phase =
  * runs the action it is given, the one of the question on screen.
  */
 export function useConfirmState() {
-  const [phase, setPhase] = useState<Phase | null>(null);
+  // Closing changes `open` alone: the dialog is on screen until its closing animation ends.
+  const [shown, setShown] = useState<{ phase: Phase; open: boolean } | null>(null);
   // A number for each question, so what is drawn for one keeps nothing of the one before.
   const [asked, setAsked] = useState(0);
   // Set together with the phase: a loader or an action can settle before the
@@ -117,15 +118,20 @@ export function useConfirmState() {
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const cancelButtonRef = useRef<HTMLButtonElement>(null);
 
-  const ready = useCallback((options: ConfirmOptions) => {
-    setPhase({ kind: "ready", options });
-    setAsked((count) => count + 1);
-  }, []);
+  const show = useCallback((phase: Phase) => setShown({ phase, open: true }), []);
+
+  const ready = useCallback(
+    (options: ConfirmOptions) => {
+      show({ kind: "ready", options });
+      setAsked((count) => count + 1);
+    },
+    [show],
+  );
 
   const close = useCallback((focusAfter?: HTMLElement | null) => {
     pendingRef.current = null;
     returnFocusRef.current = focusAfter ?? null;
-    setPhase(null);
+    setShown((last) => last && { ...last, open: false });
   }, []);
 
   const ask = useCallback(
@@ -135,7 +141,7 @@ export function useConfirmState() {
         ready(request);
         return;
       }
-      setPhase({ kind: "loading", options: request });
+      show({ kind: "loading", options: request });
       // A loader that throws before returning its promise fails like one that rejects.
       Promise.resolve()
         .then(() => request.load())
@@ -153,26 +159,26 @@ export function useConfirmState() {
           },
         );
     },
-    [ready, close],
+    [show, ready, close],
   );
 
   const cancel = () => {
     const current = pendingRef.current;
-    if (!current || phase === null || phase.kind === "running") {
+    if (!current || shown === null || shown.phase.kind === "running") {
       return;
     }
-    close(phase.options.returnFocus?.(false));
+    close(shown.phase.options.returnFocus?.(false));
     current.cancelled();
   };
 
   const accept = async (action: PlainConfirm["action"]) => {
     const current = pendingRef.current;
-    if (!current || phase?.kind !== "ready") {
+    if (!current || shown?.phase.kind !== "ready") {
       return;
     }
-    const { options } = phase;
+    const { options } = shown.phase;
     if (action) {
-      setPhase({ kind: "running", options });
+      show({ kind: "running", options });
       let next: PlainConfirm | undefined;
       try {
         next = (await action()) ?? undefined;
@@ -183,7 +189,7 @@ export function useConfirmState() {
         }
         // Commit first: Close is disabled until the failed phase renders.
         flushSync(() => {
-          setPhase({
+          show({
             kind: "failed",
             options,
             message: errorMessage(error, "Something went wrong."),
@@ -220,7 +226,7 @@ export function useConfirmState() {
   };
 
   return {
-    phase,
+    shown,
     asked,
     ask,
     cancel,
