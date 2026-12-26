@@ -8,7 +8,7 @@ import { formatCountOf, formatList } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import { useAutosaveSwitch } from "@/hooks/useAutosaveSwitch";
 import { useLayout, type Layout } from "@/hooks/useLayout";
-import { SettingsSwitchRow } from "@/components/blocks/settings-switch-row";
+import { SettingsSwitchRow, UnreadSwitchRow } from "@/components/blocks/settings-switch-row";
 import { SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { ConfirmCancelledError, useConfirmDialog } from "@/components/primitives/confirm-dialog";
 import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
@@ -60,13 +60,14 @@ function DownloadSettingsSwitches() {
 
   if (row.isLoadingError) {
     return (
-      <UnreadRow
-        label={STOP_SEARCHING}
-        message="Couldn't load the download settings."
-        layout={layout}
-        // refetch never rejects; a failure renders this row again.
-        onRetry={() => void row.refetch()}
-      />
+      <div className={ROW}>
+        <UnreadSwitchRow
+          label={STOP_SEARCHING}
+          message="Couldn't load the download settings."
+          // refetch never rejects; a failure renders this row again.
+          onRetry={() => void row.refetch()}
+        />
+      </div>
     );
   }
   const on = stopSearching.checked === true;
@@ -93,38 +94,6 @@ function DownloadSettingsSwitches() {
         state={stopSearching}
       />
       <ApplyNow on={on} layout={layout} />
-    </div>
-  );
-}
-
-function UnreadRow({
-  label,
-  message,
-  layout,
-  onRetry,
-}: {
-  label: string;
-  message: string;
-  layout: Layout;
-  onRetry: () => void;
-}) {
-  return (
-    <div className={ROW}>
-      <div className="flex min-h-8 items-center justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-body-m lg:text-body">{label}</p>
-          <p role="alert" className="text-small text-status-failed">
-            {message}
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          className={layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 px-3 text-body"}
-          onClick={onRetry}
-        >
-          Retry
-        </Button>
-      </div>
     </div>
   );
 }
@@ -278,13 +247,14 @@ function RemoveFailedSwitch() {
 
   if (row.isLoadingError) {
     return (
-      <UnreadRow
-        label={REMOVE_FAILED[layout]}
-        message="Couldn't load the failed-download settings."
-        layout={layout}
-        // refetch never rejects; a failure renders this row again.
-        onRetry={() => void row.refetch()}
-      />
+      <div className={ROW}>
+        <UnreadSwitchRow
+          label={REMOVE_FAILED[layout]}
+          message="Couldn't load the failed-download settings."
+          // refetch never rejects; a failure renders this row again.
+          onRetry={() => void row.refetch()}
+        />
+      </div>
     );
   }
   return (

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Folder } from "lucide-react";
+import { ChevronRight, Folder } from "lucide-react";
 
 import { errorMessage } from "@/lib/api";
 import type { AlbumDetailView, ManualImportDownloadView } from "@/lib/api";
@@ -19,11 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { albumContext, filesText, toFillText } from "@/components/blocks/manual-import-schema";
-
-export const PHONE_SHEET =
-  "top-0 left-0 h-dvh max-h-none w-full max-w-none translate-x-0 translate-y-0 gap-0 rounded-none border-0 bg-background p-0 pr-(--inset-right) pl-(--inset-left) shadow-none sm:max-w-none";
-
-export const PHONE_COLUMN = "mx-auto w-full max-w-3xl";
+import { PHONE_COLUMN, SheetBar, SheetLead } from "@/components/blocks/phone-sheet";
 
 export function StepHeader({
   layout,
@@ -39,11 +35,10 @@ export function StepHeader({
   const context = albumContext(album);
   if (layout === "phone") {
     return (
-      <div className="mt-1 grid h-13 shrink-0 grid-cols-[88px_minmax(0,1fr)_88px] items-center border-b border-border px-1">
-        <div className="flex">{lead}</div>
-        <DialogTitle className="text-center text-body-m font-semibold">{title}</DialogTitle>
+      <>
+        <SheetBar lead={lead} title={title} />
         <DialogDescription className="sr-only">{context}</DialogDescription>
-      </div>
+      </>
     );
   }
   return (
@@ -51,30 +46,6 @@ export function StepHeader({
       <DialogDescription className="text-small">{context}</DialogDescription>
       <DialogTitle className="text-subsection">{title}</DialogTitle>
     </DialogHeader>
-  );
-}
-
-export function SheetLead({
-  onClick,
-  back,
-  disabled,
-  children,
-}: {
-  onClick: () => void;
-  back?: boolean;
-  disabled?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="flex h-11 items-center gap-1 rounded-md px-3 text-body-m font-medium text-link focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-50"
-    >
-      {back ? <ChevronLeft className="size-5" aria-hidden /> : null}
-      {children}
-    </button>
   );
 }
 
