@@ -39,7 +39,7 @@ function titlePage(request: RequestView): string {
   return portalTitlePath(kind, Number(kind === "series" ? request.tvdb_id : request.tmdb_id));
 }
 
-const ROW_BUTTON = cn(WRAPPING_ACTION, "relative z-10 lg:h-8");
+const ROW_BUTTON = cn(WRAPPING_ACTION, "relative z-10 lg:h-8 lg:max-w-none");
 
 interface RowActionProps {
   request: RequestView;
