@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::roots::ReachableRoots;
-use super::{self as fs, FileIdentity, FileOpError, compare};
+use super::{self as fs, FileIdentity, FileOpError, compare, names};
 
 /// A library file to delete as a copy, and the file its content stays in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,31 +56,29 @@ pub async fn delete_copy_within_roots(
     .await
 }
 
-/// Delete the library name `name` inside `roots` while it and `kept` link one
-/// inode; `false`, deleting nothing, otherwise.
+/// Delete the library name `name` inside `roots` while it and `kept` are two
+/// names of one regular file; `false`, deleting nothing, otherwise, one name
+/// spelled twice included.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when `name` lies in no root;
-/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a stat or the
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a read or the
 /// removal fails.
 pub async fn delete_second_name(
     roots: Vec<PathBuf>,
     name: PathBuf,
     kept: PathBuf,
 ) -> Result<bool, FileOpError> {
-    let linked = match (fs::identity(&name).await?, fs::identity(&kept).await?) {
-        (Some(name_id), Some(kept_id)) => name_id.same_inode(kept_id),
-        _ => false,
-    };
-    if !linked {
-        return Ok(false);
-    }
-    delete_copy_within_roots(roots, Duplicate { copy: name, kept }).await
+    fs::blocking(&name.clone(), move || {
+        let second = Duplicate { copy: name, kept };
+        delete_twin_blocking(roots, &second, |_copy, _kept| Ok(false))
+    })
+    .await
 }
 
 /// Delete the duplicate's copy inside `roots` while it and its kept file are two
-/// names of one regular file, or two holding the same bytes; `false`, deleting
-/// nothing, otherwise. Two empty files are the same.
+/// names of one regular file, or two files holding the same bytes or none;
+/// `false`, deleting nothing, otherwise, one name spelled twice included.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] when the copy lies in no root;
@@ -91,7 +89,7 @@ pub async fn delete_equal_copy(
     duplicate: Duplicate,
 ) -> Result<bool, FileOpError> {
     fs::blocking(&duplicate.copy.clone(), move || {
-        delete_equal_copy_blocking(roots, &duplicate)
+        delete_twin_blocking(roots, &duplicate, compare::same_bytes_blocking)
     })
     .await
 }
@@ -191,8 +189,8 @@ enum CopyRefusal {
     CopyNotAFile,
     #[error("the file to delete is the kept file's only name")]
     SoleName,
-    #[error("a path does not resolve")]
-    Unresolved(#[source] io::Error),
+    #[error("the two names do not read")]
+    NamesUnreadable(#[source] FileOpError),
     #[error("the file to delete is the kept file itself")]
     Itself,
 }
@@ -212,39 +210,47 @@ fn copy_stands_apart_blocking(copy: &Path, kept: &Path) -> Result<(), CopyRefusa
     if one_file && !kept_id.is_shared() {
         return Err(CopyRefusal::SoleName);
     }
-    if one_path_blocking(copy, kept).map_err(CopyRefusal::Unresolved)? {
+    if one_file && !names::are_two_blocking(copy, kept).map_err(CopyRefusal::NamesUnreadable)? {
         return Err(CopyRefusal::Itself);
     }
     Ok(())
 }
 
-fn one_path_blocking(a: &Path, b: &Path) -> io::Result<bool> {
-    Ok(std::fs::canonicalize(a)? == std::fs::canonicalize(b)?)
-}
-
-fn delete_equal_copy_blocking(
+// `equal` is asked of two files, never of two names of one.
+fn delete_twin_blocking<E>(
     roots: Vec<PathBuf>,
     Duplicate { copy, kept }: &Duplicate,
-) -> Result<bool, FileOpError> {
+    equal: E,
+) -> Result<bool, FileOpError>
+where
+    E: FnOnce(&Path, &Path) -> Result<bool, FileOpError>,
+{
     let (Some(copy_id), Some(kept_id)) =
         (fs::identity_blocking(copy)?, fs::identity_blocking(kept)?)
     else {
         return Ok(false);
     };
-    let equal = copy_id.is_regular_file()
+    let twins = copy_id.is_regular_file()
         && kept_id.is_regular_file()
-        && !one_path_blocking(copy, kept).map_err(|err| FileOpError::from_io(copy, err))?
         && if copy_id.same_inode(kept_id) {
-            copy_id.is_shared()
+            copy_id.is_shared() && names::are_two_blocking(copy, kept)?
         } else {
-            compare::same_bytes_blocking(copy, kept)?
+            equal(copy, kept)?
         };
-    if !equal {
+    if !twins {
         return Ok(false);
     }
     let Some(target) = ReachableRoots::resolve_blocking(roots).target_blocking(copy)? else {
         return Ok(false);
     };
+    // Whoever wrote a name anew while the two were judged keeps that file.
+    let still = |name: &Path, judged: FileIdentity| {
+        fs::identity_blocking(name)
+            .map(|now| now.is_some_and(|standing| standing.same_inode(judged)))
+    };
+    if !(still(kept, kept_id)? && still(&target, copy_id)?) {
+        return Ok(false);
+    }
     Doomed::Copy.deleting(&target, kept);
     delete_blocking(&target).map(|()| true)
 }

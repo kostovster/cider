@@ -1,9 +1,10 @@
 //! Filesystem operations for the import pipeline.
 //!
 //! A file is hardlinked, or copied where a caller allows it, never moved from
-//! under its source, never placed over another file, and whole before it takes
-//! its name; a failed operation removes what it placed. Every operation is
-//! async and does its blocking work on tokio's blocking pool.
+//! under its source, and whole before it takes its name. It takes the name of
+//! another file only where the caller names that one as the file it replaces; a
+//! failed operation removes what it placed. Every operation is async and does
+//! its blocking work on tokio's blocking pool.
 
 use std::fs::Metadata;
 use std::io;
@@ -22,6 +23,7 @@ mod leftover;
 pub(crate) mod letter_case;
 pub(crate) mod links;
 pub(crate) mod moves;
+pub(crate) mod names;
 pub(crate) mod orphans;
 pub(crate) mod probe;
 pub(crate) mod prune;

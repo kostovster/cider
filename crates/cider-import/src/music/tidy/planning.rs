@@ -9,13 +9,14 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Album, Artist, FileTitle, MediaType, ReleaseType, SlotTitle, Track, TrackFile};
-use cider_storage::{Storage, StorageError};
+use cider_storage::{RecordedUnder, Storage, StorageError};
 
 use super::{LibraryFolders, Names, StayReason, Staying};
 use crate::error::ImportError;
 use crate::fs::contents::FolderEntry;
 use crate::fs::{self, FileIdentity, FileOpError};
-use crate::music::folder;
+use crate::music::folder::ArtistAlbums;
+use crate::music::matching;
 use crate::music::parse;
 use crate::music::partial;
 use crate::music::settling::TitlePlacement;
@@ -24,9 +25,6 @@ use crate::place::{self, TitleFolder};
 use crate::{landing, reference};
 
 use self::moves::{AlbumMoves, Renamed};
-
-// The title rules set nothing aside from a title that names a track as written.
-const AS_WRITTEN: usize = 0;
 
 // The most copy counters the twin rule reads in a name.
 const COUNTERS: RangeInclusive<usize> = 1..=99;
@@ -38,12 +36,30 @@ pub enum Plan {
     LeftOut,
 }
 
-// Why there are no moves.
 enum NoMoves {
     InPlace,
     LeftOut,
     Stays(Staying),
     Failed(ImportError),
+}
+
+impl NoMoves {
+    fn stays_in(folder: &Path, reason: StayReason) -> Self {
+        Self::Stays(Staying {
+            folder: folder.to_path_buf(),
+            reason,
+        })
+    }
+
+    fn planned(self, folders: BTreeSet<PathBuf>) -> Result<Planned, ImportError> {
+        let plan = match self {
+            Self::InPlace => Plan::InPlace,
+            Self::LeftOut => Plan::LeftOut,
+            Self::Stays(staying) => Plan::Stays(staying),
+            Self::Failed(err) => return Err(err),
+        };
+        Ok(Planned { plan, folders })
+    }
 }
 
 impl From<ImportError> for NoMoves {
@@ -75,19 +91,33 @@ pub struct Planned {
 }
 
 impl Planned {
-    /// Plan `album`'s moves.
-    ///
     /// # Errors
-    /// [`ImportError`] when storage fails or a song's tags cannot be read.
+    /// [`ImportError`] when storage fails or the look into a song did not
+    /// complete; tags that do not read name nothing and are no error.
     pub async fn read(
         storage: &Storage,
         folders: &LibraryFolders,
         album: &Album,
     ) -> Result<Self, ImportError> {
+        let artist_albums = ArtistAlbums::read(storage, album.artist_id).await?;
+        Self::among(storage, folders, album, &artist_albums).await
+    }
+
+    /// The plan of `album`, one of `artist_albums`.
+    ///
+    /// # Errors
+    /// As [`Self::read`].
+    pub async fn among(
+        storage: &Storage,
+        folders: &LibraryFolders,
+        album: &Album,
+        artist_albums: &ArtistAlbums,
+    ) -> Result<Self, ImportError> {
         let planning = Planning {
             storage,
             folders,
             album,
+            artist_albums,
             recorded: storage.track_files().by_album(album.id).await?,
         };
         let target = match planning.target().await {
@@ -105,29 +135,16 @@ impl Planned {
     }
 }
 
-impl NoMoves {
-    fn planned(self, folders: BTreeSet<PathBuf>) -> Result<Planned, ImportError> {
-        let plan = match self {
-            Self::InPlace => Plan::InPlace,
-            Self::LeftOut => Plan::LeftOut,
-            Self::Stays(staying) => Plan::Stays(staying),
-            Self::Failed(err) => return Err(err),
-        };
-        Ok(Planned { plan, folders })
-    }
-}
-
-// Where an album belongs.
 struct Target {
     artist: Artist,
     root: PathBuf,
     folder: PathBuf,
 }
 
-// A recorded song beside the name the scheme gives it.
 struct Song {
     file: TrackFile,
     track: Track,
+    // The scheme's.
     name: String,
 }
 
@@ -141,6 +158,7 @@ struct Planning<'run> {
     storage: &'run Storage,
     folders: &'run LibraryFolders,
     album: &'run Album,
+    artist_albums: &'run ArtistAlbums,
     recorded: Vec<TrackFile>,
 }
 
@@ -230,7 +248,7 @@ impl Planning<'_> {
     // The scheme's folder, unless all the album's songs lie in one that is its
     // own already and no other album uses.
     async fn folder(&self, artist: &Artist, root: &Path) -> Result<PathBuf, NoMoves> {
-        let scheme = folder::scheme_folder(self.storage, self.album, artist, root).await?;
+        let scheme = self.artist_albums.scheme_folder(self.album, artist, root);
         let held: BTreeSet<Option<TitleFolder>> = self
             .recorded
             .iter()
@@ -253,11 +271,23 @@ impl Planning<'_> {
     }
 
     async fn uses_alone(&self, folder: &Path) -> Result<bool, StorageError> {
-        self.storage
-            .track_files()
-            .recorded_under(&landing::display(folder))
+        self.recorded_under(folder)
             .await
             .map(|under| under.iter().all(|file| file.album_id == self.album.id))
+    }
+
+    // The songs on record below `folder`, but for those of another library
+    // folder that lies in it.
+    async fn recorded_under(&self, folder: &Path) -> Result<Vec<RecordedUnder>, StorageError> {
+        let library_folder = |path: &Path| place::root_of(path, &self.folders.all);
+        let own = library_folder(folder);
+        let mut under = self
+            .storage
+            .track_files()
+            .recorded_under(&landing::display(folder))
+            .await?;
+        under.retain(|file| library_folder(Path::new(&file.path)) == own);
+        Ok(under)
     }
 
     async fn songs(&self, artist: &Artist, tracks: &[Track]) -> Result<Vec<Song>, NoMoves> {
@@ -343,7 +373,6 @@ impl Planning<'_> {
         }
     }
 
-    // Each moving song's file, by its path.
     async fn identities(
         &self,
         moving: &[&Song],
@@ -377,15 +406,21 @@ impl Planning<'_> {
         for song in moving {
             let to = folder.join(&song.name);
             let held = || self.stays(StayReason::NameHeld(song.name.clone()));
-            let source = identities[song.path()];
+            let source = FolderEntry {
+                path: song.path().to_path_buf(),
+                identity: identities[song.path()],
+            };
             let at = if leaving.contains(to.as_path()) {
                 let free = self
-                    .counted(&to, &taken, &recorded, source)
+                    .counted(folder, &to, &source, |name| {
+                        taken.contains(name) || recorded.contains(name)
+                    })
                     .await?
                     .ok_or_else(held)?;
                 taken.insert(free.clone());
                 free
-            } else if !recorded.contains(&to) && self.takes(&to, source).await? {
+            } else if !recorded.contains(&to) && self.holder(folder, &to, &source).await?.is_none()
+            {
                 to.clone()
             } else {
                 return Err(held());
@@ -400,20 +435,22 @@ impl Planning<'_> {
         Ok(renamed)
     }
 
-    // The first counted name beside `name` the file `source` can take.
-    async fn counted(
+    // The first counted name beside `name` that `file` can take.
+    async fn counted<T>(
         &self,
+        folder: &Path,
         name: &Path,
-        taken: &BTreeSet<PathBuf>,
-        recorded: &BTreeSet<PathBuf>,
-        source: FileIdentity,
-    ) -> Result<Option<PathBuf>, NoMoves> {
+        file: &FolderEntry,
+        taken: T,
+    ) -> Result<Option<PathBuf>, NoMoves>
+    where
+        T: Fn(&Path) -> bool,
+    {
         for count in COUNTERS {
             let counted = partial::counted_name(name, count);
             if moves::fits(&counted)
-                && !taken.contains(&counted)
-                && !recorded.contains(&counted)
-                && self.takes(&counted, source).await?
+                && !taken(&counted)
+                && self.holder(folder, &counted, file).await?.is_none()
             {
                 return Ok(Some(counted));
             }
@@ -421,12 +458,24 @@ impl Planning<'_> {
         Ok(None)
     }
 
-    // Whether no file holds `name`, or one linked there by a stopped run.
-    async fn takes(&self, name: &Path, source: FileIdentity) -> Result<bool, NoMoves> {
-        Ok(self
-            .identity(name)
-            .await?
-            .is_none_or(|standing| standing.same_inode(source)))
+    // What holds the name in `folder` that `file` would take; not the file
+    // itself, which a stopped run linked there. A disk that takes the name for
+    // the one the file has already gives it no other.
+    async fn holder(
+        &self,
+        folder: &Path,
+        name: &Path,
+        file: &FolderEntry,
+    ) -> Result<Option<FileIdentity>, NoMoves> {
+        let standing = self.identity(name).await?;
+        if !standing.is_some_and(|standing| standing.same_inode(file.identity)) {
+            return Ok(standing);
+        }
+        let two = fs::names::are_two(&file.path, name)
+            .await
+            .map_err(|err| self.unreadable(&err))?;
+        two.then_some(None)
+            .ok_or_else(|| self.stays(StayReason::LinkRefused(moves::below(folder, name))))
     }
 
     // An old name that says which song it is spares the look into its file.
@@ -456,9 +505,7 @@ impl Planning<'_> {
     }
 
     async fn recorded_in(&self, folder: &Path) -> Result<BTreeSet<PathBuf>, StorageError> {
-        self.storage
-            .track_files()
-            .recorded_under(&landing::display(folder))
+        self.recorded_under(folder)
             .await
             .map(|under| under.into_iter().map(|file| file.path.into()).collect())
     }
@@ -473,7 +520,6 @@ impl Planning<'_> {
         TitleFolder::of(MediaType::Music, path, &self.folders.all)
     }
 
-    // The folder most of the album's songs lie in.
     fn home(&self) -> PathBuf {
         let paths: Vec<&str> = self
             .recorded
@@ -499,7 +545,7 @@ impl Planning<'_> {
     }
 
     fn stays(&self, reason: StayReason) -> NoMoves {
-        stays_in(&self.home(), reason)
+        NoMoves::stays_in(&self.home(), reason)
     }
 
     fn unreadable(&self, err: &FileOpError) -> NoMoves {
@@ -540,13 +586,6 @@ fn names_another(
         && titles.iter().any(|(track, other)| {
             *track != own_track
                 && !other.is_placeholder()
-                && title.decorations_to_agree(other) == Some(AS_WRITTEN)
+                && title.decorations_to_agree(other) == Some(matching::AS_WRITTEN)
         })
-}
-
-fn stays_in(folder: &Path, reason: StayReason) -> NoMoves {
-    NoMoves::Stays(Staying {
-        folder: folder.to_path_buf(),
-        reason,
-    })
 }

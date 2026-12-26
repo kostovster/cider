@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use cider_core::{Album, MbId, MediaType, QualityTier, ReleaseType};
+use cider_core::{Album, MbId, MediaType, QualityTier, ReleaseType, VARIOUS_ARTISTS_MBID};
 use cider_storage::test_util::{self, Placement, TestStorage, at};
 use cider_storage::{LeftBy, NewAlbum, NewArtist, NewTrack, NewTrackFile, Storage};
 use jiff::civil::date;
@@ -11,8 +11,6 @@ use tempfile::TempDir;
 
 use super::super::{LibraryFolders, Run, StayReason, Staying, Tidied, TidiedAlbum};
 use crate::AdoptionLock;
-
-const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
 
 // A music folder on a real disk and the library that records it; every path is
 // given and answered below that folder.
@@ -67,7 +65,7 @@ impl Shelf {
 
     pub async fn various_artists(&self) -> i64 {
         self.add_artist(NewArtist {
-            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS).expect("an id")),
+            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS_MBID).expect("an id")),
             ..test_util::new_artist("Various Artists", self.placement, self.metadata_profile)
         })
         .await
@@ -129,7 +127,6 @@ impl Shelf {
             .id
     }
 
-    // Stores the artists the track is credited to.
     pub async fn credit(&self, album: &Album, track_id: i64, artists: &str) {
         let filled = self
             .storage
@@ -140,7 +137,6 @@ impl Shelf {
         assert_eq!(1, filled, "the track had no credit");
     }
 
-    // Records the file already lying at `below` on `track_id`.
     pub async fn record(&self, track_id: i64, below: &str) {
         let path = self.path(below);
         self.storage
@@ -184,6 +180,14 @@ impl Shelf {
                 .is_some_and(Path::is_dir)
     }
 
+    // Puts another music folder on record, inside the shelf's own.
+    pub async fn library_folder(&self, below: &str) -> PathBuf {
+        let path = self.path(below);
+        let recorded = path.display().to_string();
+        test_util::seed_root_folder(&self.storage, &recorded, MediaType::Music).await;
+        path
+    }
+
     pub async fn folders(&self) -> LibraryFolders {
         LibraryFolders::judge(&self.storage, std::slice::from_ref(&self.root))
             .await
@@ -196,7 +200,6 @@ impl Shelf {
             .expect("the album is tidied")
     }
 
-    // One whole run, each album beside how its turn ended.
     pub async fn run(&self) -> Vec<(i64, TidiedAlbum)> {
         let (folders, adoptions) = (self.folders().await, AdoptionLock::default());
         let stopping = AtomicBool::new(false);
@@ -233,7 +236,6 @@ impl Shelf {
             .collect()
     }
 
-    // The library on disk and on record.
     pub async fn state(&self) -> State {
         State {
             files: self
@@ -246,7 +248,6 @@ impl Shelf {
         }
     }
 
-    // Where each recorded song of the album lies, in slot order.
     pub async fn recorded(&self, album: &Album) -> Vec<String> {
         self.storage
             .track_files()

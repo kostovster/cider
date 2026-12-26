@@ -1,9 +1,8 @@
 //! The `/api/library-settings` admin surface — what cider may do with the
 //! library's files on disk.
 
-use axum::Json;
 use axum::extract::State;
-use axum::routing::get;
+use axum::{Json, routing};
 use cider_common::api::AppJson;
 use cider_common::error::CiderError;
 use cider_storage::{LibrarySettings, LibrarySettingsUpdate, Storage};
@@ -25,8 +24,7 @@ pub struct LibrarySettingsView {
     pub updated_at: Option<i64>,
 }
 
-/// The `PUT /api/library-settings` body. `deny_unknown_fields` so a stray key
-/// is a 400, not a silently-dropped field.
+/// The `PUT /api/library-settings` body.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateLibrarySettingsRequest {
@@ -45,7 +43,7 @@ fn to_view(settings: &LibrarySettings) -> LibrarySettingsView {
 pub(super) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default().route(
         ROUTE_LIBRARY_SETTINGS,
-        get(get_library_settings).put(update_library_settings),
+        routing::get(get_library_settings).put(update_library_settings),
     )
 }
 

@@ -1,8 +1,4 @@
 //! What cider may do with the library's files on disk.
-//!
-//! [`LibrarySettingsRepo`] backs the singleton `library_settings` row, which
-//! the `/api/library-settings` surface edits. Holds no secret. Timestamps are
-//! i64 Unix seconds supplied by the caller.
 
 use sqlx::FromRow;
 
@@ -10,8 +6,6 @@ use crate::error::StorageError;
 use crate::pool::Pool;
 
 /// The persisted library settings — the singleton `library_settings` row.
-///
-/// Pure DTO: public fields per the DTO exception to *Encapsulate struct data*.
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
 pub struct LibrarySettings {
     /// Whether the recorded songs are brought into the folders and under the
@@ -22,9 +16,6 @@ pub struct LibrarySettings {
 }
 
 /// The editable fields of the library settings.
-///
-/// The `PUT /api/library-settings` body. Excludes `updated_at`, which the repo
-/// stamps from the caller-supplied write clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LibrarySettingsUpdate {
     /// Bring the recorded songs into the folders and under the names of new
@@ -32,8 +23,7 @@ pub struct LibrarySettingsUpdate {
     pub tidy_music_folders: bool,
 }
 
-/// Persistence for the singleton `library_settings` row. The row is seeded by
-/// the migration, so [`Self::get`] always resolves.
+/// Persistence for the singleton `library_settings` row.
 #[derive(Debug)]
 pub struct LibrarySettingsRepo<'a> {
     pool: &'a Pool,

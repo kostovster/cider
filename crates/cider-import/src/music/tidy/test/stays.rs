@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Album, MediaType, ReleaseType};
@@ -5,12 +6,14 @@ use cider_storage::test_util::{self, at};
 use cider_test_support::media_files::{self, AudioTags};
 use tempfile::TempDir;
 
+use crate::fs::cut;
+
 use super::super::planning::{Plan, Planned};
 use super::super::{
-    LibraryFolders, Names, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album,
-    carry_out, preview,
+    LibraryFolders, Names, StayReason, Staying, StayingAlbum, Tidied, TidiedAlbum,
+    album as tidy_album, carry_out, preview,
 };
-use super::shelf::{IN_PLACE, Shelf, moved};
+use super::shelf::{IN_PLACE, Shelf, moved, named};
 
 const OLD: &str = "Caribou/Swim";
 
@@ -500,6 +503,63 @@ async fn a_new_folder_inside_another_library_folder_holds_the_album_or_leaves_it
         ended,
     );
     assert!(song.exists());
+}
+
+#[tokio::test]
+async fn a_file_whose_new_place_lies_in_another_library_folder_holds_the_album() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.file("Caribou/Swim/Scans/back.jpg", b"art");
+    shelf.library_folder("Caribou/Swim (2010)/Scans").await;
+
+    let reason = StayReason::NameHeld("Scans/back.jpg".to_owned());
+
+    assert_stays(&shelf, &album, reason).await;
+}
+
+#[tokio::test]
+async fn an_album_whose_files_the_disk_does_not_let_cider_read_stays() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    for folder in [OLD, "Caribou/Swim (2010)"] {
+        shelf.file(&format!("{folder}/Scans/back.jpg"), b"art");
+    }
+    let (before, folders) = (shelf.state().await, shelf.folders().await);
+    let steps = cut::trace_of(preview(&shelf.storage, &folders)).await;
+    let unreadable = vec![StayingAlbum {
+        album_id: album.id,
+        staying: Staying {
+            folder: shelf.path(OLD),
+            reason: StayReason::Unreadable,
+        },
+    }];
+
+    for (step, path) in steps.iter().enumerate() {
+        let layout = cut::failing(step, preview(&shelf.storage, &folders))
+            .await
+            .expect("a disk that fails is no error of the plan");
+
+        assert_eq!(unreadable, layout.stays, "{} does not read", path.display());
+    }
+
+    let looked_at: BTreeSet<String> = steps.iter().map(|path| shelf.below(path)).collect();
+    assert_eq!(
+        named(&[
+            "Caribou",
+            "Caribou/Swim",
+            "Caribou/Swim (2010)",
+            "Caribou/Swim (2010)/01 - Odessa.flac",
+            "Caribou/Swim (2010)/02 - Sun.flac",
+            "Caribou/Swim (2010)/Scans",
+            "Caribou/Swim (2010)/Scans/back.jpg",
+            "Caribou/Swim/01 Odessa.flac",
+            "Caribou/Swim/02 Sun.flac",
+            "Caribou/Swim/Scans/back.jpg",
+        ]),
+        looked_at,
+        "the songs, the way to their new names, both folders and the equal picture",
+    );
+    assert_eq!(before, shelf.state().await);
 }
 
 #[tokio::test]

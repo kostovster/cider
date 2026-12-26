@@ -1,7 +1,3 @@
-//! `/api/library-settings` route tests.
-
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
-
 use axum::http::StatusCode;
 use cider_api::RouterDeps;
 use cider_api::test_util::{AdminApi, send};

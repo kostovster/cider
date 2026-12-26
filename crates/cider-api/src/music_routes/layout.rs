@@ -14,11 +14,14 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use crate::folder::FolderJudge;
-use crate::import_error::map_import_error;
+use crate::import_error;
 use crate::music_folders::{LeftOutFolder, MusicFolders};
 
-/// What a tidy-up would do with the music folders. A folder is named below its
-/// library folder, and each list goes by artist and album.
+/// What a tidy-up would do with the music folders.
+///
+/// A folder is named below its library folder. Each list goes by `folder`
+/// whatever its case: the albums that would change by artist and album,
+/// `staying` by where each album lies now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct LibraryLayoutView {
     /// Albums that would change: those of `folders` and of `song_names`.
@@ -35,6 +38,44 @@ pub struct LibraryLayoutView {
     pub left_out: LeftOutView,
 }
 
+impl LibraryLayoutView {
+    fn new(layout: Layout, left_out: Vec<LeftOutFolder>, library: &[RootFolder]) -> Self {
+        let albums = layout.changes.len();
+        let songs = layout.changes.iter().map(|change| change.songs).sum();
+        let (names, moves): (Vec<_>, Vec<_>) = layout
+            .changes
+            .into_iter()
+            .partition(|change| change.old_folders.is_empty());
+        Self {
+            albums,
+            songs,
+            folders: by_folder(
+                moves
+                    .iter()
+                    .map(|change| FolderChangeView::new(change, library)),
+                |change| &change.folder,
+            ),
+            song_names: by_folder(
+                names
+                    .into_iter()
+                    .map(|change| NameChangeView::new(change, library)),
+                |change| &change.folder,
+            ),
+            staying: by_folder(
+                layout
+                    .stays
+                    .into_iter()
+                    .map(|album| StayingAlbumView::new(album, library)),
+                |album| &album.folder,
+            ),
+            left_out: LeftOutView {
+                albums: layout.left_out,
+                folders: left_out,
+            },
+        }
+    }
+}
+
 /// An album that would get another folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct FolderChangeView {
@@ -45,6 +86,21 @@ pub struct FolderChangeView {
     pub folder: String,
     /// Songs that would get another folder or name.
     pub songs: usize,
+}
+
+impl FolderChangeView {
+    fn new(change: &AlbumChange, library: &[RootFolder]) -> Self {
+        Self {
+            album_id: change.album_id,
+            old_folders: change
+                .old_folders
+                .iter()
+                .map(|folder| below(library, folder))
+                .collect(),
+            folder: below(library, &change.folder),
+            songs: change.songs,
+        }
+    }
 }
 
 /// An album whose songs would only get other names.
@@ -61,6 +117,18 @@ pub struct NameChangeView {
     pub new_name: String,
 }
 
+impl NameChangeView {
+    fn new(change: AlbumChange, library: &[RootFolder]) -> Self {
+        Self {
+            album_id: change.album_id,
+            folder: below(library, &change.folder),
+            songs: change.songs,
+            old_name: change.example.old,
+            new_name: change.example.new,
+        }
+    }
+}
+
 /// An album that would stay as it is, and why.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct StayingAlbumView {
@@ -69,6 +137,16 @@ pub struct StayingAlbumView {
     /// no library folder.
     pub folder: String,
     pub reason: StayReasonView,
+}
+
+impl StayingAlbumView {
+    fn new(album: StayingAlbum, library: &[RootFolder]) -> Self {
+        Self {
+            album_id: album.album_id,
+            folder: below(library, &album.staying.folder),
+            reason: album.staying.reason.into(),
+        }
+    }
 }
 
 /// Why an album would stay as it is. A `name` and a `first` are a file's name,
@@ -104,90 +182,6 @@ pub enum StayReasonView {
     Changed,
 }
 
-/// The library folders a tidy-up leaves alone.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub struct LeftOutView {
-    /// Albums with a song in one of `folders`; none of them is in another list.
-    pub albums: usize,
-    /// Each with its reason, in library-folder order.
-    pub folders: Vec<LeftOutFolder>,
-}
-
-impl LibraryLayoutView {
-    fn new(layout: Layout, left_out: Vec<LeftOutFolder>, library: &[RootFolder]) -> Self {
-        let albums = layout.changes.len();
-        let songs = layout.changes.iter().map(|change| change.songs).sum();
-        let (names, moves): (Vec<_>, Vec<_>) = layout
-            .changes
-            .into_iter()
-            .partition(|change| change.old_folders.is_empty());
-        Self {
-            albums,
-            songs,
-            folders: by_artist_and_album(
-                moves
-                    .iter()
-                    .map(|change| FolderChangeView::new(change, library)),
-                |change| &change.folder,
-            ),
-            song_names: by_artist_and_album(
-                names
-                    .into_iter()
-                    .map(|change| NameChangeView::new(change, library)),
-                |change| &change.folder,
-            ),
-            staying: by_artist_and_album(
-                layout
-                    .stays
-                    .into_iter()
-                    .map(|album| StayingAlbumView::new(album, library)),
-                |album| &album.folder,
-            ),
-            left_out: LeftOutView {
-                albums: layout.left_out,
-                folders: left_out,
-            },
-        }
-    }
-}
-
-impl FolderChangeView {
-    fn new(change: &AlbumChange, library: &[RootFolder]) -> Self {
-        Self {
-            album_id: change.album_id,
-            old_folders: change
-                .old_folders
-                .iter()
-                .map(|folder| below(library, folder))
-                .collect(),
-            folder: below(library, &change.folder),
-            songs: change.songs,
-        }
-    }
-}
-
-impl NameChangeView {
-    fn new(change: AlbumChange, library: &[RootFolder]) -> Self {
-        Self {
-            album_id: change.album_id,
-            folder: below(library, &change.folder),
-            songs: change.songs,
-            old_name: change.example.old,
-            new_name: change.example.new,
-        }
-    }
-}
-
-impl StayingAlbumView {
-    fn new(album: StayingAlbum, library: &[RootFolder]) -> Self {
-        Self {
-            album_id: album.album_id,
-            folder: below(library, &album.staying.folder),
-            reason: album.staying.reason.into(),
-        }
-    }
-}
-
 impl From<StayReason> for StayReasonView {
     fn from(reason: StayReason) -> Self {
         match reason {
@@ -210,7 +204,16 @@ impl From<StayReason> for StayReasonView {
     }
 }
 
-// `folder` below the library folder it lies in, whole when it lies in none.
+/// The library folders a tidy-up leaves alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct LeftOutView {
+    /// Albums with a song in, or whose new folder would lie in, one of
+    /// `folders`; none of them is in another list.
+    pub albums: usize,
+    /// Each with its reason, in library-folder order.
+    pub folders: Vec<LeftOutFolder>,
+}
+
 fn below(library: &[RootFolder], folder: &Path) -> String {
     place::owning_root(library, MediaType::Music, folder)
         .and_then(|root| folder.strip_prefix(&root.path).ok())
@@ -219,8 +222,8 @@ fn below(library: &[RootFolder], folder: &Path) -> String {
         .into_owned()
 }
 
-// An album's folder is its artist's, then its own, and a path orders by its parts.
-fn by_artist_and_album<I, F>(rows: I, folder: F) -> Vec<I::Item>
+// As a path, `Air/Moon` stands before `Air Liquide/Sun`; as text it would not.
+fn by_folder<I, F>(rows: I, folder: F) -> Vec<I::Item>
 where
     I: Iterator,
     F: Fn(&I::Item) -> &str,
@@ -245,10 +248,10 @@ pub async fn get_library_layout(
     let library = storage.root_folders().list().await?;
     let music = MusicFolders::judge(&storage, &judge)
         .await
-        .map_err(map_import_error)?;
+        .map_err(import_error::map_import_error)?;
     let layout = tidy::preview(&storage, &music.library)
         .await
-        .map_err(map_import_error)?;
+        .map_err(import_error::map_import_error)?;
     Ok(Json(LibraryLayoutView::new(
         layout,
         music.left_out,

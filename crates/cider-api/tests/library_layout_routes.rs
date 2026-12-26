@@ -1,6 +1,6 @@
 //! `GET /api/library/layout` route tests, over music folders on a real disk.
 
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::expect_used)]
 
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,6 @@ impl Library {
         }
     }
 
-    // A music folder on record, on the disk too when it is `there`.
     async fn folder(&self, name: &str, there: bool) -> MusicFolder<'_> {
         let path = self.disk.path().join(name);
         if there {
@@ -92,8 +91,6 @@ impl MusicFolder<'_> {
             .id
     }
 
-    // An album holding a song at each of `songs`, a title and its place below
-    // the folder.
     async fn album(&self, artist: &str, title: &str, year: i16, songs: &[(&str, &str)]) -> Album {
         let storage = &self.library.api.storage;
         let album = storage
@@ -143,7 +140,6 @@ impl MusicFolder<'_> {
         album
     }
 
-    // Writes a file unless the folder itself is not there.
     fn file(&self, below: &str) {
         if self.path.is_dir() {
             let path = self.path.join(below);
@@ -158,7 +154,6 @@ impl MusicFolder<'_> {
     }
 }
 
-// The ids of the albums that are not in place in a library of six.
 struct Untidy {
     deadmau5: i64,
     zoo: i64,
@@ -334,6 +329,80 @@ async fn albums_of_two_library_folders_stand_in_one_order() {
             layout["folders"][1]["folder"].clone(),
         ),
         "a folder is named below its own library folder",
+    );
+    library.api.storage.close().await;
+}
+
+#[tokio::test]
+async fn the_albums_that_stay_go_by_the_folder_they_lie_in_a_whole_path_outside_the_library() {
+    let library = Library::new().await;
+    let music = library.folder("music", true).await;
+    let mut unknown_beside = Vec::new();
+    for (artist, title, folder) in [
+        ("Air", "Moon", "French/Moon"),
+        ("Zoo", "Ark", "best of 2001/Ark"),
+    ] {
+        let song = format!("{folder}/01 One.flac");
+        let album = music.album(artist, title, 2001, &[("One", &song)]).await;
+        music.file(&format!("{folder}/02 Two.flac"));
+        unknown_beside.push(json!({
+            "album_id": album.id,
+            "folder": folder,
+            "reason": {"kind": "unknown_songs", "first": "02 Two.flac", "more": 0},
+        }));
+    }
+    let elsewhere = library.disk.path().join("elsewhere/Moby/Play");
+    let song = elsewhere.join("01 Honey.flac").display().to_string();
+    let outside = music.album("Moby", "Play", 1999, &[("Honey", &song)]).await;
+
+    let layout = library.layout().await;
+
+    let [air, zoo] = <[Value; 2]>::try_from(unknown_beside).expect("two albums");
+    assert_eq!(
+        json!([
+            {
+                "album_id": outside.id,
+                "folder": elsewhere,
+                "reason": {"kind": "outside_library", "path": song},
+            },
+            zoo,
+            air,
+        ]),
+        layout["staying"],
+        "whoever their artists are",
+    );
+    library.api.storage.close().await;
+}
+
+#[tokio::test]
+async fn an_album_is_left_out_too_when_its_new_folder_would_lie_in_a_folder_that_is() {
+    let library = Library::new().await;
+    let music = library.folder("music", true).await;
+    let gone = library.folder("music/Caribou", false).await;
+    music
+        .album(
+            "Caribou",
+            "Swim",
+            2010,
+            &[("Odessa", "dan/Swim/01 Odessa.flac")],
+        )
+        .await;
+
+    let layout = library.layout().await;
+
+    assert_eq!(
+        json!({
+            "albums": 0,
+            "songs": 0,
+            "folders": [],
+            "song_names": [],
+            "staying": [],
+            "left_out": {
+                "albums": 1,
+                "folders": [{"path": gone.path, "reason": "missing"}],
+            },
+        }),
+        layout,
     );
     library.api.storage.close().await;
 }

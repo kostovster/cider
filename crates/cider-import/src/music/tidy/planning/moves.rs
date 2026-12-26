@@ -7,6 +7,7 @@ use cider_core::TrackFile;
 
 use crate::error::ImportError;
 use crate::fs;
+use crate::fs::delete::Duplicate;
 use crate::landing;
 use crate::music::relocation::{Companion, Refusal, Relocating, SongMove};
 use crate::music::tidy::{AlbumChange, Example, StayReason, Staying};
@@ -18,15 +19,12 @@ const NAME_MAX_BYTES: usize = 255;
 /// no other's of the album, and is held by nothing but the file that takes it
 /// or, for a final name alone, by a song of the album that leaves it.
 pub struct AlbumMoves {
-    pub(super) album_id: i64,
-    // The folder most of its songs lie in now.
-    pub(super) home: PathBuf,
-    pub(super) folder: PathBuf,
-    pub(super) recorded: Vec<TrackFile>,
-    pub(super) songs: Vec<Renamed>,
-    pub(super) companions: Vec<Companion>,
-    // How many of the companions are only second names of the album's songs.
-    pub(super) second_names: usize,
+    album_id: i64,
+    home: PathBuf,
+    folder: PathBuf,
+    recorded: Vec<TrackFile>,
+    songs: Vec<Renamed>,
+    companions: Vec<Companion>,
 }
 
 pub struct Renamed {
@@ -49,6 +47,31 @@ impl Renamed {
 }
 
 impl AlbumMoves {
+    /// The moves of an album whose files are `recorded` and lie in `home`, most
+    /// of them, into `folder`.
+    pub fn new(
+        album_id: i64,
+        home: PathBuf,
+        folder: PathBuf,
+        recorded: Vec<TrackFile>,
+        songs: Vec<Renamed>,
+        companions: Vec<Companion>,
+    ) -> Self {
+        let moves = Self {
+            album_id,
+            home,
+            folder,
+            recorded,
+            songs,
+            companions,
+        };
+        debug_assert!(
+            moves.invariant_held(),
+            "invariant: a song moves, and every new name is its own and lies in the folder",
+        );
+        moves
+    }
+
     pub const fn album_id(&self) -> i64 {
         self.album_id
     }
@@ -77,17 +100,27 @@ impl AlbumMoves {
         })
     }
 
-    /// How many songs get another name or folder.
     pub fn songs(&self) -> usize {
         self.songs.len()
     }
 
     /// How many files that are no songs leave their old folder.
     pub fn files(&self) -> usize {
-        self.companions.len().strict_sub(self.second_names)
+        self.companions
+            .iter()
+            .filter(|companion| !self.is_second_name(companion))
+            .count()
     }
 
-    /// What the preview says of it.
+    fn is_second_name(&self, companion: &Companion) -> bool {
+        match companion {
+            Companion::Goes { .. } => false,
+            Companion::Copy(Duplicate { kept, .. }) => {
+                self.songs.iter().any(|song| song.at == *kept)
+            }
+        }
+    }
+
     pub fn change(&self) -> AlbumChange {
         let old_folders: BTreeSet<&PathBuf> = self
             .songs
@@ -163,7 +196,7 @@ impl AlbumMoves {
             .collect()
     }
 
-    pub(super) fn invariant_held(&self) -> bool {
+    fn invariant_held(&self) -> bool {
         let given = self
             .companions
             .iter()
@@ -178,7 +211,8 @@ impl AlbumMoves {
             .map(|song| &song.at)
             .chain(given)
             .collect();
-        finals.len() == self.songs.len()
+        !finals.is_empty()
+            && finals.len() == self.songs.len()
             && firsts.iter().collect::<BTreeSet<_>>().len() == firsts.len()
             && firsts
                 .into_iter()

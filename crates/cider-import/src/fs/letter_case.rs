@@ -38,23 +38,46 @@ fn told_apart<F>(names: &BTreeSet<String>, one_file: F) -> bool
 where
     F: FnOnce(&str, &str) -> bool,
 {
-    names
-        .iter()
-        .map(|name| (name, in_the_other_case(name)))
-        .find(|(name, other)| *name != other && !names.contains(other))
+    let unlisted = |other_case: fn(char) -> char| {
+        names
+            .iter()
+            .map(|name| (name, name.chars().map(other_case).collect::<String>()))
+            .find(|(name, other)| *name != other && !names.contains(other))
+    };
+    // A disk can be blind to the case of ASCII letters alone, so a name with
+    // one of them says more.
+    unlisted(other_ascii_case)
+        .or_else(|| unlisted(other_case))
         .is_none_or(|(name, other)| !one_file(name, &other))
 }
 
-fn in_the_other_case(name: &str) -> String {
-    name.chars()
-        .map(|letter| {
-            if letter.is_ascii_lowercase() {
-                letter.to_ascii_uppercase()
-            } else {
-                letter.to_ascii_lowercase()
-            }
-        })
-        .collect()
+const fn other_ascii_case(letter: char) -> char {
+    if letter.is_ascii_lowercase() {
+        letter.to_ascii_uppercase()
+    } else {
+        letter.to_ascii_lowercase()
+    }
+}
+
+// The letter itself where its other case is several letters, as for `ß`, or is
+// another letter's too, as for `ı`: no disk need take the two for one.
+fn other_case(letter: char) -> char {
+    let upper =
+        lone(letter.to_uppercase()).filter(|upper| lone(upper.to_lowercase()) == Some(letter));
+    let lower =
+        lone(letter.to_lowercase()).filter(|lower| lone(lower.to_uppercase()) == Some(letter));
+    [upper, lower]
+        .into_iter()
+        .flatten()
+        .find(|other| *other != letter)
+        .unwrap_or(letter)
+}
+
+fn lone<I>(mut letters: I) -> Option<char>
+where
+    I: Iterator<Item = char>,
+{
+    letters.next().filter(|_first| letters.next().is_none())
 }
 
 #[cfg(test)]
@@ -77,7 +100,7 @@ mod test {
             (false, true, true),
             (
                 told_apart(&names(&["1984", "Caribou"]), blind),
-                told_apart(&names(&["1984", "Caribou"]), |_, _| false),
+                told_apart(&names(&["1984", "Caribou"]), |_name, _other| false),
                 told_apart(&names(&["1984", "2046"]), blind),
             ),
             "a listing with no letter in it settles nothing and counts as telling them apart",
@@ -85,8 +108,26 @@ mod test {
     }
 
     #[test]
+    fn letters_outside_ascii_show_a_disk_blind_to_case_too() {
+        let blind = |name: &str, other: &str| name.to_lowercase() == other.to_lowercase();
+        let blind_in_ascii_alone = |name: &str, other: &str| name.eq_ignore_ascii_case(other);
+
+        assert_eq!(
+            [false, false, false, true, true],
+            [
+                told_apart(&names(&["1984", "Земфира"]), blind),
+                told_apart(&names(&["ΑΒΓ", "2046"]), blind),
+                told_apart(&names(&["1984 ДДТ", "Caribou"]), blind_in_ascii_alone),
+                told_apart(&names(&["ДДТ"]), |_name, _other| false),
+                // No other case, or one that leads to another letter back.
+                told_apart(&names(&["坂本龍一", "ß", "ı"]), blind),
+            ],
+        );
+    }
+
+    #[test]
     fn a_name_listed_in_both_cases_is_no_evidence() {
-        let linked = |_: &str, _: &str| true;
+        let linked = |_name: &str, _other: &str| true;
 
         assert!(
             told_apart(&names(&["caribou", "CARIBOU"]), linked),

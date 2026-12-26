@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::roots::ReachableRoots;
-use super::{self as fs, FileOpError};
+use super::{self as fs, FileOpError, names};
 
 /// A name that links the file, and the folders made to hold it, topmost first;
 /// `None` when the name linked the file before.
@@ -27,10 +27,11 @@ pub enum LinkRefusal {
 }
 
 /// Link the file `from` under the name `to` inside `roots`, making the folders
-/// it needs; a name already linking the file stands.
+/// it needs; a second name already linking the file stands.
 ///
 /// # Errors
-/// [`LinkRefusal`], with no name and no folder left behind.
+/// [`LinkRefusal`], with no name and no folder left behind; `to` spelling the
+/// name `from` in another way is one the disk refuses.
 pub async fn link(roots: Vec<PathBuf>, from: PathBuf, to: PathBuf) -> Result<Linked, LinkRefusal> {
     fs::blocking(&to.clone(), move || link_blocking(roots, &from, &to)).await
 }
@@ -42,7 +43,9 @@ fn link_blocking(roots: Vec<PathBuf>, from: &Path, to: &Path) -> Result<Linked, 
         return Err(LinkRefusal::SourceNotAFile);
     }
     match fs::identity_blocking(to)? {
-        Some(standing) if standing.same_inode(source) => Ok(Linked { made: None }),
+        Some(standing) if standing.same_inode(source) => names::are_two_blocking(from, to)?
+            .then_some(Linked { made: None })
+            .ok_or_else(|| LinkRefusal::Refused(fs::destination_exists(to))),
         Some(_other) => Err(LinkRefusal::NameHeld),
         None => {
             tracing::info!(from = %from.display(), to = %to.display(), "linking a library file under its new name");
