@@ -148,6 +148,8 @@ impl Modify for SecurityAddon {
         crate::config_routes::indexer_settings::update_indexer_settings,
         crate::config_routes::browse_settings::get_browse_settings,
         crate::config_routes::browse_settings::update_browse_settings,
+        crate::config_routes::library_settings::get_library_settings,
+        crate::config_routes::library_settings::update_library_settings,
         crate::activity_routes::list_activity,
         crate::activity_routes::list_activity_days,
         crate::blocklist_routes::list_blocklist,

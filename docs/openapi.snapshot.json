@@ -4684,6 +4684,27 @@
         ],
         "type": "object"
       },
+      "LibrarySettingsView": {
+        "description": "The library settings as the UI reads them.",
+        "properties": {
+          "tidy_music_folders": {
+            "description": "Whether the songs cider knows are to lie in the folders and under the\nnames of new downloads.",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "description": "Last write time, Unix seconds, or `None` when never edited.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "tidy_music_folders"
+        ],
+        "type": "object"
+      },
       "LibraryState": {
         "description": "The unified per-title library state on the wire.\n\nThe cider-api projection of `cider_core::LibraryState`: cider-core carries no\n`utoipa` dependency, so the OpenAPI-facing enum lives here, schema-aliased to\n`LibraryState` so the generated component and its TypeScript union are named\nfor the domain type they mirror. Serializes to the identical snake_case wire\nvalues (`downloading` / `missing` / `upcoming` / `available`).",
         "enum": [
@@ -10961,6 +10982,20 @@
         },
         "type": "object"
       },
+      "UpdateLibrarySettingsRequest": {
+        "additionalProperties": false,
+        "description": "The `PUT /api/library-settings` body. `deny_unknown_fields` so a stray key\nis a 400, not a silently-dropped field.",
+        "properties": {
+          "tidy_music_folders": {
+            "description": "Bring the songs cider knows into the folders and under the names of new\ndownloads.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "tidy_music_folders"
+        ],
+        "type": "object"
+      },
       "UpdateMetadataSettingsRequest": {
         "additionalProperties": false,
         "description": "The `PUT /api/metadata-settings` body.\n\n`deny_unknown_fields` makes a stray key a 400. The TMDB key is a tri-state\nsecret (omitted keeps the stored key, `null` clears it, a value sets it);\n`tmdb_region` is required; `musicbrainz_user_agent` is a plain nullable\nnon-secret field.",
@@ -14533,6 +14568,59 @@
         "summary": "Run the Test probe against the supplied Jellyfin settings WITHOUT\npersisting or restarting.",
         "tags": [
           "jellyfin-settings"
+        ]
+      }
+    },
+    "/api/library-settings": {
+      "get": {
+        "operationId": "get_library_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySettingsView"
+                }
+              }
+            },
+            "description": "The current library settings"
+          }
+        },
+        "summary": "Read the library settings.",
+        "tags": [
+          "library-settings"
+        ]
+      },
+      "put": {
+        "operationId": "update_library_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLibrarySettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySettingsView"
+                }
+              }
+            },
+            "description": "The stored settings"
+          },
+          "400": {
+            "description": "A field failed validation"
+          }
+        },
+        "summary": "Overwrite the library settings.",
+        "tags": [
+          "library-settings"
         ]
       }
     },

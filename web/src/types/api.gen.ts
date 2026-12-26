@@ -1221,6 +1221,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the library settings. */
+        get: operations["get_library_settings"];
+        /** Overwrite the library settings. */
+        put: operations["update_library_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/scan": {
         parameters: {
             query?: never;
@@ -5377,6 +5395,19 @@ export interface components {
              */
             id: number;
         };
+        /** @description The library settings as the UI reads them. */
+        LibrarySettingsView: {
+            /**
+             * @description Whether the songs cider knows are to lie in the folders and under the
+             *     names of new downloads.
+             */
+            tidy_music_folders: boolean;
+            /**
+             * Format: int64
+             * @description Last write time, Unix seconds, or `None` when never edited.
+             */
+            updated_at?: number | null;
+        };
         /**
          * @description The unified per-title library state on the wire.
          *
@@ -8338,6 +8369,17 @@ export interface components {
             api_key?: string | null;
             /** @description Base URL, or `null` for unconfigured. Validated when present. */
             url?: string | null;
+        };
+        /**
+         * @description The `PUT /api/library-settings` body. `deny_unknown_fields` so a stray key
+         *     is a 400, not a silently-dropped field.
+         */
+        UpdateLibrarySettingsRequest: {
+            /**
+             * @description Bring the songs cider knows into the folders and under the names of new
+             *     downloads.
+             */
+            tidy_music_folders: boolean;
         };
         /**
          * @description The `PUT /api/metadata-settings` body.
@@ -11516,6 +11558,57 @@ export interface operations {
                 };
             };
             /** @description The request body, URL or API key was malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_library_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current library settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySettingsView"];
+                };
+            };
+        };
+    };
+    update_library_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateLibrarySettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySettingsView"];
+                };
+            };
+            /** @description A field failed validation */
             400: {
                 headers: {
                     [name: string]: unknown;

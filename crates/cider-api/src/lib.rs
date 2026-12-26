@@ -67,6 +67,7 @@ pub use config_routes::library_scan::view::{
     ReviewItemView, ReviewPage, ReviewPageParams, ReviewRefusalView, ScanStatusView,
     UnrecordedCause, UnrecordedFile, YearAgreement,
 };
+pub use config_routes::library_settings::{LibrarySettingsView, UpdateLibrarySettingsRequest};
 pub use config_routes::metadata_settings::{MetadataSettingsView, UpdateMetadataSettingsRequest};
 pub use config_routes::plex_settings::{PlexSettingsView, UpdatePlexSettingsRequest};
 pub use config_routes::reconcile_settings::{
