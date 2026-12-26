@@ -275,13 +275,10 @@ impl LibraryScanEngine {
     }
 
     /// Process one tick: from the durable cursor on, pass over the units already
-    /// decided, a bounded number of them, and parse → match → adopt-or-enqueue
-    /// at most [`SCAN_MAX_UNITS_PER_TICK`] others, fold the counters into
-    /// `scan_run`, and advance the cursor.
-    ///
-    /// Once cider stops, the unit at hand is the last of the tick; a run it
-    /// leaves units of stays `running`. The run does not reach `completed`
-    /// while any root is still waiting.
+    /// decided, a bounded number of them, hand at most
+    /// [`SCAN_MAX_UNITS_PER_TICK`] others to the pipeline, and save the counters
+    /// and the cursor. Once cider stops no further unit starts. The run does not
+    /// reach `completed` while units are left or any root is still waiting.
     ///
     /// # Errors
     /// [`ScanError::Storage`] on a persistence failure.
