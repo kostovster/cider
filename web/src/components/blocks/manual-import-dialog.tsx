@@ -47,11 +47,10 @@ import {
 import {
   DownloadStep,
   DownloadSummary,
-  PHONE_SHEET,
-  SheetLead,
   StepBody,
   StepHeader,
 } from "@/components/blocks/manual-import-steps";
+import { PHONE_SHEET, SheetLead } from "@/components/blocks/phone-sheet";
 
 const NO_DOWNLOAD = -1;
 

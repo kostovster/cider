@@ -17,6 +17,7 @@ import { toast } from "sonner";
 
 import { api, type AlbumDetailView, type AlbumRescanView } from "@/lib/api";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
+import { formatCountOf } from "@/lib/format";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
@@ -52,6 +53,8 @@ import { useQueueContext } from "@/routes/admin/queueSocket";
 import { AlbumHistory } from "@/routes/admin/album/album-history";
 import { albumMainAction, type AlbumMainAction } from "@/routes/admin/album/main-action";
 import { Tracks } from "@/routes/admin/album/tracks";
+
+const SONGS = { one: "song", many: "songs" } as const;
 
 /** The album page (`/admin/albums/:id`): its header, tracklist with files, folder and history. */
 export function AlbumDetail() {
@@ -213,9 +216,13 @@ function AlbumPicker({
 }
 
 function rescanMessage(result: AlbumRescanView): string {
-  const base = `Rescan complete: ${result.added} added, ${result.pruned} removed`;
-  const deleted = result.removed > 0 ? `${base}, ${result.removed} duplicates deleted` : base;
-  return result.ignored > 0 ? `${deleted}, ${result.ignored} ignored` : deleted;
+  return [
+    `Rescan complete: ${result.added} added`,
+    `${result.pruned} removed`,
+    ...(result.removed > 0 ? [`${result.removed} duplicates deleted`] : []),
+    ...(result.ignored > 0 ? [`${result.ignored} ignored`] : []),
+    ...(result.tidied > 0 ? [`${formatCountOf(result.tidied, SONGS)} tidied up`] : []),
+  ].join(", ");
 }
 
 function useDeleteAlbum(detail: AlbumDetailView) {
