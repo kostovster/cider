@@ -9,8 +9,10 @@ use axum::extract::{Path, State};
 use cider_common::api::AppQuery;
 use cider_common::error::CiderError;
 use cider_core::{EditionExtra, MediaType, Track};
+use cider_import::AdoptionLock;
 use cider_storage::Storage;
 
+use crate::change;
 use crate::file_delete::{self, DeleteFileOutcome, DeleteFileParams};
 use crate::music_routes::handlers;
 use crate::music_routes::port::ArtistLibrary;
@@ -99,6 +101,7 @@ pub async fn delete_album_file(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     State(storage): State<Storage>,
     State(hub): State<EventHub>,
+    State(adoptions): State<AdoptionLock>,
     Path((album_id, file_id)): Path<(i64, i64)>,
     params: AppQuery<DeleteFileParams>,
 ) -> Result<Json<DeleteFileOutcome>, CiderError> {
@@ -108,6 +111,46 @@ pub async fn delete_album_file(
         .gets_another()
         .then(|| handlers::require(library))
         .transpose()?;
+    change::run_to_end(async move {
+        let deleted = {
+            // Held from the read of the row to its delete, so the file does not
+            // move in between and its path never comes to name another song's.
+            let _turn = if purpose.leaves_disk() {
+                Some(adoptions.turn().await)
+            } else {
+                None
+            };
+            delete_listed(&storage, album_id, file_id, &params).await?
+        };
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Changed,
+            deleted.artist_id,
+        ));
+        if let Some(library) = searched_by {
+            search_missing::start_after_add(hub, MediaType::Music, deleted.artist_id, async move {
+                library
+                    .search_album_missing(album_id, time::now_whole_second())
+                    .await
+            });
+        }
+        Ok(Json(deleted.outcome))
+    })
+    .await
+}
+
+struct Deleted {
+    artist_id: i64,
+    outcome: DeleteFileOutcome,
+}
+
+async fn delete_listed(
+    storage: &Storage,
+    album_id: i64,
+    file_id: i64,
+    params: &DeleteFileParams,
+) -> Result<Deleted, CiderError> {
+    let purpose = params.purpose();
     let files = storage.track_files();
     let file = files
         .by_id(file_id)
@@ -127,12 +170,12 @@ pub async fn delete_album_file(
         .ok_or(CiderError::NotFound)?
         .artist_id;
     if purpose.gets_another() {
-        refuse_unsearched(&storage, &track).await?;
+        refuse_unsearched(storage, &track).await?;
     }
     let origin =
-        file_delete::resolve_origin(&storage, purpose, file.grab_id, Some(track.id)).await?;
+        file_delete::resolve_origin(storage, purpose, file.grab_id, Some(track.id)).await?;
     let outcome = file_delete::commit(
-        &storage,
+        storage,
         MediaType::Music,
         file_id,
         &file.path,
@@ -153,19 +196,7 @@ pub async fn delete_album_file(
         purpose,
         origin.as_ref(),
     );
-    hub.publish_library(LibraryChange::new(
-        MediaType::Music,
-        LibraryAction::Changed,
-        artist_id,
-    ));
-    if let Some(library) = searched_by {
-        search_missing::start_after_add(hub, MediaType::Music, artist_id, async move {
-            library
-                .search_album_missing(album_id, time::now_whole_second())
-                .await
-        });
-    }
-    Ok(Json(outcome))
+    Ok(Deleted { artist_id, outcome })
 }
 
 async fn refuse_unsearched(storage: &Storage, track: &Track) -> Result<(), CiderError> {
@@ -185,3 +216,6 @@ mod test;
 
 #[cfg(test)]
 mod blocklist_grain_test;
+
+#[cfg(test)]
+mod turn_test;

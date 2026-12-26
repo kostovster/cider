@@ -26,6 +26,7 @@ use cider_search::AdapterCache;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::change;
 use crate::library_state::InFlight;
 use crate::time;
 use crate::ws::EventHub;
@@ -347,7 +348,7 @@ async fn create(
 ) -> Result<(StatusCode, Json<RequestView>), CiderError> {
     let in_flight = InFlight::read(storage, hub).await?;
     let owned = storage.clone();
-    let created = ops::run_to_end(async move {
+    let created = change::run_to_end(async move {
         ops::request_service(&owned, &event_bus, &ops)
             .create_request(
                 user_id,
@@ -357,6 +358,7 @@ async fn create(
                 time::now_whole_second(),
             )
             .await
+            .map_err(CiderError::from)
     })
     .await?;
     let reads = ProgressReads::read(storage, hub, time::now_whole_second()).await;

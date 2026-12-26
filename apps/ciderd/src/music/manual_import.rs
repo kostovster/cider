@@ -196,10 +196,7 @@ pub async fn import(
 /// leaves the download alone until the import and the grab's settlement are
 /// done. Once a file landed, the grab settles as imported, even when a later
 /// landing failed; that failure is then returned, the files before it landed
-/// and recorded. The lock lives in the caller's future: a request dropped
-/// mid-import (the client disconnected) releases it while a hardlink or copy
-/// may still finish on the blocking pool, so a loop tick may retire or sweep
-/// the download meanwhile.
+/// and recorded.
 pub async fn import_with_client(
     collaborators: &MusicCollaborators,
     client: &dyn DownloadClient,

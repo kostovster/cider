@@ -8,7 +8,7 @@ use cider_storage::{
 use std::collections::HashSet;
 
 use crate::common::{
-    ALBUM_MB, Listing, RECORDING_2, RECORDING_A, RECORDING_B, SECOND_ALBUM_MB, TRACK_MB,
+    ALBUM_MB, Listing, RECORDING_2, RECORDING_A, RECORDING_B, SECOND_ALBUM_MB, TRACK_MB, TwoAlbums,
     album_listing, link_to_a_landed_grab, mbid, new_track, new_track_file, new_track_file_at,
     seed_album_for_tracks, seed_track, seed_two_albums, store_file, two_artists,
 };
@@ -903,10 +903,8 @@ async fn track_file_own_file_paths_lists_each_tracks_lowest_id_file_in_slot_orde
     );
 }
 
-#[tokio::test]
-async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders() {
-    let TestStorage { storage, dir: _dir } = storage().await;
-    let albums = seed_two_albums(&storage).await;
+async fn seed_own_sibling_and_surplus_files(storage: &Storage) -> TwoAlbums {
+    let albums = seed_two_albums(storage).await;
     let tracks = storage.tracks();
     let first_track = tracks
         .create(&new_track(albums.first, Some(TRACK_MB), 1, 1, "Airbag"))
@@ -932,8 +930,15 @@ async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders(
             "/data/music/Radiohead/OK Computer/01 Airbag (copy).flac",
         ),
     ] {
-        store_file(&storage, track_id, path).await;
+        store_file(storage, track_id, path).await;
     }
+    albums
+}
+
+#[tokio::test]
+async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_own_sibling_and_surplus_files(&storage).await;
     let files = storage.track_files();
 
     assert_eq!(
@@ -957,6 +962,13 @@ async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders(
         "an own file in a subfolder counts, with its album and recording; a surplus \
          file and a sibling folder sharing the name prefix do not",
     );
+}
+
+#[tokio::test]
+async fn every_file_recorded_under_a_folder_reads_back_with_its_album_a_surplus_one_too() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_own_sibling_and_surplus_files(&storage).await;
+
     assert_eq!(
         vec![
             RecordedUnder {
@@ -968,11 +980,11 @@ async fn track_file_own_files_under_a_folder_ignore_surplus_and_sibling_folders(
                 path: "/data/music/Radiohead/OK Computer/CD 01/01 Airbag.flac".to_owned(),
             },
         ],
-        files
+        storage
+            .track_files()
             .recorded_under("/data/music/Radiohead/OK Computer")
             .await
             .expect("recorded files under the folder"),
-        "every recorded file of the folder with its album, a surplus one included",
     );
 }
 

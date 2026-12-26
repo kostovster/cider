@@ -140,8 +140,7 @@ pub struct FolderOwnFile {
     pub recording: Option<MbId>,
 }
 
-/// A recorded file found under a folder, and the album its track belongs to,
-/// returned by [`TrackFileRepo::recorded_under`].
+/// A recorded file found under a folder, and the album its track belongs to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedUnder {
     pub album_id: i64,

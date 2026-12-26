@@ -12,6 +12,7 @@ use cider_core::{GrabTargetKind, MediaType};
 use cider_search::ReleaseSearchView;
 use cider_storage::Storage;
 
+use crate::change;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::import_error::map_import_error;
@@ -147,19 +148,23 @@ pub async fn delete_album(
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
     let library = require(library)?;
-    let album = storage.albums().by_id(id).await?;
-    library
-        .delete_album(id, params.into_inner().delete_files)
-        .await
-        .map_err(map_import_error)?;
-    if let Some(album) = album {
-        hub.publish_library(LibraryChange::new(
-            MediaType::Music,
-            LibraryAction::Changed,
-            album.artist_id,
-        ));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let delete_files = params.into_inner().delete_files;
+    change::run_to_end(async move {
+        let album = storage.albums().by_id(id).await?;
+        library
+            .delete_album(id, delete_files)
+            .await
+            .map_err(map_import_error)?;
+        if let Some(album) = album {
+            hub.publish_library(LibraryChange::new(
+                MediaType::Music,
+                LibraryAction::Changed,
+                album.artist_id,
+            ));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// `POST /api/albums/{id}/refresh` — reconcile the album's track files with its

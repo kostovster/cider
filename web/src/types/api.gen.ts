@@ -5141,7 +5141,7 @@ export interface components {
             note: null | components["schemas"]["FileNote"];
             /**
              * @description The release the line's events name; null when they name a file instead
-             *     (an import, an upgrade, or a `note`) or nothing.
+             *     (an import, an upgrade, a delete, or a `note`) or nothing.
              */
             release_title: string | null;
             /**
