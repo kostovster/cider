@@ -2814,7 +2814,6 @@ fn credited(number: u16, title: &str, recording: &str, credit: &str) -> TrackMet
     }
 }
 
-// Each track's number with the credit stored for it, in slot order.
 async fn stored_credits(storage: &Storage, album_id: i64) -> Vec<(u16, Option<String>)> {
     let mut credits = storage
         .tracks()

@@ -19,6 +19,7 @@ use self::edition::Judgement;
 use self::refill::{FillPlan, HomeFolder};
 
 mod adoption;
+mod asked;
 mod credits;
 mod discography;
 mod edition;
@@ -115,7 +116,6 @@ struct RefreshRun<'run> {
     now: Timestamp,
 }
 
-// What the loop does not ask the provider for again before a restart.
 #[derive(Default)]
 struct AskedBefore {
     lengths: lengths::UnknownLengths,
@@ -150,7 +150,7 @@ pub async fn run_track_refresh_loop(
                 .await;
             asked
                 .credits
-                .fill_missing(collaborators.storage(), &*metadata)
+                .fill_missing(collaborators.storage(), &*metadata, Timestamp::now())
                 .await;
             merge::merge_monitored(
                 collaborators.storage(),
@@ -158,7 +158,6 @@ pub async fn run_track_refresh_loop(
                 &collaborators.adoptions(),
                 collaborators.notifiers(),
                 library,
-                now,
             )
             .await;
             // The fill-if-null enrichment pass runs only when an enrichment source is

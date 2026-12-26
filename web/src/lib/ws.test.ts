@@ -588,6 +588,7 @@ describe("invalidateLibrary", () => {
     "fs-browse",
     "indexers",
     "jellyfin-settings",
+    "library-settings",
     "manual-cleanup-run",
     "me",
     "metadata-profiles",

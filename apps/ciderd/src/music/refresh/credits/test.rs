@@ -1,17 +1,24 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use cider_common::base_url::BaseUrl;
 use cider_core::{AlbumEdition, MbId, ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID};
 use cider_events::NoopLibraryPublisher;
+use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
 use cider_search::AdapterCache;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{EditionTrack, NewAlbum, NewArtist, Storage};
 use cider_test_support::fake_music_metadata::MusicCall;
 use cider_test_support::{FakeFailure, FakeMusicMetadataProvider};
+use jiff::SignedDuration;
+use serde_json::Value;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{ALBUMS_PER_TICK, AskedCredits};
 use crate::music::run_track_refresh_loop;
 use crate::music::test::{collaborators_with, music_quality_profile, quiet_bus};
+
+use super::{ALBUMS_PER_TICK, AskedCredits};
 
 const RELEASE: &str = "24036e7c-ef22-40db-a688-d30f2b9f4b44";
 
@@ -58,8 +65,63 @@ async fn seed_various_artists(storage: &Storage) -> i64 {
         .id
 }
 
-// An unmonitored compilation of release group `n` and `edition`, a file on each
-// of its tracks, which carry `recordings` at 1-1, 1-2 and so on.
+fn release(n: usize) -> MbId {
+    mbid(&format!("22222222-2222-4222-8222-{n:012}"))
+}
+
+fn release_path(n: usize) -> String {
+    format!("release/{}", release(n).as_str())
+}
+
+fn recording_path(n: usize) -> String {
+    format!("recording/{}", recording(n).as_str())
+}
+
+fn credit() -> Value {
+    serde_json::json!([{ "name": "Low", "joinphrase": "" }])
+}
+
+fn failures() -> [ResponseTemplate; 3] {
+    [
+        ResponseTemplate::new(400),
+        ResponseTemplate::new(500),
+        ResponseTemplate::new(200).set_body_string("<html>no JSON</html>"),
+    ]
+}
+
+async fn musicbrainz(answers: Vec<(String, ResponseTemplate)>) -> MockServer {
+    let server = MockServer::start().await;
+    for (below, answer) in answers {
+        Mock::given(method("GET"))
+            .and(path(format!("/ws/2/{below}")))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+// MusicBrainz is asked once per request, never again by itself.
+fn provider_of(server: &MockServer) -> MusicBrainzProvider {
+    let config = MusicBrainzConfig::new("cider-test/0.0 ( test@example.com )".to_owned())
+        .expect("the user agent is accepted")
+        .with_base_url(
+            BaseUrl::parse(&format!("{}/ws/2/", server.uri())).expect("the server's address"),
+        );
+    MusicBrainzProvider::create_with_retry(config, cider_http::test_util::fast_retry(1))
+        .expect("the provider builds")
+}
+
+async fn asks(server: &MockServer, below: &str) -> usize {
+    server
+        .received_requests()
+        .await
+        .expect("request recording is on")
+        .iter()
+        .filter(|request| request.url.path().ends_with(below))
+        .count()
+}
+
 async fn seed_compilation(
     storage: &Storage,
     artist_id: i64,
@@ -170,7 +232,7 @@ async fn an_unmonitored_compilation_takes_its_own_edition_s_credits_by_recording
         );
 
     AskedCredits::default()
-        .fill_missing(&storage, &provider)
+        .fill_missing(&storage, &provider, at(10_000))
         .await;
 
     assert_eq!(
@@ -202,8 +264,8 @@ async fn a_compilation_its_tracklist_leaves_uncredited_is_asked_once() {
         .failing_first(MusicCall::AlbumTracks, FakeFailure::NotFound, 1);
     let mut asked = AskedCredits::default();
 
-    asked.fill_missing(&storage, &provider).await;
-    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
 
     assert_eq!(
         (vec![Some("Low".to_owned()), None], 3),
@@ -237,7 +299,7 @@ async fn a_track_its_tracklist_lacks_takes_its_recording_s_credit() {
 
     let mut ticks = Vec::new();
     for _tick in 0..4 {
-        asked.fill_missing(&storage, &provider).await;
+        asked.fill_missing(&storage, &provider, at(10_000)).await;
         ticks.push((
             provider.calls(MusicCall::AlbumTracks),
             provider.calls(MusicCall::RecordingCredit),
@@ -276,12 +338,12 @@ async fn a_tick_asks_at_most_its_bound_and_the_rest_wait_for_the_next() {
     }
     let mut asked = AskedCredits::default();
 
-    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
     let first = (
         provider.calls(MusicCall::AlbumTracks),
         credits(&storage, last).await,
     );
-    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
 
     assert_eq!(
         ((ALBUMS_PER_TICK, vec![None]), (count, known(&["Low"]))),
@@ -318,9 +380,9 @@ async fn an_unanswered_compilation_ends_the_tick_and_is_asked_again() {
     let provider = provider.failing_first(MusicCall::AlbumTracks, FakeFailure::RateLimited, 1);
     let mut asked = AskedCredits::default();
 
-    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
     let first = provider.calls(MusicCall::AlbumTracks);
-    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider, at(10_000)).await;
 
     assert_eq!(
         (1, 3, vec![known(&["Low"]); 2]),
@@ -333,6 +395,146 @@ async fn an_unanswered_compilation_ends_the_tick_and_is_asked_again() {
             ],
         ),
         "the unanswered album ends its tick; the next tick asks both",
+    );
+}
+
+#[tokio::test]
+async fn a_compilation_musicbrainz_keeps_failing_on_holds_up_no_other() {
+    for failure in failures() {
+        let case = format!("{failure:?}");
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let artist = seed_various_artists(&storage).await;
+        let mut albums = Vec::new();
+        for n in [1, 2] {
+            let edition = AlbumEdition::Release(release(n));
+            albums.push(seed_compilation(&storage, artist, n, &edition, &[recording(n)]).await);
+        }
+        let answered = ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": release(2).as_str(),
+            "title": "Compilation 2",
+            "media": [{ "position": 1, "tracks": [{
+                "number": "1", "position": 1, "title": "Listed", "length": 200_000,
+                "recording": { "id": recording(2).as_str(), "title": "Listed" },
+                "artist-credit": credit()
+            }] }]
+        }));
+        let server = musicbrainz(vec![
+            (release_path(1), failure),
+            (release_path(2), answered),
+        ])
+        .await;
+        let provider = provider_of(&server);
+        let mut asked = AskedCredits::default();
+
+        for tick in 0..3 {
+            let now = at(10_000) + SignedDuration::from_mins(15 * tick);
+            asked.fill_missing(&storage, &provider, now).await;
+        }
+
+        assert_eq!(
+            (1, known(&["Low"])),
+            (
+                asks(&server, &release_path(1)).await,
+                credits(&storage, albums[1]).await,
+            ),
+            "the failing one is asked once within the hour, the one behind it answered: {case}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_recording_musicbrainz_keeps_failing_on_holds_up_no_other() {
+    for failure in failures() {
+        let case = format!("{failure:?}");
+        let TestStorage { storage, dir: _dir } = storage().await;
+        let artist = seed_various_artists(&storage).await;
+        let edition = AlbumEdition::Release(release(1));
+        let recordings = [recording(1), recording(2)];
+        let album = seed_compilation(&storage, artist, 1, &edition, &recordings).await;
+        let answered = ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "id": recording(2).as_str(), "title": "Listed", "length": 200_000,
+            "artist-credit": credit(), "releases": []
+        }));
+        let server = musicbrainz(vec![
+            (recording_path(1), failure),
+            (recording_path(2), answered),
+        ])
+        .await;
+        let provider = provider_of(&server);
+        let mut asked = AskedCredits::default();
+
+        // The tracklist, which MusicBrainz does not know, then the recordings.
+        for tick in 0..4 {
+            let now = at(10_000) + SignedDuration::from_mins(15 * tick);
+            asked.fill_missing(&storage, &provider, now).await;
+        }
+
+        assert_eq!(
+            (1, vec![None, Some("Low".to_owned())]),
+            (
+                asks(&server, &recording_path(1)).await,
+                credits(&storage, album).await,
+            ),
+            "the failing one is asked once within the hour, the one behind it answered: {case}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_compilation_that_keeps_failing_is_asked_ever_more_seldom_and_at_least_daily() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_various_artists(&storage).await;
+    let edition = AlbumEdition::Standard;
+    seed_compilation(&storage, artist, 1, &edition, &[recording(1)]).await;
+    let provider = FakeMusicMetadataProvider::new().failing(
+        MusicCall::AlbumTracks,
+        FakeFailure::Unreachable("Bad Gateway".to_owned()),
+    );
+    let mut asked = AskedCredits::default();
+
+    let mut hours = Vec::new();
+    for tick in 0..4 * 24 * 4 {
+        let now = at(10_000) + SignedDuration::from_mins(15 * tick);
+        asked.fill_missing(&storage, &provider, now).await;
+        if hours.len() < provider.calls(MusicCall::AlbumTracks) {
+            hours.push(tick / 4);
+        }
+    }
+
+    assert_eq!(
+        vec![0, 1, 3, 7, 15, 31, 55, 79],
+        hours,
+        "the waits are one hour, two, four, eight and sixteen, then a day each",
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limit_leaves_a_failed_compilation_where_it_was() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_various_artists(&storage).await;
+    let edition = AlbumEdition::Standard;
+    let album = seed_compilation(&storage, artist, 1, &edition, &[recording(1)]).await;
+    let provider = |failure| {
+        FakeMusicMetadataProvider::new()
+            .with_tracks(&release_group(1), vec![listed(1, recording(1), "Low")])
+            .failing_first(MusicCall::AlbumTracks, failure, 1)
+    };
+    let away = provider(FakeFailure::Unreachable("Bad Gateway".to_owned()));
+    let busy = provider(FakeFailure::RateLimited);
+    let after = |minutes| at(10_000) + SignedDuration::from_mins(minutes);
+    let mut asked = AskedCredits::default();
+
+    asked.fill_missing(&storage, &away, after(0)).await;
+    asked.fill_missing(&storage, &busy, after(60)).await;
+    asked.fill_missing(&storage, &busy, after(75)).await;
+
+    assert_eq!(
+        (2, known(&["Low"])),
+        (
+            busy.calls(MusicCall::AlbumTracks),
+            credits(&storage, album).await,
+        ),
+        "the tick after the rate limit asks again, not one two hours later",
     );
 }
 

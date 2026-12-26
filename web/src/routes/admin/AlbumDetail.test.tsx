@@ -929,6 +929,28 @@ describe("AlbumDetail actions", () => {
     await waitFor(() => expect(sent).toEqual([{ monitored: false }]));
   });
 
+  it.each([
+    [{ added: 2, tidied: 12 }, "Rescan complete: 2 added, 0 removed, 12 songs tidied up"],
+    [{ ignored: 3, tidied: 1 }, "Rescan complete: 0 added, 0 removed, 3 ignored, 1 song tidied up"],
+    [{ added: 1 }, "Rescan complete: 1 added, 0 removed"],
+  ])("says what Refresh & scan did of %o", async (counts, notice) => {
+    stubDesktop();
+    const user = userEvent.setup();
+    serveAlbum();
+    server.use(
+      http.post(`/api/albums/${ALBUM.id}/refresh`, () =>
+        HttpResponse.json({ added: 0, ignored: 0, pruned: 0, removed: 0, tidied: 0, ...counts }),
+      ),
+    );
+    renderAlbum();
+
+    await loaded();
+    await user.click(screen.getByRole("button", { name: "More album actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Refresh & scan" }));
+
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+  });
+
   it("opens the manual import at the album's downloads", async () => {
     stubDesktop();
     const user = userEvent.setup();

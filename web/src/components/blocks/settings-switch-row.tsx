@@ -6,6 +6,9 @@
  * `useAutosaveSwitch`; the row also mounts that hook's confirm dialog.
  */
 import type { AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
+import { useLayout } from "@/hooks/useLayout";
+import { DESKTOP_ROW_ACTION } from "@/components/primitives/row-action";
+import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +44,36 @@ export function SwitchSaveStatus({
     >
       {state.statusText}
     </span>
+  );
+}
+
+/** The place of a switch whose setting could not be read: its label, why, and Retry. */
+export function UnreadSwitchRow({
+  label,
+  message,
+  onRetry,
+}: {
+  label: string;
+  message: string;
+  onRetry: () => void;
+}) {
+  const layout = useLayout();
+  return (
+    <div className="flex min-h-8 items-center justify-between gap-4">
+      <div className="min-w-0">
+        <p className="text-body-m lg:text-body">{label}</p>
+        <p role="alert" className="text-small text-status-failed">
+          {message}
+        </p>
+      </div>
+      <Button
+        variant="outline"
+        className={layout === "desktop" ? DESKTOP_ROW_ACTION : "h-11 px-3 text-body"}
+        onClick={onRetry}
+      >
+        Retry
+      </Button>
+    </div>
   );
 }
 

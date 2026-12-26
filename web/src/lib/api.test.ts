@@ -529,6 +529,12 @@ const REQUESTS: Record<keyof typeof api, ClientRequest> = {
 
   scanStatus: [() => api.scanStatus(signal), "GET /api/library/scan"],
   startScan: [() => api.startScan(), "POST /api/library/scan"],
+  getLibraryLayout: [() => api.getLibraryLayout(signal), "GET /api/library/layout"],
+  getLibrarySettings: [() => api.getLibrarySettings(signal), "GET /api/library-settings"],
+  updateLibrarySettings: [
+    () => api.updateLibrarySettings(ANY_BODY),
+    `PUT /api/library-settings ${ANY_BODY_SENT}`,
+  ],
 
   getReconcileSettings: [() => api.getReconcileSettings(signal), "GET /api/reconcile-settings"],
   updateReconcileSettings: [

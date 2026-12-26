@@ -6,7 +6,8 @@
 --
 -- No row changes: every stored track starts without its credit. The track
 -- refresh then reads those of the compilations that hold files, a few albums a
--- tick, and every tracklist read from here on stores them at once.
+-- tick; a tracklist read from here on stores the credits of the tracks it
+-- writes, not of every track it lists.
 --
 -- ROLLBACK: an older image does not start on a database that records this
 -- version. Restore the pre-upgrade snapshot, or, with ciderd stopped, run only
