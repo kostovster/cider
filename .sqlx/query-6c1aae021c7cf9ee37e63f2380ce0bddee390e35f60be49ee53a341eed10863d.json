@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tracks\n                       (album_id, mb_id, disc_number, track_number, title, duration_ms, artist_credit)\n                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\n                   ON CONFLICT (album_id, disc_number, track_number) DO NOTHING\n                   RETURNING id AS \"id!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tracks",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "6c1aae021c7cf9ee37e63f2380ce0bddee390e35f60be49ee53a341eed10863d"
+}

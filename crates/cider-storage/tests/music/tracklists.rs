@@ -52,6 +52,7 @@ fn edition_track(disc_number: u16, track_number: u16, optional: bool) -> Edition
         track_number,
         title: format!("Track {disc_number}-{track_number}"),
         duration_ms: None,
+        artist_credit: None,
         optional,
     }
 }
@@ -193,6 +194,7 @@ fn adoption(file_id: i64, from_track_id: i64, folder: &str, source: SourceTrack)
 fn planned(album_id: i64, number: u16, title: &str, adopt: Option<FileAdoption>) -> PlannedTrack {
     PlannedTrack {
         track: new_track(album_id, Some(RECORDING_2), 1, number, title),
+        artist_credit: None,
         adopt,
     }
 }

@@ -71,6 +71,8 @@ pub struct TrackUpdate {
 pub struct PlannedTrack {
     /// The track to insert; its `album_id` is the album being filled.
     pub track: NewTrack,
+    /// The artists MusicBrainz credits it to, never empty, when known.
+    pub artist_credit: Option<String>,
     /// The file to move onto the new track, when one belongs to it.
     pub adopt: Option<FileAdoption>,
 }
@@ -118,6 +120,8 @@ pub struct EditionTrack {
     pub title: String,
     /// Length in milliseconds, when known.
     pub duration_ms: Option<i64>,
+    /// The artists MusicBrainz credits it to, never empty, when known.
+    pub artist_credit: Option<String>,
     /// Whether the track has no counterpart on the album's standard edition,
     /// so it is inserted [`EditionExtra::Optional`].
     pub optional: bool,
@@ -131,14 +135,16 @@ impl EditionTrack {
         let edition_extra = self.optional.then_some(EditionExtra::Optional.as_str());
         sqlx::query!(
             "INSERT INTO tracks
-                 (album_id, mb_id, disc_number, track_number, title, duration_ms, edition_extra)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                 (album_id, mb_id, disc_number, track_number, title, duration_ms, artist_credit,
+                  edition_extra)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             album_id,
             mb_id,
             disc_number,
             track_number,
             self.title,
             self.duration_ms,
+            self.artist_credit,
             edition_extra,
         )
         .execute(&mut *conn)
@@ -151,7 +157,7 @@ impl EditionTrack {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptTrack {
     pub id: i64,
-    /// Its place, recording and title on the new edition.
+    /// Its place, recording, title and credit on the new edition.
     pub to: EditionTrack,
 }
 
@@ -167,10 +173,10 @@ impl KeptTrack {
         sqlx::query!(
             "UPDATE tracks
                 SET mb_id = ?2, disc_number = ?3, track_number = ?4, title = ?5,
-                    duration_ms = ?6,
-                    edition_extra = CASE WHEN NOT ?7 THEN NULL
-                                         WHEN edition_extra = ?8 THEN ?8
-                                         ELSE ?9 END
+                    duration_ms = ?6, artist_credit = ?7,
+                    edition_extra = CASE WHEN NOT ?8 THEN NULL
+                                         WHEN edition_extra = ?9 THEN ?9
+                                         ELSE ?10 END
               WHERE id = ?1",
             self.id,
             mb_id,
@@ -178,6 +184,7 @@ impl KeptTrack {
             track_number,
             self.to.title,
             self.to.duration_ms,
+            self.to.artist_credit,
             self.to.optional,
             wanted,
             optional,
@@ -810,8 +817,8 @@ impl<'a> TrackRepo<'a> {
             let track_number = u16_to_i64(plan.track.track_number);
             let inserted = sqlx::query_scalar!(
                 r#"INSERT INTO tracks
-                       (album_id, mb_id, disc_number, track_number, title, duration_ms)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                       (album_id, mb_id, disc_number, track_number, title, duration_ms, artist_credit)
+                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                    ON CONFLICT (album_id, disc_number, track_number) DO NOTHING
                    RETURNING id AS "id!: i64""#,
                 album_id,
@@ -820,6 +827,7 @@ impl<'a> TrackRepo<'a> {
                 track_number,
                 plan.track.title,
                 plan.track.duration_ms,
+                plan.artist_credit,
             )
             .fetch_optional(&mut *tx)
             .await?;

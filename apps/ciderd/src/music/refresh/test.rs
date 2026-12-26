@@ -2807,6 +2807,133 @@ async fn ensure_album_tracks_populates_a_track_less_album_and_stamps_it() {
     );
 }
 
+fn credited(number: u16, title: &str, recording: &str, credit: &str) -> TrackMetadata {
+    TrackMetadata {
+        artist_credit: credit.to_owned(),
+        ..recorded(1, number, title, recording)
+    }
+}
+
+// Each track's number with the credit stored for it, in slot order.
+async fn stored_credits(storage: &Storage, album_id: i64) -> Vec<(u16, Option<String>)> {
+    let mut credits = storage
+        .tracks()
+        .artist_credits(album_id)
+        .await
+        .expect("the credits read");
+    storage
+        .tracks()
+        .by_album(album_id)
+        .await
+        .expect("the tracks read")
+        .into_iter()
+        .map(|track| (track.track_number, credits.remove(&track.id)))
+        .collect()
+}
+
+fn credit(name: &str) -> Option<String> {
+    Some(name.to_owned())
+}
+
+#[tokio::test]
+async fn a_tick_stores_the_credit_of_each_track_it_adds() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album_ids = seed_artist(&storage, &[(ALBUM_RG, true), (ALBUM_RG_2, true)]).await;
+    store_tracks(
+        &storage,
+        album_ids[1],
+        &[(1, 1, "Speak to Me", REC_1), (1, 3, "Time", REC_3)],
+    )
+    .await;
+    let provider = FakeMusicMetadataProvider::new()
+        .with_tracks(
+            &mbid(ALBUM_RG),
+            vec![
+                credited(1, "Dogs", NEW_1, "Artist A feat. Artist B"),
+                credited(2, "Sheep", NEW_2, " "),
+            ],
+        )
+        .with_tracks(
+            &mbid(ALBUM_RG_2),
+            vec![
+                credited(1, "Speak to Me", REC_1, "Artist A"),
+                credited(2, "Breathe", REC_2, "Artist B"),
+                credited(3, "Time", REC_3, "Artist C"),
+            ],
+        );
+
+    refresh_once(&storage, &provider, &NoopLibraryPublisher, at(10_000)).await;
+
+    assert_eq!(
+        (
+            vec![(1, credit("Artist A feat. Artist B")), (2, None)],
+            vec![(1, None), (2, credit("Artist B")), (3, None)],
+        ),
+        (
+            stored_credits(&storage, album_ids[0]).await,
+            stored_credits(&storage, album_ids[1]).await,
+        ),
+        "a filled album stores its tracks' credits, a blank one as none; a refill stores that \
+         of the track it adds",
+    );
+}
+
+#[tokio::test]
+async fn an_adoption_stores_the_credits_of_the_edition_it_gives_an_album() {
+    const RELEASE: &str = "24036e7c-ef22-40db-a688-d30f2b9f4b44";
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album_ids = seed_artist(&storage, &[(ALBUM_RG, true), (ALBUM_RG_2, true)]).await;
+    let listing = vec![
+        credited(1, "Devil", REC_1, "Artist A"),
+        credited(2, "Showdown", REC_2, "Artist B"),
+    ];
+    let provider = FakeMusicMetadataProvider::new()
+        .with_tracks(&mbid(ALBUM_RG), listing.clone())
+        .with_tracks(&mbid(ALBUM_RG_2), listing);
+    // The second album lists another release, so the adoption rewrites it to
+    // the standard edition.
+    storage
+        .tracks()
+        .populate_edition(
+            album_ids[1],
+            &AlbumEdition::Release(mbid(RELEASE)),
+            &[EditionTrack {
+                mb_id: Some(mbid(REC_1)),
+                disc_number: 1,
+                track_number: 1,
+                title: "Devil".to_owned(),
+                duration_ms: None,
+                artist_credit: None,
+                optional: false,
+            }],
+            at(5_000),
+        )
+        .await
+        .expect("the scan fills the album from the release");
+
+    let mut stored = Vec::new();
+    for (album_id, release_group) in [(album_ids[0], ALBUM_RG), (album_ids[1], ALBUM_RG_2)] {
+        let album = storage
+            .albums()
+            .by_id(album_id)
+            .await
+            .expect("album lookup")
+            .expect("the album");
+        super::ensure_album_tracks(&storage, &provider, &album, &mbid(release_group), &[])
+            .await
+            .expect("the album's tracks are read and written")
+            .expect("the provider answers");
+        stored.push(stored_credits(&storage, album_id).await);
+    }
+
+    assert_eq!(
+        vec![vec![(1, credit("Artist A")), (2, credit("Artist B"))]; 2],
+        stored,
+        "a track-less album stores the edition's credits, and so does a rewritten one, on the \
+         track it keeps as on the one it adds",
+    );
+}
+
 // A track refresh that fills the album while a scan adoption lists its
 // editions wins: the adoption writes nothing over it and stamps nothing.
 #[tokio::test]
@@ -2876,6 +3003,7 @@ async fn a_refresh_reads_an_album_from_the_release_the_scan_filled_it_from() {
             track_number: entry.track_number,
             title: entry.title.clone(),
             duration_ms: entry.duration_ms,
+            artist_credit: None,
             optional: false,
         })
         .collect();

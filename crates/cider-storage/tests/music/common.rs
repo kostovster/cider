@@ -396,6 +396,7 @@ pub fn edition_at(number: u16, title: &str, optional: bool) -> EditionTrack {
         track_number: number,
         title: title.to_owned(),
         duration_ms: None,
+        artist_credit: None,
         optional,
     }
 }

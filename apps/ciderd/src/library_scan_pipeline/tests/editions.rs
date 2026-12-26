@@ -255,6 +255,7 @@ async fn store_album(
                 track_number,
                 title: listed["title"].as_str().expect("a title").to_owned(),
                 duration_ms: listed["length"].as_i64(),
+                artist_credit: None,
                 optional: false,
             });
         }
