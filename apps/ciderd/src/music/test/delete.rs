@@ -1,11 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
 
 use cider_api::music_routes::port::ArtistLibrary;
-use cider_core::{MbId, ReleaseType};
+use cider_api::test_util::{bearer, drop_once_gone, json_request, seed_admin_key};
+use cider_api::ws::{LibraryAction, LibraryChange};
+use cider_api::{EventHub, RouterDeps, ServerEvent, build_router};
+use cider_core::{MbId, MediaType, ReleaseType};
 use cider_import::ImportError;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{NewAlbum, NewArtist, NewTrack, Storage};
@@ -575,8 +579,13 @@ async fn delete_album_unknown_is_album_not_found() {
     storage.close().await;
 }
 
-// A library whose one album holds a file at `old`, and a holder of the adoption
-// turn that moves that file to `new`, disk and row, as a delete waits for it.
+#[derive(Debug, PartialEq, Eq)]
+struct Deleted {
+    waited: bool,
+    files: Vec<PathBuf>,
+    rows: usize,
+}
+
 struct MovedWhileWaiting {
     storage: Storage,
     collaborators: Arc<MusicCollaborators>,
@@ -615,8 +624,7 @@ impl MovedWhileWaiting {
         }
     }
 
-    // Whether the delete waited for the turn, then the files left on disk and rows.
-    async fn delete<F>(&self, delete: F) -> (bool, Vec<PathBuf>, usize)
+    async fn delete<F>(&self, delete: F) -> Deleted
     where
         F: Future<Output = Result<(), ImportError>> + Send + 'static,
     {
@@ -639,20 +647,24 @@ impl MovedWhileWaiting {
             .await
             .expect("the delete joins")
             .expect("the delete runs");
-        (
+        Deleted {
             waited,
-            [&self.old, &self.new]
+            files: [&self.old, &self.new]
                 .into_iter()
                 .filter(|path| path.exists())
                 .cloned()
                 .collect(),
-            self.storage
-                .track_files()
-                .all_paths()
-                .await
-                .expect("the rows read")
-                .len(),
-        )
+            rows: self.rows().await,
+        }
+    }
+
+    async fn rows(&self) -> usize {
+        self.storage
+            .track_files()
+            .all_paths()
+            .await
+            .expect("the rows read")
+            .len()
     }
 
     async fn move_file(&self) {
@@ -689,7 +701,11 @@ async fn an_album_delete_removes_a_file_moved_while_it_waited_for_the_turn() {
         .await;
 
     assert_eq!(
-        (true, Vec::new(), 0),
+        Deleted {
+            waited: true,
+            files: Vec::new(),
+            rows: 0,
+        },
         left,
         "the delete waits, reads the file where it lies now and removes it with its row",
     );
@@ -705,7 +721,11 @@ async fn an_artist_delete_removes_a_file_moved_while_it_waited_for_the_turn() {
         .await;
 
     assert_eq!(
-        (true, Vec::new(), 0),
+        Deleted {
+            waited: true,
+            files: Vec::new(),
+            rows: 0,
+        },
         left,
         "the delete waits, reads the file where it lies now and removes it with its row",
     );
@@ -720,5 +740,67 @@ async fn a_delete_that_keeps_the_files_waits_for_no_turn() {
         .delete(async move { collaborators.delete_album(album_id, false).await })
         .await;
 
-    assert_eq!((false, vec![moved.old.clone()], 0), left);
+    assert_eq!(
+        Deleted {
+            waited: false,
+            files: vec![moved.old.clone()],
+            rows: 0,
+        },
+        left,
+    );
+}
+
+#[tokio::test]
+async fn a_title_delete_whose_request_is_dropped_once_the_files_went_deletes_the_rows() {
+    let mut told = Vec::new();
+    let mut expected = Vec::new();
+    for artist_whole in [false, true] {
+        let library = MovedWhileWaiting::new().await;
+        let key = seed_admin_key(&library.storage).await;
+        let hub = EventHub::new();
+        let mut frames = hub.subscribe();
+        let (router, _token) = build_router(RouterDeps {
+            artists: Some(library.collaborators.clone()),
+            events: hub,
+            ..RouterDeps::for_tests(library.storage.clone())
+        });
+        let (uri, action) = if artist_whole {
+            (
+                format!("/api/artists/{}?delete_files=true", library.artist_id),
+                LibraryAction::Removed,
+            )
+        } else {
+            (
+                format!("/api/albums/{}?delete_files=true", library.album_id),
+                LibraryAction::Changed,
+            )
+        };
+
+        let request = json_request("DELETE", &uri, &[bearer(&key)], None);
+        drop_once_gone(&router, request, &library.old).await;
+
+        let frame = tokio::time::timeout(Duration::from_secs(10), frames.recv())
+            .await
+            .expect("a frame is sent")
+            .expect("the hub is open");
+        told.push((
+            frame,
+            library.rows().await,
+            album_present(&library.storage, library.album_id).await,
+        ));
+        expected.push((
+            ServerEvent::LibraryUpdate(LibraryChange::new(
+                MediaType::Music,
+                action,
+                library.artist_id,
+            )),
+            0,
+            false,
+        ));
+    }
+
+    assert_eq!(
+        expected, told,
+        "the rows go with their files, and open pages are told",
+    );
 }
