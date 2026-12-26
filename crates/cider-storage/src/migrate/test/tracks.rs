@@ -2,11 +2,11 @@ use tempfile::TempDir;
 
 use crate::pool::Pool;
 
-use super::super::MIGRATOR;
+use super::super::{MIGRATOR, run};
 use super::{
-    PRE_FILE_GRAB_LINK_VERSION, apply_through_version, fk_check_is_empty, insert_file,
-    insert_track, migrated_pool, query_plan, seed_album, seed_artist, seed_track_library,
-    track_tuples,
+    PRE_FILE_GRAB_LINK_VERSION, applied_versions, apply_through_version, fk_check_is_empty,
+    insert_file, insert_track, migrated_pool, query_plan, run_soft_rollback, schema_objects,
+    seed_album, seed_artist, seed_track_library, soft_rollback_through, track_tuples,
 };
 
 // Migration 0075: `tracks.mb_id` is the MusicBrainz *recording* id and
@@ -501,6 +501,62 @@ async fn s2_0075_the_schema_guard_refuses_an_extra_index_trigger_or_referrer() {
         "an extra index, a trigger on a rebuilt table, or another table referencing \
              tracks must each fail 0075 on the schema-shape guard",
     );
+}
+
+// Migration 0137: a track stores the artists MusicBrainz credits it to
+// (`tracks.artist_credit`), NULL where they are not known.
+
+const TRACK_ARTIST_CREDIT_VERSION: i64 = 137;
+
+#[tokio::test]
+async fn a_track_s_artist_credit_comes_and_goes_and_every_track_stays() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, TRACK_ARTIST_CREDIT_VERSION - 1).await;
+    seed_track_library(&pool).await;
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+    let rows = (
+        track_tuples(&pool).await,
+        track_file_tuples(&pool).await,
+        track_history_tuples(&pool).await,
+    );
+
+    run(&pool).await.expect("0137 applies");
+    let credits: Vec<Option<String>> = sqlx::query_scalar("SELECT artist_credit FROM tracks")
+        .fetch_all(pool.read())
+        .await
+        .expect("the credits read");
+    let mut taken = Vec::new();
+    for credit in ["Artist A feat. Artist B", ""] {
+        taken.push(
+            sqlx::query("UPDATE tracks SET artist_credit = ?1")
+                .bind(credit)
+                .execute(pool.write())
+                .await
+                .is_ok(),
+        );
+    }
+    let oldest = u32::try_from(TRACK_ARTIST_CREDIT_VERSION).expect("a version is small");
+    run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+
+    assert_eq!(
+        (vec![None; rows.0.len()], vec![true, false], earlier, rows),
+        (
+            credits,
+            taken,
+            (applied_versions(&pool).await, schema_objects(&pool).await),
+            (
+                track_tuples(&pool).await,
+                track_file_tuples(&pool).await,
+                track_history_tuples(&pool).await,
+            ),
+        ),
+        "every stored track starts with no credit, an empty one is refused, and the rollback \
+             drops the column alone",
+    );
+    pool.close().await;
 }
 
 async fn pre_track_rebuild_pool(dir: &TempDir) -> Pool {

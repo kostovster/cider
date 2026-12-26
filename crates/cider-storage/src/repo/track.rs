@@ -9,7 +9,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cider_core::{AlbumEdition, EditionExtra, MbId, Track};
+use cider_core::{AlbumEdition, EditionExtra, MbId, Track, VARIOUS_ARTISTS_MBID};
 use jiff::Timestamp;
 use sqlx::SqliteConnection;
 
@@ -692,6 +692,79 @@ impl<'a> TrackRepo<'a> {
             .await
             .map(|done| done.rows_affected())
             .map_err(StorageError::from)
+    }
+
+    /// The artists MusicBrainz credits each track of `album_id` to, keyed by
+    /// track id; a track whose credit is not known has no entry.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn artist_credits(
+        &self,
+        album_id: i64,
+    ) -> Result<HashMap<i64, String>, StorageError> {
+        let rows = sqlx::query!(
+            r#"SELECT id AS "id!: i64", artist_credit AS "artist_credit!: String"
+               FROM tracks WHERE album_id = ?1 AND artist_credit IS NOT NULL"#,
+            album_id,
+        )
+        .fetch_all(self.pool.read())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| (row.id, row.artist_credit))
+            .collect())
+    }
+
+    /// The albums of Various Artists that hold a file on a track whose credit
+    /// is not known, by id.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn compilations_without_credits(&self) -> Result<Vec<i64>, StorageError> {
+        sqlx::query_scalar!(
+            r#"SELECT DISTINCT t.album_id AS "album_id!: i64"
+                 FROM tracks t
+                 JOIN albums a ON a.id = t.album_id
+                 JOIN artists r ON r.id = a.artist_id
+                WHERE r.mb_id = ?1 AND t.artist_credit IS NULL
+                  AND EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id)
+                ORDER BY t.album_id"#,
+            VARIOUS_ARTISTS_MBID,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    /// Give each track of `album_id` that `credits` names by its id and that
+    /// stores no credit the credit named, in one transaction, answering how many
+    /// it gave one; a stored credit is never changed.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure, an empty credit included;
+    /// nothing is written then.
+    pub async fn fill_artist_credits(
+        &self,
+        album_id: i64,
+        credits: &HashMap<i64, String>,
+    ) -> Result<u64, StorageError> {
+        let mut tx = self.pool.begin_immediate().await?;
+        let mut filled = 0;
+        for (track_id, credit) in credits {
+            filled += sqlx::query!(
+                "UPDATE tracks SET artist_credit = ?3
+                  WHERE id = ?1 AND album_id = ?2 AND artist_credit IS NULL",
+                track_id,
+                album_id,
+                credit,
+            )
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        }
+        tx.commit().await?;
+        Ok(filled)
     }
 
     /// Delete a track by id with its files and history, in one transaction that
