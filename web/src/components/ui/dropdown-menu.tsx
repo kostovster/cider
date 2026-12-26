@@ -7,7 +7,7 @@
 // ("default" | "destructive"), sidebar-accent focus and status-failed-soft destructive focus.
 // A future `shadcn add dropdown-menu` would overwrite these — review before
 // accepting.
-import * as React from "react";
+import type * as React from "react";
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";

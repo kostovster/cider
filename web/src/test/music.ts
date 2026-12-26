@@ -31,8 +31,6 @@ export function stubWidth(width: number): void {
     onchange: null,
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
-    addListener: () => undefined,
-    removeListener: () => undefined,
     dispatchEvent: () => false,
   }));
 }
