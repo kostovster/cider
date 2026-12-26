@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 
 import { MOVIES_FOLDER, SEVERANCE, stubLists } from "@/test/add-title";
+import { holdClosing } from "@/test/closing";
 import {
   expectAt,
   field,
@@ -117,5 +118,66 @@ describe("CommandPalette, a row that adds", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(useUiStore.getState().addTitleModal).toEqual({ step: "add", pick });
     expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/movies$/);
+  });
+});
+
+describe("CommandPalette closing while an add runs", () => {
+  async function endAddAsItCloses(stub: (answered: Promise<void>) => void) {
+    stubLists();
+    stubTmdb([SILO]);
+    let release: () => void = () => {};
+    stub(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    holdClosing();
+    const { user } = await askTmdbByKey("silo");
+    const palette = screen.getByRole("dialog", { name: "Command palette" });
+    await user.click(screen.getByRole("option", { name: /Add$/ }));
+    await screen.findByRole("option", { name: /Adding…$/ });
+
+    await user.keyboard("{Escape}");
+    expect(palette).toHaveAttribute("data-state", "closed");
+    release();
+    return palette;
+  }
+
+  it("opens no page, and says in a notice that the title was added", async () => {
+    await endAddAsItCloses(stubAdd);
+
+    expect(await screen.findByText("Added “Silo”, searching now")).toBeInTheDocument();
+    expect(screen.getByTestId("location")).toHaveTextContent(/^\/admin\/movies$/);
+  });
+
+  it("says a refusal in a notice", async () => {
+    await endAddAsItCloses((answered) =>
+      server.use(
+        http.post("/api/movies", async () => {
+          await answered;
+          return apiError(502, "upstream", "TMDB did not answer.");
+        }),
+      ),
+    );
+
+    await waitFor(() =>
+      expect(document.querySelector("[data-sonner-toast]")).toHaveTextContent(
+        "TMDB did not answer.",
+      ),
+    );
+  });
+
+  it("asks nothing", async () => {
+    const palette = await endAddAsItCloses((answered) =>
+      server.use(
+        http.get("/api/root-folders", async () => {
+          await answered;
+          return HttpResponse.json([MOVIES_FOLDER, { ...MOVIES_FOLDER, id: 8 }]);
+        }),
+      ),
+    );
+
+    expect(await within(palette).findByText("Add")).toBeInTheDocument();
+    expect(useUiStore.getState().addTitleModal).toBeNull();
   });
 });
