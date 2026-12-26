@@ -171,6 +171,28 @@ async fn what_came_to_an_old_place_since_is_no_leftover() {
 }
 
 #[tokio::test]
+async fn an_old_name_another_song_is_recorded_under_is_no_leftover() {
+    let shelf = Shelf::new().await;
+    let album = swim(&shelf).await;
+    shelf.tidy(&album).await;
+    let old = "Caribou/Swim/01.flac";
+    std::fs::create_dir_all(shelf.path("Caribou/Swim")).expect("mkdir");
+    std::fs::hard_link(
+        shelf.path("Caribou/Swim (2010)/01 - Odessa.flac"),
+        shelf.path(old),
+    )
+    .expect("the same file under its old name");
+    let other = shelf.album(album.artist_id, "Andorra", 2007).await;
+    let track = shelf.track(&other, 1, 1, "Melody Day").await;
+    shelf.record(track, old).await;
+    let before = shelf.state().await;
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
+
+    assert_eq!(before, shelf.state().await);
+}
+
+#[tokio::test]
 async fn an_album_whose_rows_changed_since_its_plan_stays_until_the_next_turn() {
     let shelf = Shelf::new().await;
     let album = swim(&shelf).await;

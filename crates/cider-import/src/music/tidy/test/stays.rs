@@ -7,7 +7,8 @@ use tempfile::TempDir;
 
 use super::super::planning::{Plan, Planned};
 use super::super::{
-    LibraryFolders, Names, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album, carry_out,
+    LibraryFolders, Names, StayReason, Staying, Tidied, TidiedAlbum, album as tidy_album,
+    carry_out, preview,
 };
 use super::shelf::{IN_PLACE, Shelf, moved};
 
@@ -29,16 +30,26 @@ async fn swim(shelf: &Shelf) -> Album {
     album
 }
 
-// Tidies the album, checks that it stays for `reason` about its old folder and
-// that nothing of it, on disk or on record, changed.
+// Tidies the album, checks that it stays for `reason` about its old folder, as
+// the preview said, and that nothing of it, on disk or on record, changed.
 async fn assert_stays(shelf: &Shelf, album: &Album, reason: StayReason) {
     let before = (
         shelf.files(),
         shelf.subfolders(),
         shelf.recorded(album).await,
     );
+    let expected = shelf.stays(OLD, reason);
+    let foreseen: Vec<Tidied> = preview(&shelf.storage, &shelf.folders().await)
+        .await
+        .expect("the preview")
+        .stays
+        .into_iter()
+        .filter(|staying| staying.album_id == album.id)
+        .map(|staying| Tidied::Stays(staying.staying))
+        .collect();
 
-    assert_eq!(shelf.stays(OLD, reason), shelf.tidy(album).await);
+    assert_eq!(vec![expected.outcome.clone()], foreseen);
+    assert_eq!(expected, shelf.tidy(album).await);
 
     let after = (
         shelf.files(),
