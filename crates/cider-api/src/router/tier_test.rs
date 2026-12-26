@@ -4,6 +4,7 @@ use axum::Router;
 use axum::http::{Request, StatusCode};
 use cider_core::Role;
 use cider_storage::Storage;
+use serde_json::{Value, json};
 
 use crate::openapi::OPENAPI_JSON;
 use crate::test_util::{
@@ -48,6 +49,22 @@ impl Tier {
             Self::AdminSession => matches!(caller, Caller::AdminSession),
             Self::Operator => matches!(caller, Caller::AdminSession | Caller::AdminKey),
         }
+    }
+
+    // How the document states a tier's sign-in: the credentials it takes, each
+    // enough by itself, or one empty requirement where it asks for none.
+    fn stated(self) -> Value {
+        if self.admits(Caller::Nobody) {
+            return json!([{}]);
+        }
+        [
+            (Caller::AdminKey, "api_key"),
+            (Caller::AdminSession, "session_cookie"),
+        ]
+        .into_iter()
+        .filter(|(caller, _scheme)| self.admits(*caller))
+        .map(|(_caller, scheme)| json!({ scheme: [] }))
+        .collect()
     }
 }
 
@@ -105,6 +122,18 @@ async fn every_documented_route_is_served_to_its_tier_alone() {
     }
     assert_eq!(5, tiers.len(), "the document holds routes of every tier");
     storage.close().await;
+}
+
+#[test]
+fn every_operation_states_the_sign_in_its_tier_takes() {
+    for (method, path) in documented() {
+        let operation = &OPENAPI_JSON["paths"][&path][method.to_lowercase()];
+        let stated = operation
+            .get("security")
+            .unwrap_or(&OPENAPI_JSON["security"]);
+        let tier = Tier::of(&path);
+        assert_eq!(tier.stated(), *stated, "{method} {path} is {tier:?}");
+    }
 }
 
 fn documented() -> Vec<(String, String)> {
