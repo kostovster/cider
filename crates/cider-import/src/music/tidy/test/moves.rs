@@ -4,8 +4,10 @@ use std::os::unix::ffi::OsStrExt as _;
 
 use cider_core::{Album, ReleaseType};
 use cider_storage::LeftBy;
+use cider_storage::test_util::at;
 use cider_test_support::media_files::{self, AudioTags};
 
+use super::super::{LibraryFolders, album as tidy_album};
 use super::shelf::{IN_PLACE, Shelf, moved, named};
 
 const FIRST_RELEASE: &str = "eab4437c-b427-35ed-8cc6-60d364038b2f";
@@ -315,6 +317,51 @@ async fn files_in_a_folder_two_albums_share_wait_for_the_last_to_leave() {
 }
 
 #[tokio::test]
+async fn a_library_folder_inside_the_folder_an_album_leaves_is_no_part_of_it() {
+    for usable in [false, true] {
+        let shelf = Shelf::new().await;
+        let album = swim(&shelf, "Caribou/Swim").await;
+        shelf.file("Caribou/Swim/cover.jpg", b"art");
+        let air = shelf.artist("Air").await;
+        let moon = shelf.album(air, "Moon Safari", 1998).await;
+        let recorded = "Caribou/Swim/Archive/Air/Moon Safari (1998)/01 - La Femme.flac";
+        shelf.song(&moon, 1, "La Femme", recorded).await;
+        for other in ["scan.jpg", "Air/Moon Safari (1998)/02 Unknown.flac"] {
+            shelf.file(
+                &format!("Caribou/Swim/Archive/{other}"),
+                b"another folder's",
+            );
+        }
+        let archive = shelf.library_folder("Caribou/Swim/Archive").await;
+        let mut open = vec![shelf.root.clone()];
+        open.extend(usable.then_some(archive));
+        let folders = LibraryFolders::judge(&shelf.storage, &open)
+            .await
+            .expect("the folders");
+
+        let tidied = tidy_album(&shelf.storage, &folders, &album, at(9_000))
+            .await
+            .expect("the album is tidied");
+
+        assert_eq!(
+            (
+                moved(2, 1),
+                named(&[
+                    "Caribou/Swim (2010)/01 - Odessa.flac",
+                    "Caribou/Swim (2010)/02 - Sun.flac",
+                    "Caribou/Swim (2010)/cover.jpg",
+                    "Caribou/Swim/Archive/Air/Moon Safari (1998)/01 - La Femme.flac",
+                    "Caribou/Swim/Archive/Air/Moon Safari (1998)/02 Unknown.flac",
+                    "Caribou/Swim/Archive/scan.jpg",
+                ]),
+            ),
+            (tidied, shelf.names()),
+            "the inner folder is usable: {usable}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn new_names_in_the_right_folder_move_nothing_else_and_mind_no_unknown_song() {
     let shelf = Shelf::new().await;
     let album = swim(&shelf, "Caribou/Swim (2010)").await;
@@ -521,6 +568,26 @@ async fn an_album_alone_in_a_folder_of_its_own_keeps_it_as_same_named_albums_com
         shelf.tidy(&marked).await,
         "alone, a new download's folder would carry no mark",
     );
+}
+
+#[tokio::test]
+async fn songs_in_a_library_folder_inside_an_album_s_own_folder_do_not_share_it() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Phuturistix").await;
+    let own = "Phuturistix/Feel It Out (2003)";
+    let release = async |kind| shelf.release(artist, "Feel It Out", 2003, kind, None).await;
+    let album = release(ReleaseType::Album).await;
+    let _same_named = release(ReleaseType::Single).await;
+    shelf
+        .song(&album, 1, "Cohiba", &format!("{own}/01 - Cohiba.flac"))
+        .await;
+    let other = shelf.album(artist, "Breathe Some Light", 2008).await;
+    shelf
+        .song(&other, 1, "Intro", &format!("{own}/Archive/01.flac"))
+        .await;
+    shelf.library_folder(&format!("{own}/Archive")).await;
+
+    assert_eq!(IN_PLACE, shelf.tidy(&album).await);
 }
 
 #[tokio::test]

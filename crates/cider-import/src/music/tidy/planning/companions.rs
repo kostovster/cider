@@ -9,7 +9,6 @@ use super::{COUNTERS, NoMoves, Planning, Song};
 use crate::fs::contents::FolderEntry;
 use crate::fs::delete::Duplicate;
 use crate::fs::{self, FileIdentity, FileOpError};
-use crate::landing;
 use crate::music::partial;
 use crate::music::relocation::Companion;
 use crate::music::tidy::{Names, StayReason};
@@ -73,14 +72,10 @@ impl Planning<'_> {
         old: &Path,
         identities: &BTreeMap<PathBuf, FileIdentity>,
     ) -> Result<LeftFolder, NoMoves> {
-        let under = self
-            .storage
-            .track_files()
-            .recorded_under(&landing::display(old))
-            .await?;
+        let under = self.recorded_under(old).await?;
         let shared = under.iter().any(|file| file.album_id != self.album.id);
         let known: BTreeSet<&Path> = under.iter().map(|file| Path::new(&file.path)).collect();
-        let entries = fs::contents::contents(old)
+        let entries = fs::contents::contents(old, self.folders.all.clone())
             .await
             .map_err(|err| self.unreadable(&err))?;
         let mut left = LeftFolder {
@@ -192,10 +187,11 @@ impl CompanionNames<'_> {
             .map(Path::to_path_buf)
             .collect();
         on_the_way.reverse();
-        if on_the_way
-            .iter()
-            .any(|folder| self.songs.contains(folder) || self.given.contains_key(folder))
-        {
+        if on_the_way.iter().any(|folder| {
+            self.songs.contains(folder)
+                || self.given.contains_key(folder)
+                || self.planning.folders.all.contains(folder)
+        }) {
             return Err(held());
         }
         self.planning.all_folders(on_the_way).await?;

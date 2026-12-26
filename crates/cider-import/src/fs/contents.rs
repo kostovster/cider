@@ -12,19 +12,23 @@ pub struct FolderEntry {
     pub identity: FileIdentity,
 }
 
-/// Every entry below `folder` that is no folder, by path, the files a desktop
-/// system leaves behind left out; a symbolic link is listed, never entered.
+/// Every entry below `folder` that is no folder, by path, but the files a
+/// desktop system leaves behind and what lies in one of the `library` folders
+/// below it; a symbolic link is listed, never entered.
 ///
 /// # Errors
 /// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when `folder` or a
 /// folder below it cannot be read, [`FileOpError::Task`] when the blocking task
 /// did not complete.
-pub async fn contents(folder: &Path) -> Result<Vec<FolderEntry>, FileOpError> {
+pub async fn contents(
+    folder: &Path,
+    library: Vec<PathBuf>,
+) -> Result<Vec<FolderEntry>, FileOpError> {
     let top = folder.to_path_buf();
-    fs::blocking(folder, move || contents_blocking(top)).await
+    fs::blocking(folder, move || contents_blocking(top, &library)).await
 }
 
-fn contents_blocking(top: PathBuf) -> Result<Vec<FolderEntry>, FileOpError> {
+fn contents_blocking(top: PathBuf, library: &[PathBuf]) -> Result<Vec<FolderEntry>, FileOpError> {
     let mut found = Vec::new();
     let mut folders = vec![top];
     while let Some(folder) = folders.pop() {
@@ -32,6 +36,9 @@ fn contents_blocking(top: PathBuf) -> Result<Vec<FolderEntry>, FileOpError> {
         for entry in std::fs::read_dir(&folder).map_err(unread)? {
             let entry = entry.map_err(unread)?;
             let path = entry.path();
+            if library.contains(&path) {
+                continue;
+            }
             let meta = entry
                 .metadata()
                 .map_err(|err| FileOpError::from_io(&path, err))?;
@@ -86,7 +93,7 @@ mod test {
     use crate::fs::test::write;
 
     #[tokio::test]
-    async fn a_folder_lists_what_lies_at_any_depth_but_system_files() {
+    async fn a_folder_lists_what_lies_at_any_depth_but_system_files_and_library_folders() {
         let folder = TempDir::new().expect("folder");
         for below in [
             "02.flac",
@@ -95,13 +102,15 @@ mod test {
             ".DS_Store",
             "Scans/THUMBS.DB",
             "desktop.ini",
+            "Archive/Artist/03.flac",
         ] {
             write(&folder.path().join(below), b"bytes");
         }
         std::os::unix::fs::symlink(folder.path().join("Scans"), folder.path().join("linked"))
             .expect("symlink");
+        let library = vec![folder.path().join("Archive"), folder.path().to_path_buf()];
 
-        let listed: Vec<(String, bool)> = contents(folder.path())
+        let listed: Vec<(String, bool)> = contents(folder.path(), library)
             .await
             .expect("the folder reads")
             .into_iter()
@@ -124,7 +133,9 @@ mod test {
             listed,
         );
         assert!(
-            contents(&folder.path().join("gone")).await.is_err(),
+            contents(&folder.path().join("gone"), Vec::new())
+                .await
+                .is_err(),
             "a folder that is not there is an error, never an empty one",
         );
     }

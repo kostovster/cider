@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Album, Artist, FileTitle, MediaType, ReleaseType, SlotTitle, Track, TrackFile};
-use cider_storage::{Storage, StorageError};
+use cider_storage::{RecordedUnder, Storage, StorageError};
 
 use super::{LibraryFolders, Names, StayReason, Staying};
 use crate::error::ImportError;
@@ -254,11 +254,23 @@ impl Planning<'_> {
     }
 
     async fn uses_alone(&self, folder: &Path) -> Result<bool, StorageError> {
-        self.storage
-            .track_files()
-            .recorded_under(&landing::display(folder))
+        self.recorded_under(folder)
             .await
             .map(|under| under.iter().all(|file| file.album_id == self.album.id))
+    }
+
+    // The songs on record below `folder`, but for those of another library
+    // folder that lies in it.
+    async fn recorded_under(&self, folder: &Path) -> Result<Vec<RecordedUnder>, StorageError> {
+        let library_folder = |path: &Path| place::root_of(path, &self.folders.all);
+        let own = library_folder(folder);
+        let mut under = self
+            .storage
+            .track_files()
+            .recorded_under(&landing::display(folder))
+            .await?;
+        under.retain(|file| library_folder(Path::new(&file.path)) == own);
+        Ok(under)
     }
 
     async fn songs(&self, artist: &Artist, tracks: &[Track]) -> Result<Vec<Song>, NoMoves> {
@@ -476,9 +488,7 @@ impl Planning<'_> {
     }
 
     async fn recorded_in(&self, folder: &Path) -> Result<BTreeSet<PathBuf>, StorageError> {
-        self.storage
-            .track_files()
-            .recorded_under(&landing::display(folder))
+        self.recorded_under(folder)
             .await
             .map(|under| under.into_iter().map(|file| file.path.into()).collect())
     }

@@ -180,6 +180,14 @@ impl Shelf {
                 .is_some_and(Path::is_dir)
     }
 
+    // Puts another music folder on record, inside the shelf's own.
+    pub async fn library_folder(&self, below: &str) -> PathBuf {
+        let path = self.path(below);
+        let recorded = path.display().to_string();
+        test_util::seed_root_folder(&self.storage, &recorded, MediaType::Music).await;
+        path
+    }
+
     pub async fn folders(&self) -> LibraryFolders {
         LibraryFolders::judge(&self.storage, std::slice::from_ref(&self.root))
             .await
