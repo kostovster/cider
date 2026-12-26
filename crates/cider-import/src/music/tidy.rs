@@ -270,7 +270,8 @@ impl<'run> Run<'run> {
 
     /// Tidy up the next album, read again on its turn of the lock, its moves
     /// dated `at`; `None` once the run is over or stopping. Each album is
-    /// answered once, one that stays only after every album that moves.
+    /// answered once, one that stays only after every album that moves: a run
+    /// that stops before leaves it unanswered.
     ///
     /// # Errors
     /// [`ImportError`] when the album's row cannot be read.
@@ -314,12 +315,14 @@ impl<'run> Run<'run> {
     }
 
     fn next_id(&mut self) -> Option<(usize, i64)> {
-        if self.stopping.load(Ordering::Acquire) && !self.albums.is_empty() {
+        let left = self.albums.len().strict_add(self.waiting.len());
+        if self.stopping.load(Ordering::Acquire) && 0 < left {
             tracing::info!(
-                albums = self.albums.len(),
+                albums = left,
                 "the tidy-up of the music folders is stopped; the next run goes on"
             );
             self.albums.clear();
+            self.waiting.clear();
         }
         self.albums.pop_first()
     }

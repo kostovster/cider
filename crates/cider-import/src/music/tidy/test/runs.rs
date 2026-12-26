@@ -94,6 +94,34 @@ async fn a_run_that_is_stopping_starts_no_album() {
 }
 
 #[tokio::test]
+async fn a_run_that_is_stopping_answers_no_album_that_waits() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let waits = shelf.album(artist, "Swim", 2010).await;
+    shelf.song(&waits, 1, "One", "Caribou/Swim/01.flac").await;
+    shelf.file("Caribou/Swim/02 Unknown.flac", b"unknown");
+    let moves = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(&moves, 1, "One", "Caribou/Andorra/01.flac")
+        .await;
+    let (folders, adoptions) = (shelf.folders().await, AdoptionLock::default());
+    let stopping = AtomicBool::new(false);
+    let mut run = Run::open(&shelf.storage, &folders, &adoptions, &stopping)
+        .await
+        .expect("the run opens");
+
+    let first = run.next_album(at(9_000)).await.expect("the first album");
+    stopping.store(true, Ordering::Release);
+    let second = run.next_album(at(9_000)).await.expect("no album");
+
+    assert_eq!(Some(moves.id), first.map(|turn| turn.album.id));
+    assert!(
+        second.is_none(),
+        "a stop ends the run at once, not after every album that stays: {second:?}",
+    );
+}
+
+#[tokio::test]
 async fn a_run_waits_for_its_turn_of_the_lock_and_plans_on_it() {
     let shelf = Shelf::new().await;
     let artist = shelf.artist("Caribou").await;
