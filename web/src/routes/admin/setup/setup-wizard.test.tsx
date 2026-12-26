@@ -342,6 +342,19 @@ describe("the wizard's scan", () => {
     );
   });
 
+  // A read of the switch's setting would fail the test too: no handler answers it here.
+  it.each([
+    ["the last scan", SCANNED],
+    ["a running scan", { ...SCANNED, state: "running", finished_at: null } as const],
+  ])("never offers to tidy up the music folders beside %s", async (_, shown) => {
+    serveWizard({ setup: { has_root_folder: true }, scan: shown });
+    renderWizard();
+
+    const scan = await step("What you already have");
+    expect(await within(scan).findByText(/^(Last scan|Scanning since) /)).toBeInTheDocument();
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
   it("is not done while the finished scan did not find a folder, and names it", async () => {
     serveWizard({
       setup: { has_root_folder: true },

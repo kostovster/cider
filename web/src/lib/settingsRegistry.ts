@@ -120,6 +120,13 @@ export const SETTINGS_REGISTRY = [
     keywords: ["scan for existing media", "import existing", "adopt", "rescan"],
   },
   {
+    id: "library.tidy-music-folders",
+    label: "Tidy up music folders",
+    page: "library",
+    anchor: "library-scan",
+    keywords: ["rename songs", "move albums", "album folder", "file names", "organise", "organize"],
+  },
+  {
     id: "library.browse-roots",
     label: "Browse roots",
     page: "library",
