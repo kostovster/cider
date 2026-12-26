@@ -10,9 +10,7 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use cider_core::{GrabTargetKind, TrackHistoryKind, TrackerKind};
 use cider_download::DownloadClientKind;
 use cider_storage::test_util::{self, at};
-use cider_storage::{
-    NewDownloadClient, NewIndexer, NewTrackFile, NewTrackHistory, OnDelete, Storage,
-};
+use cider_storage::{NewDownloadClient, NewIndexer, NewTrackFile, OnDelete, Storage};
 use cider_test_support::{FakeDownloadClient, media_files};
 
 use super::super::music_search_once;
@@ -246,13 +244,9 @@ async fn grabs_after_a_delete(rejected: bool) -> usize {
         .delete_recorded(
             file.id,
             &file.path,
+            tracks[1],
             file.grab_id,
-            &NewTrackHistory {
-                track_id: tracks[1],
-                kind: TrackHistoryKind::Deleted,
-                release_title: None,
-                created_at: at(10_200),
-            },
+            at(10_200),
             Some(OnDelete::GetAnother(rejected.then_some(&rejection))),
         )
         .await

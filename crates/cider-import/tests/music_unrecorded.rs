@@ -12,7 +12,7 @@ use cider_core::{
 use cider_import::AdoptionLock;
 use cider_import::music::unrecorded;
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
-use cider_storage::{NewTrack, NewTrackFile, NewTrackHistory, Storage};
+use cider_storage::{NewTrack, NewTrackFile, Storage};
 use cider_test_support::media_files;
 use lofty::config::WriteOptions;
 use lofty::prelude::{Accessor as _, ItemKey, TagExt as _};
@@ -232,13 +232,9 @@ async fn delete_by_operator(storage: &Storage, track: &Track, row: i64, file: &P
         .delete_recorded(
             row,
             &file.display().to_string(),
+            track.id,
             None,
-            &NewTrackHistory {
-                track_id: track.id,
-                kind: TrackHistoryKind::Deleted,
-                release_title: None,
-                created_at: at(200),
-            },
+            at(200),
             None,
         )
         .await

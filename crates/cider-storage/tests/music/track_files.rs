@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use crate::common::{
     ALBUM_MB, Listing, RECORDING_2, RECORDING_A, RECORDING_B, SECOND_ALBUM_MB, TRACK_MB,
     album_listing, link_to_a_landed_grab, mbid, new_track, new_track_file, new_track_file_at,
-    seed_album_for_tracks, seed_track, seed_two_albums, store_file, track_deleted, two_artists,
+    seed_album_for_tracks, seed_track, seed_two_albums, store_file, two_artists,
 };
 
 #[tokio::test]
@@ -1006,8 +1006,9 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
         .delete_recorded(
             file.id,
             &file.path,
+            track_id,
             file.grab_id,
-            &track_deleted(track_id),
+            at(4_000),
             Some(OnDelete::Reject(&Rejection::Release(entry.clone()))),
         )
         .await
@@ -1020,7 +1021,12 @@ async fn track_file_delete_recorded_removes_the_row_and_records_history_and_bloc
         "the row is gone"
     );
     assert_eq!(
-        vec![track_deleted(track_id)],
+        vec![NewTrackHistory {
+            track_id,
+            kind: TrackHistoryKind::Deleted,
+            release_title: None,
+            created_at: at(4_000),
+        }],
         recorded_track_history(&storage, track_id).await,
         "the delete is recorded",
     );
@@ -1085,7 +1091,7 @@ async fn only_a_track_delete_asking_for_another_copy_monitors_its_album() {
                 .expect("insert"),
         };
         let matched = repo
-            .delete_recorded(file.id, path, file.grab_id, &track_deleted(track_id), asked)
+            .delete_recorded(file.id, path, track_id, file.grab_id, at(4_000), asked)
             .await
             .expect("delete_recorded");
         let monitored = storage
@@ -1203,8 +1209,9 @@ async fn track_file_delete_recorded_writes_nothing_when_the_rows_grab_link_chang
         .delete_recorded(
             file.id,
             &file.path,
+            track_id,
             Some(resolved),
-            &track_deleted(track_id),
+            at(4_000),
             None,
         )
         .await
@@ -1239,7 +1246,7 @@ async fn track_file_delete_recorded_writes_nothing_when_the_resolved_row_is_stal
     // file.
     for (path, owner) in [("/replaced.flac", track_id), ("/x.flac", track_id + 1)] {
         let matched = repo
-            .delete_recorded(file.id, path, file.grab_id, &track_deleted(owner), None)
+            .delete_recorded(file.id, path, owner, file.grab_id, at(4_000), None)
             .await
             .expect("delete_recorded");
         assert!(!matched, "{path} owned by track {owner} matches nothing");
