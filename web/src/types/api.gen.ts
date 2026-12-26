@@ -1239,6 +1239,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/layout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `GET /api/library/layout` — every album holding files, planned as a tidy-up
+         *     of the music folders would, with nothing changed.
+         * @description An album already in its folder and under its names is in no list.
+         */
+        get: operations["get_library_layout"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/library/scan": {
         parameters: {
             query?: never;
@@ -4923,6 +4944,17 @@ export interface components {
              */
             track: number | null;
         };
+        /** @description An album that would get another folder. */
+        FolderChangeView: {
+            /** Format: int64 */
+            album_id: number;
+            /** @description The folder they would all lie in. */
+            folder: string;
+            /** @description The folders its songs would leave. */
+            old_folders: string[];
+            /** @description Songs that would get another folder or name. */
+            songs: number;
+        };
         /**
          * @description What a review row's folder holds when the row is read: its importable
          *     files, their total size and their formats.
@@ -5340,6 +5372,24 @@ export interface components {
              */
             since: string;
         };
+        /** @description A music folder the tidy-up leaves alone. */
+        LeftOutFolder: {
+            /** @description The library folder's whole path. */
+            path: string;
+            reason: components["schemas"]["LeftOutReason"];
+        };
+        /**
+         * @description Why the tidy-up leaves a music folder alone.
+         * @enum {string}
+         */
+        LeftOutReason: "missing" | "no_access" | "read_only" | "case_blind";
+        /** @description The library folders a tidy-up leaves alone. */
+        LeftOutView: {
+            /** @description Albums with a song in one of `folders`; none of them is in another list. */
+            albums: number;
+            /** @description Each with its reason, in library-folder order. */
+            folders: components["schemas"]["LeftOutFolder"][];
+        };
         /**
          * @description Where a title of a browse card or title page stands. All of it reads the
          *     same for every caller but `requested_by_me`.
@@ -5379,6 +5429,24 @@ export interface components {
             held: boolean;
             match: components["schemas"]["NameMatchView"];
             title: components["schemas"]["LibraryTitleView"];
+        };
+        /**
+         * @description What a tidy-up would do with the music folders. A folder is named below its
+         *     library folder, and each list goes by artist and album.
+         */
+        LibraryLayoutView: {
+            /** @description Albums that would change: those of `folders` and of `song_names`. */
+            albums: number;
+            /** @description The albums that would get another folder. */
+            folders: components["schemas"]["FolderChangeView"][];
+            /** @description What the tidy-up may not touch. */
+            left_out: components["schemas"]["LeftOutView"];
+            /** @description The albums whose songs would only get other names. */
+            song_names: components["schemas"]["NameChangeView"][];
+            /** @description Songs of them that would get another folder or name. */
+            songs: number;
+            /** @description The albums that would stay as they are for a reason. */
+            staying: components["schemas"]["StayingAlbumView"][];
         };
         /**
          * @description The library a root folder or a quality profile holds.
@@ -6032,6 +6100,19 @@ export interface components {
             in_cinemas: number;
             /** @description Of them, the upcoming ones: their release gate is still shut. */
             waiting_for_release: number;
+        };
+        /** @description An album whose songs would only get other names. */
+        NameChangeView: {
+            /** Format: int64 */
+            album_id: number;
+            /** @description The folder it is in and stays in. */
+            folder: string;
+            /** @description The name that one would get. */
+            new_name: string;
+            /** @description The name of one of them, below `folder`. */
+            old_name: string;
+            /** @description Songs that would get another name. */
+            songs: number;
         };
         /**
          * @description How well a title's name matches the words searched for, the best first.
@@ -7908,6 +7989,75 @@ export interface components {
          * @enum {string}
          */
         SourceCauseView: "rate_limited" | "timed_out" | "challenged" | "auth_refused" | "unreachable" | "malformed" | "failed" | "blocked";
+        /**
+         * @description Why an album would stay as it is. A `name` and a `first` are a file's name,
+         *     or its path below the album's folder.
+         */
+        StayReasonView: {
+            first: string;
+            /** @enum {string} */
+            kind: "unknown_songs";
+            more: number;
+        } | {
+            first: string;
+            /** @enum {string} */
+            kind: "unknown_artists";
+            more: number;
+        } | {
+            first: string;
+            /** @enum {string} */
+            kind: "other_titles";
+            more: number;
+        } | {
+            /** @enum {string} */
+            kind: "name_wanted_twice";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "name_held";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "name_too_long";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "song_missing";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "no_plain_file";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "outside_library";
+            path: string;
+        } | {
+            /** @enum {string} */
+            kind: "other_library_folder";
+            path: string;
+        } | {
+            /** @enum {string} */
+            kind: "link_refused";
+            name: string;
+        } | {
+            /** @enum {string} */
+            kind: "unreadable";
+        } | {
+            /** @enum {string} */
+            kind: "changed";
+        };
+        /** @description An album that would stay as it is, and why. */
+        StayingAlbumView: {
+            /** Format: int64 */
+            album_id: number;
+            /**
+             * @description The folder of the album the reason is about; a whole path when it lies in
+             *     no library folder.
+             */
+            folder: string;
+            reason: components["schemas"]["StayReasonView"];
+        };
         /** @description A stuck grab. */
         StuckGrabView: {
             /** @description The download client's name, or `null` once it is gone. */
@@ -11614,6 +11764,26 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get_library_layout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What a tidy-up would change and what stays */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryLayoutView"];
+                };
             };
         };
     };

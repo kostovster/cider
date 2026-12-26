@@ -243,6 +243,7 @@ pub struct SeriesApiDoc;
     crate::music_routes::search_all::search_all_missing,
     crate::music_routes::handlers::albums::grab_album,
     crate::music_routes::handlers::artists::artist_history,
+    crate::music_routes::layout::get_library_layout,
     crate::music_routes::handlers::metadata_profiles::list_metadata_profiles,
     crate::music_routes::handlers::metadata_profiles::create_metadata_profile,
     crate::music_routes::handlers::metadata_profiles::update_metadata_profile,

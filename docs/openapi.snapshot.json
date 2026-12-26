@@ -3796,6 +3796,38 @@
         ],
         "type": "object"
       },
+      "FolderChangeView": {
+        "description": "An album that would get another folder.",
+        "properties": {
+          "album_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "folder": {
+            "description": "The folder they would all lie in.",
+            "type": "string"
+          },
+          "old_folders": {
+            "description": "The folders its songs would leave.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "songs": {
+            "description": "Songs that would get another folder or name.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "album_id",
+          "old_folders",
+          "folder",
+          "songs"
+        ],
+        "type": "object"
+      },
       "FolderView": {
         "description": "What a review row's folder holds when the row is read: its importable\nfiles, their total size and their formats.",
         "properties": {
@@ -4587,6 +4619,55 @@
         ],
         "type": "object"
       },
+      "LeftOutFolder": {
+        "description": "A music folder the tidy-up leaves alone.",
+        "properties": {
+          "path": {
+            "description": "The library folder's whole path.",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LeftOutReason"
+          }
+        },
+        "required": [
+          "path",
+          "reason"
+        ],
+        "type": "object"
+      },
+      "LeftOutReason": {
+        "description": "Why the tidy-up leaves a music folder alone.",
+        "enum": [
+          "missing",
+          "no_access",
+          "read_only",
+          "case_blind"
+        ],
+        "type": "string"
+      },
+      "LeftOutView": {
+        "description": "The library folders a tidy-up leaves alone.",
+        "properties": {
+          "albums": {
+            "description": "Albums with a song in one of `folders`; none of them is in another list.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "folders": {
+            "description": "Each with its reason, in library-folder order.",
+            "items": {
+              "$ref": "#/components/schemas/LeftOutFolder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "albums",
+          "folders"
+        ],
+        "type": "object"
+      },
       "LibraryFlags": {
         "description": "Where a title of a browse card or title page stands. All of it reads the\nsame for every caller but `requested_by_me`.",
         "properties": {
@@ -4653,6 +4734,55 @@
           "match",
           "held",
           "title"
+        ],
+        "type": "object"
+      },
+      "LibraryLayoutView": {
+        "description": "What a tidy-up would do with the music folders. A folder is named below its\nlibrary folder, and each list goes by artist and album.",
+        "properties": {
+          "albums": {
+            "description": "Albums that would change: those of `folders` and of `song_names`.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "folders": {
+            "description": "The albums that would get another folder.",
+            "items": {
+              "$ref": "#/components/schemas/FolderChangeView"
+            },
+            "type": "array"
+          },
+          "left_out": {
+            "$ref": "#/components/schemas/LeftOutView",
+            "description": "What the tidy-up may not touch."
+          },
+          "song_names": {
+            "description": "The albums whose songs would only get other names.",
+            "items": {
+              "$ref": "#/components/schemas/NameChangeView"
+            },
+            "type": "array"
+          },
+          "songs": {
+            "description": "Songs of them that would get another folder or name.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "staying": {
+            "description": "The albums that would stay as they are for a reason.",
+            "items": {
+              "$ref": "#/components/schemas/StayingAlbumView"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "albums",
+          "songs",
+          "folders",
+          "song_names",
+          "staying",
+          "left_out"
         ],
         "type": "object"
       },
@@ -6088,6 +6218,40 @@
           "count",
           "in_cinemas",
           "waiting_for_release"
+        ],
+        "type": "object"
+      },
+      "NameChangeView": {
+        "description": "An album whose songs would only get other names.",
+        "properties": {
+          "album_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "folder": {
+            "description": "The folder it is in and stays in.",
+            "type": "string"
+          },
+          "new_name": {
+            "description": "The name that one would get.",
+            "type": "string"
+          },
+          "old_name": {
+            "description": "The name of one of them, below `folder`.",
+            "type": "string"
+          },
+          "songs": {
+            "description": "Songs that would get another name.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "album_id",
+          "folder",
+          "songs",
+          "old_name",
+          "new_name"
         ],
         "type": "object"
       },
@@ -10088,6 +10252,287 @@
           "blocked"
         ],
         "type": "string"
+      },
+      "StayReasonView": {
+        "description": "Why an album would stay as it is. A `name` and a `first` are a file's name,\nor its path below the album's folder.",
+        "oneOf": [
+          {
+            "description": "Its folder holds songs cider has no record of: `first` and `more` others.",
+            "properties": {
+              "first": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "unknown_songs"
+                ],
+                "type": "string"
+              },
+              "more": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "first",
+              "more",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The artists of these songs of a compilation are not known yet.",
+            "properties": {
+              "first": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "unknown_artists"
+                ],
+                "type": "string"
+              },
+              "more": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "first",
+              "more",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "These songs carry the title of another song of the album.",
+            "properties": {
+              "first": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "other_titles"
+                ],
+                "type": "string"
+              },
+              "more": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "first",
+              "more",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Two of its songs would get this name.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "name_wanted_twice"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Another file has this name.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "name_held"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "This new name is too long.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "name_too_long"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "This song is not on the disk.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "song_missing"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "This is a link, or something else that is no plain file.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "no_plain_file"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "This song lies in no library folder.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "outside_library"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "This song lies in another library folder than its artist's.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "other_library_folder"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The disk refused to link this new name.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "link_refused"
+                ],
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The disk did not let cider read its files.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "unreadable"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The album changed while it was being moved.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "changed"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "StayingAlbumView": {
+        "description": "An album that would stay as it is, and why.",
+        "properties": {
+          "album_id": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "folder": {
+            "description": "The folder of the album the reason is about; a whole path when it lies in\nno library folder.",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/StayReasonView"
+          }
+        },
+        "required": [
+          "album_id",
+          "folder",
+          "reason"
+        ],
+        "type": "object"
       },
       "StuckGrabView": {
         "description": "A stuck grab.",
@@ -14621,6 +15066,28 @@
         "summary": "Overwrite the library settings.",
         "tags": [
           "library-settings"
+        ]
+      }
+    },
+    "/api/library/layout": {
+      "get": {
+        "description": "An album already in its folder and under its names is in no list.",
+        "operationId": "get_library_layout",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryLayoutView"
+                }
+              }
+            },
+            "description": "What a tidy-up would change and what stays"
+          }
+        },
+        "summary": "`GET /api/library/layout` — every album holding files, planned as a tidy-up\nof the music folders would, with nothing changed.",
+        "tags": [
+          "library"
         ]
       }
     },
