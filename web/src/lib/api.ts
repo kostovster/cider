@@ -65,6 +65,11 @@ export type CleanupAccount = Schemas["CleanupAccount"];
 export type DownloadSettingsView = Schemas["DownloadSettingsView"];
 type UpdateDownloadSettingsRequest = Schemas["UpdateDownloadSettingsRequest"];
 export type ApplyCutoffView = Schemas["ApplyCutoffView"];
+export type LibrarySettingsView = Schemas["LibrarySettingsView"];
+type UpdateLibrarySettingsRequest = Schemas["UpdateLibrarySettingsRequest"];
+export type LibraryLayoutView = Schemas["LibraryLayoutView"];
+export type StayReasonView = Schemas["StayReasonView"];
+export type LeftOutReason = Schemas["LeftOutReason"];
 export type MetadataSettingsView = Schemas["MetadataSettingsView"];
 export type UpdateMetadataSettingsRequest = Schemas["UpdateMetadataSettingsRequest"];
 export type JellyfinSettingsView = Schemas["JellyfinSettingsView"];
@@ -888,6 +893,16 @@ export const api = {
   /** Start a scan; single-flight, so a re-trigger while one runs throws a 409 ApiError. */
   startScan() {
     return call("post", "/api/library/scan");
+  },
+  /** What a tidy-up of the music folders would do; it changes nothing and can take seconds. */
+  getLibraryLayout(signal?: AbortSignal) {
+    return call("get", "/api/library/layout", { signal });
+  },
+  getLibrarySettings(signal?: AbortSignal) {
+    return call("get", "/api/library-settings", { signal });
+  },
+  updateLibrarySettings(body: UpdateLibrarySettingsRequest) {
+    return call("put", "/api/library-settings", { body });
   },
 
   getReconcileSettings(signal?: AbortSignal) {
