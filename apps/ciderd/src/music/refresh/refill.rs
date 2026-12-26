@@ -544,7 +544,7 @@ fn planned(album_id: i64, entry: &TrackMetadata, adopt: Option<FileAdoption>) ->
             title: entry.title.clone(),
             duration_ms: entry.duration_ms,
         },
-        artist_credit: entry.known_credit().map(str::to_owned),
+        artist_credit: cider_core::known_credit(&entry.artist_credit).map(str::to_owned),
         adopt,
     }
 }

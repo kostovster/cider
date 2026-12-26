@@ -170,13 +170,6 @@ pub fn known_credit(credit: &str) -> Option<&str> {
 }
 
 impl TrackMetadata {
-    /// The track's artist credit without surrounding whitespace; `None` when the
-    /// provider lists none.
-    #[must_use]
-    pub fn known_credit(&self) -> Option<&str> {
-        known_credit(&self.artist_credit)
-    }
-
     /// `listed` in order, each disc-and-track slot at its first listing only.
     pub fn first_per_slot(listed: &[Self]) -> impl Iterator<Item = &Self> + use<'_> {
         let mut slots = HashSet::new();

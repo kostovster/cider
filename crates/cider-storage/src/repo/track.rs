@@ -723,25 +723,28 @@ impl<'a> TrackRepo<'a> {
             .collect())
     }
 
-    /// The albums of Various Artists that hold a file on a track whose credit
-    /// is not known, by id.
+    /// The tracks of albums of Various Artists that hold a file and whose credit
+    /// is not known, by album then id.
     ///
     /// # Errors
+    /// [`StorageError::MalformedData`] on a decode failure, or
     /// [`StorageError::Query`] on a query failure.
-    pub async fn compilations_without_credits(&self) -> Result<Vec<i64>, StorageError> {
-        sqlx::query_scalar!(
-            r#"SELECT DISTINCT t.album_id AS "album_id!: i64"
-                 FROM tracks t
-                 JOIN albums a ON a.id = t.album_id
-                 JOIN artists r ON r.id = a.artist_id
-                WHERE r.mb_id = ?1 AND t.artist_credit IS NULL
-                  AND EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = t.id)
-                ORDER BY t.album_id"#,
+    pub async fn uncredited_compilation_tracks(&self) -> Result<Vec<Track>, StorageError> {
+        let rows = super::with_sql!(sqlx::query_as {
+            TrackRow,
+            r#"SELECT
+                   "# + track_row!() + r#"
+               FROM tracks
+               WHERE artist_credit IS NULL
+                 AND album_id IN (SELECT a.id FROM albums a JOIN artists r ON r.id = a.artist_id
+                                   WHERE r.mb_id = ?1)
+                 AND EXISTS (SELECT 1 FROM track_files f WHERE f.track_id = tracks.id)
+               ORDER BY album_id, id"#,
             VARIOUS_ARTISTS_MBID,
-        )
+        })
         .fetch_all(self.pool.read())
-        .await
-        .map_err(StorageError::from)
+        .await?;
+        rows.into_iter().map(Self::decode_row).collect()
     }
 
     /// Give each track of `album_id` that `credits` names by its id and that
@@ -772,6 +775,29 @@ impl<'a> TrackRepo<'a> {
         }
         tx.commit().await?;
         Ok(filled)
+    }
+
+    /// Give every track of recording `recording` that stores no credit the
+    /// credit `credit`, answering how many it gave one; a stored credit is never
+    /// changed.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure, an empty `credit` included.
+    pub async fn fill_recording_credit(
+        &self,
+        recording: &MbId,
+        credit: &str,
+    ) -> Result<u64, StorageError> {
+        let recording = recording.as_str();
+        sqlx::query!(
+            "UPDATE tracks SET artist_credit = ?2 WHERE mb_id = ?1 AND artist_credit IS NULL",
+            recording,
+            credit,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(StorageError::from)
     }
 
     /// Delete a track by id with its files and history, in one transaction that

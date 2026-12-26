@@ -9,7 +9,7 @@ use cider_storage::{EditionTrack, NewAlbum, NewArtist, Storage};
 use cider_test_support::fake_music_metadata::MusicCall;
 use cider_test_support::{FakeFailure, FakeMusicMetadataProvider};
 
-use super::{ALBUMS_PER_TICK, AskedCompilations};
+use super::{ALBUMS_PER_TICK, AskedCredits};
 use crate::music::run_track_refresh_loop;
 use crate::music::test::{collaborators_with, music_quality_profile, quiet_bus};
 
@@ -169,8 +169,8 @@ async fn an_unmonitored_compilation_takes_its_own_edition_s_credits_by_recording
             vec![listed(1, recording(1), "Of its release")],
         );
 
-    AskedCompilations::default()
-        .fill_credits(&storage, &provider)
+    AskedCredits::default()
+        .fill_missing(&storage, &provider)
         .await;
 
     assert_eq!(
@@ -198,11 +198,12 @@ async fn a_compilation_its_tracklist_leaves_uncredited_is_asked_once() {
     let half = seed_compilation(&storage, artist, 1, &AlbumEdition::Standard, &recordings).await;
     let provider = FakeMusicMetadataProvider::new()
         .with_tracks(&release_group(1), vec![listed(1, recording(1), "Low")])
-        .with_tracks(&release_group(2), Vec::new());
-    let mut asked = AskedCompilations::default();
+        .with_tracks(&release_group(3), Vec::new())
+        .failing_first(MusicCall::AlbumTracks, FakeFailure::NotFound, 1);
+    let mut asked = AskedCredits::default();
 
-    asked.fill_credits(&storage, &provider).await;
-    asked.fill_credits(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
 
     assert_eq!(
         (vec![Some("Low".to_owned()), None], 3),
@@ -210,8 +211,48 @@ async fn a_compilation_its_tracklist_leaves_uncredited_is_asked_once() {
             credits(&storage, half).await,
             provider.calls(MusicCall::AlbumTracks),
         ),
-        "an empty tracklist, a release group the provider does not know and a tracklist lacking \
-         a stored recording are each asked on the first tick only, and none holds the next up",
+        "a release group the provider does not know, an empty tracklist and one lacking a \
+         stored recording are each asked on the first tick only, and none holds the next up",
+    );
+}
+
+#[tokio::test]
+async fn a_track_its_tracklist_lacks_takes_its_recording_s_credit() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_various_artists(&storage).await;
+    let album = seed_compilation(
+        &storage,
+        artist,
+        1,
+        &AlbumEdition::Standard,
+        &[recording(1), recording(2), recording(3), recording(4)],
+    )
+    .await;
+    let provider = FakeMusicMetadataProvider::new()
+        .with_tracks(&release_group(1), vec![listed(1, recording(1), "Low")])
+        .with_recording_credit(&recording(2), Some("Beck"))
+        .with_recording_credit(&recording(3), None)
+        .failing_first(MusicCall::RecordingCredit, FakeFailure::RateLimited, 1);
+    let mut asked = AskedCredits::default();
+
+    let mut ticks = Vec::new();
+    for _tick in 0..4 {
+        asked.fill_missing(&storage, &provider).await;
+        ticks.push((
+            provider.calls(MusicCall::AlbumTracks),
+            provider.calls(MusicCall::RecordingCredit),
+            credits(&storage, album).await.into_iter().flatten().count(),
+        ));
+    }
+
+    assert_eq!(
+        (
+            vec![(1, 0, 1), (1, 1, 1), (1, 4, 2), (1, 4, 2)],
+            vec![Some("Low".to_owned()), Some("Beck".to_owned()), None, None],
+        ),
+        (ticks, credits(&storage, album).await),
+        "the tracklist is read first; the recordings it lacks are asked on the next ticks, \
+         again after an unanswered one, and one without a credit or unknown only once",
     );
 }
 
@@ -233,14 +274,14 @@ async fn a_tick_asks_at_most_its_bound_and_the_rest_wait_for_the_next() {
         .await;
         provider = provider.with_tracks(&release_group(n), vec![listed(1, recording(n), "Low")]);
     }
-    let mut asked = AskedCompilations::default();
+    let mut asked = AskedCredits::default();
 
-    asked.fill_credits(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
     let first = (
         provider.calls(MusicCall::AlbumTracks),
         credits(&storage, last).await,
     );
-    asked.fill_credits(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
 
     assert_eq!(
         ((ALBUMS_PER_TICK, vec![None]), (count, known(&["Low"]))),
@@ -275,11 +316,11 @@ async fn an_unanswered_compilation_ends_the_tick_and_is_asked_again() {
         provider = provider.with_tracks(&release_group(n), vec![listed(1, recording(n), "Low")]);
     }
     let provider = provider.failing_first(MusicCall::AlbumTracks, FakeFailure::RateLimited, 1);
-    let mut asked = AskedCompilations::default();
+    let mut asked = AskedCredits::default();
 
-    asked.fill_credits(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
     let first = provider.calls(MusicCall::AlbumTracks);
-    asked.fill_credits(&storage, &provider).await;
+    asked.fill_missing(&storage, &provider).await;
 
     assert_eq!(
         (1, 3, vec![known(&["Low"]); 2]),

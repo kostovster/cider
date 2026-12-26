@@ -272,14 +272,14 @@ async fn a_recording_length_fills_only_the_tracks_storing_none() {
 }
 
 #[tokio::test]
-async fn the_compilations_without_credits_are_the_ones_a_file_of_which_stores_none() {
+async fn the_uncredited_compilation_tracks_are_the_ones_holding_a_file() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let fixtures = artist_fixtures(&storage).await;
     let various = add_artist(&storage, fixtures, VARIOUS_ARTISTS_MBID, "Various Artists").await;
     let radiohead = add_artist(&storage, fixtures, ARTIST_MB, "Radiohead").await;
     let uncredited = album_with_tracks(&storage, various, ALBUM_MB, 2).await;
     let credited = album_with_tracks(&storage, various, ALBUM_MB_2, 2).await;
-    let without_file = album_with_tracks(&storage, various, ALBUM_MB_3, 1).await;
+    album_with_tracks(&storage, various, ALBUM_MB_3, 1).await;
     let single_artist = album_with_tracks(&storage, radiohead, ALBUM_MB_4, 1).await;
     for (track, path) in [
         (uncredited.1[0], "/data/music/a/01.flac"),
@@ -298,14 +298,67 @@ async fn the_compilations_without_credits_are_the_ones_a_file_of_which_stores_no
     .expect("the credit is stored");
 
     assert_eq!(
-        vec![uncredited.0],
-        repo.compilations_without_credits()
+        uncredited.1,
+        repo.uncredited_compilation_tracks()
             .await
-            .expect("the albums read"),
-        "listed once, however many of its files store none; not a compilation whose uncredited \
-         track holds no file ({}, {}), nor an artist's own album",
-        credited.0,
-        without_file.0,
+            .expect("the tracks read")
+            .into_iter()
+            .map(|track| track.id)
+            .collect::<Vec<_>>(),
+        "neither a credited track, nor a compilation's track holding no file, nor one of an \
+         artist's own album",
+    );
+}
+
+#[tokio::test]
+async fn a_recording_s_credit_fills_only_the_tracks_storing_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_two_albums(&storage).await;
+    let repo = storage.tracks();
+    let mut ids = Vec::new();
+    for (album_id, number, recording) in [
+        (albums.first, 1, TRACK_MB),
+        (albums.first, 2, RECORDING_2),
+        (albums.second, 1, TRACK_MB),
+    ] {
+        ids.push(
+            repo.create(&new_track(album_id, Some(recording), 1, number, "Airbag"))
+                .await
+                .expect("the track is created")
+                .id,
+        );
+    }
+    let first = HashMap::from([(ids[0], "Thom Yorke".to_owned())]);
+    repo.fill_artist_credits(albums.first, &first)
+        .await
+        .expect("the first credit is stored");
+
+    let filled = repo
+        .fill_recording_credit(&mbid(TRACK_MB), "Radiohead")
+        .await
+        .expect("the recording's credit is stored");
+
+    assert_eq!(
+        (
+            1,
+            first,
+            HashMap::from([(ids[2], "Radiohead".to_owned())]),
+            true,
+        ),
+        (
+            filled,
+            repo.artist_credits(albums.first)
+                .await
+                .expect("the credits read"),
+            repo.artist_credits(albums.second)
+                .await
+                .expect("the credits read"),
+            repo.fill_recording_credit(&mbid(RECORDING_2), "")
+                .await
+                .is_err(),
+        ),
+        "the recording's track with no credit takes it, one with a credit and another \
+         recording's keep theirs, and an empty credit is refused",
     );
 }
 

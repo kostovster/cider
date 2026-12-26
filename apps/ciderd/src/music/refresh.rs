@@ -119,7 +119,7 @@ struct RefreshRun<'run> {
 #[derive(Default)]
 struct AskedBefore {
     lengths: lengths::UnknownLengths,
-    compilations: credits::AskedCompilations,
+    credits: credits::AskedCredits,
 }
 
 /// Run the music track-refresh loop forever. Each cycle re-reads its cadence from
@@ -149,8 +149,8 @@ pub async fn run_track_refresh_loop(
                 .fill_missing(collaborators.storage(), &*metadata)
                 .await;
             asked
-                .compilations
-                .fill_credits(collaborators.storage(), &*metadata)
+                .credits
+                .fill_missing(collaborators.storage(), &*metadata)
                 .await;
             merge::merge_monitored(
                 collaborators.storage(),
