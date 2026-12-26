@@ -7,7 +7,7 @@ use cider_storage::LeftBy;
 use cider_storage::test_util::at;
 use cider_test_support::media_files::{self, AudioTags};
 
-use super::super::{LibraryFolders, album as tidy_album};
+use super::super::{LibraryFolders, album as tidy_album, preview};
 use super::shelf::{IN_PLACE, Shelf, moved, named};
 
 const FIRST_RELEASE: &str = "eab4437c-b427-35ed-8cc6-60d364038b2f";
@@ -617,6 +617,41 @@ async fn an_album_sharing_the_unmarked_folder_moves_to_its_marked_one() {
             "Phuturistix/Feel It Out (2003)/01 - Cohiba.flac",
         ]),
         shelf.names(),
+    );
+}
+
+#[tokio::test]
+async fn the_preview_marks_an_album_s_folder_among_the_albums_of_its_own_artist() {
+    let shelf = Shelf::new().await;
+    for name in ["Air", "Bonobo", "Caribou"] {
+        let artist = shelf.artist(name).await;
+        let album = shelf.album(artist, "Live", 2001).await;
+        shelf
+            .song(&album, 1, "Intro", &format!("{name}/Old/01.flac"))
+            .await;
+        if name == "Bonobo" {
+            shelf
+                .release(artist, "Live", 2001, ReleaseType::Single, None)
+                .await;
+        }
+    }
+
+    let layout = preview(&shelf.storage, &shelf.folders().await)
+        .await
+        .expect("the preview");
+
+    let folders: Vec<String> = layout
+        .changes
+        .iter()
+        .map(|change| shelf.below(&change.folder))
+        .collect();
+    assert_eq!(
+        owned(&[
+            "Air/Live (2001)",
+            "Bonobo/Live (2001) [Album]",
+            "Caribou/Live (2001)",
+        ]),
+        folders,
     );
 }
 
