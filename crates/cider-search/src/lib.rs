@@ -30,7 +30,7 @@ mod torrent_meta;
 
 pub use adapters::cached_download_client;
 pub use album_match::{
-    AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TrackCandidate, WantedTrack,
+    AlbumCandidate, Credit, ExpectedAlbum, SoulseekQuery, TakenFile, TrackCandidate, WantedTrack,
     match_albums, match_track_files, seen_folders,
 };
 pub use cider_download::CategoryWrites;
