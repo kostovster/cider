@@ -19,14 +19,14 @@ use super::staying;
 const REFRESH_SITE: &str = "album_refresh";
 
 /// What the refresh of one album takes.
-pub struct Refresh {
-    pub storage: Storage,
-    pub adoptions: AdoptionLock,
-    pub folder_judge: FolderJudge,
-    pub notifiers: Vec<Arc<dyn LibraryNotifier>>,
+pub struct Refresh<'library> {
+    pub storage: &'library Storage,
+    pub adoptions: &'library AdoptionLock,
+    pub folder_judge: &'library FolderJudge,
+    pub notifiers: &'library [Arc<dyn LibraryNotifier>],
 }
 
-impl Refresh {
+impl Refresh<'_> {
     /// Reconcile the album's files with its folders and tidy it up, on one turn
     /// of the adoption lock. When a name of it changed the media servers are
     /// asked to refresh, on a task of its own that starts once the turn is given
@@ -36,7 +36,7 @@ impl Refresh {
     /// [`ImportError`] as the rescan and the tidy-up answer it.
     pub async fn run(self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         let turn = self.adoptions.turn().await;
-        let rescan = cider_import::rescan_album(&self.storage, album_id, Timestamp::now()).await?;
+        let rescan = cider_import::rescan_album(self.storage, album_id, Timestamp::now()).await?;
         let tidied = if self
             .storage
             .library_settings()
@@ -50,7 +50,7 @@ impl Refresh {
         };
         drop(turn);
         if tidied.any {
-            let notifiers = self.notifiers;
+            let notifiers = self.notifiers.to_vec();
             tokio::spawn(
                 async move {
                     cider_mediaserver::refresh_all(
@@ -78,8 +78,8 @@ impl Refresh {
             .by_id(album_id)
             .await?
             .ok_or(ImportError::AlbumNotFound { id: album_id })?;
-        let folders = MusicFolders::judge(&self.storage, &self.folder_judge).await?;
-        let tidied = tidy::album(&self.storage, &folders.library, &album, Timestamp::now()).await?;
+        let folders = MusicFolders::judge(self.storage, self.folder_judge).await?;
+        let tidied = tidy::album(self.storage, &folders.library, &album, Timestamp::now()).await?;
         let left = 0 < tidied.leftovers;
         Ok(match tidied.outcome {
             Tidied::Moved { songs, .. } => Renamed { any: true, songs },
@@ -112,6 +112,8 @@ mod test {
     use std::sync::Arc;
     use std::time::Duration;
 
+    use cider_api::folder::FolderJudge;
+    use cider_api::music_routes::port::AlbumRefresh;
     use cider_common::config::SecretString;
     use cider_common::settings_validation::EgressPolicy;
     use cider_core::{MediaType, QualityTier, ReleaseType};
@@ -140,6 +142,8 @@ mod test {
         music: TempDir,
         first: i64,
         second: i64,
+        adoptions: AdoptionLock,
+        folder_judge: FolderJudge,
         _database: TempDir,
     }
 
@@ -168,6 +172,8 @@ mod test {
                 music,
                 first,
                 second,
+                adoptions: AdoptionLock::default(),
+                folder_judge: FolderJudge::default(),
                 _database: dir,
             };
             library.switch(tidy).await;
@@ -182,13 +188,19 @@ mod test {
                 .expect("the switch is stored");
         }
 
-        fn refresh(&self, notifiers: Vec<Arc<dyn LibraryNotifier>>) -> Refresh {
+        async fn refresh(
+            &self,
+            album_id: i64,
+            notifiers: &[Arc<dyn LibraryNotifier>],
+        ) -> Result<AlbumRefresh, ImportError> {
             Refresh {
-                storage: self.storage.clone(),
-                adoptions: AdoptionLock::default(),
-                folder_judge: cider_api::folder::FolderJudge::default(),
+                storage: &self.storage,
+                adoptions: &self.adoptions,
+                folder_judge: &self.folder_judge,
                 notifiers,
             }
+            .run(album_id)
+            .await
         }
 
         // Where each album's song lies on record, checked to be there.
@@ -264,10 +276,10 @@ mod test {
     async fn a_refresh_tidies_up_its_own_album_and_only_while_the_switch_is_on() {
         let library = Library::new(false).await;
 
-        let off = library.refresh(Vec::new()).run(library.first).await;
+        let off = library.refresh(library.first, &[]).await;
         let untouched = library.songs().await;
         library.switch(true).await;
-        let on = library.refresh(Vec::new()).run(library.first).await;
+        let on = library.refresh(library.first, &[]).await;
 
         assert_eq!(
             (
@@ -292,7 +304,7 @@ mod test {
     async fn an_unknown_album_is_not_found_while_the_switch_is_on() {
         let library = Library::new(true).await;
 
-        let missing = library.refresh(Vec::new()).run(9_999).await;
+        let missing = library.refresh(9_999, &[]).await;
 
         assert!(
             matches!(missing, Err(ImportError::AlbumNotFound { id: 9_999 })),
@@ -305,10 +317,9 @@ mod test {
     #[tokio::test]
     async fn the_media_servers_are_asked_after_the_turn_and_only_when_a_song_moved() {
         let library = Library::new(true).await;
-        let adoptions = AdoptionLock::default();
         let server = MockServer::start().await;
         let (asked, mut turn_was_free) = tokio::sync::mpsc::unbounded_channel();
-        let lock = adoptions.clone();
+        let lock = library.adoptions.clone();
         Mock::given(method("GET"))
             .and(path(REFRESH))
             .respond_with(move |_request: &Request| {
@@ -331,17 +342,14 @@ mod test {
         .map(Arc::new)
         .expect("a Plex client");
 
+        let servers = [plex];
         let mut told = Vec::new();
         for (album, moves) in [
             (library.first, true),
             (library.first, false),
             (library.second, true),
         ] {
-            let refresh = Refresh {
-                adoptions: adoptions.clone(),
-                ..library.refresh(vec![Arc::clone(&plex)])
-            };
-            let refreshed = tokio::time::timeout(GUARD, refresh.run(album))
+            let refreshed = tokio::time::timeout(GUARD, library.refresh(album, &servers))
                 .await
                 .expect("no refresh waits for the server")
                 .expect("the refresh runs");

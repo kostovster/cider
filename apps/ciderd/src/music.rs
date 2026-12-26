@@ -32,7 +32,6 @@ use cider_api::music_routes::port::{
     ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 use cider_api::time;
-use cider_common::detached;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
@@ -1083,14 +1082,14 @@ impl ArtistLibrary for MusicCollaborators {
     }
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
-        let refresh = album_refresh::Refresh {
-            storage: self.storage.clone(),
-            adoptions: self.adoptions.clone(),
-            folder_judge: self.folder_judge.clone(),
-            notifiers: self.notifiers.clone(),
-        };
-        // A closed browser does not leave the album half moved.
-        detached::run(refresh.run(album_id)).await
+        album_refresh::Refresh {
+            storage: &self.storage,
+            adoptions: &self.adoptions,
+            folder_judge: &self.folder_judge,
+            notifiers: &self.notifiers,
+        }
+        .run(album_id)
+        .await
     }
 
     async fn set_album_monitored(
