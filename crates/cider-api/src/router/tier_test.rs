@@ -130,9 +130,9 @@ fn every_operation_states_the_sign_in_its_tier_takes() {
         let operation = &OPENAPI_JSON["paths"][&path][method.to_lowercase()];
         let stated = operation
             .get("security")
-            .unwrap_or(&OPENAPI_JSON["security"]);
+            .or_else(|| OPENAPI_JSON.get("security"));
         let tier = Tier::of(&path);
-        assert_eq!(tier.stated(), *stated, "{method} {path} is {tier:?}");
+        assert_eq!(Some(&tier.stated()), stated, "{method} {path} is {tier:?}");
     }
 }
 
