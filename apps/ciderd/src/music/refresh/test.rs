@@ -2831,10 +2831,6 @@ async fn stored_credits(storage: &Storage, album_id: i64) -> Vec<(u16, Option<St
         .collect()
 }
 
-fn credit(name: &str) -> Option<String> {
-    Some(name.to_owned())
-}
-
 #[tokio::test]
 async fn a_tick_stores_the_credit_of_each_track_it_adds() {
     let TestStorage { storage, dir: _dir } = storage().await;
@@ -2866,8 +2862,8 @@ async fn a_tick_stores_the_credit_of_each_track_it_adds() {
 
     assert_eq!(
         (
-            vec![(1, credit("Artist A feat. Artist B")), (2, None)],
-            vec![(1, None), (2, credit("Artist B")), (3, None)],
+            vec![(1, Some("Artist A feat. Artist B".to_owned())), (2, None)],
+            vec![(1, None), (2, Some("Artist B".to_owned())), (3, None)],
         ),
         (
             stored_credits(&storage, album_ids[0]).await,
@@ -2927,7 +2923,13 @@ async fn an_adoption_stores_the_credits_of_the_edition_it_gives_an_album() {
     }
 
     assert_eq!(
-        vec![vec![(1, credit("Artist A")), (2, credit("Artist B"))]; 2],
+        vec![
+            vec![
+                (1, Some("Artist A".to_owned())),
+                (2, Some("Artist B".to_owned()))
+            ];
+            2
+        ],
         stored,
         "a track-less album stores the edition's credits, and so does a rewritten one, on the \
          track it keeps as on the one it adds",
