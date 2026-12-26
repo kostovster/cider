@@ -8,7 +8,6 @@ use cider_common::config::SecretString;
 use cider_core::{MediaType, ProfileLanguage, QualityProfile, QualityTier, ReleaseType};
 use cider_events::NoopLibraryPublisher;
 use cider_http::test_util;
-use cider_import::AdoptionLock;
 use cider_mediaserver::{PlexClient, PlexConfig, PlexSections};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
@@ -23,6 +22,8 @@ use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::acquire::test_support::quiet_bus;
+use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 
 use super::super::rejudge::{self, REJUDGE_REPEAT};
 use super::super::{CiderScanPipeline, ScanCollaborators};
@@ -107,8 +108,7 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
     }
     let server = plex().await;
     let pipeline = CiderScanPipeline::new(
-        storage.clone(),
-        Arc::new(quiet_bus().0),
+        &SharedParts::for_tests(storage.clone(), Arc::new(quiet_bus().0)),
         Arc::new(NoopLibraryPublisher),
         ScanCollaborators {
             movie: None,
@@ -116,8 +116,8 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
             music: None,
             fingerprints: None,
         },
-        AdoptionLock::default(),
         ReviewDecisionLock::default(),
+        StopSignal::default(),
     );
 
     let repeating = tokio::spawn(rejudge::run_review_rejudge(

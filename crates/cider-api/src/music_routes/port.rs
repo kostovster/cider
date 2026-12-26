@@ -272,10 +272,10 @@ pub trait ArtistLibrary: Send + Sync {
     /// (the rows are kept), or [`ImportError`] on a persistence failure.
     async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<(), ImportError>;
 
-    /// Reconcile one album's track files against its on-disk folders — the
-    /// naming-scheme folder and those holding its recorded files (prune
-    /// vanished, add tag-matched in place, ignore unmatched). Does not move files
-    /// or contact MusicBrainz.
+    /// Reconcile one album's track files against its on-disk folders (prune
+    /// vanished, add tag-matched, settle copies, ignore unmatched), then, while
+    /// the music folders are to be tidied up, give it the folder and names of a
+    /// new download. Contacts no metadata provider.
     ///
     /// # Errors
     /// Returns [`ImportError::AlbumNotFound`] when absent,

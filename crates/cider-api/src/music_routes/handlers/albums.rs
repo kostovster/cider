@@ -171,7 +171,8 @@ pub async fn delete_album(
 /// folders on disk. Returns the rescan counts and the songs tidied up.
 ///
 /// Duplicate copies are deleted, and files replaced or moved into the album's
-/// folder, as the library scan settles them.
+/// folder, as the library scan settles them. While `tidy_music_folders` is on,
+/// the album's songs then get the folder and names of a new download.
 #[utoipa::path(post, path = "/api/albums/{id}/refresh", tag = "albums",
     params(("id" = i64, Path, description = "Album id")),
     responses(
@@ -183,11 +184,10 @@ pub async fn refresh_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumRescanView>, CiderError> {
-    let refresh = require(library)?
-        .refresh_album(id)
+    let library = require(library)?;
+    change::run_to_end(async move { library.refresh_album(id).await.map_err(map_import_error) })
         .await
-        .map_err(map_import_error)?;
-    Ok(Json(AlbumRescanView::from(refresh)))
+        .map(|refresh| Json(AlbumRescanView::from(refresh)))
 }
 
 /// `GET /api/albums` — every album across the library, each with its artist,

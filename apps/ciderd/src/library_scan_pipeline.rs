@@ -21,6 +21,7 @@ use futures_util::stream::{self, StreamExt as _, TryStreamExt as _};
 use jiff::Timestamp;
 
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
+use cider_api::folder::FolderJudge;
 use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanReviewError, YearAgreement};
 use cider_core::{Album, CandidateRef, MediaType, RootFolder};
 use cider_events::{EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher};
@@ -38,9 +39,11 @@ use cider_storage::{
 };
 
 use crate::library_scan::walk::{self, ScanUnit, UnitOnDisk};
-use crate::library_scan::{Deferral, ScanError, ScanPipeline, Unanswered, UnitVerdict};
+use crate::library_scan::{Deferral, RunEnd, ScanError, ScanPipeline, Unanswered, UnitVerdict};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
+use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 use crate::tv::TvCollaborators;
 
 mod answers;
@@ -50,6 +53,7 @@ mod plex_merge;
 mod reading;
 pub mod rejudge;
 mod review;
+mod tidy_up;
 mod video;
 
 const REFRESH_SITE: &str = "scan";
@@ -142,29 +146,32 @@ pub struct CiderScanPipeline {
     music: Option<Arc<MusicCollaborators>>,
     fingerprints: Option<Program>,
     adoptions: AdoptionLock,
+    folder_judge: FolderJudge,
     decisions: ReviewDecisionLock,
+    stop: StopSignal,
 }
 
 impl CiderScanPipeline {
     #[must_use]
     pub fn new(
-        storage: Storage,
-        events: Arc<EventBus>,
+        shared: &SharedParts,
         library: Arc<dyn LibraryPublisher>,
         collaborators: ScanCollaborators,
-        adoptions: AdoptionLock,
         decisions: ReviewDecisionLock,
+        stop: StopSignal,
     ) -> Self {
         Self {
-            storage,
-            events,
+            storage: shared.storage.clone(),
+            events: Arc::clone(&shared.events),
             library,
             movie: collaborators.movie,
             tv: collaborators.tv,
             music: collaborators.music,
             fingerprints: collaborators.fingerprints,
-            adoptions,
+            adoptions: shared.adoptions.clone(),
+            folder_judge: shared.folder_judge.clone(),
             decisions,
+            stop,
         }
     }
 
@@ -390,9 +397,22 @@ impl ScanPipeline for CiderScanPipeline {
         Ok(resolved)
     }
 
-    /// One scan-grain refresh per wired media type (never per file), asking
-    /// every media server at once, non-fatal and time-boxed.
-    async fn finalize(&self) {
+    async fn finalize(&self) -> Result<RunEnd, ScanError> {
+        let end = if self.stop.is_given() {
+            RunEnd::Stopped
+        } else {
+            self.tidy_music_folders().await?
+        };
+        if matches!(end, RunEnd::Finished) {
+            self.refresh_media_servers().await;
+        }
+        Ok(end)
+    }
+}
+
+impl CiderScanPipeline {
+    // One scan-grain refresh per wired media type (never per file), asking every media server at once, non-fatal and time-boxed.
+    async fn refresh_media_servers(&self) {
         if let Some(bundle) = self.movie.clone() {
             let notifiers = bundle.notifiers();
             cider_mediaserver::refresh_all(

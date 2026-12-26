@@ -12798,7 +12798,7 @@
     },
     "/api/albums/{id}/refresh": {
       "post": {
-        "description": "Duplicate copies are deleted, and files replaced or moved into the album's\nfolder, as the library scan settles them.",
+        "description": "Duplicate copies are deleted, and files replaced or moved into the album's\nfolder, as the library scan settles them. While `tidy_music_folders` is on,\nthe album's songs then get the folder and names of a new download.",
         "operationId": "refresh_album",
         "parameters": [
           {

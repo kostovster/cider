@@ -48,11 +48,11 @@ use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::rejudge::Rejudged;
-use super::{AdoptionLock, CiderScanPipeline, ScanCollaborators};
+use super::{CiderScanPipeline, ScanCollaborators};
 use crate::library_publisher::test::RecordingLibrary;
 use crate::library_scan::walk::ScanUnit;
 use crate::library_scan::{
-    Deferral, LibraryScanEngine, ScanError, ScanPipeline, Unanswered, UnitVerdict,
+    Deferral, LibraryScanEngine, RunEnd, ScanError, ScanPipeline, Unanswered, UnitVerdict,
 };
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
@@ -75,6 +75,7 @@ mod rejudge;
 mod review_pass;
 mod review_screen;
 mod series;
+mod tidy_up;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
 
@@ -198,12 +199,11 @@ async fn scan_harness(
     }
     let collaborators = wire(&storage, &events);
     let pipeline = CiderScanPipeline::new(
-        storage.clone(),
-        events,
+        &SharedParts::for_tests(storage.clone(), events),
         library,
         collaborators,
-        AdoptionLock::default(),
         ReviewDecisionLock::default(),
+        StopSignal::default(),
     );
     (pipeline, storage, dir)
 }
@@ -1229,7 +1229,6 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let jellyfin = cider_test_support::mocks::jellyfin_mock().await;
     let TestStorage { storage, dir: _dir } = storage().await;
     let (bus, _dispatcher) = EventBus::start(BusConfig::default(), Vec::new()).expect("event bus");
-    let events = Arc::new(bus);
     let mut config = boot_config(&plex);
     config.jellyfin = crate::config::JellyfinBlock {
         url: Some(jellyfin.uri()),
@@ -1247,7 +1246,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let shared = SharedParts {
         plex: live_plex,
         jellyfin: live_jellyfin,
-        ..SharedParts::for_tests(storage.clone(), events.clone())
+        ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
     };
     let movie = Some(Arc::new(MovieCollaborators::build(
         &shared,
@@ -1267,16 +1266,35 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         .expect("build the music bundle")
         .map(Arc::new);
 
-    CiderScanPipeline::new(
-        storage.clone(),
-        events,
+    let stopped = CiderScanPipeline::new(
+        &shared,
         Arc::new(NoopLibraryPublisher),
-        scan_collaborators(movie, tv, music),
-        shared.adoptions.clone(),
+        scan_collaborators(movie.clone(), tv.clone(), music.clone()),
         ReviewDecisionLock::default(),
+        given_stop(),
     )
     .finalize()
-    .await;
+    .await
+    .expect("a stopped scan reads nothing that can fail");
+    let asked_while_stopping = cider_test_support::mocks::plex_refreshed_section_paths(&plex)
+        .await
+        .len();
+    let ended = CiderScanPipeline::new(
+        &shared,
+        Arc::new(NoopLibraryPublisher),
+        scan_collaborators(movie, tv, music),
+        ReviewDecisionLock::default(),
+        StopSignal::default(),
+    )
+    .finalize()
+    .await
+    .expect("the switch reads");
+
+    assert_eq!(
+        (RunEnd::Stopped, 0, RunEnd::Finished),
+        (stopped, asked_while_stopping, ended),
+        "a scan cider stops asks no server and is not over; the next start asks them",
+    );
 
     let mut plex_paths = cider_test_support::mocks::plex_refreshed_section_paths(&plex).await;
     plex_paths.sort();
@@ -1306,6 +1324,12 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         "Jellyfin refreshes each wired leg's library once",
     );
     storage.close().await;
+}
+
+fn given_stop() -> StopSignal {
+    let stop = StopSignal::default();
+    stop.give();
+    stop
 }
 
 // A TMDB key and a MusicBrainz User-Agent, so every leg's bundle builds

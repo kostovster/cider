@@ -61,7 +61,7 @@ pub struct FakeArtistLibrary {
     missing_calls: Mutex<Vec<i64>>,
     missing_failing: Mutex<HashSet<i64>>,
     missing_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
-    // Holds each delete and manual import from the moment it is reported as a step.
+    // Holds each delete, album refresh and manual import from the moment it is reported as a step.
     change_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     // Each tracklist fill, search start and search end, as `fill 1`, `search 1`, `done 1`,
     // each album's search, as `album 1`, and each gated change, as `change 1`.
@@ -425,6 +425,7 @@ impl ArtistLibrary for FakeArtistLibrary {
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         *self.last_refresh_album.lock().expect("lock") = Some(album_id);
+        self.pass_change_gate(album_id).await;
         if let Some(err) = self.take_error() {
             return Err(err);
         }

@@ -1631,6 +1631,33 @@ async fn an_album_rescan_tells_open_pages_of_its_artist() {
 }
 
 #[tokio::test]
+async fn an_album_refresh_whose_request_is_dropped_goes_on_to_its_end() {
+    let gate = Arc::new(Semaphore::new(0));
+    let (steps_tx, mut steps) = unbounded_channel();
+    let h = harness(Arc::new(
+        FakeArtistLibrary::default()
+            .gate_changes(Arc::clone(&gate))
+            .report_steps(steps_tx),
+    ))
+    .await;
+
+    tokio::select! {
+        answer = h.send("POST", "/api/albums/7/refresh", None) => panic!("answered while it was held: {answer:?}"),
+        begun = steps.recv() => assert_eq!(Some("change 7".to_owned()), begun),
+    }
+    gate.add_permits(1);
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while 0 < gate.available_permits() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the refresh takes the permit though nobody waits for its answer");
+    h.close().await;
+}
+
+#[tokio::test]
 async fn an_album_delete_tells_open_pages_of_its_artist() {
     let h = harness(Arc::new(FakeArtistLibrary::default())).await;
     let artist = seed_music_artist(&h.storage).await;

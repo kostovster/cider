@@ -26,6 +26,7 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 use tokio::sync::MutexGuard;
 
+use cider_api::folder::FolderJudge;
 use cider_api::music_routes::port::{
     AddArtist, AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary,
     ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
@@ -66,6 +67,7 @@ const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
 const SOULSEEK_LEG_FAILED: &str = "Soulseek search failed";
 
+mod album_refresh;
 mod download_lock;
 mod enrich;
 mod fill;
@@ -74,6 +76,7 @@ mod manual_import;
 mod refresh;
 mod rejudge_plan;
 mod rss;
+mod staying;
 
 pub use download_lock::DownloadKey;
 use fill::OpenGrabs;
@@ -83,6 +86,7 @@ pub use refresh::run_track_refresh_loop;
 pub use refresh::{ListedTracks, Tracklist, edition_takes_every_file, ensure_album_tracks};
 pub use rejudge_plan::print_rejudge_plan;
 pub use rss::run_music_search_loop;
+pub use staying::log as log_staying;
 
 /// The album [`MusicCollaborators::add_album`] resolved a release group to.
 pub enum AlbumAdd {
@@ -156,6 +160,7 @@ pub struct MusicCollaborators {
     // The per-download locks the import loop and the manual import share, so the loop never deletes a download a manual import is reading.
     download_locks: download_lock::DownloadLocks,
     adoptions: AdoptionLock,
+    folder_judge: FolderJudge,
     held_names: fill::HeldNames,
 }
 
@@ -208,6 +213,7 @@ impl MusicCollaborators {
             enrichment: None,
             download_locks: download_lock::DownloadLocks::default(),
             adoptions: shared.adoptions.clone(),
+            folder_judge: shared.folder_judge.clone(),
             held_names: fill::HeldNames::default(),
         }
     }
@@ -1076,10 +1082,14 @@ impl ArtistLibrary for MusicCollaborators {
     }
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
-        let _turn = self.adoptions.turn().await;
-        cider_import::rescan_album(&self.storage, album_id, Timestamp::now())
-            .await
-            .map(|rescan| AlbumRefresh { rescan, tidied: 0 })
+        album_refresh::Refresh {
+            storage: &self.storage,
+            adoptions: &self.adoptions,
+            folder_judge: &self.folder_judge,
+            notifiers: &self.notifiers,
+        }
+        .run(album_id)
+        .await
     }
 
     async fn set_album_monitored(

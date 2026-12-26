@@ -316,7 +316,8 @@ export interface paths {
          * `POST /api/albums/{id}/refresh` — reconcile the album's track files with its
          *     folders on disk. Returns the rescan counts and the songs tidied up.
          * @description Duplicate copies are deleted, and files replaced or moved into the album's
-         *     folder, as the library scan settles them.
+         *     folder, as the library scan settles them. While `tidy_music_folders` is on,
+         *     the album's songs then get the folder and names of a new download.
          */
         post: operations["refresh_album"];
         delete?: never;
