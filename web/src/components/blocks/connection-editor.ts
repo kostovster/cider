@@ -57,6 +57,8 @@ export interface PaneEditor<V extends FieldValues, T extends Stored, N> {
   readonly open: (next: EditorTarget<T, N>) => void;
   /** Closes, asking first while the form is dirty. */
   readonly requestClose: () => void;
+  /** Drops what was typed; a dialog that stays mounted calls it once it is off the screen. */
+  readonly startAnew: () => void;
   readonly isOpen: (id: number) => boolean;
   readonly saving: boolean;
   /** A refused save's message. */
@@ -97,7 +99,10 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
   const close = () => {
     const next = pending.current;
     pending.current = null;
-    switchTo(next);
+    // A dialog closes with what it showed, and starts anew once it is off the screen.
+    if (next !== null || idle === null) {
+      switchTo(next);
+    }
     if (next === null) {
       options.onClosed?.();
     }
@@ -185,6 +190,7 @@ export function usePaneEditor<V extends FieldValues, T extends Stored, N>(
       guard.requestClose();
     },
     requestClose,
+    startAnew: () => switchTo(null),
     isOpen: (id) => stored?.id === id,
     saving,
     error,
