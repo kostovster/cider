@@ -10,6 +10,7 @@
 // the same way.
 pub mod files;
 pub mod handlers;
+pub mod layout;
 pub(crate) mod lists;
 pub mod manual_import;
 pub mod port;
@@ -53,6 +54,7 @@ const ROUTE_ALBUM_MANUAL_IMPORT: &str = "/api/albums/{id}/manual-import";
 const ROUTE_ALBUM_MANUAL_IMPORT_DOWNLOAD: &str = "/api/albums/{id}/manual-import/{grab_id}";
 const ROUTE_ALBUM_FILES: &str = "/api/albums/{album_id}/files";
 const ROUTE_ALBUM_FILE_BY_ID: &str = "/api/albums/{album_id}/files/{file_id}";
+const ROUTE_LIBRARY_LAYOUT: &str = "/api/library/layout";
 const ROUTE_METADATA_PROFILES: &str = "/api/metadata-profiles";
 const ROUTE_METADATA_PROFILE_BY_ID: &str = "/api/metadata-profiles/{id}";
 
@@ -107,6 +109,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
         )
         .route(ROUTE_ALBUM_FILES, get(files::list_album_files))
         .route(ROUTE_ALBUM_FILE_BY_ID, delete(files::delete_album_file))
+        .route(ROUTE_LIBRARY_LAYOUT, get(layout::get_library_layout))
         .route(
             ROUTE_METADATA_PROFILES,
             get(metadata_profiles::list_metadata_profiles)
