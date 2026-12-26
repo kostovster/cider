@@ -12,8 +12,8 @@ use cider_core::{
 use cider_import::music::{self, WorkMerge};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{
-    ActivitySubject, NewAlbum, NewArtist, NewQualityProfile, NewRootFolder, NewTrack, NewTrackFile,
-    NewTrackHistory, OneWorkPair, Storage,
+    ActivitySubject, LeftDownloads, NewAlbum, NewArtist, NewQualityProfile, NewRootFolder,
+    NewTrack, NewTrackFile, NewTrackHistory, OneWorkPair, Storage,
 };
 use cider_test_support::activity_events::activity_events;
 use cider_test_support::media_files;
@@ -347,6 +347,7 @@ async fn a_merged_file_keeps_its_history_on_the_kept_track() {
                 moved: 1,
                 deleted: 0,
                 replaced: 0,
+                downloads: LeftDownloads::default(),
             },
             vec![moved.id],
             vec![HistoryRow {
@@ -403,6 +404,7 @@ async fn two_albums_listing_the_same_recordings_become_one() {
                 moved: 1,
                 deleted: 0,
                 replaced: 1,
+                downloads: LeftDownloads::default(),
             },
             vec![AlbumFlag {
                 id: kept.id,
@@ -533,6 +535,7 @@ async fn a_merge_where_both_albums_hold_files_keeps_the_best_copy_of_each_track(
                 moved: 0,
                 deleted: 2,
                 replaced: 0,
+                downloads: LeftDownloads::default(),
             },
             vec![AlbumFlag {
                 id: lossless.id,

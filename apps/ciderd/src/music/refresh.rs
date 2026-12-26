@@ -141,6 +141,7 @@ pub async fn run_track_refresh_loop(
                 .await;
             merge::merge_monitored(
                 collaborators.storage(),
+                &collaborators.adapter_cache,
                 &collaborators.adoptions(),
                 collaborators.notifiers(),
                 library,

@@ -5,7 +5,7 @@
 use cider_core::{GrabTargetKind, MediaType, ReleaseType};
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
 use cider_storage::{
-    GrabTarget, LeftDownload, LeftDownloads, NewAlbum, NewGrab, NewMovie, Storage,
+    AlbumMerge, GrabTarget, LeftDownload, LeftDownloads, NewAlbum, NewGrab, NewMovie, Storage,
 };
 
 const CLIENT: i64 = 7;
@@ -51,8 +51,9 @@ async fn a_series_delete_answers_the_download_its_open_grab_left() {
 async fn each_way_an_album_goes_answers_the_download_its_open_grab_left() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let artist = artist(&storage).await;
+    let kept = album(&storage, artist, "Animals").await;
     let mut titles = Vec::new();
-    for title in ["Meddle", "Obscured by Clouds"] {
+    for title in ["Meddle", "Obscured by Clouds", "The Wall"] {
         let id = album(&storage, artist, title).await;
         open_grab(&storage, album_target(id), title).await;
         titles.push(id);
@@ -64,13 +65,21 @@ async fn each_way_an_album_goes_answers_the_download_its_open_grab_left() {
         .delete_by_operator(titles[1])
         .await
         .expect("the operator's delete");
+    let merged = albums
+        .merge_into(AlbumMerge {
+            kept,
+            removed: titles[2],
+        })
+        .await
+        .expect("the merge runs");
 
     assert_eq!(
         (
             left_on_the_client(&["Meddle"]),
             left_on_the_client(&["Obscured by Clouds"]),
+            Some(left_on_the_client(&["The Wall"])),
         ),
-        (deleted, by_operator),
+        (deleted, by_operator, merged),
     );
 }
 

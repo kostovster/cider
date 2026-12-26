@@ -9,7 +9,7 @@ use cider_core::{Album, MbId};
 use super::AlbumRepo;
 use crate::error::StorageError;
 use crate::repo::convert::str_to_mb;
-use crate::repo::title_delete::LeftDownloads;
+use crate::repo::title_delete::{LeftDownloads, RetiredOpenGrabs};
 
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -224,13 +224,17 @@ impl AlbumRepo<'_> {
 
     /// Carry out `merge` in one transaction: retire the removed album's open
     /// grabs, record its release group as merged into the album kept, monitor
-    /// the album kept when the removed one was, delete the removed one. `false`,
+    /// the album kept when the removed one was, delete the removed one. Answers
+    /// the downloads the retired grabs left, for the caller to remove; `None`,
     /// writing nothing, while the removed album holds a file or when the two are
     /// not albums of one artist.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure; nothing is written then.
-    pub async fn merge_into(&self, merge: AlbumMerge) -> Result<bool, StorageError> {
+    pub async fn merge_into(
+        &self,
+        merge: AlbumMerge,
+    ) -> Result<Option<LeftDownloads>, StorageError> {
         debug_assert_ne!(
             merge.removed, merge.kept,
             "precondition: an album is never merged into itself"
@@ -269,10 +273,6 @@ impl AlbumRepo<'_> {
             None => None,
         };
         tx.commit().await?;
-        let merged = retired.is_some();
-        if let Some(retired) = retired {
-            retired.log_left_on_client();
-        }
-        Ok(merged)
+        Ok(retired.map(RetiredOpenGrabs::into_downloads))
     }
 }

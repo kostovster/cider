@@ -109,7 +109,7 @@ async fn a_merged_album_s_open_grab_is_retired() {
             vec![mbid(SECOND_ALBUM_MB)],
         ),
         (
-            merged,
+            merged.is_some(),
             grab_rows::read_back(&storage).await,
             storage.albums().by_id(removed).await.expect("by_id"),
             storage
@@ -177,8 +177,8 @@ async fn a_merge_is_refused_while_the_removed_album_holds_a_file() {
     assert_eq!(
         (false, false, true, Vec::<MbId>::new()),
         (
-            refused,
-            elsewhere,
+            refused.is_some(),
+            elsewhere.is_some(),
             storage
                 .albums()
                 .by_id(removed)

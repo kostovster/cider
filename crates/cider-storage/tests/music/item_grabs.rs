@@ -519,7 +519,7 @@ async fn an_album_merge_retires_the_removed_album_s_item_grab_with_no_blocklist_
             .merge_into(AlbumMerge { kept, removed })
             .await
             .expect("the merge runs");
-        assert!(merged, "the album that holds no file merges");
+        assert!(merged.is_some(), "the album that holds no file merges");
     })
     .await;
 

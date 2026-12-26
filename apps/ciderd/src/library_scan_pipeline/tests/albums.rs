@@ -206,7 +206,8 @@ async fn a_scan_unit_tagged_with_a_merged_group_adopts_into_the_survivor() {
                 removed: merged.id,
             })
             .await
-            .expect("merge"),
+            .expect("merge")
+            .is_some(),
         "the album listed twice is merged into the survivor",
     );
     let unit = stage_unit_tagged_for(
