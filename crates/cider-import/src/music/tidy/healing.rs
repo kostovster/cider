@@ -10,7 +10,7 @@ use crate::error::ImportError;
 use crate::fs;
 use crate::fs::delete::Duplicate;
 use crate::music::relocation;
-use crate::place;
+use crate::{landing, place};
 
 /// Remove inside the open `folders` every old name the events of `album_id` say is gone,
 /// while no row records it and the name that stands holds the same file, and
@@ -26,7 +26,7 @@ pub async fn finish(
     let mut standing = Vec::new();
     let mut left_folders = BTreeSet::new();
     for left in storage.activity_events().left_names(album_id).await? {
-        let name = Path::new(&left.name);
+        let name = left.name.as_path();
         let Some(folder) = name
             .parent()
             .filter(|_folder| place::root_of(name, &folders.open).is_some())
@@ -34,7 +34,13 @@ pub async fn finish(
             continue;
         };
         left_folders.insert(folder.to_path_buf());
-        if still_named(name).await && storage.track_files().by_path(&left.name).await?.is_none() {
+        if still_named(name).await
+            && storage
+                .track_files()
+                .by_path(&landing::display(&left.name))
+                .await?
+                .is_none()
+        {
             standing.push(left);
         }
     }
@@ -60,9 +66,10 @@ async fn still_named(name: &Path) -> bool {
 }
 
 async fn remove(roots: &[PathBuf], album_id: i64, left: &LeftName) -> bool {
-    let (copy, kept) = (PathBuf::from(&left.name), PathBuf::from(&left.stands));
+    let (copy, kept) = (left.name.clone(), left.stands.clone());
     // A song put back at its old place is no leftover, however alike it is.
-    let by_bytes = matches!(left.by, LeftBy::Copy) && !fs::prune::is_media_name(&left.name);
+    let by_bytes =
+        matches!(left.by, LeftBy::Copy) && !fs::prune::is_media_name(&left.name.to_string_lossy());
     let removed = if by_bytes {
         fs::delete::delete_equal_copy(roots.to_vec(), Duplicate { copy, kept }).await
     } else {
@@ -70,11 +77,11 @@ async fn remove(roots: &[PathBuf], album_id: i64, left: &LeftName) -> bool {
     };
     match removed {
         Ok(true) => {
-            tracing::info!(album_id, name = %left.name, stands = %left.stands, "removed the old name of a file a stopped move had left");
+            tracing::info!(album_id, name = %left.name.display(), stands = %left.stands.display(), "removed the old name of a file a stopped move had left");
         }
         Ok(false) => {}
         Err(ref err) => {
-            tracing::warn!(album_id, name = %left.name, error = %err, "the old name of a moved file stays");
+            tracing::warn!(album_id, name = %left.name.display(), error = %err, "the old name of a moved file stays");
         }
     }
     matches!(removed, Ok(true))

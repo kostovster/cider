@@ -24,6 +24,7 @@ use crate::error::StorageError;
 use crate::pool::Pool;
 
 use super::convert::{datetime_to_unix, unix_to_datetime};
+use super::left_name::{LeftBy, LeftName};
 use super::search_outcome::{SearchEnd, SourceNames, TargetSearchOutcome};
 
 /// A movie, episode, season or album an activity event is about, by id.
@@ -205,24 +206,6 @@ pub struct SetAsideFile {
     pub album_id: i64,
     pub from: String,
     pub to: String,
-}
-
-/// How a file left the name a `copy_settled` event names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LeftBy {
-    /// It moved to the name that stands.
-    Move,
-    /// It was a copy of the file at the name that stands.
-    Copy,
-}
-
-/// A name cider took off the disk, and the name its content stands under, as
-/// one event of an album recorded them.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeftName {
-    pub name: String,
-    pub stands: String,
-    pub by: LeftBy,
 }
 
 #[derive(Deserialize)]
@@ -445,8 +428,8 @@ impl<'pool> ActivityEventRepo<'pool> {
             .into_iter()
             .filter(|row| !row.name.starts_with(ELLIPSIS) && !row.stands.starts_with(ELLIPSIS))
             .map(|row| LeftName {
-                name: row.name,
-                stands: row.stands,
+                name: row.name.into(),
+                stands: row.stands.into(),
                 by: if row.moved {
                     LeftBy::Move
                 } else {

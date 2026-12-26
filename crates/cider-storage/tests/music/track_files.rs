@@ -1032,13 +1032,13 @@ async fn the_names_a_settle_left_read_back_beside_the_ones_that_stand() {
     assert_eq!(
         vec![
             LeftName {
-                name: "/music/old/01.flac".to_owned(),
-                stands: "/music/new/01.flac".to_owned(),
+                name: "/music/old/01.flac".into(),
+                stands: "/music/new/01.flac".into(),
                 by: LeftBy::Move,
             },
             LeftName {
-                name: "/music/old/cover.jpg".to_owned(),
-                stands: "/music/new/cover.jpg".to_owned(),
+                name: "/music/old/cover.jpg".into(),
+                stands: "/music/new/cover.jpg".into(),
                 by: LeftBy::Copy,
             },
         ],

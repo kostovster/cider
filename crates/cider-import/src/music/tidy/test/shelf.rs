@@ -266,13 +266,7 @@ impl Shelf {
             .await
             .expect("the events")
             .iter()
-            .map(|left| {
-                (
-                    left.by,
-                    self.below(Path::new(&left.name)),
-                    self.below(Path::new(&left.stands)),
-                )
-            })
+            .map(|left| (left.by, self.below(&left.name), self.below(&left.stands)))
             .collect()
     }
 
