@@ -1,6 +1,7 @@
-use crate::test_util::{TestStorage, storage};
-
+use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
+use crate::storage::Storage;
+use crate::test_util::{TestStorage, storage};
 
 use super::{
     NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanEnd, ScanPhase,
@@ -168,6 +169,43 @@ async fn add_progress_accumulates_the_run_counters() {
         .expect("second tick");
     let run = storage.scan_run().get().await.expect("get");
     assert_eq!(5, run.total_seen, "counters accumulate across ticks");
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn the_tidied_albums_of_a_run_outlast_a_restart_and_a_new_run_starts_at_none() {
+    let TestStorage { storage, dir } = storage().await;
+    let run = storage.scan_run();
+    run.try_start(1_000).await.expect("the run starts");
+    run.add_tidied_album(1_100).await.expect("one album");
+    run.add_tidied_album(1_200).await.expect("another album");
+    storage.close().await;
+
+    let storage = Storage::open(&dir.path().join(DB_FILE_NAME))
+        .await
+        .expect("the database opens again");
+    let run = storage.scan_run();
+    let refused = !run.try_start(1_300).await.expect("a second start");
+    let resumed = run.get().await.expect("the run reads");
+    run.finish(ScanEnd::Completed, 1_400, None)
+        .await
+        .expect("the run ends");
+    let ended = run.get().await.expect("the run reads");
+    run.try_start(1_500).await.expect("a new run starts");
+    let anew = run.get().await.expect("the run reads");
+
+    assert_eq!(
+        (true, 2, Some(1_200), 2, 0),
+        (
+            refused,
+            resumed.tidied_albums,
+            resumed.updated_at,
+            ended.tidied_albums,
+            anew.tidied_albums,
+        ),
+        "a running run keeps its count through a restart, an ended one shows it, and only the \
+         next run starts at none",
+    );
     storage.close().await;
 }
 

@@ -104,6 +104,15 @@ pub struct AlbumDetail {
     pub history: Vec<HistoryLine>,
 }
 
+/// What a refresh did with one album.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AlbumRefresh {
+    /// What the rescan of its folders counted.
+    pub rescan: AlbumRescanSummary,
+    /// Its songs a tidy-up gave another folder or name.
+    pub tidied: usize,
+}
+
 /// A completed download of an album that a manual import can read: one an
 /// album grab brought and its download client still lists.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,7 +281,7 @@ pub trait ArtistLibrary: Send + Sync {
     /// Returns [`ImportError::AlbumNotFound`] when absent,
     /// [`ImportError::AlbumFolderMissing`] when no album folder is readable
     /// (nothing is pruned), or [`ImportError`] on a persistence failure.
-    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRescanSummary, ImportError>;
+    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError>;
 
     /// Set an album's monitored flag, returning the updated album, or `None`
     /// when the artist / album is absent (an album whose `artist_id` does not

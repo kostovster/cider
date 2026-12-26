@@ -309,14 +309,14 @@ async fn rescan_waits_for_a_running_scan_settle() {
     }
     let waited = !rescan.is_finished();
     drop(settling);
-    let summary = rescan
+    let refresh = rescan
         .await
         .expect("the rescan task joins")
         .expect("the rescan runs");
 
     assert_eq!(
         (true, 1),
-        (waited, summary.added),
+        (waited, refresh.rescan.added),
         "the rescan waits for the turn the scan holds, then runs",
     );
     storage.close().await;

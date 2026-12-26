@@ -65,6 +65,9 @@ pub struct ScanProgressPayload {
     pub needs_review: i64,
     /// Units that matched nothing this run.
     pub no_match: i64,
+    /// Albums whose songs this run brought into the folder and under the names
+    /// of a new download.
+    pub tidied_albums: i64,
     /// The root folder currently being walked, or `None` between roots.
     pub current_root: Option<String>,
     /// The match unit currently processed, or `None`.

@@ -105,6 +105,9 @@ pub struct ScanRun {
     pub needs_review: i64,
     /// Units that matched nothing this run.
     pub no_match: i64,
+    /// Albums whose songs this run brought into their folder and under their
+    /// names.
+    pub tidied_albums: i64,
     /// A terminal error message when `state = 'failed'`, else `None`.
     pub error: Option<String>,
     /// Last write time, Unix seconds, or `None`.
@@ -337,7 +340,7 @@ impl<'a> ScanRunRepo<'a> {
     pub async fn get(&self) -> Result<ScanRun, StorageError> {
         sqlx::query_as::<_, ScanRunRow>(
             "SELECT state, started_at, finished_at, cursor, total_seen, confident,
-                    needs_review, no_match, error, updated_at
+                    needs_review, no_match, tidied_albums, error, updated_at
              FROM scan_run WHERE id = 1",
         )
         .fetch_one(self.pool.read())
@@ -359,7 +362,7 @@ impl<'a> ScanRunRepo<'a> {
             "UPDATE scan_run
              SET state = 'running', started_at = ?1, finished_at = NULL, cursor = NULL,
                  total_seen = 0, confident = 0, needs_review = 0, no_match = 0,
-                 error = NULL, updated_at = ?1
+                 tidied_albums = 0, error = NULL, updated_at = ?1
              WHERE id = 1 AND state <> 'running'",
         )
         .bind(started_at)
@@ -403,6 +406,20 @@ impl<'a> ScanRunRepo<'a> {
         .bind(progress.confident)
         .bind(progress.needs_review)
         .bind(progress.no_match)
+        .bind(updated_at)
+        .execute(self.pool.write())
+        .await?;
+        Ok(())
+    }
+
+    /// Count one more album the run tidied up and stamp `updated_at`.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn add_tidied_album(&self, updated_at: i64) -> Result<(), StorageError> {
+        sqlx::query(
+            "UPDATE scan_run SET tidied_albums = tidied_albums + 1, updated_at = ?1 WHERE id = 1",
+        )
         .bind(updated_at)
         .execute(self.pool.write())
         .await?;
@@ -780,6 +797,7 @@ struct ScanRunRow {
     confident: i64,
     needs_review: i64,
     no_match: i64,
+    tidied_albums: i64,
     error: Option<String>,
     updated_at: Option<i64>,
 }
@@ -795,6 +813,7 @@ impl ScanRunRow {
             confident: self.confident,
             needs_review: self.needs_review,
             no_match: self.no_match,
+            tidied_albums: self.tidied_albums,
             error: self.error,
             updated_at: self.updated_at,
         })

@@ -699,6 +699,7 @@ export function makeScanIdle(): Schemas["ScanStatusView"] {
     confident: 78,
     needs_review: 5,
     no_match: 0,
+    tidied_albums: 0,
     deferred: 0,
     roots: [],
   };

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cider_api::music_routes::port::{
-    AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ManualImportDownload,
+    AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary, ManualImportDownload,
 };
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
@@ -839,14 +839,15 @@ async fn artists_list_music_disabled_names_the_setting() {
 
 #[tokio::test]
 async fn refresh_album_returns_200_with_summary() {
-    let library = Arc::new(
-        FakeArtistLibrary::default().seed_refresh_summary(AlbumRescanSummary {
+    let library = Arc::new(FakeArtistLibrary::default().seed_refresh(AlbumRefresh {
+        rescan: AlbumRescanSummary {
             pruned: 2,
             added: 1,
             ignored: 3,
             removed: 4,
-        }),
-    );
+        },
+        tidied: 12,
+    }));
     let h = harness(Arc::clone(&library)).await;
     let (status, body) = h.send("POST", "/api/albums/5/refresh", None).await;
     assert_eq!(StatusCode::OK, status);
@@ -854,6 +855,7 @@ async fn refresh_album_returns_200_with_summary() {
     assert_eq!(1, body["added"].as_u64().expect("added"));
     assert_eq!(3, body["ignored"].as_u64().expect("ignored"));
     assert_eq!(4, body["removed"].as_u64().expect("removed"));
+    assert_eq!(12, body["tidied"].as_u64().expect("tidied"));
     assert_eq!(
         Some(5),
         library.last_refresh_album(),
@@ -1598,11 +1600,12 @@ async fn an_artist_delete_tells_open_lists_of_the_artist() {
 
 #[tokio::test]
 async fn an_album_rescan_tells_open_pages_of_its_artist() {
-    let library = FakeArtistLibrary::default().seed_refresh_summary(AlbumRescanSummary {
-        pruned: 1,
-        added: 0,
-        ignored: 0,
-        removed: 0,
+    let library = FakeArtistLibrary::default().seed_refresh(AlbumRefresh {
+        rescan: AlbumRescanSummary {
+            pruned: 1,
+            ..AlbumRescanSummary::default()
+        },
+        tidied: 0,
     });
     let h = harness(Arc::new(library)).await;
     let artist = seed_music_artist(&h.storage).await;
