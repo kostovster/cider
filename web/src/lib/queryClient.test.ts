@@ -166,7 +166,7 @@ describe("createAppQueryClient", () => {
     expect(queryFn).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
+  it.each<[string, Error]>([
     ["the admin app", new ApiError(503, "unavailable", "movie library disabled")],
     ["the request portal", new RequestApiError(503, "unavailable", "movie library disabled")],
   ])("never retries a library that is off, in %s", async (_side, error) => {

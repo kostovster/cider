@@ -34,11 +34,11 @@ const schema = z
   })
   .refine((v) => v.new_password !== v.current_password, {
     path: ["new_password"],
-    message: "The new password must differ from the current one",
+    error: "The new password must differ from the current one",
   })
   .refine((v) => v.confirm_password === v.new_password, {
     path: ["confirm_password"],
-    message: "The passwords do not match",
+    error: "The passwords do not match",
   });
 
 type PasswordValues = z.infer<typeof schema>;

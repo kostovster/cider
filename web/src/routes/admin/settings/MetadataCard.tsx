@@ -61,7 +61,7 @@ const schema = z
       !/[()]/.test(values.musicbrainzContact),
     {
       path: ["musicbrainzContact"],
-      message: "Enter only the contact, without parentheses.",
+      error: "Enter only the contact, without parentheses.",
     },
   );
 
