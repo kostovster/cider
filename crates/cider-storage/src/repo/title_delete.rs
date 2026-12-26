@@ -51,61 +51,16 @@ pub struct LeftDownload {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeftDownloads(pub BTreeSet<LeftDownload>);
 
-/// The open grabs a library delete retired. The delete cannot reach a download
-/// client, so each grab's download stays there.
-#[must_use = "remove or log the downloads left on their clients once the delete commits"]
-pub struct RetiredOpenGrabs {
-    grabs: Vec<RetiredGrab>,
-    // The WARN line naming the delete and what the operator does.
-    left_on_client: &'static str,
-}
-
-impl RetiredOpenGrabs {
-    pub(super) const fn new(grabs: Vec<RetiredGrab>, left_on_client: &'static str) -> Self {
-        Self {
-            grabs,
-            left_on_client,
-        }
-    }
-
-    /// The download of each retired grab that has one.
-    pub fn into_downloads(self) -> LeftDownloads {
-        LeftDownloads(
-            self.grabs
-                .into_iter()
-                .filter_map(RetiredGrab::into_download)
-                .collect(),
-        )
-    }
-
-    /// Log, at WARN, the download client and handle of each retired grab's
-    /// download, which the operator has to remove from the client by hand.
-    pub fn log_left_on_client(self) {
-        let left_on_client = self.left_on_client;
-        for grab in self.grabs {
-            tracing::warn!(
-                grab_id = grab.id,
-                download_client = grab.download_client,
-                external_id = ?grab.external_id,
-                "{left_on_client}",
-            );
-        }
-    }
-}
-
-const TITLE_DELETE_LEFT_ON_CLIENT: &str = "a library title delete retired its open grab; the \
-                                           download stays on its client, remove it there by hand";
-
 /// Retire every open grab of `deleted` as failed with
-/// [`FailureReason::TitleDeleted`]. Runs on the caller's transaction, which must still
-/// hold the title rows.
+/// [`FailureReason::TitleDeleted`] and answer the downloads they left. Runs on the
+/// caller's transaction, which must still hold the title rows.
 ///
 /// # Errors
 /// Returns [`StorageError::Query`] on a query failure.
 pub async fn retire_open(
     conn: &mut SqliteConnection,
     deleted: DeletedTitle,
-) -> Result<RetiredOpenGrabs, StorageError> {
+) -> Result<LeftDownloads, StorageError> {
     let reason = FailureReason::TitleDeleted.to_string();
     let retired = match deleted {
         DeletedTitle::One(target) => {
@@ -141,7 +96,12 @@ pub async fn retire_open(
             .await?
         }
     };
-    Ok(RetiredOpenGrabs::new(retired, TITLE_DELETE_LEFT_ON_CLIENT))
+    Ok(LeftDownloads(
+        retired
+            .into_iter()
+            .filter_map(RetiredGrab::into_download)
+            .collect(),
+    ))
 }
 
 #[cfg(test)]

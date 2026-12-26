@@ -9,7 +9,7 @@ use cider_core::{Album, MbId};
 use super::AlbumRepo;
 use crate::error::StorageError;
 use crate::repo::convert::str_to_mb;
-use crate::repo::title_delete::{LeftDownloads, RetiredOpenGrabs};
+use crate::repo::title_delete::LeftDownloads;
 
 /// Two albums of one artist that are one work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,9 +56,9 @@ impl AlbumRepo<'_> {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        let retired = super::remove_with(&mut tx, id).await?;
+        let left = super::remove_with(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(retired.into_downloads())
+        Ok(left)
     }
 
     /// The release groups of `artist_id`'s deleted albums.
@@ -253,7 +253,7 @@ impl AlbumRepo<'_> {
         )
         .fetch_optional(&mut *tx)
         .await?;
-        let retired = match state.filter(|state| !state.holds_files) {
+        let left = match state.filter(|state| !state.holds_files) {
             Some(state) => {
                 if state.monitored {
                     super::set_monitored_with(&mut *tx, merge.kept, true).await?;
@@ -273,6 +273,6 @@ impl AlbumRepo<'_> {
             None => None,
         };
         tx.commit().await?;
-        Ok(retired.map(RetiredOpenGrabs::into_downloads))
+        Ok(left)
     }
 }

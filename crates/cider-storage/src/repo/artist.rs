@@ -13,7 +13,7 @@ use sqlx::SqliteConnection;
 use super::convert::{
     datetime_to_unix, str_to_mb, str_to_mb_opt, unix_to_datetime, unix_to_datetime_opt, write_error,
 };
-use super::title_delete::{self, DeletedTitle, LeftDownloads, RetiredOpenGrabs};
+use super::title_delete::{self, DeletedTitle, LeftDownloads};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
@@ -496,9 +496,9 @@ impl<'a> ArtistRepo<'a> {
     /// [`StorageError::Query`] on a query failure; nothing is written then.
     pub async fn delete(&self, id: i64) -> Result<LeftDownloads, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let retired = delete_with(&mut tx, id).await?;
+        let left = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(retired.into_downloads())
+        Ok(left)
     }
 
     /// Delete artist `id` as the operator does: everything an artist delete
@@ -518,9 +518,9 @@ impl<'a> ArtistRepo<'a> {
         .bind(id)
         .execute(&mut *tx)
         .await?;
-        let retired = delete_with(&mut tx, id).await?;
+        let left = delete_with(&mut tx, id).await?;
         tx.commit().await?;
-        Ok(retired.into_downloads())
+        Ok(left)
     }
 
     fn decode_row(row: ArtistRow) -> Result<Artist, StorageError> {
@@ -587,15 +587,12 @@ async fn monitor_albums(
     Ok(refusal)
 }
 
-async fn delete_with(
-    conn: &mut SqliteConnection,
-    id: i64,
-) -> Result<RetiredOpenGrabs, StorageError> {
-    let retired = title_delete::retire_open(&mut *conn, DeletedTitle::ArtistAlbums(id)).await?;
+async fn delete_with(conn: &mut SqliteConnection, id: i64) -> Result<LeftDownloads, StorageError> {
+    let left = title_delete::retire_open(&mut *conn, DeletedTitle::ArtistAlbums(id)).await?;
     sqlx::query!("DELETE FROM artists WHERE id = ?1", id)
         .execute(&mut *conn)
         .await?;
-    Ok(retired)
+    Ok(left)
 }
 
 #[cfg(test)]

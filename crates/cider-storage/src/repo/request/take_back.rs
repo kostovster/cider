@@ -165,11 +165,11 @@ async fn undo_on(
         .filter_map(RetiredGrab::into_download)
         .collect();
     let change = if !others.active && is_only_this_requests(conn, request, title).await? {
-        let retired = match request.target {
+        let LeftDownloads(left) = match request.target {
             RequestTarget::Movie { .. } => movie::delete_with(conn, title).await?,
             RequestTarget::Series { .. } => series::delete_with(conn, title).await?,
         };
-        downloads.extend(retired.into_downloads().0);
+        downloads.extend(left);
         TitleChange::Removed(title)
     } else {
         TitleChange::Stopped(title)
