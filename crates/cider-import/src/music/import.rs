@@ -721,8 +721,7 @@ impl<'a> MusicImportPipeline<'a> {
             .into_iter()
             .map(|l| {
                 // The per-track artist is carried in the payload only for a
-                // compilation (used in the file name there too); a single-artist
-                // album's payload omits it.
+                // compilation; a single-artist album's payload omits it.
                 let artist = if context.compilation() {
                     l.artist
                 } else {

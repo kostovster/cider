@@ -27,8 +27,8 @@ use super::{arrival, payload, tags};
 // compilation artist and its title.
 const NAME_SEPARATOR: &str = " - ";
 
-// The artist credit of a copy named with no artist, the shape every credit of
-// a compilation's name fills.
+// The artist of a copy named with none, the shape every artist of an
+// uncredited compilation track's name fills.
 const UNCREDITED: &str = "";
 
 // An ID3v1 title field holds 30 characters, so a title tag of exactly that
@@ -94,7 +94,7 @@ impl<'album> CopyNames<'album> {
 
     /// The file holding, by the names' rule, the name the import would land
     /// a copy of `track` in `extension` at, on a Various Artists album under
-    /// any artist credit.
+    /// any artist while the track's own credit is not known.
     ///
     /// # Errors
     /// [`ImportError`] when the folder cannot be listed or named, or storage
