@@ -20,6 +20,7 @@ use cider_storage::{
     StorageError,
 };
 use jiff::Timestamp;
+use tokio::time::Instant;
 
 use crate::stopping::StopSignal;
 
@@ -479,11 +480,14 @@ impl LibraryScanEngine {
 
         if !outcome.more_remaining {
             self.waits.clear_deferral();
+            let last_step = Instant::now();
             match self.pipeline.finalize().await? {
                 RunEnd::Finished => {
+                    // Over a large library the step takes its time, which is the run's too.
+                    let took = i64::try_from(last_step.elapsed().as_secs()).unwrap_or(i64::MAX);
                     self.storage
                         .scan_run()
-                        .finish(ScanEnd::Completed, now, None)
+                        .finish(ScanEnd::Completed, now.saturating_add(took), None)
                         .await?;
                 }
                 // The row stays `running` with every folder done, so the next start's first tick comes straight back here.
