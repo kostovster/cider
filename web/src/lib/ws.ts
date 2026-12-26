@@ -204,17 +204,10 @@ function catchUp(queryClient: QueryClient): void {
 }
 
 /**
- * Subscribes to the `/ws` live-event channel. The socket authenticates by the
- * same-origin `cider_session` cookie, which the browser sends on the WebSocket
- * upgrade automatically — so the only subprotocol is the `cider.v1` marker.
- * Reconnects with exponential backoff until unmount; once a lost connection is back, the
- * libraries and the scan are read again.
- *
- * Returns the downloads of the last `queue.update` frame, `null` before the first;
- * `library.update` frames invalidate the changed library's react-query list caches so
- * an open list reflects an external add/remove without a manual reload.
- *
- * With `enabled` false (default `true`) the socket never opens.
+ * The downloads of the last `queue.update` frame of cider's live connection, `null` before the
+ * first. The connection is held until unmount and has the reads of the library its frames
+ * change made again, all of them once a lost connection is back. With `enabled` false it is
+ * never opened.
  */
 export function useQueueSocket(enabled = true): QueueItemView[] | null {
   const queryClient = useQueryClient();
