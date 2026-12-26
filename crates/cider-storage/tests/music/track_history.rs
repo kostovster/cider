@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 
 use crate::common::{
     ALBUM_MB, ALBUM_MB_2, ARTIST_MB, DAY, SECOND_ALBUM_MB, SECOND_ARTIST_MB, UTC_DAYS,
-    album_with_tracks, artist_fixtures, new_artist, new_track, seed_album, seed_artist, seed_track,
+    album_with_tracks, artist_fixtures, new_artist, new_track, new_track_file, seed_album,
+    seed_artist, seed_track,
 };
 
 // An album delete detaches the grab, and the next album added takes the freed id.
@@ -647,6 +648,79 @@ async fn only_the_operators_file_delete_marks_its_track_and_the_files_it_held() 
             .expect("deletes"),
         "an operator's delete counts whatever came after it, with each path an import or an \
          upgrade recorded on its track; a vanished file and a conflict count nothing",
+    );
+}
+
+#[tokio::test]
+async fn a_delete_keeps_the_path_its_file_had_and_the_history_shows_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist = seed_artist(&storage, ARTIST_MB, "Moved").await;
+    let (album, tracks) = album_with_tracks(&storage, artist, ALBUM_MB, 3).await;
+    let day = 60 * DAY;
+    let files = storage.track_files();
+    for (i, track) in tracks[..2].iter().enumerate() {
+        let file = files
+            .insert(&new_track_file(*track, &format!("/music/old/0{i}.flac")))
+            .await
+            .expect("insert");
+        let path = format!("/music/new/0{i}.flac");
+        files
+            .relocate(&file, &path, file.size_bytes, file.quality)
+            .await
+            .expect("relocate");
+        let at = at(day + i64::try_from(i).expect("small index"));
+        let deleted = files
+            .delete_recorded(file.id, &path, *track, None, at, None)
+            .await
+            .expect("delete_recorded");
+        assert!(deleted, "the moved file's row goes");
+    }
+    // As a delete was recorded before it named its path.
+    history_row(
+        &storage,
+        tracks[2],
+        TrackHistoryKind::Deleted,
+        None,
+        day + 2,
+    )
+    .await;
+
+    let history = storage.track_history();
+    let mut shown = Vec::new();
+    for track in &tracks {
+        for row in history.by_track(*track).await.expect("by_track") {
+            shown.push((row.kind, row.release_title));
+        }
+    }
+    let one_line = vec![line(album, TrackHistoryKind::Deleted, None, 3, day + 2)];
+
+    assert_eq!(
+        (
+            OperatorDeletes {
+                tracks: BTreeSet::from_iter(tracks),
+                paths: BTreeSet::from([
+                    "/music/new/00.flac".to_owned(),
+                    "/music/new/01.flac".to_owned(),
+                ]),
+            },
+            vec![(TrackHistoryKind::Deleted, None); 3],
+            one_line.clone(),
+            one_line,
+        ),
+        (
+            history.operator_deletes().await.expect("deletes"),
+            shown,
+            history
+                .lines_by_album(album, 20, UTC_DAYS)
+                .await
+                .expect("the album's lines"),
+            history
+                .lines_by_artist(artist, 20, UTC_DAYS)
+                .await
+                .expect("the artist's lines"),
+        ),
+        "the paths the files were moved to are known, while a day's deletes stay one line and \
+         no row shows a path",
     );
 }
 

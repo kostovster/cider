@@ -585,10 +585,10 @@ impl<'a> TrackFileRepo<'a> {
     }
 
     /// Delete the file `file_id` at `path` owned by `track_id` and linked to
-    /// `grab_id` (`None` for an unlinked row), record a `deleted` history
-    /// row, forget how the last search of the album of a track left without a
-    /// file ended, and write what `asked` names, all of it or nothing. Another
-    /// copy monitors the track's album.
+    /// `grab_id` (`None` for an unlinked row), record a `deleted` history row
+    /// that keeps `path`, forget how the last search of the album of a track
+    /// left without a file ended, and write what `asked` names, all of it or
+    /// nothing. Another copy monitors the track's album.
     ///
     /// Returns `false`, having written nothing, when no row matches all four.
     ///
@@ -621,7 +621,7 @@ impl<'a> TrackFileRepo<'a> {
             let history = NewTrackHistory {
                 track_id,
                 kind: TrackHistoryKind::Deleted,
-                release_title: None,
+                release_title: Some(path.to_owned()),
                 created_at: deleted_at,
             };
             track_history::insert_with(&mut *tx, &history).await?;

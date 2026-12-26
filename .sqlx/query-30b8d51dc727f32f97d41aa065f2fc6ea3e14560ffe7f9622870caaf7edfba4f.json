@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT DISTINCT d.track_id AS \"track_id!: i64\",\n                      landed.release_title AS \"path?: String\"\n               FROM track_history d\n               LEFT JOIN track_history landed\n                      ON landed.track_id = d.track_id AND landed.kind IN (?2, ?3)\n               WHERE d.kind = ?1 AND COALESCE(instr(d.release_title, ?4), 0) <> 1",
+  "query": "SELECT DISTINCT d.track_id AS \"track_id!: i64\",\n                      file.release_title AS \"path?: String\"\n               FROM track_history d\n               LEFT JOIN track_history file\n                      ON file.track_id = d.track_id\n                     AND (file.kind IN (?2, ?3) OR file.id = d.id)\n               WHERE d.kind = ?1 AND COALESCE(instr(d.release_title, ?4), 0) <> 1",
   "describe": {
     "columns": [
       {
@@ -34,5 +34,5 @@
       true
     ]
   },
-  "hash": "47a7bb7f6e264bcf09f8865346fef1ba708afdca8f663f1be3958c5d2235a0b3"
+  "hash": "30b8d51dc727f32f97d41aa065f2fc6ea3e14560ffe7f9622870caaf7edfba4f"
 }
