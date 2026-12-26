@@ -89,5 +89,22 @@ fn unmake_blocking(made: &[PathBuf]) {
     }
 }
 
+/// Bring the names `folder` holds now onto the disk for good, so that a power
+/// cut takes none of them back; the name of the folder itself is one of the
+/// folder above.
+///
+/// # Errors
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when the disk
+/// refuses, [`FileOpError::Task`] when the blocking task did not complete.
+pub async fn sync_folder(folder: PathBuf) -> Result<(), FileOpError> {
+    fs::blocking(&folder.clone(), move || sync_folder_blocking(&folder)).await
+}
+
+fn sync_folder_blocking(folder: &Path) -> Result<(), FileOpError> {
+    std::fs::File::open(folder)
+        .and_then(|opened| opened.sync_all())
+        .map_err(|err| FileOpError::from_io(folder, err))
+}
+
 #[cfg(test)]
 mod test;

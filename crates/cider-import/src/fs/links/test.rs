@@ -1,12 +1,12 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
 use crate::fs::FileOpError;
 use crate::fs::test::{roots, write};
 
-use super::{LinkRefusal, Linked, link};
+use super::{LinkRefusal, Linked, link, sync_folder};
 
 fn same_file(a: &Path, b: &Path) -> bool {
     use std::os::unix::fs::MetadataExt as _;
@@ -94,6 +94,21 @@ async fn a_name_outside_every_root_is_refused() {
             Err(LinkRefusal::Refused(FileOpError::OutsideLibrary { .. }))
         ),
         "{refusal:?}",
+    );
+}
+
+#[tokio::test]
+async fn a_folder_syncs_and_one_the_disk_cannot_sync_is_an_error_that_names_it() {
+    let folder = TempDir::new().expect("a folder");
+
+    let synced = sync_folder(folder.path().to_path_buf()).await;
+    // A folder of the kernel's own opens and refuses to be synced.
+    let refused = sync_folder(PathBuf::from("/proc")).await;
+
+    assert!(synced.is_ok(), "{synced:?}");
+    assert!(
+        matches!(&refused, Err(FileOpError::Io { path, .. }) if path == "/proc"),
+        "{refused:?}",
     );
 }
 

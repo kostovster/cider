@@ -196,7 +196,7 @@ where
     E: From<FileOpError> + Send + 'static,
 {
     #[cfg(test)]
-    cut::step().await;
+    cut::step(context).await?;
     let span = tracing::Span::current();
     let dispatch = tracing::dispatcher::get_default(tracing::Dispatch::clone);
     let joined = tokio::task::spawn_blocking(move || {

@@ -1,14 +1,27 @@
-//! Ending work between two of its file steps, as a killed process ends it.
+//! Watching the file steps of some work, and ending it between two of them as
+//! a killed process ends it, or failing one.
 
 use std::cell::RefCell;
 use std::future::Future;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tokio::sync::Notify;
 
+use super::FileOpError;
+
 struct Cut {
-    steps_left: usize,
-    reached: Arc<Notify>,
+    // What each step so far worked on.
+    taken: Vec<PathBuf>,
+    at: usize,
+    end: End,
+}
+
+#[derive(Clone)]
+enum End {
+    Stop(Arc<Notify>),
+    Fail,
 }
 
 thread_local! {
@@ -23,10 +36,7 @@ where
     W: Future,
 {
     let reached = Arc::new(Notify::new());
-    CUT.set(Some(Cut {
-        steps_left: steps,
-        reached: Arc::clone(&reached),
-    }));
+    begin(steps, End::Stop(Arc::clone(&reached)));
     let ended = tokio::select! {
         biased;
         output = work => Some(output),
@@ -36,33 +46,63 @@ where
     ended
 }
 
+/// Run `work` to its end, the file step after its first `steps` answering that
+/// the disk failed instead of being done.
+pub async fn failing<W>(steps: usize, work: W) -> W::Output
+where
+    W: Future,
+{
+    begin(steps, End::Fail);
+    let output = work.await;
+    CUT.set(None);
+    output
+}
+
+/// What each file step of `work`, run to its end, worked on.
+pub async fn trace_of<W>(work: W) -> Vec<PathBuf>
+where
+    W: Future,
+{
+    begin(usize::MAX, End::Fail);
+    work.await;
+    CUT.take().map_or_else(Vec::new, |cut| cut.taken)
+}
+
 /// How many file steps `work` takes, run to its end.
 pub async fn steps_of<W>(work: W) -> usize
 where
     W: Future,
 {
-    CUT.set(Some(Cut {
-        steps_left: usize::MAX,
-        reached: Arc::default(),
-    }));
-    work.await;
-    CUT.take()
-        .map_or(0, |cut| usize::MAX.strict_sub(cut.steps_left))
+    trace_of(work).await.len()
 }
 
-/// The start of one file step; it never returns once the cut is reached.
-pub async fn step() {
-    let cut = CUT.with_borrow_mut(|cut| {
-        cut.as_mut().is_some_and(|cut| {
-            let left = cut.steps_left.checked_sub(1);
-            cut.steps_left = left.unwrap_or_default();
-            if left.is_none() {
-                cut.reached.notify_one();
-            }
-            left.is_none()
+fn begin(at: usize, end: End) {
+    CUT.set(Some(Cut {
+        taken: Vec::new(),
+        at,
+        end,
+    }));
+}
+
+/// The start of one file step on `path`; it never returns once the work is cut
+/// off.
+///
+/// # Errors
+/// [`FileOpError::Io`] when this is the step that fails.
+pub async fn step(path: &Path) -> Result<(), FileOpError> {
+    let end = CUT.with_borrow_mut(|cut| {
+        cut.as_mut().and_then(|cut| {
+            let reached = cut.taken.len() == cut.at;
+            cut.taken.push(path.to_path_buf());
+            reached.then(|| cut.end.clone())
         })
     });
-    if cut {
-        std::future::pending::<()>().await;
+    match end {
+        None => Ok(()),
+        Some(End::Fail) => Err(FileOpError::from_io(path, io::Error::other("cut off"))),
+        Some(End::Stop(reached)) => {
+            reached.notify_one();
+            std::future::pending().await
+        }
     }
 }

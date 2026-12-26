@@ -64,7 +64,7 @@ impl AlbumMoves {
             Refusal::SourceNotAFile(file) => StayReason::NoPlainFile(file_name(&file)),
             Refusal::NameHeld(name) => StayReason::NameHeld(below(&self.folder, &name)),
             Refusal::Link { name, source } => {
-                tracing::warn!(album_id = self.album_id, name = %name.display(), error = %source, "an album stays: the disk gave a song no second name");
+                tracing::warn!(album_id = self.album_id, name = %name.display(), error = %source, "an album stays: the disk did not take a new name");
                 StayReason::LinkRefused(below(&self.folder, &name))
             }
             Refusal::SourceGone(_) | Refusal::Changed => StayReason::Changed,

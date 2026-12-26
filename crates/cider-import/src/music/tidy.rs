@@ -111,7 +111,7 @@ pub enum StayReason {
     /// The song at this whole path lies in another library folder than the one
     /// it belongs in.
     OtherLibraryFolder(String),
-    /// The disk gave this name no link.
+    /// The disk gave this name no link, or did not bring it onto itself for good.
     LinkRefused(String),
     /// The disk did not let cider read the album's files.
     Unreadable,

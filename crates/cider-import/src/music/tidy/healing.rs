@@ -9,6 +9,7 @@ use super::LibraryFolders;
 use crate::error::ImportError;
 use crate::fs;
 use crate::fs::delete::Duplicate;
+use crate::music::relocation;
 use crate::place;
 
 /// Remove inside the open `folders` every old name the events of `album_id` say is gone,
@@ -22,7 +23,7 @@ pub async fn finish(
     folders: &LibraryFolders,
     album_id: i64,
 ) -> Result<usize, ImportError> {
-    let mut finished = 0;
+    let mut standing = Vec::new();
     let mut left_folders = BTreeSet::new();
     for left in storage.activity_events().left_names(album_id).await? {
         let name = Path::new(&left.name);
@@ -34,7 +35,14 @@ pub async fn finish(
         };
         left_folders.insert(folder.to_path_buf());
         if still_named(name).await && storage.track_files().by_path(&left.name).await?.is_none() {
-            finished += usize::from(remove(&folders.open, album_id, &left).await);
+            standing.push(left);
+        }
+    }
+    let mut finished = 0;
+    // The run that stopped may not have brought the record onto the disk.
+    if !standing.is_empty() && relocation::record_is_durable(storage, album_id).await {
+        for left in &standing {
+            finished += usize::from(remove(&folders.open, album_id, left).await);
         }
     }
     remove_left_folders(folders, left_folders).await;

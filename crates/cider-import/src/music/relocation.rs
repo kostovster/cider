@@ -14,7 +14,7 @@ use crate::fs::delete::Duplicate;
 use crate::fs::links::{LinkRefusal, Linked};
 use crate::fs::prune::EmptiedFolder;
 use crate::fs::{self, FileOpError};
-use crate::landing;
+use crate::{landing, place};
 
 /// One album's files to move, and what goes with them.
 pub struct Relocating<'album> {
@@ -47,6 +47,13 @@ impl Companion {
         match self {
             Self::Goes { from, .. } => from,
             Self::Copy(Duplicate { copy, .. }) => copy,
+        }
+    }
+
+    fn kept_name(&self) -> &Path {
+        match self {
+            Self::Goes { to, .. } => to,
+            Self::Copy(Duplicate { kept, .. }) => kept,
         }
     }
 
@@ -91,7 +98,7 @@ pub enum Refusal {
 
 /// Move the album's songs to their new names inside `roots` and take its
 /// companions along; an old name that cannot be removed afterwards is only
-/// logged.
+/// logged. A power cut leaves each row naming a file that holds its audio.
 ///
 /// # Errors
 /// [`Refusal`], with every file under its old name alone and every row as it
@@ -103,13 +110,11 @@ pub async fn relocate(
     at: Timestamp,
 ) -> Result<(), Refusal> {
     let mut placed = Vec::new();
-    let recorded = match place(roots, moving, &mut placed).await {
-        Ok(()) => record(storage, moving, at).await,
-        Err(refusal) => Err(refusal),
-    };
-    match recorded {
+    match place_and_record(storage, roots, moving, at, &mut placed).await {
         Ok(()) => {
-            leave(roots, moving).await;
+            if record_is_durable(storage, moving.album_id).await {
+                leave(roots, moving).await;
+            }
             Ok(())
         }
         Err(refusal) => {
@@ -117,6 +122,41 @@ pub async fn relocate(
             Err(refusal)
         }
     }
+}
+
+/// Bring what is recorded of `album_id` onto the disk for good, which an old
+/// name of its files must wait for; `false`, logged, when the disk refuses.
+pub async fn record_is_durable(storage: &Storage, album_id: i64) -> bool {
+    let durable = make_durable(storage).await;
+    if let Err(err) = &durable {
+        tracing::warn!(
+            album_id,
+            error = %err,
+            "the old names of an album's files stay: its record is not on the disk for good",
+        );
+    }
+    durable.is_ok()
+}
+
+async fn make_durable(storage: &Storage) -> Result<(), ImportError> {
+    #[cfg(test)]
+    fs::cut::step(storage.data_dir()).await?;
+    storage
+        .make_commits_durable()
+        .await
+        .map_err(ImportError::from)
+}
+
+async fn place_and_record<'album>(
+    storage: &Storage,
+    roots: &[PathBuf],
+    moving: &Relocating<'album>,
+    at: Timestamp,
+    placed: &mut Vec<Placed<'album>>,
+) -> Result<(), Refusal> {
+    place(roots, moving, placed).await?;
+    sync_names(roots, moving).await?;
+    record(storage, moving, at).await
 }
 
 struct Placed<'album> {
@@ -167,6 +207,35 @@ async fn place<'album>(
             to,
             folder: top.map(|top| EmptiedFolder::new(folder, top)),
         });
+    }
+    Ok(())
+}
+
+// A name is on the disk for good once its folder is synced, and so is each
+// folder above up to the library folder, whoever made it: a stopped move may
+// have, a moment ago.
+async fn sync_names(roots: &[PathBuf], moving: &Relocating<'_>) -> Result<(), Refusal> {
+    let mut synced = BTreeSet::new();
+    let names = moving
+        .songs
+        .iter()
+        .map(|song| song.to)
+        .chain(moving.companions.iter().map(Companion::kept_name));
+    for name in names {
+        let folders = name
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| place::root_of(folder, roots).is_some());
+        for folder in folders {
+            if synced.insert(folder) {
+                fs::links::sync_folder(folder.to_path_buf())
+                    .await
+                    .map_err(|source| Refusal::Link {
+                        name: name.to_path_buf(),
+                        source,
+                    })?;
+            }
+        }
     }
     Ok(())
 }
