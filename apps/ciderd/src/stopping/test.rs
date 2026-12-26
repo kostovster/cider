@@ -1,8 +1,11 @@
+use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use super::AwaitedTasks;
+use futures_util::FutureExt as _;
+
+use super::{AwaitedTasks, StopSignal};
 
 const BOUND: Duration = Duration::from_mins(1);
 
@@ -52,5 +55,33 @@ async fn the_shutdown_leaves_a_task_at_the_deadline_and_warns() {
         ),
         "the shutdown went on while the task still ran, and says so; log:\n{}",
         capture.text(),
+    );
+}
+
+#[tokio::test]
+async fn the_word_reaches_who_waits_for_it_and_who_asks_later() {
+    let stop = StopSignal::default();
+    let heard = stop.clone();
+    let mut waiting = pin!(async { tokio::join!(stop.given(), heard.given()) });
+    let before = (
+        waiting.as_mut().now_or_never().is_some(),
+        heard.is_given(),
+        heard.flag().load(Ordering::Acquire),
+    );
+
+    stop.give();
+
+    assert_eq!(
+        ((false, false, false), (true, true, true, true)),
+        (
+            before,
+            (
+                waiting.now_or_never().is_some(),
+                heard.given().now_or_never().is_some(),
+                heard.is_given(),
+                heard.flag().load(Ordering::Acquire),
+            ),
+        ),
+        "before the word nobody hears it; after it both who waited, and who asks only then",
     );
 }

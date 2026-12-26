@@ -5,21 +5,42 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 /// The word that cider stops, given once and never taken back; every clone
 /// hears it.
 #[derive(Clone, Default)]
-pub struct StopSignal(Arc<AtomicBool>);
+pub struct StopSignal(Arc<StopWord>);
+
+#[derive(Default)]
+struct StopWord {
+    given: AtomicBool,
+    told: Notify,
+}
 
 impl StopSignal {
     pub fn give(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.given.store(true, Ordering::Release);
+        self.0.told.notify_waiters();
+    }
+
+    pub fn is_given(&self) -> bool {
+        self.0.given.load(Ordering::Acquire)
     }
 
     /// Reads true once the word is given.
     pub fn flag(&self) -> &AtomicBool {
-        &self.0
+        &self.0.given
+    }
+
+    /// Ends once the word is given, at once when it already is.
+    pub async fn given(&self) {
+        // Made before the flag is read, so a word given in between still wakes it.
+        let told = self.0.told.notified();
+        if !self.is_given() {
+            told.await;
+        }
     }
 }
 

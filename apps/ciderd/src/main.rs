@@ -556,8 +556,15 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_collaborators,
         cleanup_engine,
     );
-    loops::start_scan(&shared, &events, scan_live, folder_judge, scan_pipeline);
     let mut awaited = AwaitedTasks::default();
+    loops::start_scan(
+        &mut awaited,
+        &shared,
+        &events,
+        scan_live,
+        folder_judge,
+        scan_pipeline,
+    );
     boot_passes::start(
         &mut awaited,
         tv_collaborators.as_ref(),

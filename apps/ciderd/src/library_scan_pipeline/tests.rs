@@ -57,6 +57,7 @@ use crate::library_scan::{
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
 use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 use crate::tv::TvCollaborators;
 
 mod albums;
