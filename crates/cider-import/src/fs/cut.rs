@@ -1,5 +1,5 @@
 //! Watching the file steps of some work, and ending it between two of them as
-//! a killed process ends it, or failing one.
+//! a killed process ends it, failing one, or doing something else in between.
 
 use std::cell::RefCell;
 use std::future::Future;
@@ -22,6 +22,7 @@ struct Cut {
 enum End {
     Stop(Arc<Notify>),
     Fail,
+    Meanwhile(Arc<dyn Fn() + Send + Sync>),
 }
 
 thread_local! {
@@ -53,6 +54,19 @@ where
     W: Future,
 {
     begin(steps, End::Fail);
+    let output = work.await;
+    CUT.set(None);
+    output
+}
+
+/// Run `work` to its end, somebody else doing `other` between its first `steps`
+/// file steps and the next.
+pub async fn meanwhile<O, W>(steps: usize, other: O, work: W) -> W::Output
+where
+    O: Fn() + Send + Sync + 'static,
+    W: Future,
+{
+    begin(steps, End::Meanwhile(Arc::new(other)));
     let output = work.await;
     CUT.set(None);
     output
@@ -103,6 +117,10 @@ pub async fn step(path: &Path) -> Result<(), FileOpError> {
         Some(End::Stop(reached)) => {
             reached.notify_one();
             std::future::pending().await
+        }
+        Some(End::Meanwhile(other)) => {
+            other();
+            Ok(())
         }
     }
 }

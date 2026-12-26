@@ -1,11 +1,15 @@
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use cider_core::{Album, ReleaseType};
 use cider_storage::LeftBy;
 use cider_storage::test_util::at;
 use cider_test_support::media_files::{self, AudioTags};
+
+use crate::fs::cut;
 
 use super::super::{LibraryFolders, album as tidy_album, preview};
 use super::shelf::{IN_PLACE, Shelf, moved, named};
@@ -473,6 +477,53 @@ async fn a_second_name_of_a_recorded_song_is_no_unknown_song_and_goes() {
         shelf.names(),
     );
     assert!(!shelf.path("Caribou/Swim").exists());
+}
+
+// A song and a picture that leave their folder for one holding an equal picture.
+async fn swim_in_one_song() -> (Shelf, Album) {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    shelf
+        .song(&album, 1, "Odessa", "Caribou/Swim/01.flac")
+        .await;
+    shelf.file("Caribou/Swim/cover.jpg", b"art");
+    shelf.file("Caribou/Swim (2010)/cover.jpg", b"art");
+    (shelf, album)
+}
+
+#[tokio::test]
+async fn a_file_somebody_writes_anew_between_two_steps_is_never_deleted() {
+    const ANEW: &[u8] = b"tagged by somebody";
+    let (shelf, album) = swim_in_one_song().await;
+    let steps = cut::steps_of(shelf.tidy(&album)).await;
+    for old in ["Caribou/Swim/01.flac", "Caribou/Swim/cover.jpg"] {
+        for step in 0..steps {
+            let (shelf, album) = swim_in_one_song().await;
+            let written = Arc::new(AtomicBool::new(false));
+            // As a tagger writes: whole under another name, then renamed.
+            let write_anew = {
+                let (fresh, old) = (shelf.path("fresh"), shelf.path(old));
+                let written = Arc::clone(&written);
+                move || {
+                    if old.exists() {
+                        std::fs::write(&fresh, ANEW).expect("a file");
+                        std::fs::rename(&fresh, &old).expect("the old name is taken over");
+                        written.store(true, Ordering::Relaxed);
+                    }
+                }
+            };
+
+            cut::meanwhile(step, write_anew, shelf.tidy(&album)).await;
+
+            assert_eq!(
+                written.load(Ordering::Relaxed),
+                shelf.files().values().any(|bytes| bytes == ANEW),
+                "{old} written before step {step} of {steps}: {:?}",
+                shelf.names(),
+            );
+        }
+    }
 }
 
 #[tokio::test]

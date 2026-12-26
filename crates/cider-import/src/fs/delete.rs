@@ -243,6 +243,14 @@ where
     let Some(target) = ReachableRoots::resolve_blocking(roots).target_blocking(copy)? else {
         return Ok(false);
     };
+    // Whoever wrote a name anew while the two were judged keeps that file.
+    let still = |name: &Path, judged: FileIdentity| {
+        fs::identity_blocking(name)
+            .map(|now| now.is_some_and(|standing| standing.same_inode(judged)))
+    };
+    if !(still(kept, kept_id)? && still(&target, copy_id)?) {
+        return Ok(false);
+    }
     Doomed::Copy.deleting(&target, kept);
     delete_blocking(&target).map(|()| true)
 }
