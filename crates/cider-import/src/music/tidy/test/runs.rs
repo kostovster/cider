@@ -211,6 +211,32 @@ async fn a_second_run_leaves_a_picture_two_folders_link_in_both() {
 }
 
 #[tokio::test]
+async fn a_picture_put_back_in_a_folder_two_albums_traded_stays() {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let swim = shelf.album(artist, "Swim", 2010).await;
+    let andorra = shelf.album(artist, "Andorra", 2007).await;
+    shelf
+        .song(&swim, 1, "Odessa", "Caribou/Andorra (2007)/s1.flac")
+        .await;
+    shelf
+        .song(&andorra, 1, "Melody", "Caribou/Swim (2010)/a1.flac")
+        .await;
+    for folder in ["Andorra (2007)", "Swim (2010)"] {
+        shelf.file(&format!("Caribou/{folder}/artist.jpg"), b"the artist");
+    }
+    shelf.run().await;
+    for folder in ["Andorra (2007)", "Swim (2010)"] {
+        shelf.file(&format!("Caribou/{folder}/artist.jpg"), b"the artist");
+    }
+    let before = shelf.state().await;
+
+    shelf.run().await;
+
+    assert_eq!(before, shelf.state().await, "each album keeps its picture");
+}
+
+#[tokio::test]
 async fn a_run_waits_for_its_turn_of_the_lock_and_plans_on_it() {
     let shelf = Shelf::new().await;
     let artist = shelf.artist("Caribou").await;

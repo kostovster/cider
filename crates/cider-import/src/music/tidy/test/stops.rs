@@ -320,7 +320,7 @@ async fn an_old_name_in_a_library_folder_shut_since_waits_until_it_is_open() {
 
 // An album whose songs trade names, two of them from a folder it leaves, with
 // pictures that go or meet their equal.
-async fn trading_library() -> (Shelf, Album) {
+async fn trading_library() -> Shelf {
     let shelf = Shelf::new().await;
     let artist = shelf.artist("Caribou").await;
     let album = shelf.album(artist, "Swim", 2010).await;
@@ -338,7 +338,7 @@ async fn trading_library() -> (Shelf, Album) {
     ] {
         shelf.file(below, bytes.as_bytes());
     }
-    (shelf, album)
+    shelf
 }
 
 #[tokio::test]
@@ -351,9 +351,29 @@ async fn whatever_the_disk_refuses_once_the_next_run_ends_as_a_run_without_it() 
 async fn whatever_the_disk_refuses_once_of_the_one_folder_an_album_leaves_goes_in_the_next_run() {
     refuse_each_step_once(async || {
         let shelf = Shelf::new().await;
-        let album = swim(&shelf).await;
+        swim(&shelf).await;
         shelf.file("Caribou/Swim/cover.jpg", b"art");
-        (shelf, album)
+        shelf
+    })
+    .await;
+}
+
+// An old name that stayed would be an unknown song to the album beside it.
+#[tokio::test]
+async fn whatever_the_disk_refuses_once_of_songs_that_trade_names_holds_no_other_album() {
+    refuse_each_step_once(async || {
+        let shelf = Shelf::new().await;
+        let artist = shelf.artist("Caribou").await;
+        let swim = shelf.album(artist, "Swim", 2010).await;
+        let andorra = shelf.album(artist, "Andorra", 2007).await;
+        for (album, number, title, below) in [
+            (&swim, 1, "One", "Caribou/Swim (2010)/02 - Two.flac"),
+            (&swim, 2, "Two", "Mixed/All/x.flac"),
+            (&andorra, 1, "One", "Mixed/All/a.flac"),
+        ] {
+            shelf.song(album, number, title, below).await;
+        }
+        shelf
     })
     .await;
 }
@@ -362,21 +382,21 @@ async fn whatever_the_disk_refuses_once_of_the_one_folder_an_album_leaves_goes_i
 // own, and lets another run follow; answers how many steps there were.
 async fn refuse_each_step_once<L>(library: L) -> usize
 where
-    L: AsyncFn() -> (Shelf, Album),
+    L: AsyncFn() -> Shelf,
 {
-    let (whole, _album) = library().await;
+    let whole = library().await;
     let audio = whole.audio().await;
     whole.run().await;
     let end = whole.state().await;
     let mut step = 0;
     loop {
-        let (shelf, _album) = library().await;
+        let shelf = library().await;
         let folders = shelf.folders().await;
         let trace = cut::trace_of(run_on(&shelf, &folders)).await;
         if trace.len() <= step {
             break step;
         }
-        let (shelf, _album) = library().await;
+        let shelf = library().await;
         let folders = shelf.folders().await;
 
         cut::failing(step, run_on(&shelf, &folders)).await;
@@ -544,6 +564,45 @@ async fn a_refused_move_leaves_a_name_that_linked_a_file_of_the_album_before() {
         "{refused:?}"
     );
     assert_eq!(before, shelf.state().await);
+}
+
+#[tokio::test]
+async fn an_album_that_stays_keeps_every_name_whichever_step_the_disk_refuses() {
+    let library = async || {
+        let shelf = Shelf::new().await;
+        let artist = shelf.artist("Caribou").await;
+        let album = shelf.album(artist, "Swim", 2010).await;
+        shelf
+            .song(&album, 1, "Odessa", "Caribou/Swim/01.flac")
+            .await;
+        shelf
+            .song(&album, 2, "Sun", "Caribou/Swim (2010)/02 - Sun.flac")
+            .await;
+        shelf.file("Caribou/Swim/cover.jpg", b"art");
+        std::fs::hard_link(
+            shelf.path("Caribou/Swim/cover.jpg"),
+            shelf.path("Caribou/Swim (2010)/cover.jpg"),
+        )
+        .expect("one cover in both folders");
+        (shelf, album)
+    };
+    let (whole, album) = library().await;
+    let folders = whole.folders().await;
+    let turn = tidy_album(&whole.storage, &folders, &album, at(9_000));
+    let mut stayed = 0;
+    for step in 0..cut::steps_of(turn).await {
+        let (shelf, album) = library().await;
+        let (before, folders) = (shelf.state().await, shelf.folders().await);
+
+        let turn = tidy_album(&shelf.storage, &folders, &album, at(9_000));
+        let ended = cut::failing(step, turn).await;
+
+        if matches!(&ended, Ok(ended) if matches!(ended.outcome, Tidied::Stays(_))) {
+            assert_eq!(before, shelf.state().await, "step {step}: {ended:?}");
+            stayed += 1;
+        }
+    }
+    assert!(4 < stayed, "{stayed}: the album hardly ever stayed");
 }
 
 #[tokio::test]
