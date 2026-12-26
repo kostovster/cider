@@ -94,8 +94,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the reconciliation policy.
 #[utoipa::path(
     get, path = "/api/reconcile-settings", tag = "reconcile-settings",
-    responses((status = 200, description = "The current reconciliation policy", body = ReconcileSettingsView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current reconciliation policy", body = ReconcileSettingsView))
 )]
 pub async fn get_reconcile_settings(
     State(storage): State<Storage>,
@@ -111,8 +110,7 @@ pub async fn get_reconcile_settings(
     responses(
         (status = 200, description = "The stored policy", body = ReconcileSettingsView),
         (status = 400, description = "A field failed validation"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn update_reconcile_settings(
     State(storage): State<Storage>,

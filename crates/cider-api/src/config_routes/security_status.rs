@@ -41,8 +41,7 @@ pub(super) fn operator_routes() -> OperatorRoutes {
 /// Read the server's secret posture. Presence + provenance only — no value.
 #[utoipa::path(
     get, path = "/api/security-status", tag = "security-status",
-    responses((status = 200, description = "The current secret posture", body = SecurityStatusView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current secret posture", body = SecurityStatusView))
 )]
 pub async fn get_security_status(State(status): State<SecurityStatus>) -> Json<SecurityStatusView> {
     Json(SecurityStatusView {

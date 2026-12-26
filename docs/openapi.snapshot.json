@@ -14755,11 +14755,6 @@
             "description": "The current scan status"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the current scan status + counters.",
         "tags": [
           "library_scan"
@@ -14783,11 +14778,6 @@
             "description": "A scan is already running"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Start a library scan.",
         "tags": [
           "library_scan"
@@ -14831,11 +14821,6 @@
             "description": "A page of pending review rows"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "A bounded page of the pending review queue, in enqueue order.",
         "tags": [
           "library_scan"
@@ -14884,11 +14869,6 @@
             "description": "Adopt: the candidate's library is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Apply one review decision.",
         "tags": [
           "library_scan"
@@ -14928,11 +14908,6 @@
             "description": "The row is already adopted or skipped"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "One pending review row, as the queue lists it.",
         "tags": [
           "library_scan"
@@ -14972,11 +14947,6 @@
             "description": "The library scan is not configured"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "The files of one review row's folder, by name, with the tags read from\neach music file.",
         "tags": [
           "library_scan"
@@ -15038,11 +15008,6 @@
             "description": "The row's library is disabled"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Search another title for one pending review row: its candidates become the\nsearch's, and the row is answered as listed.",
         "tags": [
           "library_scan"
@@ -16552,11 +16517,6 @@
             "description": "Quality profiles"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/quality-profiles` — list every quality profile.",
         "tags": [
           "quality-profiles"
@@ -16586,11 +16546,6 @@
             "description": "Created profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/quality-profiles` — create a quality profile.",
         "tags": [
           "quality-profiles"
@@ -16624,11 +16579,6 @@
             "description": "Seeded profile, or in use by a movie, series, or artist"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/quality-profiles/{id}` — delete a quality profile.",
         "tags": [
           "quality-profiles"
@@ -16663,11 +16613,6 @@
             "description": "No such profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/quality-profiles/{id}` — fetch one quality profile.",
         "tags": [
           "quality-profiles"
@@ -16712,11 +16657,6 @@
             "description": "No such profile"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PUT /api/quality-profiles/{id}` — replace a quality profile's policy.",
         "tags": [
           "quality-profiles"
@@ -16919,11 +16859,6 @@
             "description": "The current reconciliation policy"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the reconciliation policy.",
         "tags": [
           "reconcile-settings"
@@ -16956,11 +16891,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the reconciliation policy, enforcing the relocated interval guards.",
         "tags": [
           "reconcile-settings"
@@ -17384,11 +17314,6 @@
             "description": "Root folders"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/root-folders` — list every root folder.",
         "tags": [
           "root-folders"
@@ -17424,11 +17349,6 @@
             "description": "The folder is already added, by this path or another that leads to it; the message names the stored one and its library"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/root-folders` — register a root folder cider can list and write\nto.",
         "tags": [
           "root-folders"
@@ -17462,11 +17382,6 @@
             "description": "Titles still use the root folder; the message names how many"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/root-folders/{id}` — delete a root folder no title uses.",
         "tags": [
           "root-folders"
@@ -17501,11 +17416,6 @@
             "description": "No such root folder"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/root-folders/{id}` — fetch one root folder.",
         "tags": [
           "root-folders"
@@ -17542,11 +17452,6 @@
             "description": "No such root folder"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/root-folders/{id}/accept-copies` — accept that imports into a\nroot folder copy instead of hard-linking, so Home stops listing it. An\nearlier acceptance keeps its time.",
         "tags": [
           "root-folders"
@@ -17623,11 +17528,6 @@
             "description": "The current secret posture"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the server's secret posture. Presence + provenance only — no value.",
         "tags": [
           "security-status"
@@ -18943,11 +18843,6 @@
             "description": "Onboarding progress and the persisted completion flag"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Report onboarding progress and the persisted completion latch.",
         "tags": [
           "setup"
@@ -18968,11 +18863,6 @@
             "description": "Completion latched; current onboarding progress"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Latch the wizard as complete on finish or explicit dismiss.",
         "tags": [
           "setup"
@@ -19333,11 +19223,6 @@
             "description": "Webhook subscribers"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks` — list every webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19373,11 +19258,6 @@
             "description": "A subscriber already carries that name"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/webhooks` — create a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19399,11 +19279,6 @@
             "description": "The current webhook settings"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Read the webhook settings.",
         "tags": [
           "webhooks-settings"
@@ -19436,11 +19311,6 @@
             "description": "A field failed validation"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "Overwrite the webhook settings.",
         "tags": [
           "webhooks-settings"
@@ -19470,11 +19340,6 @@
             "description": "No such subscriber"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`DELETE /api/webhooks/{id}` — delete a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19509,11 +19374,6 @@
             "description": "No such subscriber"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks/{id}` — fetch one webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19564,11 +19424,6 @@
             "description": "Another subscriber already carries that name"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`PATCH /api/webhooks/{id}` — partial update of a webhook subscriber.",
         "tags": [
           "webhooks"
@@ -19605,11 +19460,6 @@
             "description": "No such subscriber, or it is not currently delivering"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`GET /api/webhooks/{id}/recent` — the subscriber's recent delivery health.",
         "tags": [
           "webhooks"
@@ -19649,11 +19499,6 @@
             "description": "Could not build the delivery client"
           }
         },
-        "security": [
-          {
-            "api_key": []
-          }
-        ],
         "summary": "`POST /api/webhooks/{id}/test` — POST a synthetic CloudEvent to the\nsubscriber and report the delivery outcome.",
         "tags": [
           "webhooks"

@@ -73,8 +73,7 @@ async fn listed_view(
     responses(
         (status = 200, description = "Scan started; the current status", body = ScanStatusView),
         (status = 409, description = "A scan is already running"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn start_scan(
     State(storage): State<Storage>,
@@ -93,8 +92,7 @@ pub async fn start_scan(
 /// Read the current scan status + counters.
 #[utoipa::path(
     get, path = "/api/library/scan", tag = "library_scan",
-    responses((status = 200, description = "The current scan status", body = ScanStatusView)),
-    security(("api_key" = []))
+    responses((status = 200, description = "The current scan status", body = ScanStatusView))
 )]
 pub async fn scan_status(
     State(storage): State<Storage>,
@@ -107,8 +105,7 @@ pub async fn scan_status(
 #[utoipa::path(
     get, path = "/api/library/scan/review", tag = "library_scan",
     params(ReviewPageParams),
-    responses((status = 200, description = "A page of pending review rows", body = ReviewPage)),
-    security(("api_key" = []))
+    responses((status = 200, description = "A page of pending review rows", body = ReviewPage))
 )]
 pub async fn list_scan_review(
     State(storage): State<Storage>,
@@ -149,8 +146,7 @@ pub async fn list_scan_review(
         (status = 200, description = "The pending row", body = ReviewItemView),
         (status = 404, description = "No review row with that id"),
         (status = 409, description = "The row is already adopted or skipped"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn get_scan_review_item(
     State(storage): State<Storage>,
@@ -181,8 +177,7 @@ pub async fn get_scan_review_item(
         (status = 200, description = "The folder's files, at most 100 of them", body = ReviewFilesView),
         (status = 404, description = "No review row with that id"),
         (status = 503, description = "The library scan is not configured"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn list_scan_review_files(
     State(storage): State<Storage>,
@@ -218,8 +213,7 @@ pub async fn list_scan_review_files(
         (status = 422, description = "A music row whose folder names no artist"),
         (status = 502, description = "The metadata provider did not answer"),
         (status = 503, description = "The row's library is disabled"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn search_scan_review(
     State(storage): State<Storage>,
@@ -276,8 +270,7 @@ fn not_pending(item: &ScanReviewItem) -> CiderError {
         (status = 422, description = "Adopt: no file of the unit matched the chosen candidate, the candidate lists no tracks, every file of the unit duplicates a track that already holds a file, or every file is already recorded for another episode or movie; the message says which, for an album naming each refused file's cause; the row stays pending"),
         (status = 502, description = "Adopt: the metadata provider failed; the row stays pending"),
         (status = 503, description = "Adopt: the candidate's library is disabled"),
-    ),
-    security(("api_key" = []))
+    )
 )]
 pub async fn apply_scan_review(
     State(storage): State<Storage>,
