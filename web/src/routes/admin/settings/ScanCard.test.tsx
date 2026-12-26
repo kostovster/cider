@@ -26,6 +26,7 @@ const NEVER_RUN: ScanStatusView = {
   confident: 0,
   needs_review: 0,
   no_match: 0,
+  tidied_albums: 0,
   deferred: 0,
   started_at: null,
   finished_at: null,

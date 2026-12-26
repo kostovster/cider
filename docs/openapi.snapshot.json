@@ -8392,6 +8392,11 @@
             "description": "Lifecycle state (`idle` / `running` / `completed` / `cancelled` /\n`failed`).",
             "type": "string"
           },
+          "tidied_albums": {
+            "description": "Albums whose songs this run brought into the folder and under the names\nof a new download.",
+            "format": "int64",
+            "type": "integer"
+          },
           "total_seen": {
             "description": "Match units enumerated so far this run.",
             "format": "int64",
@@ -8419,6 +8424,7 @@
           "confident",
           "needs_review",
           "no_match",
+          "tidied_albums",
           "deferred",
           "roots"
         ],

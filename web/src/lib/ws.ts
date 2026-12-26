@@ -33,7 +33,14 @@ interface LibraryChange {
 // cache between `refetchInterval` ticks.
 type ScanProgress = Pick<
   ScanStatusView,
-  "state" | "total_seen" | "confident" | "needs_review" | "no_match" | "deferred" | "roots"
+  | "state"
+  | "total_seen"
+  | "confident"
+  | "needs_review"
+  | "no_match"
+  | "tidied_albums"
+  | "deferred"
+  | "roots"
 > & {
   waiting_on: string | null;
   current_root: string | null;
@@ -169,6 +176,7 @@ function applyScanProgress(queryClient: QueryClient, progress: ScanProgress): vo
       confident: progress.confident,
       needs_review: progress.needs_review,
       no_match: progress.no_match,
+      tidied_albums: progress.tidied_albums,
       deferred: progress.deferred,
       waiting_on: progress.waiting_on,
       roots: progress.roots,

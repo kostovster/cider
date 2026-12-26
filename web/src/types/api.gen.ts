@@ -7049,6 +7049,12 @@ export interface components {
             state: string;
             /**
              * Format: int64
+             * @description Albums whose songs this run brought into the folder and under the names
+             *     of a new download.
+             */
+            tidied_albums: number;
+            /**
+             * Format: int64
              * @description Match units enumerated so far this run.
              */
             total_seen: number;

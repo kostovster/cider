@@ -29,6 +29,7 @@ const COMPLETED_SCAN: ScanStatusView = {
   confident: 412,
   needs_review: 38,
   no_match: 0,
+  tidied_albums: 0,
   started_at: 1_700_000_000,
   finished_at: 1_700_000_500,
   error: null,
@@ -44,6 +45,7 @@ const RUNNING_SCAN: ScanStatusView = {
   confident: 4,
   needs_review: 1,
   no_match: 0,
+  tidied_albums: 0,
   started_at: 1_700_001_000,
   finished_at: null,
   error: null,
@@ -259,6 +261,7 @@ describe("useQueueSocket", () => {
         confident: 374,
         needs_review: 38,
         no_match: 0,
+        tidied_albums: 7,
         current_root: "/movies",
         current_unit: "Arrival (2016)",
         deferred: 0,
@@ -271,6 +274,7 @@ describe("useQueueSocket", () => {
       state: "running",
       total_seen: 412,
       needs_review: 38,
+      tidied_albums: 7,
     });
   });
 

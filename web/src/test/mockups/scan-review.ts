@@ -190,6 +190,7 @@ export function makeScanRunningMockup(): Schemas["ScanStatusView"] {
     confident: 1288,
     needs_review: 19,
     no_match: 5,
+    tidied_albums: 0,
     deferred: 14,
     waiting_on: "a TMDB API key",
     started_at: 1_763_052_420,
