@@ -63,7 +63,15 @@ pub struct PendingReplacement {
     tmp: PathBuf,
     to: PathBuf,
     size_bytes: u64,
-    replaced: FileStamp,
+    replaced: Standing,
+}
+
+// The file a move takes the name of.
+#[derive(Debug, PartialEq, Eq)]
+struct Standing {
+    stamp: FileStamp,
+    // It is the moved file itself, which keeps its name.
+    is_source: bool,
 }
 
 impl PendingReplacement {
@@ -82,7 +90,7 @@ impl PendingReplacement {
 // Its `Drop` unlinks, so it never leaves the pool closure.
 #[derive(Debug)]
 struct StagedMoves {
-    items: Vec<(PathBuf, PathBuf, Option<FileStamp>)>,
+    items: Vec<(PathBuf, PathBuf, Option<Standing>)>,
     committed: bool,
 }
 
@@ -250,11 +258,16 @@ fn stage_move_blocking(each: &Move) -> Result<Option<PathBuf>, FileOpError> {
 
 // The stamp of the file a move may replace, when it still holds the
 // destination; any other file there refuses the move.
-fn standing_replacement_blocking(each: &Move) -> Result<Option<FileStamp>, FileOpError> {
+fn standing_replacement_blocking(each: &Move) -> Result<Option<Standing>, FileOpError> {
     match (fs::identity_blocking(&each.to)?, each.replaces) {
         (None, _) => Ok(None),
         (Some(standing), Some(replaced)) if standing.same_inode(replaced) => {
-            staging::file_stamp_blocking(&each.to).map(Some)
+            staging::file_stamp_blocking(&each.to).map(|stamp| {
+                Some(Standing {
+                    stamp,
+                    is_source: each.from == each.to,
+                })
+            })
         }
         (Some(_), _) => Err(fs::destination_exists(&each.to)),
     }
@@ -345,9 +358,13 @@ fn commit_replacement_blocking(each: &PendingReplacement) -> Result<(), FileOpEr
         Err(err) => Err(err),
     }?;
     match standing {
-        Some(standing) if standing != each.replaced => Err(fs::destination_exists(&each.to)),
+        Some(standing) if standing != each.replaced.stamp => Err(fs::destination_exists(&each.to)),
         _ => {
-            tracing::info!(path = %each.to.display(), "replacing a library file with its staged copy");
+            if each.replaced.is_source {
+                tracing::debug!(path = %each.to.display(), "a song takes its name back, written anew");
+            } else {
+                tracing::info!(path = %each.to.display(), "replacing a library file with its staged copy");
+            }
             std::fs::rename(&each.tmp, &each.to).map_err(|e| FileOpError::from_io(&each.to, e))
         }
     }

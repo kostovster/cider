@@ -8,13 +8,12 @@ use lofty::prelude::Accessor as _;
 use tempfile::TempDir;
 
 use crate::audio_fixtures;
-use crate::fs::staging::FileStamp;
 use crate::fs::temp_name::temp_path_for;
 use crate::fs::test::{outside_path, roots, write};
 use crate::fs::{FileOpError, identity};
 use crate::music::tags::{SongTags, SourceRelease, TitleTags};
 
-use super::{Move, StagedMoves, commit_replacements, discard_replacements, stage_moves};
+use super::{Move, StagedMoves, Standing, commit_replacements, discard_replacements, stage_moves};
 
 #[tokio::test]
 async fn a_move_lands_a_hardlink_of_its_source_inside_the_root() {
@@ -350,7 +349,7 @@ fn a_batch_whose_commit_fails_part_way_takes_back_the_names_it_landed() {
     let root = TempDir::new().expect("root");
     let first = root.path().join("Album/01 - Song.flac");
     let second = root.path().join("Album/02 - Song.flac");
-    let staged: Vec<(PathBuf, PathBuf, Option<FileStamp>)> = [&first, &second]
+    let staged: Vec<(PathBuf, PathBuf, Option<Standing>)> = [&first, &second]
         .into_iter()
         .map(|to| {
             let tmp = temp_path_for(to);
