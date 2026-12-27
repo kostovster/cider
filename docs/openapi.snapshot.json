@@ -6529,6 +6529,10 @@
       "PlexSettingsView": {
         "description": "The Plex settings as the UI reads them. The token is reduced to a presence\nflag — it never appears in a response.",
         "properties": {
+          "genres_and_covers": {
+            "description": "Whether cider writes the albums' genres into Plex and gives them sharper\ncovers.",
+            "type": "boolean"
+          },
           "has_token": {
             "description": "Whether a Plex token is stored.",
             "type": "boolean"
@@ -6571,7 +6575,8 @@
           }
         },
         "required": [
-          "has_token"
+          "has_token",
+          "genres_and_covers"
         ],
         "type": "object"
       },
@@ -11511,6 +11516,10 @@
         "additionalProperties": false,
         "description": "The `PUT /api/plex-settings` body.\n\n`deny_unknown_fields` makes a stray key a 400. The token is a tri-state\nsecret (omitted keeps the stored token, `null` clears it, a value sets it);\nthe URL and section ids are plain nullable non-secret fields.",
         "properties": {
+          "genres_and_covers": {
+            "description": "Write each album's genres into Plex, in place of Plex's own, and swap\ncovers under 500 pixels for sharper ones; `false` when omitted.",
+            "type": "boolean"
+          },
           "movies_section": {
             "description": "Movies section id, or `null` for unconfigured.",
             "type": [

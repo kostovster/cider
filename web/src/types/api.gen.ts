@@ -6255,6 +6255,11 @@ export interface components {
          *     flag — it never appears in a response.
          */
         PlexSettingsView: {
+            /**
+             * @description Whether cider writes the albums' genres into Plex and gives them sharper
+             *     covers.
+             */
+            genres_and_covers: boolean;
             /** @description Whether a Plex token is stored. */
             has_token: boolean;
             /** @description Movies library section id. */
@@ -8587,6 +8592,11 @@ export interface components {
          *     the URL and section ids are plain nullable non-secret fields.
          */
         UpdatePlexSettingsRequest: {
+            /**
+             * @description Write each album's genres into Plex, in place of Plex's own, and swap
+             *     covers under 500 pixels for sharper ones; `false` when omitted.
+             */
+            genres_and_covers?: boolean;
             /** @description Movies section id, or `null` for unconfigured. */
             movies_section?: string | null;
             /** @description Music section id, or `null` for unconfigured. */

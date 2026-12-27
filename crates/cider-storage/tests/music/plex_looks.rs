@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use cider_core::{AlbumGenres, GenreSource, VARIOUS_ARTISTS_MBID};
 use cider_storage::test_util::{TestStorage, at, storage};
-use cider_storage::{DueLook, LooksDue, PlexLook, Storage};
+use cider_storage::{DueLook, LooksDue, PlexLook, PlexSettingsUpdate, Storage};
 
 use crate::common::{
     ALBUM_MB, ALBUM_MB_2, ALBUM_MB_3, ALBUM_MB_4, ARTIST_MB, SECOND_ARTIST_MB, add_artist,
@@ -241,4 +241,53 @@ async fn an_album_waits_until_its_newest_song_is_old_enough_and_new_ones_go_firs
         vec![albums[2].0, albums[0].0],
         due_ids(&storage, while_votes_come()).await,
     );
+}
+
+#[tokio::test]
+async fn another_server_or_music_section_starts_every_album_anew() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    votes_kept_since(&storage, VOTES_KEPT_SINCE).await;
+    let fixtures = artist_fixtures(&storage).await;
+    let artist = add_artist(&storage, fixtures, ARTIST_MB, "Hot Chip").await;
+    let album = seed_album(&storage, artist, ALBUM_MB, "An Album").await;
+    hold_song(&storage, album, 1, IMPORTED).await;
+    vote(&storage, artist, ALBUM_MB, "house").await;
+    pick_all(&storage).await;
+    let saved = PlexSettingsUpdate {
+        url: Some("http://192.0.2.10:32400".to_owned()),
+        token: None,
+        movies_section: None,
+        series_section: None,
+        music_section: Some("7".to_owned()),
+        genres_and_covers: true,
+    };
+    storage.plex_settings().put(&saved, 1).await.expect("save");
+
+    let mut looked_at = Vec::new();
+    for settings in [
+        PlexSettingsUpdate {
+            movies_section: Some("1".to_owned()),
+            genres_and_covers: false,
+            ..saved.clone()
+        },
+        PlexSettingsUpdate {
+            music_section: Some("8".to_owned()),
+            ..saved.clone()
+        },
+        PlexSettingsUpdate {
+            url: Some("http://192.0.2.11:32400".to_owned()),
+            music_section: Some("8".to_owned()),
+            ..saved
+        },
+    ] {
+        look_at_all(&storage, &written("house")).await;
+        storage
+            .plex_settings()
+            .put(&settings, 2)
+            .await
+            .expect("save");
+        looked_at.push(due(&storage, while_votes_come()).await.is_empty());
+    }
+
+    assert_eq!(vec![true, false, false], looked_at);
 }

@@ -212,7 +212,7 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     manualRun: { state: "idle" },
     accounts: CLEANUP_ACCOUNTS,
     browse: { roots: ["/library/tv", "/library/movies", "/music", "/library/downloads"] },
-    plex: { url: "http://127.0.0.1:32400", has_token: true },
+    plex: { url: "http://127.0.0.1:32400", has_token: true, genres_and_covers: false },
   };
 }
 

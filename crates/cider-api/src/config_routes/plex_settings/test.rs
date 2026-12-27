@@ -26,6 +26,7 @@ fn request() -> UpdatePlexSettingsRequest {
         movies_section: Some("1".to_owned()),
         series_section: None,
         music_section: None,
+        genres_and_covers: false,
     }
 }
 
@@ -118,6 +119,7 @@ async fn plex_probes_with_changed_url_omitted_token_are_rejected_before_egress()
                 movies_section: None,
                 series_section: None,
                 music_section: None,
+                genres_and_covers: false,
             },
             1,
         )
@@ -180,6 +182,7 @@ async fn plex_url_change_without_a_token_says_supply_the_plex_token() {
                 movies_section: None,
                 series_section: None,
                 music_section: None,
+                genres_and_covers: false,
             },
             1,
         )
@@ -264,6 +267,7 @@ async fn a_plex_url_change_answers_each_token_case() {
                     movies_section: None,
                     series_section: None,
                     music_section: None,
+                    genres_and_covers: false,
                 },
                 1,
             )
@@ -389,6 +393,26 @@ async fn plex_settings_put_round_trips_and_hides_the_token() {
     assert_eq!(true, v["has_token"]);
     let (_s, get_body) = settings_req(app, "GET", "/api/plex-settings", &key, None).await;
     assert!(!get_body.contains("plex-secret"), "GET leaked the token");
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn the_switch_for_genres_and_covers_is_off_until_a_save_names_it() {
+    let (app, key, storage, _dir) = authed_router().await;
+    let mut switched = Vec::new();
+    for body in [None, Some(r#"{"genres_and_covers":true}"#), Some("{}")] {
+        let verb = if body.is_some() { "PUT" } else { "GET" };
+        let (status, answer) =
+            settings_req(app.clone(), verb, "/api/plex-settings", &key, body).await;
+        switched.push((status, json(&answer)["genres_and_covers"].clone()));
+    }
+
+    assert_eq!(
+        [false, true, false]
+            .map(|on| (StatusCode::OK, serde_json::Value::from(on)))
+            .to_vec(),
+        switched,
+    );
     storage.close().await;
 }
 

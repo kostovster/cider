@@ -293,7 +293,7 @@ describe("mediaServerLines", () => {
     musicbrainz_user_agent: "cider (owner@example.com)",
     tmdb_region: "US",
   };
-  const plex = { url: "http://192.0.2.10:32400", has_token: true };
+  const plex = { url: "http://192.0.2.10:32400", has_token: true, genres_and_covers: false };
 
   it("names the connected servers and the metadata sources", () => {
     expect(
@@ -308,8 +308,11 @@ describe("mediaServerLines", () => {
     );
     expect(
       plain(
-        mediaServerLines({ plex: { has_token: false }, jellyfin: makeJellyfinSettings(), metadata })
-          .phone,
+        mediaServerLines({
+          plex: { has_token: false, genres_and_covers: false },
+          jellyfin: makeJellyfinSettings(),
+          metadata,
+        }).phone,
       ).facts[0],
     ).toBe("No media server");
   });

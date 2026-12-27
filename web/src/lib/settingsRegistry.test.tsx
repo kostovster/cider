@@ -94,6 +94,7 @@ describe("searchSettings", () => {
       "plex.plex-server",
       "plex.plex-token",
       "plex.plex-sections",
+      "plex.plex-genres-covers",
       "plex.jellyfin-server",
       "plex.jellyfin-api-key",
       "plex.metadata",
