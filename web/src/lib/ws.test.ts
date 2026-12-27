@@ -389,6 +389,22 @@ describe("useQueueSocket", () => {
     expect(statusFn, "one status read for a burst of frames").toHaveBeenCalledOnce();
   });
 
+  it("re-reads the status on the frame that ends a run, which does not say when it ended", async () => {
+    queryClient.setQueryData(["scan-status"], RUNNING_SCAN);
+    const statusFn = vi.fn(() => Promise.resolve(COMPLETED_SCAN));
+    renderScanStatus(statusFn);
+
+    deliver({ ...RUNNING_FRAME, payload: { ...RUNNING_FRAME.payload, state: "completed" } });
+
+    await vi.waitFor(() =>
+      expect(
+        queryClient.getQueryData(["scan-status"]),
+        "the finished run shows whole, its end time too",
+      ).toEqual(COMPLETED_SCAN),
+    );
+    expect(statusFn, "one status read").toHaveBeenCalledOnce();
+  });
+
   it("keeps the completed view when the re-read status is still completed (a stale frame)", async () => {
     queryClient.setQueryData(["scan-status"], COMPLETED_SCAN);
     const statusFn = vi.fn(() => Promise.resolve(COMPLETED_SCAN));

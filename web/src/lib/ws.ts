@@ -159,9 +159,10 @@ function applyLibraryChange(queryClient: QueryClient, change: LibraryChange): vo
 const TERMINAL_SCAN_STATES = new Set(["completed", "cancelled", "failed"]);
 
 // A running frame over a finished view re-reads the status: it may be a scan another tab started.
+// So does the frame that ends a run, which says neither when it ended nor why.
 function applyScanProgress(queryClient: QueryClient, progress: ScanProgress): void {
   const prev = queryClient.getQueryData<ScanStatusView>(queryKeys.scanStatus());
-  if (progress.state === "running" && TERMINAL_SCAN_STATES.has(prev?.state ?? "")) {
+  if (progress.state !== "running" || TERMINAL_SCAN_STATES.has(prev?.state ?? "")) {
     // Frames arrive faster than the read answers; cancelling would restart it
     // on every frame. invalidateQueries never rejects: a failed read lands in
     // the status query's error state.
