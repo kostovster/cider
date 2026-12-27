@@ -90,11 +90,9 @@ pub async fn ensure_album_tracks(
 }
 
 /// Whether the edition an adoption would give `album` of `release_group` takes
-/// every file of `unit`, each onto a track of its own or as a copy of one that
-/// takes it, its copies ranked as `held` ranks them; for an album `listed`
-/// already, only another tracklist listing every track `held` fills counts:
-/// another edition's, or the standard one's as it is today. `false` when the
-/// provider lists no edition of it.
+/// every file of `unit`, each onto its own track or as a copy, ranked as `held`
+/// ranks them. For an album `listed` already, only a tracklist it does not have
+/// yet counts, one with every track `held` fills. `false` with no edition.
 ///
 /// # Errors
 /// The provider's [`MetadataError`] when it does not answer or refuses.
