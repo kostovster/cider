@@ -10,6 +10,8 @@ use cider_mediaserver::{JellyfinClient, LibraryNotifier, PlexClient};
 use cider_search::AdapterCache;
 use cider_storage::Storage;
 
+use crate::stopping::StopSignal;
+
 /// The parts every library's collaborators share. A process builds one and
 /// hands it to each of them, so all of them meet in the same adapter cache and
 /// on the same adoption lock.
@@ -29,6 +31,9 @@ pub struct SharedParts {
     /// With none, no movie or episode download whose length must be known lands
     /// and no audio is compared by fingerprint.
     pub program: Option<Program>,
+    /// The word that cider stops, for what goes on without the request or the
+    /// loop that started it.
+    pub stop: StopSignal,
 }
 
 impl SharedParts {
@@ -62,6 +67,7 @@ impl SharedParts {
             program: Some(Program::new(
                 cider_test_support::media_files::LENGTH_CHILD.into(),
             )),
+            stop: StopSignal::default(),
         }
     }
 }

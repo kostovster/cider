@@ -75,6 +75,7 @@ mod rejudge;
 mod review_pass;
 mod review_screen;
 mod series;
+mod shelf;
 mod tidy_up;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
@@ -203,7 +204,6 @@ async fn scan_harness(
         library,
         collaborators,
         ReviewDecisionLock::default(),
-        StopSignal::default(),
     );
     (pipeline, storage, dir)
 }
@@ -1243,7 +1243,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let live_jellyfin = crate::adapters::build_jellyfin(&config.jellyfin, egress)
         .expect("the boot Jellyfin block builds")
         .map(Arc::new);
-    let shared = SharedParts {
+    let mut shared = SharedParts {
         plex: live_plex,
         jellyfin: live_jellyfin,
         ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
@@ -1266,12 +1266,12 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         .expect("build the music bundle")
         .map(Arc::new);
 
+    shared.stop = given_stop();
     let stopped = CiderScanPipeline::new(
         &shared,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie.clone(), tv.clone(), music.clone()),
         ReviewDecisionLock::default(),
-        given_stop(),
     )
     .finalize()
     .await
@@ -1279,12 +1279,12 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let asked_while_stopping = cider_test_support::mocks::plex_refreshed_section_paths(&plex)
         .await
         .len();
+    shared.stop = StopSignal::default();
     let ended = CiderScanPipeline::new(
         &shared,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie, tv, music),
         ReviewDecisionLock::default(),
-        StopSignal::default(),
     )
     .finalize()
     .await

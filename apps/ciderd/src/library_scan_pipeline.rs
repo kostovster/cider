@@ -158,7 +158,6 @@ impl CiderScanPipeline {
         library: Arc<dyn LibraryPublisher>,
         collaborators: ScanCollaborators,
         decisions: ReviewDecisionLock,
-        stop: StopSignal,
     ) -> Self {
         Self {
             storage: shared.storage.clone(),
@@ -171,7 +170,7 @@ impl CiderScanPipeline {
             adoptions: shared.adoptions.clone(),
             folder_judge: shared.folder_judge.clone(),
             decisions,
-            stop,
+            stop: shared.stop.clone(),
         }
     }
 
