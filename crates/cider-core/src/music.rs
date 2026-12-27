@@ -80,7 +80,7 @@ pub struct Album {
     pub title: String,
     /// What kind of release this is.
     pub release_type: ReleaseType,
-    /// Release date, when known.
+    /// The first day it can have come out, at midnight UTC, when known.
     pub released_at: Option<Timestamp>,
     /// Whether the search loop includes this album.
     pub monitored: bool,

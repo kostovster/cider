@@ -9,7 +9,7 @@ use cider_api::music_routes::port::AddArtist;
 use cider_common::settings_validation::EgressPolicy;
 use cider_core::{
     Album, AlbumMetadata, ArtistMetadata, GrabStatus, MbId, MediaType, MetadataProfileKind,
-    QualityProfile, QualityTier, ReleaseType,
+    PartialDate, QualityProfile, QualityTier, ReleaseType,
 };
 use cider_download::DownloadClientKind;
 use cider_events::{BusConfig, EventBus, NoopLibraryPublisher};
@@ -69,7 +69,7 @@ fn album_meta(suffix: &str, title: &str, release_type: ReleaseType) -> AlbumMeta
             .expect("rg mbid"),
         title: title.to_owned(),
         release_type,
-        year: Some(1977),
+        first_release: PartialDate::parse("1977"),
     }
 }
 
@@ -293,7 +293,7 @@ pub(in crate::music) fn provider_with_tracks(
                 mb_id: rg.clone(),
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1977),
+                first_release: PartialDate::parse("1977"),
             }],
         )
         .with_tracks(&rg, tracks)

@@ -79,10 +79,8 @@ fn one_album_music(
         .with_release_group(
             &mbid(release_group),
             AlbumMetadata {
-                mb_id: mbid(release_group),
-                title: title.to_owned(),
                 release_type: kind,
-                year: Some(year),
+                ..album_record(release_group, title, year)
             },
         )
         .with_tracks(&mbid(release_group), tracks)

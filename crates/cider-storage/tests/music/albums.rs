@@ -1,12 +1,12 @@
 use cider_core::{Album, ReleaseType};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{AlbumTitle, AlbumUpdate, NewAlbum, StorageError};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::common::{
-    ALBUM_MB, ALBUM_MB_2, ALBUM_MB_3, ARTIST_MB, TRACK_MB, artist_fixtures, listed_album, mbid,
-    monitored_album, new_album, new_artist, new_track, refresh_candidate_ids, seed_album,
-    seed_artist,
+    ALBUM_MB, ALBUM_MB_2, ALBUM_MB_3, ARTIST_MB, SECOND_ALBUM_MB, SECOND_ARTIST_MB, THIRD_ALBUM_MB,
+    TRACK_MB, add_artist, artist_fixtures, listed_album, mbid, monitored_album, new_album,
+    new_artist, new_track, refresh_candidate_ids, seed_album, seed_artist,
 };
 
 #[tokio::test]
@@ -610,6 +610,74 @@ async fn album_releases_between_lists_the_window_with_the_artist() {
             .into_iter()
             .map(|release| (release.album.title, release.artist_name))
             .collect::<Vec<_>>(),
+    );
+}
+
+#[tokio::test]
+async fn noted_release_dates_change_only_the_artists_own_albums_that_hold_another() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let fixtures = artist_fixtures(&storage).await;
+    let artist = add_artist(&storage, fixtures, ARTIST_MB, "Hot Chip").await;
+    let other = add_artist(&storage, fixtures, SECOND_ARTIST_MB, "Modeselektor").await;
+    let albums = storage.albums();
+    let released_on = |artist_id, mb, released: Option<i64>| NewAlbum {
+        released_at: released.map(at),
+        ..new_album(artist_id, mb, "An Album")
+    };
+    let mut ids = Vec::new();
+    for album in [
+        released_on(artist, ALBUM_MB, Some(1_000)),
+        released_on(artist, ALBUM_MB_2, Some(2_000)),
+        released_on(artist, ALBUM_MB_3, None),
+        released_on(artist, TRACK_MB, Some(1_000)),
+        NewAlbum {
+            mb_id: None,
+            ..released_on(artist, ALBUM_MB, Some(1_000))
+        },
+        released_on(other, THIRD_ALBUM_MB, Some(1_000)),
+    ] {
+        ids.push(albums.create(&album).await.expect("album").id);
+    }
+    let dates = BTreeMap::from(
+        [
+            (ALBUM_MB, 5_000),
+            (ALBUM_MB_2, 2_000),
+            (ALBUM_MB_3, 3_000),
+            (THIRD_ALBUM_MB, 9_000),
+            (SECOND_ALBUM_MB, 9_000),
+        ]
+        .map(|(mb, released)| (mbid(mb), at(released))),
+    );
+
+    let changed = albums
+        .note_release_dates(artist, &dates)
+        .await
+        .expect("note the dates");
+    let changed_again = albums
+        .note_release_dates(artist, &dates)
+        .await
+        .expect("note the dates again");
+    let mut stored = Vec::new();
+    for id in ids {
+        let album = albums.by_id(id).await.expect("read").expect("the album");
+        stored.push(album.released_at);
+    }
+
+    assert_eq!(
+        (
+            (2, 0),
+            vec![
+                Some(at(5_000)),
+                Some(at(2_000)),
+                Some(at(3_000)),
+                Some(at(1_000)),
+                Some(at(1_000)),
+                Some(at(1_000)),
+            ],
+        ),
+        ((changed, changed_again), stored),
+        "the album with another date and the undated one take theirs, once; the same date, a \
+         group no date names, an album with no group and another artist's album stay",
     );
 }
 

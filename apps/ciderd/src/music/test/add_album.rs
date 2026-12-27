@@ -1,8 +1,11 @@
+use jiff::Timestamp;
+use wiremock::MockServer;
+
 use cider_api::music_routes::port::{AlbumAddition, ArtistLibrary as _};
-use cider_core::{Album, MbId, ReleaseType, TrackerKind};
+use cider_core::{Album, AlbumMetadata, LibraryState, MbId, PartialDate, ReleaseType, TrackerKind};
 use cider_import::ImportError;
 use cider_storage::test_util::{self, Placement, at};
-use cider_storage::{NewAlbum, NewArtist};
+use cider_storage::{NewAlbum, NewArtist, Storage};
 use cider_test_support::fake_music_metadata::MusicCall;
 
 use super::{
@@ -10,6 +13,7 @@ use super::{
     held_album, loopback_collaborators, provider_with_tracks, qbit_row, seeded_storage,
     the_providers_artist, track_meta,
 };
+use crate::music::MusicCollaborators;
 
 const MERGED_AWAY: &str = "00000000-0000-0000-0000-0000000000f1";
 
@@ -269,19 +273,7 @@ async fn getting_an_album_dated_ahead_searches_nothing_before_its_day() {
         })
         .await
         .expect("the album dated ahead");
-    qbit_row(&storage, "qbit", "http://127.0.0.1:8080", true).await;
-    let indexer =
-        cider_test_support::mocks::tv_newznab_mock("Another Release", "magnet:?xt=x").await;
-    storage
-        .indexers()
-        .create(&test_util::new_indexer(
-            "primary",
-            TrackerKind::Torznab,
-            &format!("{}/api", indexer.uri()),
-            &[3040],
-        ))
-        .await
-        .expect("indexer");
+    let _indexer = seed_a_source(&storage).await;
     let collaborators = loopback_collaborators(
         &storage,
         provider_with_tracks(vec![track_meta(1, 1, "Dogs")]),
@@ -295,17 +287,7 @@ async fn getting_an_album_dated_ahead_searches_nothing_before_its_day() {
         .fill_tracklists(artist_id, at(10_000))
         .await
         .expect("the tracklist is filled");
-    let mut searches = Vec::new();
-    for day in [10_000, ITS_DAY] {
-        searches.push(
-            collaborators
-                .search_album_missing(album.id, at(day))
-                .await
-                .expect("the album search runs")
-                .expect("the album is stored")
-                .considered,
-        );
-    }
+    let searches = searches_on(&collaborators, album.id, [at(10_000), at(ITS_DAY)]).await;
 
     assert_eq!(
         (
@@ -313,10 +295,92 @@ async fn getting_an_album_dated_ahead_searches_nothing_before_its_day() {
                 monitored: true,
                 ..album
             })),
-            vec![0, 1],
+            [0, 1],
         ),
         (got, searches),
         "the album is monitored at once, and searched only from its day on",
     );
     storage.close().await;
+}
+
+#[tokio::test]
+async fn an_album_that_comes_out_next_week_is_not_out_and_not_searched_until_then() {
+    let the_week_before: Timestamp = "2027-01-02T12:00:00Z".parse().expect("the week before");
+    let its_day: Timestamp = "2027-01-08T00:00:00Z"
+        .parse()
+        .expect("the day it comes out");
+    let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+    let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+    let release_group = MbId::try_from(ALBUM_RG).expect("rg mbid");
+    let _indexer = seed_a_source(&storage).await;
+    let collaborators = loopback_collaborators(
+        &storage,
+        provider_with_tracks(vec![track_meta(1, 1, "Dogs")]).with_release_group(
+            &release_group,
+            AlbumMetadata {
+                mb_id: release_group.clone(),
+                first_release: PartialDate::parse("2027-01-08"),
+                ..album_meta("01", "Animals", ReleaseType::Album)
+            },
+        ),
+    );
+
+    let added = collaborators
+        .add_to_artist(artist_id, &release_group)
+        .await
+        .expect("an album MusicBrainz credits the artist with is added");
+    let Some(AlbumAddition::Added(album)) = added else {
+        panic!("a new album is added, got {added:?}");
+    };
+    collaborators
+        .fill_tracklists(artist_id, the_week_before)
+        .await
+        .expect("the tracklist is filled");
+    let states = [the_week_before, its_day]
+        .map(|now| cider_core::album_state(album.released_at, now, true, false, false));
+
+    assert_eq!(
+        ([LibraryState::Upcoming, LibraryState::Missing], [0, 1]),
+        (
+            states,
+            searches_on(&collaborators, album.id, [the_week_before, its_day]).await,
+        ),
+        "the album waits for the 8th, not for New Year's Day: it stands as not out and is \
+             searched for on no day before",
+    );
+    storage.close().await;
+}
+
+// The indexer answers a release of another title.
+async fn seed_a_source(storage: &Storage) -> MockServer {
+    qbit_row(storage, "qbit", "http://127.0.0.1:8080", true).await;
+    let indexer =
+        cider_test_support::mocks::tv_newznab_mock("Another Release", "magnet:?xt=x").await;
+    storage
+        .indexers()
+        .create(&test_util::new_indexer(
+            "primary",
+            TrackerKind::Torznab,
+            &format!("{}/api", indexer.uri()),
+            &[3040],
+        ))
+        .await
+        .expect("indexer");
+    indexer
+}
+
+async fn searches_on(
+    collaborators: &MusicCollaborators,
+    album_id: i64,
+    [first, second]: [Timestamp; 2],
+) -> [u32; 2] {
+    let considered = async |now| {
+        collaborators
+            .search_album_missing(album_id, now)
+            .await
+            .expect("the album search runs")
+            .expect("the album is stored")
+            .considered
+    };
+    [considered(first).await, considered(second).await]
 }

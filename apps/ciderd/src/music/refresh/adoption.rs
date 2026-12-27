@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 use std::iter;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 
@@ -55,20 +55,33 @@ pub async fn ensure_album_tracks(
     files: &[PathBuf],
 ) -> Result<Result<Tracklist, Unanswered>, ImportError> {
     let tracks = storage.tracks().by_album(album.id).await?;
-    let holding_files = storage
-        .track_files()
-        .album_track_ids_with_files(album.id)
-        .await?;
+    let recorded = storage.track_files().by_album(album.id).await?;
+    let holding_files = recorded.iter().map(|file| file.track_id).collect();
     let artist = reference::album_artist(storage, album).await?;
     let unit = UnitFiles::read(files).await?;
     let mut held = HeldFiles::read(storage, album, &tracks).await?;
     unit.measure(&mut held).await?;
+    let on_record: HashSet<&Path> = recorded.iter().map(|file| Path::new(&file.path)).collect();
+    let unrecorded: Vec<PathBuf> = files
+        .iter()
+        .filter(|file| !on_record.contains(file.as_path()))
+        .cloned()
+        .collect();
+    let read;
+    let arriving = if unrecorded.len() == files.len() {
+        &unit
+    } else {
+        read = UnitFiles::read(&unrecorded).await?;
+        &read
+    };
     let choice = Choice {
         album,
         trial: Trial {
             provider,
             album: AlbumIdentity::of(album, &artist),
             unit: &unit,
+            arriving,
+            tracks: &tracks,
             stored: Stored::of(&tracks, &holding_files),
             held: &held,
         },
@@ -77,10 +90,9 @@ pub async fn ensure_album_tracks(
 }
 
 /// Whether the edition an adoption would give `album` of `release_group` takes
-/// every file of `unit`, each onto a track of its own or as a copy of one that
-/// takes it, its copies ranked as `held` ranks them; for an album `listed`
-/// already, only another edition listing every track `held` fills counts.
-/// `false` when the provider lists no edition of it.
+/// every file of `unit`, each onto its own track or as a copy, ranked as `held`
+/// ranks them. For an album `listed` already, only a tracklist it does not have
+/// yet counts, one with every track `held` fills. `false` with no edition.
 ///
 /// # Errors
 /// The provider's [`MetadataError`] when it does not answer or refuses.
@@ -102,13 +114,15 @@ pub async fn edition_takes_every_file(
                 provider,
                 album,
                 unit,
+                arriving: unit,
+                tracks,
                 stored: Stored::of(tracks, &holding),
                 held,
             };
             let trials = trial.try_editions(&editions).await?;
             let standard = &editions.standard().id;
             let best = trials.best(standard);
-            Ok(trial.settles(best) && best.pick(standard).rewrites(recorded.as_ref()))
+            Ok(trial.settles(best) && trial.pick(best, standard).rewrites(recorded.as_ref()))
         }
         Ok(None) | Err(MetadataError::NotFound) => Ok(false),
         Err(err) => Err(err),
@@ -124,6 +138,9 @@ struct Trial<'unit> {
     provider: &'unit dyn MusicMetadataProviderCore,
     album: AlbumIdentity<'unit>,
     unit: &'unit UnitFiles,
+    // The files of `unit` the album does not record yet.
+    arriving: &'unit UnitFiles,
+    tracks: &'unit [Track],
     stored: Stored<'unit>,
     held: &'unit HeldFiles,
 }
@@ -201,7 +218,7 @@ impl Choice<'_> {
         let standard = &editions.standard().id;
         let trials = self.trial.try_editions(&editions).await?;
         let best = trials.best(standard);
-        let pick = best.pick(standard);
+        let pick = self.trial.pick(best, standard);
         let chosen = match &pick.edition {
             AlbumEdition::Standard => self.chosen(best, pick, &[]),
             AlbumEdition::Release(_) => {
@@ -269,13 +286,42 @@ impl Trial<'_> {
 
     async fn tried(&self, candidate: &EditionSummary) -> Result<Tried, MetadataError> {
         let tracks = self.provider.edition_tracks(&candidate.id).await?;
-        let held = self.held.moved_to(&self.stored.places_on(&tracks));
         Ok(Tried {
-            lands: self.unit.landing_on(self.album, &tracks, &held),
+            lands: self.landing_on(self.unit, &tracks),
             keeps_recorded: self.stored.kept_by(&tracks),
             edition: candidate.id.clone(),
             tracks,
         })
+    }
+
+    fn landing_on(&self, files: &UnitFiles, tracks: &[TrackMetadata]) -> usize {
+        let held = self.held.moved_to(&self.stored.places_on(tracks));
+        files.landing_on(self.album, tracks, &held)
+    }
+
+    fn pick(&self, best: &Tried, standard: &MbId) -> Pick {
+        if &best.edition == standard {
+            Pick {
+                edition: AlbumEdition::Standard,
+                keeps_recorded: best.keeps_recorded,
+                outgrows_stored: self.outgrows_stored(best),
+            }
+        } else {
+            Pick {
+                edition: AlbumEdition::Release(best.edition.clone()),
+                keeps_recorded: best.keeps_recorded,
+                outgrows_stored: false,
+            }
+        }
+    }
+
+    // Whether `edition` takes every arriving file and the stored tracks do not.
+    fn outgrows_stored(&self, edition: &Tried) -> bool {
+        let every = self.arriving.count();
+        let stored = self
+            .arriving
+            .landing_among(self.album, self.tracks.to_vec(), self.held);
+        stored < every && self.landing_on(self.arriving, &edition.tracks) == every
     }
 
     // The choice takes the first edition that keeps every recorded file and
@@ -346,17 +392,6 @@ struct Tried {
 }
 
 impl Tried {
-    fn pick(&self, standard: &MbId) -> Pick {
-        Pick {
-            edition: if &self.edition == standard {
-                AlbumEdition::Standard
-            } else {
-                AlbumEdition::Release(self.edition.clone())
-            },
-            keeps_recorded: self.keeps_recorded,
-        }
-    }
-
     fn rank(&self, standard: &MbId) -> Rank {
         Rank {
             keeps_recorded: self.keeps_recorded,
@@ -379,11 +414,14 @@ struct Rank {
 struct Pick {
     edition: AlbumEdition,
     keeps_recorded: bool,
+    // An album on record with the standard edition took its tracks from what
+    // the provider listed as that then, which can be another list today.
+    outgrows_stored: bool,
 }
 
 impl Pick {
     fn rewrites(&self, recorded: Option<&AlbumEdition>) -> bool {
-        self.keeps_recorded && recorded != Some(&self.edition)
+        self.keeps_recorded && (recorded != Some(&self.edition) || self.outgrows_stored)
     }
 }
 

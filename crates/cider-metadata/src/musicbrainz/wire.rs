@@ -3,7 +3,8 @@
 
 use cider_core::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
-    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, MbId, ReleaseType, TrackMetadata,
+    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, MbId, PartialDate, ReleaseType,
+    TrackMetadata,
 };
 use serde::Deserialize;
 
@@ -345,7 +346,8 @@ pub fn to_album_search_result(
             .group
             .first_release_date
             .as_deref()
-            .and_then(parse_partial_year),
+            .and_then(PartialDate::parse)
+            .map(PartialDate::year),
         credit,
     })
 }
@@ -383,10 +385,10 @@ pub fn to_album_metadata(group: MbReleaseGroup) -> Result<AlbumMetadata, Metadat
         mb_id: parse_mbid(group.id, "release-group mbid")?,
         title: util::clamp_title(group.title),
         release_type: map_release_type(group.primary_type.as_deref(), &group.secondary_types),
-        year: group
+        first_release: group
             .first_release_date
             .as_deref()
-            .and_then(parse_partial_year),
+            .and_then(PartialDate::parse),
     })
 }
 
@@ -460,15 +462,6 @@ fn parse_track_number(number: Option<&str>, position: u16) -> u16 {
     number
         .and_then(|raw| raw.parse::<u16>().ok())
         .unwrap_or(position)
-}
-
-// TMDB's full-date parser would drop a bare-year value, so this reads only the leading 4-digit year.
-fn parse_partial_year(raw: &str) -> Option<u16> {
-    let year_part = raw.split('-').next()?;
-    if year_part.len() != 4 || !year_part.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    year_part.parse::<u16>().ok()
 }
 
 fn opt_text(value: Option<String>) -> Option<String> {

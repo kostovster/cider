@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use cider_common::base_url::BaseUrl;
-use cider_core::{AlbumMetadata, MbId, ReleaseType};
+use cider_core::{AlbumMetadata, MbId, PartialDate, ReleaseType};
 use cider_http::test_util;
 use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -227,11 +227,10 @@ async fn artist_release_groups_lists_albums() {
     assert_eq!(RG_MBID, albums[0].mb_id.as_str());
     assert_eq!("OK Computer", albums[0].title);
     assert_eq!(ReleaseType::Album, albums[0].release_type);
-    assert_eq!(Some(1997), albums[0].year);
+    assert_eq!(PartialDate::parse("1997-05-21"), albums[0].first_release);
     // Secondary "Live" overrides the "Album" primary.
     assert_eq!(ReleaseType::Live, albums[1].release_type);
-    // Bare-year partial date parses.
-    assert_eq!(Some(2001), albums[1].year);
+    assert_eq!(PartialDate::parse("2001"), albums[1].first_release);
 }
 
 #[tokio::test]
@@ -287,7 +286,7 @@ fn browsed_album(id: &str) -> AlbumMetadata {
         mb_id: mbid(id),
         title: "OK Computer".to_owned(),
         release_type: ReleaseType::Album,
-        year: Some(1997),
+        first_release: PartialDate::parse("1997-05-21"),
     }
 }
 
@@ -505,7 +504,7 @@ fn fanmade_hybrid_theory() -> ReleaseGroupLookup {
             mb_id: mbid(CREDITED_RG_MBID),
             title: "Hybrid Theory".to_owned(),
             release_type: ReleaseType::Album,
-            year: Some(2023),
+            first_release: PartialDate::parse("2023-07-21"),
         },
         listed_for: Vec::new(),
     }

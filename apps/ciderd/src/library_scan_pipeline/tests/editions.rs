@@ -595,7 +595,7 @@ async fn an_edition_that_takes_the_folder_but_drops_a_recorded_file_proves_nothi
 }
 
 #[tokio::test]
-async fn the_edition_the_album_already_lists_proves_nothing_its_stored_tracks_did_not() {
+async fn a_folder_is_adopted_onto_the_main_edition_that_lists_its_song_since() {
     let server = MockServer::start().await;
     let mut browse = musicbrainz_fixture("release_browse_water_4_the_soul");
     let releases = browse["releases"].as_array_mut().expect("the releases");
@@ -638,32 +638,68 @@ async fn the_edition_the_album_already_lists_proves_nothing_its_stored_tracks_di
     .await;
 
     let tally = rejudge(pipeline).await;
-    let refusal = storage
-        .scan_review_items()
-        .get(row)
-        .await
-        .expect("the row reads")
-        .expect("the row exists")
-        .last_refusal;
+
+    assert_eq!(
+        (
+            ADOPTED_ONE,
+            Outcome {
+                state: ReviewStatus::Adopted,
+                edition: None,
+                tracks: 9,
+                slots: vec![Some((1, 9))],
+                held_on: kept,
+            },
+        ),
+        (tally, outcome(&storage, row, &album, &unit, &held).await),
+        "the CD edition the album follows lists Guitar Madness by now, so the album takes its 9 \
+         tracks and each held file keeps its track",
+    );
+}
+
+#[tokio::test]
+async fn an_album_on_record_with_a_release_of_its_own_keeps_the_list_it_took_from_it() {
+    let server = edition_musicbrainz(
+        &WATER_4_THE_SOUL,
+        &[(WATER_4_THE_SOUL_CD, 1), (WATER_4_THE_SOUL_DIGITAL, 1)],
+    )
+    .await;
+    let (pipeline, storage, dir) = music_harness_with(musicbrainz_at(&server)).await;
+    let (album, held) = store_album(
+        &storage,
+        &dir,
+        &WATER_4_THE_SOUL,
+        (
+            WATER_4_THE_SOUL_CD,
+            AlbumEdition::Release(mbid(WATER_4_THE_SOUL_DIGITAL)),
+        ),
+        &WATER_4_THE_SOUL_HELD,
+    )
+    .await;
+    let kept = held_tracks(&storage, &held).await;
+    let (row, unit) = pending_folder(
+        &storage,
+        &dir,
+        &WATER_4_THE_SOUL,
+        "Water For The Soul",
+        &[GUITAR_MADNESS],
+    )
+    .await;
+
+    let tally = rejudge(pipeline).await;
 
     assert_eq!(
         (
             KEPT_ONE,
             Outcome {
                 state: ReviewStatus::Pending,
-                edition: None,
+                edition: Some(WATER_4_THE_SOUL_DIGITAL.to_owned()),
                 tracks: 8,
                 slots: vec![None],
                 held_on: kept,
             },
-            true,
         ),
-        (
-            tally,
-            outcome(&storage, row, &album, &unit, &held).await,
-            refusal.is_none(),
-        ),
-        "the CD edition now lists Guitar Madness, but it is the edition the album lists, \
-         whose 8 stored tracks the adopt keeps, so nothing is proven and no Adopt is tried",
+        (tally, outcome(&storage, row, &album, &unit, &held).await),
+        "the digital edition lists Guitar Madness by now, but it is the release on record, so \
+         nothing is proven",
     );
 }

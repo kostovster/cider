@@ -62,6 +62,25 @@ describe("shelvesOf", () => {
     ]);
   });
 
+  it("orders the albums of one year by the day they came out, then by title", () => {
+    const on = (title: string, day: string) =>
+      album(title, { ...HELD, released_at: `${day}T00:00:00Z` });
+
+    const { library } = shelvesOf([
+      on("in March", "2026-03-20"),
+      on("the same day, B", "2026-11-06"),
+      on("the year before", "2025-12-31"),
+      on("the same day, A", "2026-11-06"),
+    ]);
+
+    expect(titles(library)).toEqual([
+      "the same day, A",
+      "the same day, B",
+      "in March",
+      "the year before",
+    ]);
+  });
+
   it("groups the rest by release type in the drawn order, a type it does not know last", () => {
     const types = ["Audiobook", "Other", "Single", "Album", "Ep", "Single"];
     const { rest } = shelvesOf(

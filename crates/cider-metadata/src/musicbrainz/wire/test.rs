@@ -1,5 +1,5 @@
 use cider_core::{
-    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, ReleaseType,
+    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, PartialDate, ReleaseType,
 };
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -135,13 +135,13 @@ async fn release_group_lookup_maps_the_album() {
                 mb_id: mbid(RG_MBID),
                 title: "OK Computer".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1997),
+                first_release: PartialDate::parse("1997-05-21"),
             },
             listed_for: vec![mbid(ARTIST_MBID)],
         },
         lookup,
-        "the lookup maps the release group's id, title, type and first-release year, and names \
-             the artist whose page lists it",
+        "the lookup maps the release group's id, title, type and first release, and names the \
+             artist whose page lists it",
     );
 }
 
@@ -621,12 +621,14 @@ async fn sparse_artist_record_deserializes_ok() {
 }
 
 #[tokio::test]
-async fn partial_dates_parse_to_year() {
+async fn a_listed_release_group_keeps_its_date_as_far_as_it_is_known() {
     let body = serde_json::json!({
-        "release-group-count": 2,
+        "release-group-count": 4,
         "release-groups": [
-            { "id": RG_MBID, "title": "Bare Year", "primary-type": "Album", "first-release-date": "1969" },
-            { "id": "1b022e01-4da6-387b-8658-8678046e4cef", "title": "Year Month", "primary-type": "Album", "first-release-date": "1969-08" }
+            { "id": RG_MBID, "title": "Bare Year", "first-release-date": "1969" },
+            { "id": RG_MBID_B, "title": "Year Month", "first-release-date": "1969-08" },
+            { "id": ANASSA_RG_MBID, "title": "Undated", "first-release-date": "" },
+            { "id": AMAZING_RG_MBID, "title": "No Date", "first-release-date": "2001-13-40" }
         ]
     });
     let server = MockServer::start().await;
@@ -641,6 +643,17 @@ async fn partial_dates_parse_to_year() {
         .artist_release_groups(&mbid(ARTIST_MBID))
         .await
         .expect("browse");
-    assert_eq!(Some(1969), albums[0].year);
-    assert_eq!(Some(1969), albums[1].year);
+    assert_eq!(
+        vec![
+            PartialDate::parse("1969"),
+            PartialDate::parse("1969-08"),
+            None,
+            None,
+        ],
+        albums
+            .into_iter()
+            .map(|album| album.first_release)
+            .collect::<Vec<_>>(),
+        "a year and a month are kept, and what is no date is none",
+    );
 }
