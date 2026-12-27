@@ -13,6 +13,38 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.76.0
+
+This version runs migration 0140: take the snapshot above first. It adds three columns and changes no data. Nothing else to do: the new switch is off.
+
+**If you use scripts,** a `PUT` to `/api/library-settings` now needs both switches (the last but one change below).
+
+**To go back to v0.75.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced, moved or deleted a file since, keep your database instead and take the migration out of it:
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-rollback'"
+sqlite3 -bail ./data/cider.db "BEGIN; ALTER TABLE scan_run DROP COLUMN named_songs; ALTER TABLE track_files DROP COLUMN names_mark; ALTER TABLE library_settings DROP COLUMN tag_music_files; DELETE FROM _sqlx_migrations WHERE version = 140; COMMIT;"
+```
+
+Then start the v0.75.0 image. Songs that carry cider's names keep them either way.
+
+- **New: "Write names into songs" in Settings, Library, under Library scan.** While it is on, the songs in your library carry the names cider knows them by: album, album artist, disc and track number, year and the MusicBrainz ids. Media servers file an album by what its songs say, and Plex keeps an album under the artist it first read there, so a wrong name stays wrong for good. An album you download, or import by hand, gets its names before your media server hears of it. The songs you have get theirs in the last step of the next library scan, and those of one album after its "Refresh & scan". The switch is off until you turn it on.
+  - Nothing else in a song changes: the sound, the song's own artist, genres, comments, lyrics, pictures and all other fields stay byte for byte as they are. What contradicts the new names goes with them, such as a second spelling of the album artist or the id of another release. The title changes only where it says the same in other letters, or is missing.
+  - What a song said before is gone, and cider cannot undo it. If you keep names of your own in your songs, or the date of a particular edition, leave the switch off.
+  - FLAC, MP3 and M4A songs are written. WAV, Ogg Vorbis, Opus and raw AAC stay as they are, and so does a song whose tag cider cannot follow; the log names it.
+  - A song whose own title names another song of its album gets the album's names only, since it may lie at the wrong place, and each scan names it in the log.
+  - The first scan reads every song and writes those that say something else. Our library of 30,000 songs, 16,500 of them to be written, takes about @@MINUTES@@ minutes on two SSDs. The running scan shows how far it is, and the last scan says how many songs it named. Later scans open only songs that are new or whose names changed.
+  - Turned off, it ends within a few songs. Turned on again, the next scan goes on where it stopped.
+  - A song that shares its file with a download through a hard link becomes a file of its own: the download goes on seeding unchanged, and the song takes its space a second time. When the disk is full, the scan ends as failed and says so; no song is lost, and the next scan goes on.
+  - A backup that compares files copies the written songs again.
+- **Better copies and single songs keep everything but their names.** cider has long written an album's names into a better copy or a single song it places. In an MP3 this took out the MusicBrainz ids of the release and the release group, and in every format some other fields came out changed, a second set of loudness values or the label for example. Now only the names change. A recording id a song has already is no longer replaced. With the new switch on, the next scan puts the lost release group ids back.
+- **Albums carry the day they came out** instead of 1 January of that year. A new album is searched from its day on and stands on it in the calendar, and an artist's albums stand in their true order. The albums you have take their dates within a week of the update, and one that is postponed follows. Compilations by various artists and albums MusicBrainz leaves off their artist's page keep the date they were added with. Where MusicBrainz now gives another year, the year changes too, and with it the folder name at the next tidy-up; the log names each such album.
+- **An album follows MusicBrainz's main edition when that changes.** When a folder on your disk fits the main edition as it is today, a library scan takes it in and the album takes that edition's song list. Until now such a folder waited on the review screen, and picking the album there did not work either. Every song that has a file keeps it.
+- A question such as "Delete this file?" scrolls when very large text makes it taller than the screen, and its buttons stay inside it.
+- **If you use scripts:** `GET` and `PUT /api/library-settings` carry `tag_music_files` beside `tidy_music_folders`, and a `PUT` without either answers 400. The scan's status and its `scan.progress` frame carry `named_songs`, and `naming` with `done` and `total` while names are being written, else `null`. An album's release date in the API is its day where MusicBrainz knows it.
+- **If a program reads cider's log:** a scan says when it starts and ends writing names, with its counts, and warns of each song that could not take them. If you set `RUST_LOG` yourself, add `cider_import::music::tagging=info` to see the songs whose title names another song.
+
 ## v0.75.0
 
 This version runs migrations 0137, 0138 and 0139: take the snapshot above first. They add a column to the tracks, a column to the library scan, a table for the new switch and an empty one the tidy-up works with. They change no data and take less than a second. Nothing else to do: the new switch is off.
