@@ -50,10 +50,11 @@ impl Tally {
         moved
     }
 
-    fn log(&self, end: RunEnd, took: Duration) {
+    fn log(&self, end: &Result<RunEnd, ScanError>, took: Duration) {
         let ended = match end {
-            RunEnd::Finished => "ended",
-            RunEnd::Stopped => "stopped, and the next start goes on with it",
+            Ok(RunEnd::Finished) => "ended",
+            Ok(RunEnd::Stopped) => "stopped, and the next start goes on with it",
+            Err(_reason) => "failed, and the next scan goes on with it",
         };
         tracing::info!(
             tidied = self.tidied,
@@ -85,17 +86,20 @@ impl CiderScanPipeline {
         let done = self.tidy_albums(&mut tally).await;
         // Whatever ended the step, these albums moved.
         library_publisher::publish_changed(self.library.as_ref(), MediaType::Music, &tally.artists);
-        done?;
-        let end = if self.stop.is_given() {
-            RunEnd::Stopped
-        } else {
+        let end = done.map(|()| {
+            if self.stop.is_given() {
+                RunEnd::Stopped
+            } else {
+                RunEnd::Finished
+            }
+        });
+        if matches!(end, Ok(RunEnd::Finished)) {
             for (album, staying) in &tally.staying {
                 music::log_staying(album, staying);
             }
-            RunEnd::Finished
-        };
-        tally.log(end, started.elapsed());
-        Ok(end)
+        }
+        tally.log(&end, started.elapsed());
+        end
     }
 
     async fn tidy_albums(&self, tally: &mut Tally) -> Result<(), ScanError> {

@@ -1,4 +1,4 @@
-// The tidy-up of the music folders as the operator meets it: the built binary, its switch on, over a music folder on a real disk, with a scan as the one thing that starts it.
+// The tidy-up of the music folders as the operator meets it: the built binary, its switch on, over a music folder on a real disk.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
