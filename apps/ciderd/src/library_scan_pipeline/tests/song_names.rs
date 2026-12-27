@@ -206,11 +206,11 @@ async fn the_naming_is_over_once_the_media_servers_are_asked() {
     let mut shelf = Shelf::new(NAMES).await;
     old_names(&shelf, 1).await;
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let (sees, live) = (Arc::clone(&seen), shelf.live.clone());
+    let (told, live) = (Arc::clone(&seen), shelf.live.clone());
     Mock::given(method("GET"))
         .and(path(MUSIC_REFRESH))
         .respond_with(move |_request: &Request| {
-            sees.lock().expect("lock").push(live.naming());
+            told.lock().expect("lock").push(live.naming());
             ResponseTemplate::new(200)
         })
         .mount(&plex)
