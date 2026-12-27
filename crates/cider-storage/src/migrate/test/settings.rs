@@ -717,3 +717,107 @@ async fn credited(pool: &Pool) -> Vec<(i64, Option<String>)> {
         .await
         .expect("the credits read")
 }
+
+// Migration 0140: whether cider writes its names into the songs is a switch of
+// its own, off; each file can keep the mark of the names it was last looked at
+// with; and a scan run counts the songs it wrote names into.
+
+const PRE_SONG_NAMES_VERSION: i64 = 139;
+
+#[tokio::test]
+async fn writing_names_into_songs_comes_switched_off_and_goes_leaving_every_row() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, PRE_SONG_NAMES_VERSION).await;
+    seed_track_library(&pool).await;
+    for statement in [
+        "UPDATE library_settings SET tidy_music_folders = 1, updated_at = 3",
+        "UPDATE scan_run SET state = 'completed', started_at = 1, finished_at = 2, cursor = '{}',
+                total_seen = 9, confident = 7, needs_review = 1, no_match = 1, tidied_albums = 5,
+                updated_at = 2",
+    ] {
+        sqlx::query(statement)
+            .execute(pool.write())
+            .await
+            .expect("the library holds a scan and a choice");
+    }
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+    let rows = (
+        tidying(&pool).await,
+        scanned(&pool).await,
+        recorded_files(&pool).await,
+    );
+
+    run(&pool).await.expect("0140 applies");
+    let upgraded = (
+        tidying(&pool).await,
+        scanned(&pool).await,
+        recorded_files(&pool).await,
+    );
+    let start: (i64, i64, i64) = sqlx::query_as(
+        "SELECT tag_music_files, named_songs, (SELECT count(names_mark) FROM track_files)
+             FROM library_settings, scan_run",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("one row of each");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE library_settings SET tag_music_files = 1",
+        "UPDATE library_settings SET tag_music_files = 2",
+        "UPDATE scan_run SET named_songs = 7",
+        "UPDATE track_files SET names_mark = zeroblob(32)",
+        "UPDATE track_files SET names_mark = zeroblob(31)",
+        "UPDATE track_files SET names_mark = '01234567890123456789012345678901'",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
+    let oldest = u32::try_from(PRE_SONG_NAMES_VERSION + 1).expect("a version is small");
+    run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+
+    assert_eq!(
+        (
+            rows.clone(),
+            (0, 0, 0),
+            vec![true, false, true, true, false, false],
+            (earlier, rows),
+        ),
+        (
+            upgraded,
+            start,
+            taken,
+            (
+                (applied_versions(&pool).await, schema_objects(&pool).await),
+                (
+                    tidying(&pool).await,
+                    scanned(&pool).await,
+                    recorded_files(&pool).await,
+                ),
+            ),
+        ),
+        "the switch is off, no song is named or looked at, a mark is 32 bytes or none, and the \
+             rollback drops the three columns with every other column and row kept",
+    );
+    pool.close().await;
+}
+
+// The tidy-up's switch, when it was set, and how many albums the last scan tidied up.
+async fn tidying(pool: &Pool) -> (i64, Option<i64>, i64) {
+    sqlx::query_as(
+        "SELECT tidy_music_folders, l.updated_at, tidied_albums FROM library_settings l, scan_run",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("one row of each")
+}
+
+async fn recorded_files(pool: &Pool) -> Vec<(i64, i64, String, i64, Option<String>, i64)> {
+    sqlx::query_as(
+        "SELECT id, track_id, path, size_bytes, quality, imported_at FROM track_files ORDER BY id",
+    )
+    .fetch_all(pool.read())
+    .await
+    .expect("the files read")
+}
