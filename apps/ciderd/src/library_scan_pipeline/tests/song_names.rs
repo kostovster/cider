@@ -230,7 +230,7 @@ async fn the_naming_is_over_once_the_media_servers_are_asked() {
 
 #[derive(Debug, Clone, Copy)]
 enum Before {
-    // The one album lies in the folder a new download gets, its song looked at last.
+    // The one album lies in the folder a new download gets.
     Nothing,
     AnAlbumMoves,
     // Counted by a cider that was stopped in this run.
