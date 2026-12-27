@@ -1,0 +1,417 @@
+use cider_test_support::media_files;
+use lofty::file::FileType;
+
+use crate::music::tags::test::{RELEASE_GROUP, mbid, named, song_tags, title_tags};
+use crate::music::tags::{SongTags, TitleTags};
+
+const RECORDING: &str = "bbbbbbbb-0000-4000-8000-000000000002";
+const OTHER: &str = "aaaaaaaa-0000-4000-8000-000000000001";
+const PICTURE: &[u8] = b"\0image/jpeg\0\x03front\0\xFF\xD8 a cover \xFF\0\xE0";
+
+#[test]
+fn a_frame_takes_the_place_of_its_first_and_every_other_frame_stays() {
+    let song = tagged(&[Tag::new(4)
+        .frame("TIT2", b"\x03Own Title")
+        .frame("TPE2", b"\x01\xFF\xFEO\0l\0d\0")
+        .frame("APIC", PICTURE)
+        .frame("COMM", b"\x03\0\0\0d\0a comment without a language")
+        .frame("TPE2", b"\x03Second\0Third")
+        .frame("TSO2", b"\x03Old, The")
+        .frame("TXXX", b"\x03album artist\0Various")
+        .frame("TXXX", b"\x03REPLAYGAIN_TRACK_GAIN\0-7.5 dB")
+        .frame("TXXX", b"\x03replaygain_track_gain\0-7.6 dB")
+        .frame("TXXX", b"\x03TOTALTRACKS\x00012")
+        .frame("TRCK", b"\x037/12")
+        .frame("UFID", b"http://other.example\0abc")
+        .padding(600)]);
+
+    let written = names(&song, &title_tags());
+
+    let group = [
+        b"\x03MusicBrainz Release Group Id\0",
+        RELEASE_GROUP.as_bytes(),
+    ]
+    .concat();
+    let expected = tagged(&[Tag::new(4)
+        .frame("TIT2", b"\x03Own Title")
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .frame("APIC", PICTURE)
+        .frame("COMM", b"\x03\0\0\0d\0a comment without a language")
+        .frame("TXXX", b"\x03REPLAYGAIN_TRACK_GAIN\0-7.5 dB")
+        .frame("TXXX", b"\x03replaygain_track_gain\0-7.6 dB")
+        .frame("TXXX", b"\x03TOTALTRACKS\x00012")
+        .frame("TRCK", b"\x032/12")
+        .frame("UFID", b"http://other.example\0abc")
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TXXX", &group)
+        .frame("TDRC", b"\x032003")
+        .frame("TPOS", b"\x031/1")
+        .filling(&song)]);
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn the_older_versions_stay_and_take_utf_16_where_latin_1_does_not_fit() {
+    let wanted = |album: &str| TitleTags {
+        album: album.to_owned(),
+        release_group: None,
+        ..title_tags()
+    };
+    let v2_3 = tagged(&[Tag::new(3)
+        .frame("TYER", b"\x002011")
+        .frame("TDAT", b"\x000605")
+        .frame("TIME", b"\x001200")
+        .padding(300)]);
+    let v2_2 = tagged(&[Tag::new(2)
+        .frame("TYE", b"\x002011")
+        .frame("TDA", b"\x000605")
+        .frame("PIC", b"\0JPG\x03\0a cover")
+        .padding(300)]);
+
+    let written = [
+        names(&v2_3, &wanted("Caf\u{e9}")),
+        names(&v2_2, &wanted("\u{416}")),
+    ];
+
+    let expected = [
+        tagged(&[Tag::new(3)
+            .frame("TYER", b"\x002003")
+            .frame("TALB", b"\0Caf\xE9")
+            .frame("TPE2", b"\0Blu Mar Ten")
+            .frame("TPOS", b"\x001/1")
+            .frame("TRCK", b"\x002/12")
+            .filling(&v2_3)]),
+        tagged(&[Tag::new(2)
+            .frame("TYE", b"\x002003")
+            .frame("PIC", b"\0JPG\x03\0a cover")
+            .frame("TAL", b"\x01\xFF\xFE\x16\x04")
+            .frame("TP2", b"\0Blu Mar Ten")
+            .frame("TPA", b"\x001/1")
+            .frame("TRK", b"\x002/12")
+            .filling(&v2_2)]),
+    ];
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn a_tag_unsynchronised_as_a_whole_is_undone_and_its_extended_header_goes() {
+    let extended = b"\0\0\0\x06\0\0\0\0\0\0";
+    let plain = Tag::new(3).frame("APIC", PICTURE).padding(400);
+    let body = [extended.as_slice(), &plain.body].concat();
+    let body: Vec<u8> = body
+        .iter()
+        .flat_map(|byte| {
+            if *byte == 0xFF {
+                vec![0xFF, 0]
+            } else {
+                vec![*byte]
+            }
+        })
+        .collect();
+    let song = tagged(&[Tag {
+        flags: 0x80 | 0x40,
+        body,
+        ..Tag::new(3)
+    }]);
+
+    let written = names(&song, &album_only());
+
+    let expected = tagged(&[Tag::new(3)
+        .frame("APIC", PICTURE)
+        .frame("TALB", b"\0The Six Million Names Of God")
+        .frame("TPE2", b"\0Blu Mar Ten")
+        .filling(&song)]);
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn a_mark_for_every_frame_moves_to_each_and_cider_s_are_read_through_theirs() {
+    let grouped_and_unsynchronised = [0, 0x40 | 0x02 | 0x01];
+    let song = tagged(&[Tag {
+        flags: 0x80,
+        ..Tag::new(4)
+            .flagged(
+                "TALB",
+                grouped_and_unsynchronised,
+                b"\x07\0\0\0\x1D\x03The Six Million Names Of God",
+            )
+            .frame("PRIV", b"x\0\xFF\0\xE0\xFF\0\0")
+            .flagged("TPE2", [0, 0x08 | 0x01], b"\0\0\0\x0Bpacked")
+            .padding(100)
+    }]);
+
+    let written = names(&song, &album_only());
+
+    let expected = tagged(&[Tag::new(4)
+        .flagged(
+            "TALB",
+            grouped_and_unsynchronised,
+            b"\x07\0\0\0\x1D\x03The Six Million Names Of God",
+        )
+        .flagged("PRIV", [0, 0x02], b"x\0\xFF\0\xE0\xFF\0\0")
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .filling(&song)]);
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn a_footer_and_what_lies_behind_the_padding_leave_the_names_room() {
+    let footer = [&b"3DI\x04\0\x10"[..], &[0, 0, 0, 0]].concat();
+    let mut closed = tagged(&[Tag {
+        flags: 0x10,
+        ..Tag::new(4).frame("TIT2", b"\x03Own Title")
+    }]);
+    let tag_end = 10 + 10 + 10;
+    closed.splice(tag_end..tag_end, footer);
+    let trailed = tagged(&[Tag {
+        body: [vec![0; 200], b"left behind".to_vec()].concat(),
+        ..Tag::new(4)
+    }]);
+
+    let written = [&closed, &trailed].map(|song| names(song, &album_only()));
+
+    let named = |tag: Tag| {
+        tag.frame("TALB", b"\x03The Six Million Names Of God")
+            .frame("TPE2", b"\x03Blu Mar Ten")
+    };
+    let mut behind = named(Tag::new(4));
+    behind.body.resize(200, 0);
+    behind.body.extend_from_slice(b"left behind");
+    assert_eq!(
+        [
+            tagged(&[named(Tag::new(4).frame("TIT2", b"\x03Own Title")).padding(1024)]),
+            tagged(&[behind]),
+        ],
+        written,
+    );
+}
+
+#[test]
+fn a_tag_of_plain_frame_sizes_is_read_as_its_walk_ends() {
+    let owned = [b"owner\0".as_slice(), &[b'c'; 294]].concat();
+    let plain = [
+        b"TALB\0\0\0\x05\0\0\x03Old\0".as_slice(),
+        b"PRIV\0\0\x01\x2C\0\0",
+        &owned,
+        b"TPE2\0\0\0\x04\0\0\x03Old",
+    ]
+    .concat();
+    let song = tagged(&[Tag {
+        body: plain,
+        ..Tag::new(4)
+    }
+    .padding(200)]);
+
+    let written = names(&song, &album_only());
+
+    let expected = tagged(&[Tag::new(4)
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("PRIV", &owned)
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .filling(&song)]);
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn both_of_two_tags_take_the_names() {
+    let first = Tag::new(4).frame("TIT2", b"\x03Own Title");
+    let second = Tag::new(3).frame("TALB", b"\0Other").padding(100);
+    let song = tagged(&[first.clone(), second.clone()]);
+
+    let written = names(&song, &album_only());
+
+    let expected = tagged(&[
+        first
+            .frame("TALB", b"\x03The Six Million Names Of God")
+            .frame("TPE2", b"\x03Blu Mar Ten")
+            .padding(1024),
+        Tag::new(3)
+            .frame("TALB", b"\0The Six Million Names Of God")
+            .frame("TPE2", b"\0Blu Mar Ten")
+            .filling(&tagged(&[second])),
+    ]);
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn a_song_with_an_older_tag_alone_takes_its_own_title_and_artist_along() {
+    let field = |text: &str, len: usize| {
+        let mut field = text.as_bytes().to_vec();
+        field.resize(len, 0);
+        field
+    };
+    let older = [
+        b"TAG".to_vec(),
+        field("Own Title", 30),
+        field("Camo & Krooked", 30),
+        field("Old", 30),
+        field("2011", 4),
+        field("", 31),
+    ]
+    .concat();
+    let song = [media_files::bare_mp3(), older.clone()].concat();
+
+    let written = names(&song, &album_only());
+
+    let expected = [
+        Tag::new(4)
+            .frame("TIT2", b"\x03Own Title")
+            .frame("TPE1", b"\x03Camo & Krooked")
+            .frame("TALB", b"\x03The Six Million Names Of God")
+            .frame("TPE2", b"\x03Blu Mar Ten")
+            .padding(1024)
+            .bytes(),
+        media_files::bare_mp3(),
+        older,
+    ]
+    .concat();
+    assert_eq!(expected, written);
+}
+
+#[test]
+fn a_recording_id_in_any_spelling_or_tag_keeps_cider_s_out() {
+    let wanted = TitleTags {
+        song: Some(SongTags {
+            recording: Some(mbid(RECORDING)),
+            ..song_tags()
+        }),
+        ..title_tags()
+    };
+    let owner = b"http://musicbrainz.org\0";
+    let unique = [owner, OTHER.as_bytes()].concat();
+    let text = [b"\x03MusicBrainz Recording Id\0", OTHER.as_bytes()].concat();
+    let names_cider_s = |tags: &[Tag]| {
+        names(&tagged(tags), &wanted)
+            .windows(RECORDING.len())
+            .any(|window| window == RECORDING.as_bytes())
+    };
+
+    assert_eq!(
+        [true, false, false, false],
+        [
+            names_cider_s(&[Tag::new(4)]),
+            names_cider_s(&[Tag::new(4).frame("UFID", &unique)]),
+            names_cider_s(&[Tag::new(4).frame("TXXX", &text)]),
+            names_cider_s(&[Tag::new(4), Tag::new(3).frame("UFID", &unique)]),
+        ],
+    );
+}
+
+#[test]
+fn a_tag_whose_walk_does_not_end_is_refused() {
+    let songs = [
+        Tag::new(4).raw(b"TPE2\x2A\x6A\x2A\0\0\0\x03x"),
+        Tag::new(3).raw(b"TPE2\0\0\x0F\0\0\0\0x"),
+        Tag::new(3).raw(b"odd1\0\0\0\x01\0\0x"),
+        Tag {
+            flags: 0x40,
+            ..Tag::new(2)
+        },
+        Tag::new(5),
+    ];
+
+    let refused = songs.map(|tag| {
+        named(&tagged(&[tag]), FileType::Mpeg, &title_tags()).expect_err("cider does not write it")
+    });
+
+    assert_eq!(
+        [
+            "the file's tag cannot be written: ID3v2 frames that do not end",
+            "the file's tag cannot be written: ID3v2 frames that do not end",
+            "the file's tag cannot be written: ID3v2 frames that do not end",
+            "the file's tag cannot be written: an ID3v2.2 tag that is packed",
+            "the file's tag cannot be written: an unknown ID3v2 version",
+        ],
+        refused.each_ref().map(String::as_str),
+    );
+}
+
+fn album_only() -> TitleTags {
+    TitleTags {
+        year: None,
+        release_group: None,
+        song: None,
+        ..title_tags()
+    }
+}
+
+fn names(song: &[u8], wanted: &TitleTags) -> Vec<u8> {
+    named(song, FileType::Mpeg, wanted)
+        .expect("the names are written")
+        .expect("the song differed")
+}
+
+#[derive(Clone)]
+struct Tag {
+    version: u8,
+    flags: u8,
+    body: Vec<u8>,
+}
+
+impl Tag {
+    const fn new(version: u8) -> Self {
+        Self {
+            version,
+            flags: 0,
+            body: Vec::new(),
+        }
+    }
+
+    fn frame(self, id: &str, body: &[u8]) -> Self {
+        self.flagged(id, [0; 2], body)
+    }
+
+    fn flagged(mut self, id: &str, flags: [u8; 2], body: &[u8]) -> Self {
+        self.body.extend_from_slice(id.as_bytes());
+        let len = u32::try_from(body.len()).expect("length");
+        match self.version {
+            2 => self.body.extend_from_slice(&len.to_be_bytes()[1..]),
+            3 => self.body.extend_from_slice(&len.to_be_bytes()),
+            _ => self.body.extend_from_slice(&synchsafe(len)),
+        }
+        if self.version != 2 {
+            self.body.extend_from_slice(&flags);
+        }
+        self.raw(body)
+    }
+
+    fn raw(mut self, bytes: &[u8]) -> Self {
+        self.body.extend_from_slice(bytes);
+        self
+    }
+
+    fn padding(self, len: usize) -> Self {
+        self.raw(&vec![0; len])
+    }
+
+    // Padded to the length of the first tag of `song`, its footer included.
+    fn filling(mut self, song: &[u8]) -> Self {
+        let held = song[6..10]
+            .iter()
+            .fold(0_usize, |len, byte| (len << 7) | usize::from(*byte));
+        self.body.resize(held, 0);
+        self
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let len = u32::try_from(self.body.len()).expect("length");
+        [
+            &[b'I', b'D', b'3', self.version, 0, self.flags][..],
+            &synchsafe(len),
+            &self.body,
+        ]
+        .concat()
+    }
+}
+
+fn synchsafe(len: u32) -> [u8; 4] {
+    [21, 14, 7, 0].map(|shift| u8::try_from((len >> shift) & 0x7F).expect("seven bits"))
+}
+
+fn tagged(tags: &[Tag]) -> Vec<u8> {
+    [
+        tags.iter().flat_map(Tag::bytes).collect(),
+        media_files::bare_mp3(),
+    ]
+    .concat()
+}

@@ -690,3 +690,6 @@ fn to_synchsafe(size: usize) -> Option<[u8; SIZE_BYTES]> {
         None
     }
 }
+
+#[cfg(test)]
+mod test;
