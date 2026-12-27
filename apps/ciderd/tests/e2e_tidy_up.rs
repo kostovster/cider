@@ -6,35 +6,22 @@
 pub mod boot_inputs;
 // `pub`: this binary uses only part of the module, and a private module's unused items fail the build as dead code.
 pub mod daemon;
+// `pub`: this binary uses only part of the module, and a private module's unused items fail the build as dead code.
+pub mod music_scan;
 
-use std::collections::{BTreeSet, HashMap};
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
-use std::thread::JoinHandle;
-use std::time::Duration;
+use std::collections::BTreeSet;
 
-use jiff::civil::date;
-use jiff::tz::TimeZone;
-use reqwest::StatusCode;
-use serde_json::{Value, json};
-use tempfile::TempDir;
-use wiremock::MockServer;
+use serde_json::json;
 
-use cider_core::{MbId, MediaType, QualityTier, ReleaseType};
-use cider_storage::test_util::{self, Placement, at};
-use cider_storage::{
-    LibrarySettingsUpdate, MetadataSettingsUpdate, NewAlbum, NewArtist, NewScanReviewItem,
-    NewTrack, NewTrackFile, ReviewMedia, ReviewStatus, ScanPhase, ScanRun, Storage,
+use cider_storage::{LibrarySettingsUpdate, ScanPhase};
+use cider_test_support::scan_fixture;
+
+use music_scan::{Library, Shelf, tree};
+
+const SWITCHES: LibrarySettingsUpdate = LibrarySettingsUpdate {
+    tidy_music_folders: true,
+    tag_music_files: false,
 };
-use cider_test_support::media_files::{self, AudioTags};
-use cider_test_support::{ApiClient, e2e, scan_fixture};
-
-const HMAC_KEY: &str = "e2e-tidy-up-hmac-key";
-const VARIOUS_ARTISTS: &str = "89ad4ac3-39f7-470e-963a-56509c546377";
-const PATIENCE: Duration = Duration::from_mins(1);
-const POLL: Duration = Duration::from_millis(20);
 const STAYS: &str = "an album stays as it is";
 const STARTS: &str = "the tidy-up of the music folders starts";
 const ENDED: &str = "the tidy-up of the music folders ended";
@@ -44,7 +31,7 @@ const MANY: usize = 300;
 
 #[tokio::test]
 async fn a_scan_with_the_switch_on_tidies_up_what_it_can_and_a_second_one_finds_nothing_to_do() {
-    let library = Library::new().await;
+    let library = Library::new(SWITCHES).await;
     a_library_of_every_kind(&library).await;
 
     let cider = library.start().await;
@@ -189,7 +176,7 @@ async fn a_library_of_every_kind(library: &Library) {
 
 #[tokio::test]
 async fn a_scan_stopped_while_it_tidies_up_goes_on_at_the_next_start_and_counts_each_album_once() {
-    let library = Library::new().await;
+    let library = Library::new(SWITCHES).await;
     let shelf = library.shelf().await;
     let justin = shelf.artist("Justin Martin").await;
     let thang = shelf.album(justin, "Swamp Thang", 2012).await;
@@ -197,12 +184,12 @@ async fn a_scan_stopped_while_it_tidies_up_goes_on_at_the_next_start_and_counts_
     shelf.song(thang, "Swamp Rat", stays).await;
     shelf.file("Justin Martin/Swamp Thang/02 - Hood Rich.flac");
     shelf.skipped("Justin Martin/Swamp Thang").await;
-    shelf.many_old_albums().await;
+    many_old_albums(&shelf).await;
     shelf.storage.close().await;
 
     let cider = library.start().await;
     cider.start_scan().await;
-    cider.await_first_tidied().await;
+    cider.await_count("tidied_albums", 1).await;
     let mut log = cider.stop().await;
     let stopped = library.run().await;
     let cider = library.start().await;
@@ -237,22 +224,15 @@ async fn a_scan_stopped_while_it_tidies_up_goes_on_at_the_next_start_and_counts_
 
 #[tokio::test]
 async fn an_album_refreshed_while_the_scan_tidies_up_is_moved_and_counted_by_one_of_the_two() {
-    let library = Library::new().await;
+    let library = Library::new(SWITCHES).await;
     let shelf = library.shelf().await;
-    let last = shelf.many_old_albums().await;
+    let last = many_old_albums(&shelf).await;
     shelf.storage.close().await;
 
     let cider = library.start().await;
     cider.start_scan().await;
-    cider.await_first_tidied().await;
-    let refreshed = cider
-        .client()
-        .post_json(
-            &format!("/api/albums/{last}/refresh"),
-            &json!({}),
-            StatusCode::OK,
-        )
-        .await;
+    cider.await_count("tidied_albums", 1).await;
+    let refreshed = cider.refresh(last).await;
     let ended = cider.await_scan().await;
 
     // The album holds one song, so the refresh answers 1 when it came first.
@@ -266,437 +246,22 @@ async fn an_album_refreshed_while_the_scan_tidies_up_is_moved_and_counted_by_one
     cider.stop().await;
 }
 
-struct Library {
-    data: TempDir,
-    music: PathBuf,
-    api_key: String,
-    musicbrainz: MockServer,
-    config: PathBuf,
-}
-
-impl Library {
-    // The switch is on.
-    async fn new() -> Self {
-        let data = TempDir::new().expect("a data folder");
-        let music = data.path().join("music");
-        std::fs::create_dir(&music).expect("a music folder");
-        let musicbrainz = scan_fixture::musicbrainz_scan_mock().await;
-        let config = data.path().join("ciderd.toml");
-        let db = data.path().join("cider.db");
-        e2e::write_config(
-            &config,
-            &db,
-            &format!(
-                "[metadata.music]\nbase_url = \"{}/ws/2/\"\n",
-                musicbrainz.uri()
-            ),
-        )
-        .expect("write the config");
-        test_util::seed_at(&db);
-        let storage = Storage::open(&db).await.expect("open the database");
-        let api_key = boot_inputs::seed_api_key(&storage, HMAC_KEY).await;
-        let metadata = MetadataSettingsUpdate {
-            tmdb_api_key: None,
-            ..boot_inputs::tmdb_and_musicbrainz()
-        };
-        boot_inputs::seed_boot_inputs(&storage, &db, HMAC_KEY, &metadata).await;
-        storage
-            .library_settings()
-            .put(
-                &LibrarySettingsUpdate {
-                    tidy_music_folders: true,
-                    tag_music_files: false,
-                },
-                1,
-            )
-            .await
-            .expect("the switch goes on");
-        storage.close().await;
-        Self {
-            data,
-            music,
-            api_key,
-            musicbrainz,
-            config,
-        }
-    }
-
-    async fn open(&self) -> Storage {
-        Storage::open(&self.data.path().join("cider.db"))
-            .await
-            .expect("open the database")
-    }
-
-    async fn shelf(&self) -> Shelf {
-        let storage = self.open().await;
-        let root = self.music.display().to_string();
-        let placement = Placement::on_seeded_profile(&storage, MediaType::Music, &root).await;
-        let metadata_profile = storage
-            .metadata_profiles()
-            .default_profile()
-            .await
-            .expect("the default metadata profile")
-            .id;
-        Shelf {
-            storage,
-            root: self.music.clone(),
-            placement,
-            metadata_profile,
-        }
-    }
-
-    // What the last scan's row says while no cider runs.
-    async fn run(&self) -> ScanRun {
-        let storage = self.open().await;
-        let run = storage.scan_run().get().await.expect("the run");
-        storage.close().await;
-        run
-    }
-
-    // The words of every album search so far, in the order they were asked.
-    async fn searched(&self) -> Vec<String> {
-        self.musicbrainz
-            .received_requests()
-            .await
-            .expect("the mock records requests")
-            .iter()
-            .filter(|request| request.url.path() == "/ws/2/release-group")
-            .filter_map(|request| {
-                request
-                    .url
-                    .query_pairs()
-                    .find(|(name, _)| name == "query")
-                    .map(|(_, words)| words.into_owned())
-            })
-            .collect()
-    }
-
-    async fn start(&self) -> Cider {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ciderd"))
-            .args(["--host", "127.0.0.1", "--port", "0", "--config"])
-            .arg(&self.config)
-            .env(
-                "RUST_LOG",
-                "warn,ciderd=info,cider_import::music::tidy=info",
-            )
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("ciderd starts");
-        let lines = Arc::new(Mutex::new(Vec::new()));
-        let readers = vec![
-            daemon::spawn_line_reader(child.stdout.take().expect("stdout"), Arc::clone(&lines)),
-            daemon::spawn_line_reader(child.stderr.take().expect("stderr"), Arc::clone(&lines)),
-        ];
-        let addr = daemon::eventually(PATIENCE, POLL, async || {
-            let port = e2e::listening_port(child.id()).ok_or("ciderd does not listen")?;
-            let addr = SocketAddr::from(([127, 0, 0, 1], port));
-            match reqwest::get(format!("http://{addr}/ready")).await {
-                Ok(answer) if answer.status().is_success() => Ok(addr),
-                answer => Err(format!("ciderd is not ready: {answer:?} {lines:#?}")),
-            }
-        })
-        .await;
-        Cider {
-            child,
-            lines,
-            readers,
-            addr,
-            api_key: self.api_key.clone(),
-        }
-    }
-}
-
-// A running ciderd whose output is kept.
-struct Cider {
-    child: Child,
-    lines: Arc<Mutex<Vec<String>>>,
-    readers: Vec<JoinHandle<()>>,
-    addr: SocketAddr,
-    api_key: String,
-}
-
-impl Cider {
-    fn client(&self) -> ApiClient {
-        ApiClient::new(self.addr, self.api_key.clone())
-    }
-
-    async fn status(&self) -> Value {
-        self.client()
-            .get_json("/api/library/scan", StatusCode::OK)
-            .await
-    }
-
-    async fn start_scan(&self) {
-        self.client()
-            .post_json("/api/library/scan", &json!({}), StatusCode::OK)
+// `MANY` albums of one song in an old folder each; answers the last one the tidy-up comes to.
+async fn many_old_albums(shelf: &Shelf) -> i64 {
+    let mut last = 0;
+    for number in 0..MANY {
+        let name = format!("Band {number:03}");
+        let artist = shelf.artist(&name).await;
+        last = shelf.album(artist, "Record", 2000).await;
+        shelf
+            .song(last, "Tune", &format!("{name}/Old Rip/01 - Tune.flac"))
             .await;
     }
-
-    async fn await_first_tidied(&self) {
-        daemon::eventually(PATIENCE, Duration::from_millis(2), async || {
-            let status = self.status().await;
-            if 0 < status["tidied_albums"].as_i64().expect("a count") {
-                Ok(())
-            } else {
-                Err(format!("no album is tidied up: {status}"))
-            }
-        })
-        .await;
-    }
-
-    // Answers the ended run's status.
-    async fn await_scan(&self) -> Value {
-        daemon::eventually(PATIENCE, POLL, async || {
-            let status = self.status().await;
-            let state = status["state"].as_str().expect("a state");
-            assert_ne!("failed", state, "the scan failed: {status}");
-            if state == "completed" {
-                Ok(status)
-            } else {
-                Err(format!("the scan did not end: {status}"))
-            }
-        })
-        .await
-    }
-
-    async fn scan(&self) -> Value {
-        self.start_scan().await;
-        self.await_scan().await
-    }
-
-    // The folders waiting on the review, below `root`.
-    async fn pending(&self, root: &Path) -> BTreeSet<String> {
-        self.client()
-            .get_json(
-                "/api/library/scan/review?limit=200&offset=0",
-                StatusCode::OK,
-            )
-            .await["items"]
-            .as_array()
-            .expect("the pending rows")
-            .iter()
-            .map(|row| below(root, Path::new(row["path"].as_str().expect("a path"))))
-            .collect()
-    }
-
-    // Ends it as a service manager does and answers what it logged.
-    async fn stop(mut self) -> Vec<String> {
-        let told = Command::new("kill")
-            .arg("-TERM")
-            .arg(self.child.id().to_string())
-            .status()
-            .expect("kill runs");
-        assert!(told.success(), "ciderd takes the signal");
-        let ended = daemon::eventually(PATIENCE, POLL, async || {
-            self.child
-                .try_wait()
-                .expect("ciderd is waited for")
-                .ok_or_else(|| format!("ciderd did not stop: {:#?}", self.lines))
-        })
-        .await;
-        for reader in self.readers.drain(..) {
-            reader.join().expect("its output is read to the end");
-        }
-        let lines = std::mem::take(&mut *self.lines.lock().expect("lines lock"));
-        assert!(ended.success(), "ciderd stops cleanly: {ended} {lines:#?}");
-        lines
-    }
-}
-
-impl Drop for Cider {
-    // A failed test leaves no process behind.
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-// The library before its cider starts; every path is below the music folder.
-struct Shelf {
-    storage: Storage,
-    root: PathBuf,
-    placement: Placement,
-    metadata_profile: i64,
-}
-
-impl Shelf {
-    async fn artist(&self, name: &str) -> i64 {
-        self.add_artist(test_util::new_artist(
-            name,
-            self.placement,
-            self.metadata_profile,
-        ))
-        .await
-    }
-
-    async fn various_artists(&self) -> i64 {
-        self.add_artist(NewArtist {
-            mb_id: Some(MbId::try_from(VARIOUS_ARTISTS).expect("an id")),
-            ..test_util::new_artist("Various Artists", self.placement, self.metadata_profile)
-        })
-        .await
-    }
-
-    async fn add_artist(&self, artist: NewArtist) -> i64 {
-        self.storage
-            .artists()
-            .create(&artist)
-            .await
-            .expect("an artist")
-            .id
-    }
-
-    async fn album(&self, artist_id: i64, title: &str, year: i16) -> i64 {
-        let released_at = date(year, 1, 1)
-            .to_zoned(TimeZone::UTC)
-            .expect("a day")
-            .timestamp();
-        self.storage
-            .albums()
-            .create(&NewAlbum {
-                artist_id,
-                mb_id: None,
-                title: title.to_owned(),
-                release_type: ReleaseType::Album,
-                released_at: Some(released_at),
-                monitored: false,
-            })
-            .await
-            .expect("an album")
-            .id
-    }
-
-    // The album's first song, on disk and on record; answers its track.
-    async fn song(&self, album_id: i64, title: &str, path: &str) -> i64 {
-        self.file(path);
-        let track = self
-            .storage
-            .tracks()
-            .create(&NewTrack {
-                album_id,
-                mb_id: None,
-                disc_number: 1,
-                track_number: 1,
-                title: title.to_owned(),
-                duration_ms: None,
-            })
-            .await
-            .expect("a track")
-            .id;
-        self.storage
-            .track_files()
-            .insert(&NewTrackFile {
-                track_id: track,
-                path: self.root.join(path).display().to_string(),
-                size_bytes: 1,
-                quality: Some(QualityTier::Flac),
-                parsed: None,
-                imported_at: at(2),
-                grab_id: None,
-            })
-            .await
-            .expect("a recorded file");
-        track
-    }
-
-    async fn credit(&self, album_id: i64, track: i64, artists: &str) {
-        self.storage
-            .tracks()
-            .fill_artist_credits(album_id, &HashMap::from([(track, artists.to_owned())]))
-            .await
-            .expect("a stored credit");
-    }
-
-    fn file(&self, path: &str) {
-        let file = self.root.join(path);
-        std::fs::create_dir_all(file.parent().expect("a folder")).expect("mkdir");
-        std::fs::write(&file, path).expect("a file");
-    }
-
-    // A tagged song no row records, in `<artist>/<folder>`.
-    fn stranger(&self, artist: &str, album: &str, folder: &str, number: u32, title: &str) {
-        let folder = self.root.join(artist).join(folder);
-        std::fs::create_dir_all(&folder).expect("mkdir");
-        media_files::write_tagged_flac(
-            &folder.join(format!("{number:02} - {title}.flac")),
-            Some(Duration::from_secs(200)),
-            &AudioTags {
-                artist: Some(artist),
-                album: Some(album),
-                title: Some(title),
-                track: Some(number),
-                ..AudioTags::default()
-            },
-        );
-    }
-
-    async fn skipped(&self, folder: &str) {
-        let rows = self.storage.scan_review_items();
-        let row = rows
-            .upsert(&NewScanReviewItem {
-                media_type: ReviewMedia::Music,
-                path: self.root.join(folder).display().to_string(),
-                parsed_guess: None,
-                candidates: "[]".to_owned(),
-                created_at: 1,
-            })
-            .await
-            .expect("a review row");
-        assert!(
-            rows.resolve(row.id, ReviewStatus::Skipped, 2)
-                .await
-                .expect("the row resolves"),
-            "the folder is skipped",
-        );
-    }
-
-    // `MANY` albums of one song in an old folder each; answers the last one the tidy-up comes to.
-    async fn many_old_albums(&self) -> i64 {
-        let mut last = 0;
-        for number in 0..MANY {
-            let name = format!("Band {number:03}");
-            let artist = self.artist(&name).await;
-            last = self.album(artist, "Record", 2000).await;
-            self.song(last, "Tune", &format!("{name}/Old Rip/01 - Tune.flac"))
-                .await;
-        }
-        last
-    }
+    last
 }
 
 fn many_new_names() -> BTreeSet<String> {
     (0..MANY)
         .map(|number| format!("Band {number:03}/Record (2000)/01 - Tune.flac"))
         .collect()
-}
-
-// Every file below `root`, and every folder that holds nothing.
-fn tree(root: &Path) -> BTreeSet<String> {
-    let mut left = vec![root.to_path_buf()];
-    let mut found = BTreeSet::new();
-    while let Some(folder) = left.pop() {
-        let mut entries = std::fs::read_dir(&folder)
-            .expect("a folder reads")
-            .peekable();
-        if entries.peek().is_none() {
-            found.insert(below(root, &folder));
-        }
-        for entry in entries {
-            let path = entry.expect("an entry").path();
-            if path.is_dir() {
-                left.push(path);
-            } else {
-                found.insert(below(root, &path));
-            }
-        }
-    }
-    found
-}
-
-fn below(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .expect("a path below the music folder")
-        .display()
-        .to_string()
 }
