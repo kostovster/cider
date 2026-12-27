@@ -25,10 +25,10 @@ use crate::repo::{
     DownloadSettingsRepo, EpisodeFileRepo, EpisodeHistoryRepo, EpisodeRepo, GrabHistoryRepo,
     GrabRefusalRepo, GrabTrackRepo, IndexerHealthSettingsRepo, IndexerSearchOutcomeRepo,
     LeftNameRepo, LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo,
-    MovieHistoryRepo, MovieRepo, QualityProfileRepo, ReconcileSettingsRepo, RequestRepo,
-    RootFolderRepo, ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo, SessionRepo,
-    SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, TrackFileRepo, TrackHistoryRepo,
-    TrackRepo, UserRepo, WebhooksSettingsRepo,
+    MovieHistoryRepo, MovieRepo, PlexLookRepo, QualityProfileRepo, ReconcileSettingsRepo,
+    RequestRepo, RootFolderRepo, ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo,
+    SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, TrackFileRepo,
+    TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
@@ -223,6 +223,12 @@ impl Storage {
     #[must_use]
     pub const fn library_settings(&self) -> LibrarySettingsRepo<'_> {
         LibrarySettingsRepo::new(&self.pool)
+    }
+
+    /// What cider did to each album in Plex.
+    #[must_use]
+    pub const fn plex_looks(&self) -> PlexLookRepo<'_> {
+        PlexLookRepo::new(&self.pool)
     }
 
     /// Grab-history repository. Holds no secrets, so it needs no encryptor.

@@ -10,6 +10,7 @@ mod item_grabs;
 mod left_names;
 mod merges;
 mod metadata_profiles;
+mod plex_looks;
 mod rejudged;
 mod track_files;
 mod track_history;

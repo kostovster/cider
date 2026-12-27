@@ -97,6 +97,7 @@ mod movie_history;
 mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
+mod plex_looks;
 #[cfg(feature = "crypto")]
 mod plex_settings;
 mod quality_profile;
@@ -212,6 +213,7 @@ pub use movie_file::{
 };
 pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
 pub use on_delete::OnDelete;
+pub use plex_looks::{DueLook, LooksDue, PlexLook, PlexLookRepo};
 #[cfg(feature = "crypto")]
 pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
 pub use quality_profile::{

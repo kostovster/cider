@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO plex_looks\n                 (album_id, entry, genres, covers_sought_at, seen, asked, next_at)\n             SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM albums WHERE id = ?1\n             ON CONFLICT (album_id) DO UPDATE\n                SET entry = excluded.entry, genres = excluded.genres,\n                    covers_sought_at = excluded.covers_sought_at, seen = excluded.seen,\n                    asked = excluded.asked, next_at = excluded.next_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "9bd249e921272095829b7bbedccc2b0e769ce891cf65f9fca038e3ab9f8afc7b"
+}
