@@ -62,7 +62,7 @@ export function PlainConfirmContent({
       <Failure message={progress.failure} />
       <DialogFooter
         chrome={false}
-        className="-m-5.5 mt-0 gap-2.5 rounded-b-lg border-t border-border bg-card px-4.5 py-3.5"
+        className="-m-5.5 mt-0 gap-2.5 rounded-b-lg border-t border-border bg-card px-4.5 py-3.5 sm:flex-wrap"
       >
         <CancelButton
           progress={progress}

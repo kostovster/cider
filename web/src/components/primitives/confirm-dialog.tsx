@@ -91,7 +91,10 @@ export function useConfirmDialog(): UseConfirmDialog {
                 "gap-0 overflow-y-auto p-0",
                 sheet ? SHEET : cn(DESKTOP, DESKTOP_WIDTH[options.deleteShape]),
               )
-            : cn("p-5.5", options.icon ? "sm:max-w-[430px]" : "sm:max-w-[340px]")
+            : cn(
+                "max-h-[calc(100dvh-32px)] overflow-y-auto p-5.5",
+                options.icon ? "sm:max-w-[430px]" : "sm:max-w-[340px]",
+              )
         }
       >
         {deletion ? (
