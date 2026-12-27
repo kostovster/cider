@@ -3,7 +3,7 @@
 
 use std::error::Error as _;
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _, SeekFrom, Take};
+use std::io::{self, Read, Seek, SeekFrom, Take};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
 
@@ -33,6 +33,7 @@ const APE_FOOTER_BYTES: u64 = 32;
 const APE_SIZE_AT: Range<usize> = 12..16;
 const APE_FLAGS_AT: Range<usize> = 20..24;
 const APE_HAS_HEADER_FLAG: u32 = 0x8000_0000;
+const ZEROS_READ_BYTES: u64 = 64 * 1024;
 const FLAC_MAGIC: &[u8] = b"fLaC";
 const FLAC_MAGIC_BYTES: u64 = 4;
 const FLAC_BLOCK_HEADER_BYTES: u64 = 4;
@@ -42,13 +43,18 @@ const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
 // A real file carries a handful of metadata blocks, so a longer chain is refused.
 const FLAC_MAX_METADATA_BLOCKS: usize = 1024;
 const MP4_MEDIA_DATA: &[u8; 4] = b"mdat";
-const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 5] = [b"moov", b"trak", b"mdia", b"minf", b"stbl"];
+const MP4_MOVIE: &[u8; 4] = b"moov";
+const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 4] = [b"trak", b"mdia", b"minf", b"stbl"];
 const MP4_CHUNK_OFFSETS: &[u8; 4] = b"stco";
 const MP4_LARGE_CHUNK_OFFSETS: &[u8; 4] = b"co64";
 const MP4_CHUNK_OFFSET_BYTES: usize = 4;
 const MP4_LARGE_CHUNK_OFFSET_BYTES: usize = 8;
 // A full atom's version and flags, then its entry count.
-const MP4_OFFSETS_AT: usize = 8;
+const MP4_OFFSETS_AT: u64 = 8;
+const MP4_OFFSET_COUNT_AT: u64 = 4;
+const MP4_OFFSET_COUNT_BYTES: u64 = 4;
+// Days of sound stay far below it.
+const MP4_MAX_OFFSETS_BYTES: u64 = 16 * 1024 * 1024;
 const MP4_HEADER_BYTES: u64 = 8;
 const MP4_SIZE_AT: Range<usize> = 0..4;
 const MP4_KIND_AT: Range<usize> = 4..8;
@@ -77,6 +83,20 @@ pub(super) struct FlacBlock {
 pub(super) async fn carries_audio_of(copy: &Path, source: &Path) -> Result<bool, FileOpError> {
     let (placed, source) = (copy.to_path_buf(), source.to_path_buf());
     fs::blocking(copy, move || carries_audio_blocking(&placed, &source)).await
+}
+
+// Whether the file at the name of `source`'s landing is that song, whatever
+// names it carries; two streams that hold no sound are one only byte for byte.
+pub(super) async fn is_landed_as(landed: &Path, source: &Path) -> Result<bool, FileOpError> {
+    let (landed, source) = (landed.to_path_buf(), source.to_path_buf());
+    fs::blocking(&landed.clone(), move || {
+        if holds_audio_blocking(&source) {
+            carries_audio_blocking(&landed, &source)
+        } else {
+            fs::compare::same_bytes_blocking(&landed, &source)
+        }
+    })
+    .await
 }
 
 // Whether `copy` holds `held`'s audio under any tags; a file whose audio holds
@@ -477,74 +497,87 @@ fn mp4_media_spans_blocking(file: &mut File, end: u64) -> io::Result<Option<Vec<
     })
 }
 
-// Every chunk offset the sample tables of the `moov` atom hold, in file order;
-// `None` when an atom on the way cannot be read.
-fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<u64>>> {
-    let whole = 0..file.metadata()?.len();
-    let tables = MP4_SAMPLE_TABLE_PATH
-        .iter()
-        .try_fold(Some(vec![whole]), |found, kind| {
-            found.map_or(Ok(None), |found| descend_blocking(file, &found, **kind))
-        })?;
-    tables.map_or(Ok(None), |tables| {
-        tables.iter().try_fold(Some(Vec::new()), |offsets, table| {
-            table_offsets_blocking(file, table).map(|listed| {
-                offsets.zip(listed).map(|(mut offsets, listed)| {
-                    offsets.extend(listed);
-                    offsets
-                })
-            })
-        })
-    })
+// The entries of one table of chunk offsets, each `width` bytes long.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ChunkOffsets {
+    pub(super) entries: Range<u64>,
+    pub(super) width: usize,
 }
 
-fn descend_blocking(
+// The tables of every track of a `moov` atom's body, in file order; `None` when
+// an atom on the way cannot be read, or a table does not hold the entries it
+// states or is longer than any song's.
+pub(super) fn chunk_offsets_blocking(
     file: &mut File,
-    found: &[Range<u64>],
-    kind: [u8; 4],
-) -> io::Result<Option<Vec<Range<u64>>>> {
-    found.iter().try_fold(Some(Vec::new()), |deeper, within| {
-        atoms_blocking(file, within).map(|atoms| {
-            deeper.zip(atoms).map(|(mut deeper, atoms)| {
-                deeper.extend(
-                    atoms
-                        .into_iter()
-                        .filter(|atom| atom.kind == kind)
-                        .map(|atom| atom.body),
-                );
-                deeper
-            })
-        })
-    })
+    movie: &Range<u64>,
+) -> io::Result<Option<Vec<ChunkOffsets>>> {
+    let mut within = vec![movie.clone()];
+    for kind in MP4_SAMPLE_TABLE_PATH {
+        match children_blocking(file, &within)? {
+            Some(atoms) => {
+                within = atoms
+                    .into_iter()
+                    .filter(|atom| atom.kind == *kind)
+                    .map(|atom| atom.body)
+                    .collect();
+            }
+            None => return Ok(None),
+        }
+    }
+    let Some(atoms) = children_blocking(file, &within)? else {
+        return Ok(None);
+    };
+    let mut tables = Vec::new();
+    for atom in atoms {
+        let width = match &atom.kind {
+            MP4_CHUNK_OFFSETS => MP4_CHUNK_OFFSET_BYTES,
+            MP4_LARGE_CHUNK_OFFSETS => MP4_LARGE_CHUNK_OFFSET_BYTES,
+            _ => continue,
+        };
+        match entries_blocking(file, &atom.body, width)? {
+            Some(entries) => tables.push(ChunkOffsets { entries, width }),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(tables))
 }
 
-fn table_offsets_blocking(file: &mut File, table: &Range<u64>) -> io::Result<Option<Vec<u64>>> {
-    let offset_tables = atoms_blocking(file, table)?.map(|atoms| {
-        atoms
-            .into_iter()
-            .filter_map(|atom| match &atom.kind {
-                MP4_CHUNK_OFFSETS => Some((atom.body, MP4_CHUNK_OFFSET_BYTES)),
-                MP4_LARGE_CHUNK_OFFSETS => Some((atom.body, MP4_LARGE_CHUNK_OFFSET_BYTES)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    });
-    offset_tables.map_or(Ok(None), |offset_tables| {
-        offset_tables
-            .into_iter()
-            .try_fold(Some(Vec::new()), |offsets, (body, width)| {
-                read_at_blocking(file, body.start, body.end.strict_sub(body.start)).map(|entries| {
-                    let listed = entries
-                        .get(MP4_OFFSETS_AT..)
-                        .filter(|listed| listed.len() % width == 0)
-                        .map(|listed| listed.chunks(width).map(big_endian).collect::<Vec<_>>());
-                    offsets.zip(listed).map(|(mut offsets, listed)| {
-                        offsets.extend(listed);
-                        offsets
-                    })
-                })
-            })
-    })
+// The atoms inside all of `parents`, no more of them than one level holds.
+fn children_blocking(file: &mut File, parents: &[Range<u64>]) -> io::Result<Option<Vec<Atom>>> {
+    let mut children = Vec::new();
+    for parent in parents {
+        match atoms_blocking(file, parent)? {
+            Some(atoms) if children.len().strict_add(atoms.len()) <= MP4_MAX_ATOMS_PER_LEVEL => {
+                children.extend(atoms);
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(children))
+}
+
+fn entries_blocking(
+    file: &mut File,
+    table: &Range<u64>,
+    width: usize,
+) -> io::Result<Option<Range<u64>>> {
+    let Some(start) = table
+        .start
+        .checked_add(MP4_OFFSETS_AT)
+        .filter(|start| *start <= table.end)
+    else {
+        return Ok(None);
+    };
+    let count = read_at_blocking(
+        file,
+        table.start.strict_add(MP4_OFFSET_COUNT_AT),
+        MP4_OFFSET_COUNT_BYTES,
+    )?;
+    let stated = u64::try_from(width)
+        .ok()
+        .and_then(|width| big_endian(&count).checked_mul(width));
+    let len = table.end.strict_sub(start);
+    Ok((stated == Some(len) && len <= MP4_MAX_OFFSETS_BYTES).then_some(start..table.end))
 }
 
 // Each chunk offset must have moved with the media data, which a tag write
@@ -554,21 +587,74 @@ fn mp4_offsets_follow_blocking(
     copy: &mut File,
     shift: i128,
 ) -> io::Result<bool> {
-    let before = mp4_chunk_offsets_blocking(source)?;
-    let after = mp4_chunk_offsets_blocking(copy)?;
-    Ok(before.zip(after).is_some_and(|(before, after)| {
-        before.len() == after.len()
-            && before
-                .iter()
-                .zip(&after)
-                .all(|(before, after)| i128::from(*after) - i128::from(*before) == shift)
-    }))
+    let (Some(before), Some(after)) = (
+        mp4_chunk_offsets_blocking(source)?,
+        mp4_chunk_offsets_blocking(copy)?,
+    ) else {
+        return Ok(false);
+    };
+    if before.len() != after.len() {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(&after) {
+        let (left, right) = (
+            offsets_blocking(source, before)?,
+            offsets_blocking(copy, after)?,
+        );
+        let follow = left.len().checked_mul(after.width) == right.len().checked_mul(before.width)
+            && left
+                .chunks(before.width)
+                .zip(right.chunks(after.width))
+                .all(|(before, after)| {
+                    i128::from(big_endian(after)) - i128::from(big_endian(before)) == shift
+                });
+        if !follow {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-pub(super) fn read_at_blocking(file: &mut File, at: u64, len: u64) -> io::Result<Vec<u8>> {
+fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<ChunkOffsets>>> {
+    let whole = 0..file.metadata()?.len();
+    let movie = atoms_blocking(file, &whole)?
+        .and_then(|atoms| atoms.into_iter().find(|atom| atom.kind == *MP4_MOVIE));
+    movie.map_or(Ok(None), |movie| chunk_offsets_blocking(file, &movie.body))
+}
+
+fn offsets_blocking(file: &mut File, table: &ChunkOffsets) -> io::Result<Vec<u8>> {
+    read_at_blocking(
+        file,
+        table.entries.start,
+        table.entries.end.strict_sub(table.entries.start),
+    )
+}
+
+// Where the zeros at the start of `within` end.
+pub(super) fn zeros_end_blocking<S>(source: &mut S, within: &Range<u64>) -> io::Result<u64>
+where
+    S: Read + Seek,
+{
+    let mut at = within.start;
+    while at < within.end {
+        let len = within.end.strict_sub(at).min(ZEROS_READ_BYTES);
+        let bytes = read_at_blocking(source, at, len)?;
+        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+        at = at.strict_add(u64::try_from(zeros).unwrap_or(len));
+        if zeros < bytes.len() {
+            break;
+        }
+    }
+    Ok(at)
+}
+
+pub(super) fn read_at_blocking<S>(source: &mut S, at: u64, len: u64) -> io::Result<Vec<u8>>
+where
+    S: Read + Seek,
+{
     let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(at))?;
-    file.by_ref().take(len).read_to_end(&mut bytes)?;
+    source.seek(SeekFrom::Start(at))?;
+    source.by_ref().take(len).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).ok() == Some(len) {
         Ok(bytes)
     } else {

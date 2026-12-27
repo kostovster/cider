@@ -21,6 +21,8 @@ const MAX_BLOCK_BYTES: usize = 0x00FF_FFFF;
 // Room for the next change of a song that had none left.
 const NEW_PADDING_BYTES: usize = 1024;
 const LENGTH_BYTES: usize = 4;
+// Far more than any song holds; each costs memory of its own.
+const MAX_ENTRIES: usize = 100_000;
 const VENDOR: &[u8] = b"cider";
 const KEY_END: u8 = b'=';
 const TOO_LONG: RetagError = RetagError::Layout("comments over the 16 MB a block holds");
@@ -41,8 +43,10 @@ impl Comments {
     // `None` unless the lengths it states fill `block` exactly.
     fn parse(block: &[u8]) -> Option<Self> {
         let (vendor, rest) = sized(block)?;
-        let (count, rest) = length(rest)?;
-        let mut rest = rest;
+        let (count, mut rest) = length(rest)?;
+        if MAX_ENTRIES < count {
+            return None;
+        }
         let mut entries = Vec::new();
         for _entry in 0..count {
             let (entry, behind) = sized(rest)?;

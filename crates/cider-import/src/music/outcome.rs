@@ -51,7 +51,7 @@ pub enum MusicImportOutcome {
         /// The skipped/adopted track's payload data.
         landed: LandedTrack,
     },
-    /// The destination held another file — other bytes, or a file recorded for
+    /// The destination held another file — other sound, or a file recorded for
     /// another track; nothing was imported and a conflict event was emitted
     /// (never overwrite).
     Conflict {

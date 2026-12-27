@@ -8,11 +8,12 @@ use lofty::tag::TagType;
 
 use crate::music::payload::{self, Atom};
 
-use super::edit::{Edit, Splice};
+use super::edit::{self, Edit, Piece, Splice};
 use super::head::{self, Head, Numbered, Spellings};
 use super::{RetagError, TitleTags};
 
-const HEADER_BYTES: usize = 8;
+const HEADER_BYTES: u64 = 8;
+const HEADER_LEN: usize = 8;
 const SIZE_BYTES: u64 = 4;
 const LARGE_SIZE_AT: u64 = 8;
 const LARGE_SIZE_BYTES: u64 = 8;
@@ -23,20 +24,19 @@ const TO_END: u64 = 0;
 const FULL_ATOM_BYTES: u64 = 4;
 const NOTHING_SET: [u8; 4] = [0; 4];
 // Room for the next change of a song that had too little left.
-const NEW_FREE_BYTES: usize = 1024;
-// A name is far shorter: a longer field is none of cider's and is never read.
-const MAX_FIELD_BYTES: u64 = 1 << 20;
+const NEW_FREE_BYTES: u64 = 1024;
+// What a stranger's song may make cider hold in memory: a name is far shorter
+// than the longest field read, and an hour of sound states its chunks in a few
+// hundred kilobytes.
+const MAX_FIELD_BYTES: u64 = 1024 * 1024;
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_OFFSETS_BYTES: u64 = 32 * 1024 * 1024;
 const MOVIE: [u8; 4] = *b"moov";
 const USER_DATA: [u8; 4] = *b"udta";
 const METADATA: [u8; 4] = *b"meta";
 const LIST: [u8; 4] = *b"ilst";
 const FREE: [u8; 4] = *b"free";
 const DATA: [u8; 4] = *b"data";
-const SAMPLE_TABLE_PATH: [[u8; 4]; 4] = [*b"trak", *b"mdia", *b"minf", *b"stbl"];
-const CHUNK_OFFSETS: [u8; 4] = *b"stco";
-const LARGE_CHUNK_OFFSETS: [u8; 4] = *b"co64";
-// A table of offsets opens with its version, its flags and its entry count.
-const OFFSETS_AT: usize = 8;
 // What a song cut into fragments holds beside its movie, or inside it.
 const FRAGMENTS: [[u8; 4]; 4] = [*b"moof", *b"sidx", *b"mfra", *b"mvex"];
 const ITEM_LOCATIONS: [u8; 4] = *b"iloc";
@@ -45,6 +45,20 @@ const FREE_FORM_PREFIX: &str = "----:com.apple.iTunes:";
 const FREE_FORM_MEAN: &[u8] = b"com.apple.iTunes";
 const MEAN: [u8; 4] = *b"mean";
 const NAME: [u8; 4] = *b"name";
+// The kinds of the fields cider reads or changes, free-form ones by their name.
+const OWN_KINDS: [[u8; 4]; 11] = [
+    *b"\xA9alb",
+    *b"aART",
+    *b"\xA9nam",
+    *b"trkn",
+    *b"disk",
+    *b"\xA9day",
+    *b"soal",
+    *b"soaa",
+    *b"sonm",
+    *b"cpil",
+    FREE_FORM,
+];
 const COMPILATION: &str = "cpil";
 const TRACK_NUMBER: &str = "trkn";
 // A value's type and its locale stand before it.
@@ -57,7 +71,8 @@ const NUMBER_AT: usize = 2;
 const TOTAL_AT: usize = 4;
 
 const RUNS_PAST: RetagError = RetagError::Layout("MP4 atoms that do not fill their place");
-const TOO_LONG: RetagError = RetagError::Layout("an MP4 atom longer than its size can say");
+const PAST_FOUR_GIGABYTES: RetagError = RetagError::Layout("an MP4 whose chunks would pass 4 GB");
+const TOO_LONG: RetagError = RetagError::Layout("more than the metadata of a song holds");
 
 struct Field {
     // Where the song holds it; `None` for one put behind the others.
@@ -149,44 +164,36 @@ impl Value<'_> {
     }
 }
 
-struct Fields(Vec<Field>);
+struct Fields {
+    fields: Vec<Field>,
+    // A field was put that no atom can hold.
+    overlong: bool,
+}
 
 impl Fields {
     fn held(&self, key: &'static str) -> impl Iterator<Item = &Field> {
-        self.0
+        self.fields
             .iter()
             .filter(move |field| matches!(field.fate, Fate::Kept) && field.is(key))
     }
 
     // Where the field's first entry stood; its others go.
     fn write(&mut self, key: &'static str, kind: u32, value: &[u8]) {
-        let value = atom(
-            DATA,
-            &[&kind.to_be_bytes()[..], &NOTHING_SET, value].concat(),
-        );
-        let named = |kind: [u8; 4], text: &[u8]| atom(kind, &[&NOTHING_SET[..], text].concat());
-        let written = key.strip_prefix(FREE_FORM_PREFIX).map_or_else(
-            || atom(four_letters(key), &value),
-            |name| {
-                let named = [
-                    named(MEAN, FREE_FORM_MEAN),
-                    named(NAME, name.as_bytes()),
-                    value.clone(),
-                ];
-                atom(FREE_FORM, &named.concat())
-            },
-        );
+        let Some(written) = field_atom(key, kind, value) else {
+            self.overlong = true;
+            return;
+        };
         self.remove(key);
         let first = self
-            .0
+            .fields
             .iter_mut()
             .find(|field| matches!(field.fate, Fate::Gone) && field.is(key));
         match first {
             Some(field) => field.fate = Fate::Written(written),
-            None => self.0.push(Field {
+            None => self.fields.push(Field {
                 at: None,
                 kind: four_letters(key),
-                body: written[HEADER_BYTES..].to_vec(),
+                body: written[HEADER_LEN..].to_vec(),
                 fate: Fate::Written(written),
             }),
         }
@@ -237,7 +244,7 @@ impl Head for Fields {
     }
 
     fn remove(&mut self, key: &'static str) {
-        for field in &mut self.0 {
+        for field in &mut self.fields {
             if field.is(key) {
                 field.fate = Fate::Gone;
             }
@@ -327,18 +334,18 @@ impl Place {
     }
 
     // `list` with the atoms the song lacks around it, in the usual layout.
-    fn wrap(&self, list: Vec<u8>) -> Vec<u8> {
+    fn wrap(&self, list: Vec<u8>) -> Option<Vec<u8>> {
         const HANDLER: &[u8] = b"\0\0\0\0\0\0\0\0mdirappl\0\0\0\0\0\0\0\0\0";
         let metadata = |list: Vec<u8>| {
             atom(
                 METADATA,
-                &[&NOTHING_SET[..], &atom(*b"hdlr", HANDLER), &list].concat(),
+                &[&NOTHING_SET[..], &atom(*b"hdlr", HANDLER)?, &list].concat(),
             )
         };
         match self.around.len() {
-            1 => atom(USER_DATA, &metadata(list)),
+            1 => atom(USER_DATA, &metadata(list)?),
             2 => metadata(list),
-            _ => list,
+            _ => Some(list),
         }
     }
 }
@@ -351,10 +358,14 @@ pub fn edit_blocking(
     let place = Place::find_blocking(file, path_end)?;
     let mut fields = match &place.list {
         Some(list) => fields_blocking(file, list)?,
-        None => Fields(Vec::new()),
+        None => Fields {
+            fields: Vec::new(),
+            overlong: false,
+        },
     };
     let named = head::name(wanted, std::slice::from_mut(&mut fields));
     match &place.list {
+        _ if fields.overlong => Err(TOO_LONG),
         _ if !named => Ok(Edit::default()),
         Some(list) => relisted_blocking(file, &place, list, &fields),
         None => listed_blocking(file, &place, &fields),
@@ -363,8 +374,9 @@ pub fn edit_blocking(
 
 // A song without a list gets one, and what it lacks around it.
 fn listed_blocking(file: &mut File, place: &Place, fields: &Fields) -> Result<Edit, RetagError> {
-    let list = atom(LIST, &fields.appended());
-    let bytes = place.wrap([list, free(NEW_FREE_BYTES)].concat());
+    let list = atom(LIST, &fields.appended()).ok_or(TOO_LONG)?;
+    let free = [free_header(NEW_FREE_BYTES)?, zeros(NEW_FREE_BYTES)?].concat();
+    let bytes = place.wrap([list, free].concat()).ok_or(TOO_LONG)?;
     let at = place.stretch();
     let mut splices = moved_blocking(file, place, len_of(&bytes)?, at.end)?;
     splices.push(Splice { at, bytes });
@@ -373,7 +385,7 @@ fn listed_blocking(file: &mut File, place: &Place, fields: &Fields) -> Result<Ed
 
 impl Fields {
     fn appended(&self) -> Vec<u8> {
-        self.0
+        self.fields
             .iter()
             .filter(|field| field.at.is_none())
             .filter_map(|field| match &field.fate {
@@ -385,7 +397,7 @@ impl Fields {
     }
 
     fn splices(&self, list_end: u64) -> Vec<Splice> {
-        self.0
+        self.fields
             .iter()
             .filter_map(|field| {
                 let at = field.at.clone()?;
@@ -424,31 +436,50 @@ fn relisted_blocking(
         change.checked_add(given)?.checked_sub(taken)
     });
     let change = change.ok_or(TOO_LONG)?;
-    let room = place.free.as_ref().map_or(0, |free| {
-        i64::try_from(free.body.end.strict_sub(free.start)).unwrap_or(i64::MAX)
-    });
-    let left = room.strict_sub(change);
-    let (behind, grown) = match usize::try_from(left) {
-        Ok(0) => (Vec::new(), 0),
-        Ok(left) if HEADER_BYTES <= left => (free(left.strict_sub(HEADER_BYTES)), 0),
-        _ => {
-            let behind = free(NEW_FREE_BYTES);
-            let grown = len_of(&behind)?.strict_sub(left);
-            (behind, grown)
-        }
-    };
+    let behind = place
+        .free
+        .as_ref()
+        .map_or(list.body.end..list.body.end, |free| {
+            free.start..free.body.end
+        });
+    let (pieces, grown) = room_behind(&behind, change)?;
     splices.extend(resized_blocking(file, list, change)?);
-    splices.push(Splice {
-        at: place
-            .free
-            .as_ref()
-            .map_or(list.body.end..list.body.end, |free| {
-                free.start..free.body.end
-            }),
-        bytes: behind,
-    });
-    splices.extend(moved_blocking(file, place, grown, place.stretch().end)?);
+    splices.extend(edit::in_place_of(&behind, pieces));
+    splices.extend(moved_blocking(file, place, grown, behind.end)?);
     Ok(Edit::new(splices))
+}
+
+// The free atom that stands in the place of `behind`, the old one, once the list
+// before it changed by `change`, and by how much the song grows. The old one's
+// own bytes stay, whatever its size.
+fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece>, i64), RetagError> {
+    let room = behind.end.strict_sub(behind.start);
+    let left = room
+        .checked_add_signed(change.strict_neg())
+        .filter(|left| *left == 0 || HEADER_BYTES <= *left);
+    match left {
+        Some(0) => Ok((Vec::new(), 0)),
+        Some(left) => {
+            let inside = left.strict_sub(HEADER_BYTES);
+            let kept = inside.min(room.saturating_sub(HEADER_BYTES));
+            Ok((
+                vec![
+                    Piece::New(free_header(inside)?),
+                    Piece::New(zeros(inside.strict_sub(kept))?),
+                    Piece::Kept(behind.end.strict_sub(kept)..behind.end),
+                ],
+                0,
+            ))
+        }
+        None => {
+            let new = [free_header(NEW_FREE_BYTES)?, zeros(NEW_FREE_BYTES)?].concat();
+            let grown = len_of(&new)?
+                .checked_add(change)
+                .and_then(|grown| grown.checked_sub(i64::try_from(room).ok()?))
+                .ok_or(TOO_LONG)?;
+            Ok((vec![Piece::New(new)], grown))
+        }
+    }
 }
 
 // What the song says elsewhere once the metadata grew by `grown` before `from`:
@@ -459,69 +490,44 @@ fn moved_blocking(
     grown: i64,
     from: u64,
 ) -> Result<Vec<Splice>, RetagError> {
-    let Some(movie) = place.around.first().filter(|_movie| grown != 0) else {
+    let Some(movie) = place.around.first().filter(|_movie| 0 != grown) else {
         return Ok(Vec::new());
     };
     let mut splices = Vec::new();
     for around in &place.around {
         splices.extend(resized_blocking(file, around, grown)?);
     }
-    let mut tables = vec![movie.clone()];
-    for kind in SAMPLE_TABLE_PATH {
-        let mut deeper = Vec::new();
-        for table in &tables {
-            deeper.extend(
-                children_blocking(file, &table.body)?
-                    .into_iter()
-                    .filter(|atom| atom.kind == kind),
-            );
-        }
-        tables = deeper;
+    let tables = payload::chunk_offsets_blocking(file, &movie.body)
+        .map_err(RetagError::Read)?
+        .ok_or(RUNS_PAST)?;
+    let held = tables.iter().fold(0, |sum: u64, table| {
+        sum.saturating_add(table.entries.end.strict_sub(table.entries.start))
+    });
+    if MAX_OFFSETS_BYTES < held {
+        return Err(TOO_LONG);
     }
     for table in &tables {
-        for offsets in children_blocking(file, &table.body)? {
-            match offsets.kind {
-                CHUNK_OFFSETS => splices.push(shifted_blocking::<4>(file, &offsets, grown, from)?),
-                LARGE_CHUNK_OFFSETS => {
-                    splices.push(shifted_blocking::<8>(file, &offsets, grown, from)?);
+        let mut bytes = read_blocking(file, table.entries.clone())?;
+        for entry in bytes.chunks_exact_mut(table.width) {
+            let offset = big_endian(entry);
+            if from <= offset {
+                let shifted = offset
+                    .checked_add_signed(grown)
+                    .ok_or(PAST_FOUR_GIGABYTES)?
+                    .to_be_bytes();
+                let (high, low) = shifted.split_at(shifted.len().strict_sub(table.width));
+                if high.iter().any(|byte| *byte != 0) {
+                    return Err(PAST_FOUR_GIGABYTES);
                 }
-                _ => {}
+                entry.copy_from_slice(low);
             }
         }
+        splices.push(Splice {
+            at: table.entries.clone(),
+            bytes,
+        });
     }
     Ok(splices)
-}
-
-fn shifted_blocking<const WIDTH: usize>(
-    file: &mut File,
-    table: &Atom,
-    grown: i64,
-    from: u64,
-) -> Result<Splice, RetagError> {
-    let body = body_blocking(file, table)?;
-    let (head, offsets) = body.split_at_checked(OFFSETS_AT).ok_or(RUNS_PAST)?;
-    let (offsets, rest) = offsets.as_chunks::<WIDTH>();
-    if !rest.is_empty() {
-        return Err(RUNS_PAST);
-    }
-    let shifted = offsets
-        .iter()
-        .map(|offset| {
-            let offset = big_endian(offset);
-            let shifted = if from <= offset {
-                offset.checked_add_signed(grown)
-            } else {
-                Some(offset)
-            };
-            shifted
-                .and_then(to_big_endian::<WIDTH>)
-                .ok_or(RetagError::Layout("an MP4 whose chunks would pass 4 GB"))
-        })
-        .collect::<Result<Vec<[u8; WIDTH]>, RetagError>>()?;
-    Ok(Splice {
-        at: table.body.clone(),
-        bytes: [head, shifted.as_flattened()].concat(),
-    })
 }
 
 // The size of `atom` once its body changed by `change`; one that runs to the
@@ -578,34 +584,40 @@ fn in_metadata_blocking(file: &mut File, metadata: &Atom) -> Result<Vec<Atom>, R
     }
 }
 
+// Every field's place, and the body of those that can be cider's.
 fn fields_blocking(file: &mut File, list: &Atom) -> Result<Fields, RetagError> {
-    children_blocking(file, &list.body)?
-        .into_iter()
-        .map(|field| {
-            let body = if field.body.end.strict_sub(field.body.start) <= MAX_FIELD_BYTES {
-                body_blocking(file, &field)?
-            } else {
-                Vec::new()
-            };
-            Ok(Field {
-                at: Some(field.start..field.body.end),
-                kind: field.kind,
-                body,
-                fate: Fate::Kept,
-            })
-        })
-        .collect::<Result<Vec<Field>, RetagError>>()
-        .map(Fields)
+    let mut read = 0_u64;
+    let mut fields = Vec::new();
+    for field in children_blocking(file, &list.body)? {
+        let len = field.body.end.strict_sub(field.body.start);
+        let body = match (OWN_KINDS.contains(&field.kind), len <= MAX_FIELD_BYTES) {
+            (true, true) => {
+                read = read.strict_add(len);
+                if MAX_READ_BYTES < read {
+                    return Err(TOO_LONG);
+                }
+                read_blocking(file, field.body.clone())?
+            }
+            (true, false) if field.kind != FREE_FORM => return Err(TOO_LONG),
+            _ => Vec::new(),
+        };
+        fields.push(Field {
+            at: Some(field.start..field.body.end),
+            kind: field.kind,
+            body,
+            fate: Fate::Kept,
+        });
+    }
+    Ok(Fields {
+        fields,
+        overlong: false,
+    })
 }
 
 fn children_blocking(file: &mut File, within: &Range<u64>) -> Result<Vec<Atom>, RetagError> {
     payload::atoms_blocking(file, within)
         .map_err(RetagError::Read)?
         .ok_or(RUNS_PAST)
-}
-
-fn body_blocking(file: &mut File, atom: &Atom) -> Result<Vec<u8>, RetagError> {
-    read_blocking(file, atom.body.clone())
 }
 
 fn read_blocking(file: &mut File, range: Range<u64>) -> Result<Vec<u8>, RetagError> {
@@ -628,24 +640,46 @@ fn parts(body: &[u8]) -> impl Iterator<Item = ([u8; 4], &[u8])> {
         let (size, behind) = rest.split_first_chunk::<4>()?;
         let size = usize::try_from(u32::from_be_bytes(*size)).ok()?;
         let (kind, _behind) = behind.split_first_chunk::<4>()?;
-        let part = rest.get(HEADER_BYTES..size)?;
+        let part = rest.get(HEADER_LEN..size)?;
         rest = &rest[size..];
         Some((*kind, part))
     })
 }
 
-fn free(bytes: usize) -> Vec<u8> {
-    atom(FREE, &vec![0; bytes])
+fn field_atom(key: &str, kind: u32, value: &[u8]) -> Option<Vec<u8>> {
+    let value = atom(
+        DATA,
+        &[&kind.to_be_bytes()[..], &NOTHING_SET, value].concat(),
+    )?;
+    let named = |kind: [u8; 4], text: &[u8]| atom(kind, &[&NOTHING_SET[..], text].concat());
+    match key.strip_prefix(FREE_FORM_PREFIX) {
+        Some(name) => {
+            let mean = named(MEAN, FREE_FORM_MEAN)?;
+            let name = named(NAME, name.as_bytes())?;
+            atom(FREE_FORM, &[mean, name, value].concat())
+        }
+        None => atom(four_letters(key), &value),
+    }
 }
 
-fn atom(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
-    let len = HEADER_BYTES.strict_add(body.len());
-    let [zeros @ .., first, second, third, fourth] = len.to_be_bytes();
-    debug_assert!(
-        zeros.iter().all(|byte| *byte == 0),
-        "precondition: names and free room are far under 4 GB",
-    );
-    [&[first, second, third, fourth][..], &kind, body].concat()
+fn free_header(inside: u64) -> Result<Vec<u8>, RetagError> {
+    inside
+        .checked_add(HEADER_BYTES)
+        .and_then(to_big_endian::<4>)
+        .map(|size| [size, FREE].concat())
+        .ok_or(TOO_LONG)
+}
+
+// `None` for a length four bytes cannot state.
+fn atom(kind: [u8; 4], body: &[u8]) -> Option<Vec<u8>> {
+    let size = u32::try_from(HEADER_LEN.checked_add(body.len())?).ok()?;
+    Some([&size.to_be_bytes()[..], &kind, body].concat())
+}
+
+fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
+    usize::try_from(len)
+        .map(|len| vec![0; len])
+        .map_err(|_err| TOO_LONG)
 }
 
 // The letters of lofty's key, whose copyright sign is one byte in the file.

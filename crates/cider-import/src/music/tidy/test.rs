@@ -2,6 +2,6 @@ mod laws;
 mod moves;
 mod power;
 mod runs;
-mod shelf;
+pub mod shelf;
 mod stays;
 mod stops;

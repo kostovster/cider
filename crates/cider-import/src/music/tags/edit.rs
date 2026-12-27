@@ -12,6 +12,42 @@ pub struct Splice {
     pub bytes: Vec<u8>,
 }
 
+/// A part of a new head: bytes the song has already, or new ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    Kept(Range<u64>),
+    New(Vec<u8>),
+}
+
+/// The splices that put `pieces` in the place of `whole`, in which the kept
+/// ones lie in the order of the file.
+pub fn in_place_of(whole: &Range<u64>, pieces: Vec<Piece>) -> Vec<Splice> {
+    let mut splices = Vec::new();
+    let mut taken = whole.start;
+    let mut pending = Vec::new();
+    let mut put = |at: Range<u64>, bytes: Vec<u8>| {
+        if !at.is_empty() || !bytes.is_empty() {
+            splices.push(Splice { at, bytes });
+        }
+    };
+    for piece in pieces {
+        match piece {
+            Piece::New(bytes) => pending.extend(bytes),
+            Piece::Kept(kept) if kept.is_empty() => {}
+            Piece::Kept(kept) => {
+                debug_assert!(
+                    taken <= kept.start && kept.end <= whole.end,
+                    "precondition: kept pieces follow each other in the stretch",
+                );
+                put(taken..kept.start, std::mem::take(&mut pending));
+                taken = kept.end;
+            }
+        }
+    }
+    put(taken..whole.end, pending);
+    splices
+}
+
 /// The stretches of a song a tag write replaces, in file order; none when the
 /// song carries every name already.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -31,6 +67,12 @@ impl Edit {
 
     pub const fn is_empty(&self) -> bool {
         self.splices.is_empty()
+    }
+
+    /// How many bytes it holds that the song does not have.
+    #[cfg(test)]
+    pub fn new_bytes(&self) -> usize {
+        self.splices.iter().map(|splice| splice.bytes.len()).sum()
     }
 
     pub fn copy_blocking(&self, source: &mut File, copy: &mut File) -> io::Result<()> {

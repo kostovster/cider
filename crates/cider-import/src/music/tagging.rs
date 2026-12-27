@@ -267,7 +267,7 @@ impl<'run> Run<'run> {
                 break;
             }
         }
-        self.record(&mut looks).await?;
+        self.disk_full |= self.record(&mut looks).await?;
         let songs = looks
             .into_iter()
             .map(|look| {
@@ -324,7 +324,7 @@ impl<'run> Run<'run> {
         };
         let (names, bytes) = match self.names_of(song, placement).await {
             Ok(Some(read)) => read,
-            Ok(None) => return look(Outcome::NoPlainFile, None),
+            Ok(None) => return look(Outcome::NoPlainFile, Some(song.file.size_bytes)),
             Err(err) => return look(Outcome::Failed(err), None),
         };
         let written = self.write(path, &names.wanted).await;
@@ -377,8 +377,10 @@ impl<'run> Run<'run> {
         moves::commit_replacements(staged).await.map(|()| written)
     }
 
-    // A song whose folder did not reach the disk for good is looked at again.
-    async fn record(&self, looks: &mut [Look<'_>]) -> Result<(), ImportError> {
+    // A song whose folder did not reach the disk for good is looked at again;
+    // `true` when the disk had no space for that.
+    async fn record(&self, looks: &mut [Look<'_>]) -> Result<bool, ImportError> {
+        let mut full = false;
         let folders: BTreeSet<PathBuf> = looks
             .iter()
             .filter(|look| look.outcome.written().is_some())
@@ -387,6 +389,7 @@ impl<'run> Run<'run> {
             .collect();
         for folder in folders {
             if let Err(err) = fs::links::sync_folder(folder.clone()).await {
+                full |= matches!(err, FileOpError::NoSpace { .. });
                 let reason = err.to_string();
                 for look in looks.iter_mut().filter(|look| {
                     look.outcome.written().is_some()
@@ -412,11 +415,8 @@ impl<'run> Run<'run> {
                 })
             })
             .collect();
-        self.storage
-            .track_files()
-            .record_names(&named)
-            .await
-            .map_err(ImportError::from)
+        self.storage.track_files().record_names(&named).await?;
+        Ok(full)
     }
 }
 
@@ -533,3 +533,6 @@ fn mark(names: &TitleTags, track: &Track) -> NamesMark {
         .map(|length| &length[..]));
     NamesMark::new(digest.finalize().into())
 }
+
+#[cfg(test)]
+mod test;
