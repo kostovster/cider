@@ -312,15 +312,15 @@ impl Id3v2 {
     // The frames that name the song, then the others, each in their order: a
     // reader that stops at a frame it cannot read has the names by then.
     fn names_first(&self) -> impl Iterator<Item = &Frame> {
-        let names = |frame: &&Frame| {
+        let is_name = |frame: &&Frame| {
             NAMES
                 .into_iter()
                 .filter_map(Self::native)
                 .filter_map(|key| self.field(key))
                 .any(|field| self.holds(frame, field))
         };
-        let (named, others): (Vec<&Frame>, Vec<&Frame>) = self.frames.iter().partition(names);
-        named.into_iter().chain(others)
+        let (first, others): (Vec<&Frame>, Vec<&Frame>) = self.frames.iter().partition(is_name);
+        first.into_iter().chain(others)
     }
 
     // The tag in the `held` bytes it had, or with a little padding.
