@@ -162,16 +162,14 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError`] on a persistence or blocking-pool failure.
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
-    /// The run's last step, once its walk is complete: tidy up the music folders
-    /// and then write cider's names into the songs, each while the switch for it
-    /// is on, then refresh every media server once per wired media type,
-    /// best-effort. `live` hears how far the writing of names has got, and the
-    /// caller clears that. Once cider stops no further album or song starts and
-    /// no server is asked, and a later call goes on with the rest.
+    /// The run's last step: tidy up the music folders and write cider's names
+    /// into the songs, each while its switch is on, then refresh the media
+    /// servers. `live` hears how far the names have got; the caller clears it.
+    /// Once cider stops, a later call does the rest.
     ///
     /// # Errors
-    /// [`ScanError`] when storage fails, a music folder cannot be read any more
-    /// or the disk has no space left for a song's names.
+    /// [`ScanError`] when storage fails, a music folder does not read or the disk
+    /// is full.
     async fn finalize(&self, live: &ScanLive) -> Result<RunEnd, ScanError>;
 }
 
