@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE track_files SET size_bytes = ?1, names_mark = ?2\n                 WHERE id = ?3 AND path = ?4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "2ac6173a0de87e71e4094496b9f3131bfa55dca571b321f8c6c0f8a430aa9d2f"
+}

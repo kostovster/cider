@@ -248,8 +248,8 @@ pub use track::{
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
 };
 pub use track_file::{
-    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordedUnder, RecordingFile, Refile,
-    RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
+    AlbumEvent, FolderOwnFile, NamedFile, NamesMark, NewTrackFile, Reassignment, RecordedUnder,
+    RecordingFile, Refile, RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
 pub use track_history::{
     AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,

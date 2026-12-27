@@ -12,5 +12,6 @@ mod metadata_profiles;
 mod rejudged;
 mod track_files;
 mod track_history;
+mod track_names;
 mod tracklists;
 mod tracks;

@@ -22,6 +22,10 @@ use super::track_history::{self, NewTrackHistory};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
+pub use self::names::{NamedFile, NamesMark};
+
+mod names;
+
 /// Input to [`TrackFileRepo::insert`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewTrackFile {
@@ -1055,8 +1059,9 @@ async fn take_track_with(
     size_bytes: u64,
 ) -> Result<bool, StorageError> {
     let size_bytes = u64_to_i64(size_bytes)?;
+    // What lies at the new path is a copy of its own, so no names were looked at in it yet.
     sqlx::query!(
-        "UPDATE track_files SET track_id = ?1, path = ?2, size_bytes = ?3
+        "UPDATE track_files SET track_id = ?1, path = ?2, size_bytes = ?3, names_mark = NULL
              WHERE id = ?4 AND path = ?5 AND track_id = ?6 AND grab_id IS ?7",
         track_id,
         path,
