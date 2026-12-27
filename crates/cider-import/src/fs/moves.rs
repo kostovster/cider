@@ -234,9 +234,10 @@ fn stage_move_blocking(each: &Move) -> Result<Option<PathBuf>, FileOpError> {
         tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
     }
     let tmp = temp_name::temp_path_for(&each.to);
-    let retagged = each.retag.as_ref().map_or(Ok(false), |tags| {
-        stage_retagged_blocking(&each.from, &tmp, tags)
-    })?;
+    let retagged = each
+        .retag
+        .as_ref()
+        .map_or(Ok(false), |tags| stage_retagged_blocking(each, &tmp, tags))?;
     match (retagged, in_place) {
         (true, _) => Ok(Some(tmp)),
         (false, true) => Ok(None),
@@ -261,10 +262,11 @@ fn standing_replacement_blocking(each: &Move) -> Result<Option<FileStamp>, FileO
 
 // `false`, with no copy made, when the file carries every tag already.
 fn stage_retagged_blocking(
-    src: &Path,
+    each: &Move,
     dst_tmp: &Path,
     wanted: &TitleTags,
 ) -> Result<bool, FileOpError> {
+    let src = each.from.as_path();
     let before = staging::file_stamp_blocking(src)?;
     let mut source = File::open(src).map_err(|err| FileOpError::from_io(src, err))?;
     let edit = payload::retaggable_type_blocking(src).and_then(|file_type| {
@@ -280,7 +282,8 @@ fn stage_retagged_blocking(
         .create_new(true)
         .open(dst_tmp)
         .map_err(|err| FileOpError::from_io(dst_tmp, err))?;
-    write_retagged_blocking(&mut source, copy, &edit, dst_tmp)
+    write_retagged_blocking(each, &mut source, copy, &edit)
+        .map_err(|err| FileOpError::from_io(dst_tmp, err))
         .and_then(|()| {
             let checked = payload::verify_audio_blocking(src, dst_tmp)
                 .and_then(|()| tags::verify_names_blocking(dst_tmp, file_type, wanted));
@@ -301,19 +304,21 @@ fn stage_retagged_blocking(
 // The tags go only into this private copy, never into an inode a download or
 // another library name still links.
 fn write_retagged_blocking(
+    each: &Move,
     source: &mut File,
     mut copy: File,
     edit: &Edit,
-    dst_tmp: &Path,
-) -> Result<(), FileOpError> {
-    let failed = |err: io::Error| FileOpError::from_io(dst_tmp, err);
-    edit.copy_blocking(source, &mut copy).map_err(failed)?;
-    let meta = source.metadata().map_err(failed)?;
-    if let Err(err) = std::os::unix::fs::fchown(&copy, Some(meta.uid()), Some(meta.gid())) {
-        tracing::debug!(path = %dst_tmp.display(), error = %err, "a retagged copy keeps the owner cider runs as");
+) -> io::Result<()> {
+    edit.copy_blocking(source, &mut copy)?;
+    let meta = source.metadata()?;
+    // A song keeps its owner; a download's copy is cider's, as any it lands.
+    if each.from == each.to
+        && let Err(err) = std::os::unix::fs::fchown(&copy, Some(meta.uid()), Some(meta.gid()))
+    {
+        tracing::debug!(path = %each.to.display(), error = %err, "a song written anew keeps the owner cider runs as");
     }
-    copy.set_permissions(meta.permissions()).map_err(failed)?;
-    copy.sync_all().map_err(failed)
+    copy.set_permissions(meta.permissions())?;
+    copy.sync_all()
 }
 
 fn retag_refused(src: &Path, source: RetagError) -> FileOpError {

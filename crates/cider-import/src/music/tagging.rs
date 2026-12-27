@@ -324,7 +324,7 @@ impl<'run> Run<'run> {
         };
         let (names, bytes) = match self.names_of(song, placement).await {
             Ok(Some(read)) => read,
-            Ok(None) => return look(Outcome::NoPlainFile, None),
+            Ok(None) => return look(Outcome::NoPlainFile, Some(song.file.size_bytes)),
             Err(err) => return look(Outcome::Failed(err), None),
         };
         let written = self.write(path, &names.wanted).await;
