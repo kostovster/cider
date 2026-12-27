@@ -271,24 +271,21 @@ pub fn title_as_written(
 /// What a file's own title says of the track it lies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnTitle {
-    Missing,
     /// It is the track's as written.
     ThisSong,
     /// It is another track's of the album as written, and not this one's.
     AnotherSong,
+    /// It is neither, or there is none.
     Unlike,
 }
 
 impl OwnTitle {
     pub fn of(tags: &MusicTags, track: &Track, tracks: &[Track]) -> Self {
-        let Some(title) = tags
+        let title = tags
             .title
             .as_deref()
-            .filter(|title| !title.trim().is_empty())
-        else {
-            return Self::Missing;
-        };
-        let Some(title) = FileTitle::new(title, Some(track.track_number)) else {
+            .and_then(|title| FileTitle::new(title, Some(track.track_number)));
+        let Some(title) = title else {
             return Self::Unlike;
         };
         let names_another = || {

@@ -41,10 +41,9 @@ pub enum MusicImportOutcome {
         /// The landed track's payload data.
         landed: LandedTrack,
     },
-    /// The destination existed with byte-identical content, or held this track's
-    /// file from an earlier pass (possibly rewritten in place since); the
-    /// re-import was an idempotent no-op (or the file was adopted into the DB if
-    /// it had no row).
+    /// The destination held this song already, told by its sound whatever names
+    /// it carries, or this track's file from an earlier pass; nothing was placed
+    /// (a file without a row was recorded).
     SkippedIdentical {
         /// The album id the track belongs to.
         album_id: i64,

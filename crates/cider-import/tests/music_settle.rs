@@ -2143,28 +2143,37 @@ fn held_mp3_at(path: &Path) -> PathBuf {
 
 #[tokio::test]
 async fn the_right_copy_survives_a_scan_after_a_wrong_song_took_cider_s_names() {
-    for recording in [Some(MONO), None] {
+    let instrumental = Some("Living The Dream (Instrumental)");
+    for (title, recording) in [
+        (instrumental, Some(MONO)),
+        (instrumental, None),
+        (None, None),
+    ] {
         assert_eq!(
             (recording.map(str::to_owned), true),
-            named_then_adopted(recording).await,
+            named_then_adopted(title, recording).await,
             "the wrong song never says that it is the track's recording, so the right one is no \
              copy",
         );
     }
 }
 
-// A song of the track's title as an instrumental, naming `recording`, takes cider's names, and
+// A song of `title` that is as long as the track and names `recording` takes cider's names, and
 // then the scan finds the track's own: the recording the first names now, and whether the second
 // is still there.
-async fn named_then_adopted(recording: Option<&'static str>) -> (Option<String>, bool) {
+async fn named_then_adopted(
+    title: Option<&'static str>,
+    recording: Option<&'static str>,
+) -> (Option<String>, bool) {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = library(&storage, &["Living The Dream"]).await;
     let held = library.home("01 - Living The Dream.flac");
     flac(
         &held,
         Fixture {
+            title,
             recording,
-            ..fixture(1, "Living The Dream (Instrumental)")
+            ..fixture(1, "Living The Dream")
         },
     );
     track_files::record(&storage, library.tracks[0], &held, QualityTier::Flac).await;

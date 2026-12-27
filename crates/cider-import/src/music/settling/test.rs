@@ -31,7 +31,7 @@ fn a_song_takes_what_its_own_title_and_length_bear_out() {
             Some((true, true, 1)),
             Some((true, false, 1)),
             Some((true, false, 1)),
-            Some((true, false, 1)),
+            Some((false, false, 1)),
             Some((false, false, 1)),
             Some((false, false, 1)),
             Some((false, false, 1)),
@@ -42,14 +42,14 @@ fn a_song_takes_what_its_own_title_and_length_bear_out() {
             of_track(Some("Living The Dream"), far),
             of_track(Some("Living The Dream"), None),
             of_track(Some(" "), near),
-            of_track(None, far),
+            of_track(None, near),
             of_track(Some("Living The Dream (Instrumental)"), near),
             of_track(Some("Something Else"), near),
             of_track(Some("Second Song"), near),
         ],
-        "(title, recording id, number): the title when it says the same or is missing at the \
-         track's length, the recording id with both, and nothing of the track for a song that \
-         names another",
+        "(title, recording id, number): the title when the song's own says the same, the \
+         recording id when it is as long too, and nothing of the track for a song that names \
+         another",
     );
 }
 

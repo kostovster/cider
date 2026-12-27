@@ -1080,7 +1080,6 @@ impl<'unit> TitlePlacement<'unit> {
                 match OwnTitle::of(tags, track, &self.tracks) {
                     OwnTitle::AnotherSong => return None,
                     OwnTitle::ThisSong => (true, as_long),
-                    OwnTitle::Missing => (as_long, false),
                     OwnTitle::Unlike => (false, false),
                 }
             }
