@@ -6,7 +6,7 @@ import { CircleCheck, ClipboardCheck, LoaderCircle, SearchX } from "lucide-react
 import { api, errorMessage } from "@/lib/api";
 import type { ReviewItemView, ScanStatusView } from "@/lib/api";
 import { useLayout, type Layout } from "@/hooks/useLayout";
-import { useScanStatus } from "@/hooks/useLibraryScan";
+import { NAMING_WORDS, namingFigure, useScanStatus } from "@/hooks/useLibraryScan";
 import { formatCount, formatCountOf } from "@/lib/format";
 import { MEDIA } from "@/lib/libraryMedia";
 import { ADMIN_HOME } from "@/lib/pages";
@@ -58,29 +58,42 @@ function scanProgress(scan: ScanStatusView): string {
     .join(", ");
 }
 
+// What the running scan does: in one line on the phone, a lead and what follows it from `lg`.
+function scanWords(scan: ScanStatusView): { line: string; lead: string; detail: string[] } {
+  if (scan.naming !== null) {
+    // No folder joins the list any more.
+    const figure = namingFigure(scan.naming);
+    const detail = figure === null ? [] : [figure];
+    return { line: [NAMING_WORDS, ...detail].join(" · "), lead: NAMING_WORDS, detail };
+  }
+  const progress = scanProgress(scan);
+  const running = progress === "" ? "Scan running." : `Scan running: ${progress}.`;
+  return {
+    line: `${running} New folders join this list as they are found.`,
+    lead: "A scan is running",
+    detail: [progress, "new folders join this list as they are found"].filter(
+      (part) => part !== "",
+    ),
+  };
+}
+
 function ScanStrip({ scan, layout }: { scan: ScanStatusView | undefined; layout: Layout }) {
   if (scan?.state !== "running") return null;
-  const progress = scanProgress(scan);
+  const { line, lead, detail } = scanWords(scan);
   const spinner = (
     <LoaderCircle className="size-5 shrink-0 text-muted-foreground motion-safe:animate-spin" />
   );
   if (layout === "phone") {
-    const running = progress === "" ? "Scan running." : `Scan running: ${progress}.`;
     return (
       <div
         role="status"
         className="-mt-0.75 flex items-center gap-3 rounded-xl border border-border bg-card p-4"
       >
         {spinner}
-        <p className="min-w-0 flex-1 text-small">
-          {`${running} New folders join this list as they are found.`}
-        </p>
+        <p className="min-w-0 flex-1 text-small">{line}</p>
       </div>
     );
   }
-  const detail = [progress, "new folders join this list as they are found"]
-    .filter((part) => part !== "")
-    .join(" · ");
   return (
     <div
       role="status"
@@ -88,8 +101,8 @@ function ScanStrip({ scan, layout }: { scan: ScanStatusView | undefined; layout:
     >
       {spinner}
       <p className="min-w-0 flex-1 text-body">
-        <span className="font-medium">A scan is running</span>
-        <span className="text-muted-foreground">{` · ${detail}`}</span>
+        <span className="font-medium">{lead}</span>
+        <span className="text-muted-foreground">{detail.map((part) => ` · ${part}`)}</span>
       </p>
       <Link
         to={settingsHref("library", "library-scan")}

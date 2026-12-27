@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, isConflict, type ScanStatusView } from "@/lib/api";
+import { api, isConflict, type NamingView, type ScanStatusView } from "@/lib/api";
+import { formatCount } from "@/lib/format";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 
@@ -66,6 +67,14 @@ const COUNTS = [
   { key: "needs_review", label: "Sent to review" },
   { key: "no_match", label: "No match" },
 ] as const satisfies readonly { key: keyof ScanStatusView; label: string }[];
+
+/** What a running scan does while its `naming` is not null. */
+export const NAMING_WORDS = "Writing names into songs";
+
+/** How many of the songs due are done, or null while no song is due. */
+export function namingFigure({ done, total }: NamingView): string | null {
+  return total > 0 ? `${formatCount(done)} of ${formatCount(total)}` : null;
+}
 
 /** A scan's counts in the order the screens show them, only the ones above zero. */
 export function scanCounts(view: ScanStatusView): { label: string; count: number }[] {
