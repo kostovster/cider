@@ -15,7 +15,7 @@ use lofty::prelude::Accessor as _;
 use tempfile::TempDir;
 
 use crate::audio_fixtures;
-use crate::music::tags::{SourceRelease, TitleTags};
+use crate::music::tags::{SongTags, SourceRelease, TitleTags};
 
 use super::{
     Destination, Origin, Placed, Placement, TitleFolder, TitleLevel, delete_from_library, home_of,
@@ -807,15 +807,17 @@ fn album_destination(root: &TempDir) -> Destination {
 
 fn title_tags() -> TitleTags {
     TitleTags {
-        title: None,
         album: "Album".to_owned(),
         album_artist: "Artist".to_owned(),
-        disc: 1,
-        disc_total: 1,
-        track: 2,
-        track_total: 10,
         year: Some(2003),
-        recording: None,
+        song: Some(SongTags {
+            title: None,
+            disc: 1,
+            disc_total: 1,
+            track: 2,
+            track_total: 10,
+            recording: None,
+        }),
         release_group: None,
         release: None,
         album_artist_id: None,

@@ -20,7 +20,7 @@ use super::import::Landing;
 use super::matching::SlotMatch;
 use super::outcome::MusicImportOutcome;
 use super::parse::MusicTags;
-use super::tags::{self, SourceRelease, TitleTags};
+use super::tags::{self, SongTags, SourceRelease, TitleTags};
 use crate::error::ImportError;
 use crate::fs::delete::Duplicate;
 use crate::fs::moves::{Move, PendingReplacement};
@@ -1048,32 +1048,34 @@ impl<'unit> TitlePlacement<'unit> {
             numbers.max().unwrap_or(fallback)
         };
         TitleTags {
-            title: naming.title_as_written.then(|| track.title.clone()),
             album: self.album.title.clone(),
             album_artist: self.artist.name.clone(),
-            disc: track.disc_number,
-            disc_total: highest(
-                &mut self.tracks.iter().map(|other| other.disc_number),
-                track.disc_number,
-            ),
-            track: track.track_number,
-            track_total: highest(
-                &mut self
-                    .tracks
-                    .iter()
-                    .filter(|other| other.disc_number == track.disc_number)
-                    .map(|other| other.track_number),
-                track.track_number,
-            ),
             year: self.album.released_at.map(naming::year_of),
-            recording: match naming.claim {
-                NamedClaim::OfTheAlbum | NamedClaim::Item { by_recording: true } => {
-                    track.mb_id.clone()
-                }
-                NamedClaim::Item {
-                    by_recording: false,
-                } => None,
-            },
+            song: Some(SongTags {
+                title: naming.title_as_written.then(|| track.title.clone()),
+                disc: track.disc_number,
+                disc_total: highest(
+                    &mut self.tracks.iter().map(|other| other.disc_number),
+                    track.disc_number,
+                ),
+                track: track.track_number,
+                track_total: highest(
+                    &mut self
+                        .tracks
+                        .iter()
+                        .filter(|other| other.disc_number == track.disc_number)
+                        .map(|other| other.track_number),
+                    track.track_number,
+                ),
+                recording: match naming.claim {
+                    NamedClaim::OfTheAlbum | NamedClaim::Item { by_recording: true } => {
+                        track.mb_id.clone()
+                    }
+                    NamedClaim::Item {
+                        by_recording: false,
+                    } => None,
+                },
+            }),
             release_group: self.album.mb_id.clone(),
             release: self.release.clone(),
             album_artist_id: self.artist.mb_id.clone(),

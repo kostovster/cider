@@ -18,7 +18,7 @@ use crate::audio_fixtures::{self, RECORDING, flac_with_extras, minimal_m4a};
 use crate::music::parse::read_tags;
 use crate::music::payload::verify_audio_blocking;
 
-use super::{RetagError, SourceRelease, TitleTags, write_title_tags_blocking};
+use super::{RetagError, SongTags, SourceRelease, TitleTags, write_title_tags_blocking};
 
 const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
@@ -130,8 +130,11 @@ async fn an_mp3_retag_names_its_recording_and_stays_id3v2_3() {
     tag.save_to_path(&path, WriteOptions::default().use_id3v23(true))
         .expect("id3v2.3 tag");
     let tags = TitleTags {
-        recording: Some(mbid(RECORDING)),
-        title: Some("Sonic Bloom".to_owned()),
+        song: Some(SongTags {
+            recording: Some(mbid(RECORDING)),
+            title: Some("Sonic Bloom".to_owned()),
+            ..song_tags()
+        }),
         ..title_tags()
     };
 
@@ -462,19 +465,25 @@ fn a_retag_dropping_a_disc_count_keeps_every_other_comment_s_value_order() {
 
 fn title_tags() -> TitleTags {
     TitleTags {
-        title: None,
         album: "The Six Million Names Of God".to_owned(),
         album_artist: "Blu Mar Ten".to_owned(),
+        year: Some(2003),
+        release_group: Some(mbid(RELEASE_GROUP)),
+        release: None,
+        album_artist_id: None,
+        song: Some(song_tags()),
+        source_release: SourceRelease::Kept,
+    }
+}
+
+const fn song_tags() -> SongTags {
+    SongTags {
+        title: None,
         disc: 1,
         disc_total: 1,
         track: 2,
         track_total: 12,
-        year: Some(2003),
         recording: None,
-        release_group: Some(mbid(RELEASE_GROUP)),
-        release: None,
-        album_artist_id: None,
-        source_release: SourceRelease::Kept,
     }
 }
 

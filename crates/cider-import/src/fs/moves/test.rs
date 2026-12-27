@@ -11,7 +11,7 @@ use crate::fs::staging::FileStamp;
 use crate::fs::temp_name::temp_path_for;
 use crate::fs::test::{outside_path, roots, write};
 use crate::fs::{FileOpError, identity};
-use crate::music::tags::{SourceRelease, TitleTags};
+use crate::music::tags::{SongTags, SourceRelease, TitleTags};
 
 use super::{Move, StagedMoves, commit_replacements, discard_replacements, stage_moves};
 
@@ -358,15 +358,17 @@ async fn a_discarded_replacement_leaves_the_replaced_file_alone() {
 
 fn title_tags(album: &str) -> TitleTags {
     TitleTags {
-        title: None,
         album: album.to_owned(),
         album_artist: "Blu Mar Ten".to_owned(),
-        disc: 1,
-        disc_total: 1,
-        track: 2,
-        track_total: 12,
         year: Some(2003),
-        recording: None,
+        song: Some(SongTags {
+            title: None,
+            disc: 1,
+            disc_total: 1,
+            track: 2,
+            track_total: 12,
+            recording: None,
+        }),
         release_group: None,
         release: None,
         album_artist_id: None,

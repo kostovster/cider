@@ -40,28 +40,35 @@ const VORBIS_OTHER_TOTALS: [&str; 2] = ["DISCC", "TRACKC"];
 const ID3V2_OTHER_TOTALS: [&str; 4] = ["TOTALTRACKS", "TOTALDISCS", "DISCTOTAL", "TRACKTOTAL"];
 
 /// The tags that name the title a music file is placed into. A `None` field
-/// leaves the file's own value; the track artist is never written; its totals
-/// are the only ones the file keeps.
+/// leaves the file's own value; the track artist is never written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleTags {
-    /// The track's title, given only when the file's own title agreed with it
-    /// as written.
-    pub title: Option<String>,
     pub album: String,
     pub album_artist: String,
-    pub disc: u16,
-    pub disc_total: u16,
-    pub track: u16,
-    pub track_total: u16,
     /// The album's release year.
     pub year: Option<i32>,
-    /// The track's MusicBrainz recording.
-    pub recording: Option<MbId>,
     pub release_group: Option<MbId>,
     /// The MusicBrainz release the album's tracklist came from.
     pub release: Option<MbId>,
     pub album_artist_id: Option<MbId>,
+    /// What names the song itself; `None` for a file whose own title names
+    /// another song of the album.
+    pub song: Option<SongTags>,
     pub source_release: SourceRelease,
+}
+
+/// The tags that name one song of an album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongTags {
+    /// The track's title, given only when the file's own title agreed with it
+    /// as written.
+    pub title: Option<String>,
+    pub disc: u16,
+    pub disc_total: u16,
+    pub track: u16,
+    pub track_total: u16,
+    /// The track's MusicBrainz recording.
+    pub recording: Option<MbId>,
 }
 
 /// What becomes of the marks of the release a file came from.
@@ -83,16 +90,23 @@ impl TitleTags {
     // `true` when any field differed from what `tag` held.
     fn apply(&self, tag: &mut Tag) -> bool {
         let dropped = self.drop_source_release(tag);
+        let song = self.song.as_ref();
         let id = |id: Option<&MbId>| id.map(ToString::to_string);
         let year = self.year.map(|year| year.to_string()).filter(|year| {
             !tag.get_string(ItemKey::RecordingDate)
                 .is_some_and(|date| date.starts_with(year.as_str()))
         });
         let differing: Vec<(ItemKey, String)> = [
-            (ItemKey::TrackTitle, self.title.clone()),
+            (
+                ItemKey::TrackTitle,
+                song.and_then(|song| song.title.clone()),
+            ),
             (ItemKey::AlbumTitle, Some(self.album.clone())),
             (ItemKey::AlbumArtist, Some(self.album_artist.clone())),
-            (ItemKey::MusicBrainzRecordingId, id(self.recording.as_ref())),
+            (
+                ItemKey::MusicBrainzRecordingId,
+                id(song.and_then(|song| song.recording.as_ref())),
+            ),
             (
                 ItemKey::MusicBrainzReleaseGroupId,
                 id(self.release_group.as_ref()),
@@ -115,7 +129,7 @@ impl TitleTags {
         for (key, wanted) in differing {
             put_text(tag, key, wanted);
         }
-        dropped | texts_changed | self.apply_numbers(tag)
+        dropped | texts_changed | song.is_some_and(|song| song.apply_numbers(tag))
     }
 
     fn drop_source_release(&self, tag: &mut Tag) -> bool {
@@ -150,7 +164,9 @@ impl TitleTags {
             }
         }
     }
+}
 
+impl SongTags {
     fn apply_numbers(&self, tag: &mut Tag) -> bool {
         renumber(tag, Tag::disk, Tag::set_disk, self.disc)
             | renumber(tag, Tag::disk_total, Tag::set_disk_total, self.disc_total)
