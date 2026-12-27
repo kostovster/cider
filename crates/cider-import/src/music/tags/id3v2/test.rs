@@ -379,14 +379,23 @@ fn a_recording_id_in_any_spelling_or_tag_keeps_cider_s_out() {
             .any(|window| window == RECORDING.as_bytes())
     };
 
+    let stated = [b"\0\0\0\x3B".as_slice(), &unique].concat();
+    let grouped = [b"\x07".as_slice(), &unique].concat();
+    let encrypted = b"\x01\0\0\0\x3B not to be read";
+
     assert_eq!(
-        [true, false, false, false],
+        [true, false, false, false, false, false, false, false],
         [
             names_cider_s(&[Tag::new(4)]),
             names_cider_s(&[Tag::new(4).frame("UFID", &unique)]),
             names_cider_s(&[Tag::new(4).frame("TXXX", &text)]),
             names_cider_s(&[Tag::new(4), Tag::new(3).frame("UFID", &unique)]),
+            names_cider_s(&[Tag::new(4).flagged("UFID", [0, 0x01], &stated)]),
+            names_cider_s(&[Tag::new(3).flagged("UFID", [0, 0x20], &grouped)]),
+            names_cider_s(&[Tag::new(4).flagged("UFID", [0, 0x05], encrypted)]),
+            names_cider_s(&[Tag::new(4).flagged("TXXX", [0, 0x05], encrypted)]),
         ],
+        "one behind what its flags put before it, and one that is encrypted, are the song's too",
     );
 }
 

@@ -473,7 +473,7 @@ impl Id3v2 {
     fn holds(&self, frame: &Frame, field: Field) -> bool {
         let is = |key: &'static str| self.version.id(key).is_some_and(|id| frame.id == id);
         match field {
-            Field::Recording => is(UNIQUE_FILE_ID) && recording(frame).is_some(),
+            Field::Recording => is(UNIQUE_FILE_ID) && self.recording(frame).is_some(),
             Field::Date => [YEAR_OF_V2_3, DATE_OF_V2_4]
                 .into_iter()
                 .chain(BESIDE_THE_YEAR)
@@ -500,6 +500,33 @@ impl Id3v2 {
                 .map(|text| text.trim_start_matches('\u{FEFF}').to_owned())
                 .collect(),
         )
+    }
+
+    fn recording(&self, frame: &Frame) -> Option<String> {
+        let body = self.plain(frame)?;
+        let id = body.strip_prefix(MUSICBRAINZ)?.strip_prefix(&[0])?;
+        Some(String::from_utf8_lossy(id).into_owned())
+    }
+
+    // The ids of the song itself, and one for each frame that may hold it and
+    // does not say, so that none is ever put beside the song's own.
+    fn recordings(&self) -> Vec<String> {
+        let may_hold = |frame: &&Frame| {
+            [UNIQUE_FILE_ID, USER_TEXT]
+                .into_iter()
+                .filter_map(|key| self.version.id(key))
+                .any(|id| frame.id == id)
+        };
+        let is_unreadable =
+            |frame: &Frame| matches!(frame.body, Body::Read(_)) && self.plain(frame).is_none();
+        self.frames
+            .iter()
+            .filter(may_hold)
+            .filter_map(|frame| {
+                self.recording(frame)
+                    .or_else(|| is_unreadable(frame).then(|| UNREADABLE.to_owned()))
+            })
+            .collect()
     }
 
     // A frame's body without what its flags put before it.
@@ -659,20 +686,17 @@ impl Head for Id3v2 {
         match self.field(key) {
             None => Vec::new(),
             Some(Field::Date) => self.dates(),
+            Some(Field::Recording) => self.recordings(),
             Some(field) => self
                 .frames
                 .iter()
                 .filter(|frame| self.holds(frame, field))
                 .flat_map(|frame| match field {
-                    Field::Recording => recording(frame)
-                        .into_iter()
-                        .map(|id| String::from_utf8_lossy(id).into_owned())
-                        .collect(),
                     Field::UserText(_) => self
                         .texts(frame)
                         .map(|texts| texts[1..].to_vec())
                         .unwrap_or_default(),
-                    Field::Date | Field::Frame(_) => self
+                    Field::Recording | Field::Date | Field::Frame(_) => self
                         .texts(frame)
                         .unwrap_or_else(|| vec![UNREADABLE.to_owned()]),
                 })
@@ -934,13 +958,6 @@ where
         frame.body = Body::Read(bytes);
     }
     Ok(())
-}
-
-fn recording(frame: &Frame) -> Option<&[u8]> {
-    match &frame.body {
-        Body::Read(body) => body.strip_prefix(MUSICBRAINZ)?.strip_prefix(&[0]),
-        Body::At(_) => None,
-    }
 }
 
 fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
