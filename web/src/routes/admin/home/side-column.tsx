@@ -83,7 +83,7 @@ function NeedsYouRow({ items }: { items: readonly AttentionItem[] }) {
         <SheetContent
           side="bottom"
           showCloseButton={false}
-          className="gap-0 rounded-t-2xl border-border bg-card pb-[calc(16px+var(--inset-bottom))]"
+          className="max-h-[92dvh] gap-0 rounded-t-2xl border-border bg-card pb-[calc(16px+var(--inset-bottom))]"
         >
           <div className="flex min-h-0 flex-1 flex-col">
             <div aria-hidden className="mx-auto mt-2 h-1 w-9 rounded-full bg-muted-foreground/40" />
