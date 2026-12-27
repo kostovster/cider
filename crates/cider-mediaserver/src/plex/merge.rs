@@ -14,12 +14,12 @@ use super::history::MediaContainer;
 use super::{DirectoryRow, PROVIDER, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
 const SEGMENT_SEARCH: &str = "search";
-const SEGMENT_METADATA: &str = "metadata";
+pub(super) const SEGMENT_METADATA: &str = "metadata";
 const SEGMENT_CHILDREN: &str = "children";
 const SEGMENT_MERGE: &str = "merge";
-const QUERY_TYPE: &str = "type";
+pub(super) const QUERY_TYPE: &str = "type";
 // Plex's search type code for an album.
-const TYPE_ALBUM: &str = "9";
+pub(super) const TYPE_ALBUM: &str = "9";
 const QUERY_TITLE: &str = "title";
 const QUERY_IDS: &str = "ids";
 
@@ -86,9 +86,10 @@ impl HeldAlbum {
     }
 }
 
-struct Merged {
-    kept: String,
-    merged: usize,
+pub(super) struct WholeEntry {
+    pub key: String,
+    /// How many others were just merged into it.
+    pub merged: usize,
 }
 
 impl PlexClient {
@@ -156,19 +157,19 @@ impl PlexClient {
         timeout: Duration,
         site: &'static str,
     ) {
-        let merge = self.merge_split_album(section, locations, album);
+        let merge = self.whole_entry(section, locations, album);
         match tokio::time::timeout(timeout, merge).await {
-            Ok(Ok(Some(Merged { kept, merged }))) => {
+            Ok(Ok(Some(WholeEntry { key, merged }))) if 0 < merged => {
                 tracing::debug!(
                     provider = PROVIDER,
                     album = %album.title,
                     site,
-                    kept = kept.as_str(),
+                    kept = key.as_str(),
                     merged,
                     "plex album entries merged",
                 );
             }
-            Ok(Ok(None)) => {}
+            Ok(Ok(_)) => {}
             Ok(Err(err)) => {
                 tracing::warn!(
                     provider = PROVIDER,
@@ -190,7 +191,7 @@ impl PlexClient {
         }
     }
 
-    async fn section_locations(&self, section: &str) -> Result<Vec<PathBuf>, PlexError> {
+    pub(super) async fn section_locations(&self, section: &str) -> Result<Vec<PathBuf>, PlexError> {
         let url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS]);
         let container: MediaContainer<DirectoryRow> = self.fetch_container(&url, &[]).await?;
         Ok(container
@@ -237,12 +238,14 @@ impl PlexClient {
             .map_err(|err| super::map_http_error(err, url.path()))
     }
 
-    async fn merge_split_album(
+    /// The entry Plex shows of `album` in `section`, whose folders are
+    /// `locations`, split ones merged into it first; `None` when it shows none.
+    pub(super) async fn whole_entry(
         &self,
         section: &str,
         locations: &[PathBuf],
         album: &HeldAlbum,
-    ) -> Result<Option<Merged>, PlexError> {
+    ) -> Result<Option<WholeEntry>, PlexError> {
         let mut whole = Vec::new();
         for key in self.album_entries(section, album).await? {
             let tracks = self.entry_tracks(&key).await?;
@@ -253,18 +256,17 @@ impl PlexClient {
         // A stable sort keeps Plex's order among entries of as many tracks.
         whole.sort_by_key(|(_, tracks)| Reverse(*tracks));
         let mut keys = whole.into_iter().map(|(key, _)| key);
-        let kept = keys.next();
+        let Some(key) = keys.next() else {
+            return Ok(None);
+        };
         let others: Vec<String> = keys.collect();
-        match kept {
-            Some(kept) if !others.is_empty() => {
-                self.merge_entries(&kept, &others).await?;
-                Ok(Some(Merged {
-                    kept,
-                    merged: others.len(),
-                }))
-            }
-            _ => Ok(None),
+        if !others.is_empty() {
+            self.merge_entries(&key, &others).await?;
         }
+        Ok(Some(WholeEntry {
+            key,
+            merged: others.len(),
+        }))
     }
 }
 
