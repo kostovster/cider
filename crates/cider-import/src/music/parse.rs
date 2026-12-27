@@ -204,9 +204,27 @@ fn stream_audio(tagged: &TaggedFile) -> AudioAttributes {
 }
 
 fn read_tags_blocking(path: &Path) -> MusicTags {
-    let Ok(mut tagged) = read_tagged_blocking(path) else {
-        return MusicTags::default();
+    read_tagged_blocking(path).map_or_else(|_err| MusicTags::default(), tags_of)
+}
+
+// The tags of a file of `file_type`, whatever its name; what the strict read
+// refuses is read again leniently, since the file was read as a song before.
+pub(super) fn written_tags_blocking(
+    path: &Path,
+    file_type: FileType,
+) -> Result<MusicTags, LoftyError> {
+    let read = |mode: ParsingMode| {
+        Probe::open(path)?
+            .set_file_type(file_type)
+            .options(ParseOptions::new().parsing_mode(mode))
+            .read()
     };
+    read(ParsingMode::BestAttempt)
+        .or_else(|_err| read(ParsingMode::Relaxed))
+        .map(tags_of)
+}
+
+fn tags_of(mut tagged: TaggedFile) -> MusicTags {
     let quality = Some(stream_tier(&tagged));
     let audio = Some(stream_audio(&tagged));
     let duration = stream_length(tagged.properties().duration());
@@ -588,7 +606,7 @@ fn parse_u16(token: &str) -> Option<u16> {
     token.parse::<u16>().ok()
 }
 
-fn capped_tag(value: &str) -> String {
+pub(super) fn capped_tag(value: &str) -> String {
     value[..value.floor_char_boundary(MAX_TAG_BYTES)].to_owned()
 }
 

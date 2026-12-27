@@ -1,10 +1,13 @@
 //! Placing library files at their destinations, a batch all or none; a file
 //! that replaces another stays staged until its caller commits it.
 
+use std::fs::File;
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::music::payload;
+use crate::music::tags::edit::Edit;
 use crate::music::tags::{self, RetagError, TitleTags};
 
 use super::roots::ReachableRoots;
@@ -42,7 +45,8 @@ impl Move {
     }
 
     /// The same move landing a copy of a FLAC, MPEG or MP4 file tagged with
-    /// `tags`, whose audio must stay the source's.
+    /// `tags`, whose audio must stay the source's; a file that carries them
+    /// already lands as it is, and stays as it is on its own name.
     #[must_use]
     pub fn retagged(self, tags: TitleTags) -> Self {
         Self {
@@ -213,26 +217,34 @@ fn stage_moves_blocking(
         .iter()
         .zip(replaced)
         .try_for_each(|(each, replaced)| {
-            stage_move_blocking(each).map(|tmp| staged.items.push((tmp, each.to.clone(), replaced)))
+            stage_move_blocking(each).map(|tmp| {
+                staged
+                    .items
+                    .extend(tmp.map(|tmp| (tmp, each.to.clone(), replaced)));
+            })
         })?;
     staged.commit_blocking()
 }
 
-// The staged copy's path.
-fn stage_move_blocking(each: &Move) -> Result<PathBuf, FileOpError> {
-    tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
+// The staged copy's path; `None` for a song that stays where it is and carries
+// its tags already.
+fn stage_move_blocking(each: &Move) -> Result<Option<PathBuf>, FileOpError> {
+    let in_place = each.from == each.to;
+    if !in_place {
+        tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
+    }
     let tmp = temp_name::temp_path_for(&each.to);
-    each.retag
-        .as_ref()
-        .map_or_else(
-            || staging::hardlink_or_copy_blocking(&each.from, &tmp, CopyCheck::SourceUnchanged),
-            |tags| {
-                stage_retagged_blocking(&each.from, &tmp, |copy| {
-                    tags::write_title_tags_blocking(copy, tags)
-                })
-            },
-        )
-        .map(|()| tmp)
+    let retagged = each.retag.as_ref().map_or(Ok(false), |tags| {
+        stage_retagged_blocking(&each.from, &tmp, tags)
+    })?;
+    match (retagged, in_place) {
+        (true, _) => Ok(Some(tmp)),
+        (false, true) => Ok(None),
+        (false, false) => {
+            staging::hardlink_or_copy_blocking(&each.from, &tmp, CopyCheck::SourceUnchanged)
+                .map(|()| Some(tmp))
+        }
+    }
 }
 
 // The stamp of the file a move may replace, when it still holds the
@@ -247,28 +259,68 @@ fn standing_replacement_blocking(each: &Move) -> Result<Option<FileStamp>, FileO
     }
 }
 
-// Always a copy: the tags are written only into this private inode, never into
-// one a download or another library name still links.
-fn stage_retagged_blocking<E>(src: &Path, dst_tmp: &Path, edit: E) -> Result<(), FileOpError>
-where
-    E: FnOnce(&Path) -> Result<bool, RetagError>,
-{
+// `false`, with no copy made, when the file carries every tag already.
+fn stage_retagged_blocking(
+    src: &Path,
+    dst_tmp: &Path,
+    wanted: &TitleTags,
+) -> Result<bool, FileOpError> {
+    let before = staging::file_stamp_blocking(src)?;
+    let mut source = File::open(src).map_err(|err| FileOpError::from_io(src, err))?;
+    let edit = payload::retaggable_type_blocking(src).and_then(|file_type| {
+        tags::edit_blocking(src, &mut source, file_type, wanted).map(|edit| (file_type, edit))
+    });
+    let (file_type, edit) = edit.map_err(|err| retag_refused(src, err))?;
+    if edit.is_empty() {
+        return Ok(false);
+    }
     staging::create_parent_blocking(dst_tmp)?;
-    staging::file_stamp_blocking(src)
-        .and_then(|before| staging::copy_unchanged_blocking(src, dst_tmp, &before))?;
-    debug_assert!(
-        fs::identity_blocking(dst_tmp).is_ok_and(|copy| copy.is_some_and(|copy| !copy.is_shared())),
-        "postcondition: the copy is the only name of its inode",
-    );
-    edit(dst_tmp)
-        .and_then(|_rewritten| payload::verify_audio_blocking(src, dst_tmp))
-        .map_err(|source| {
-            staging::remove_staged_blocking(dst_tmp);
-            FileOpError::Retag {
-                path: src.display().to_string(),
-                source: Box::new(source),
+    let copy = File::options()
+        .write(true)
+        .create_new(true)
+        .open(dst_tmp)
+        .map_err(|err| FileOpError::from_io(dst_tmp, err))?;
+    write_retagged_blocking(&mut source, copy, &edit, dst_tmp)
+        .and_then(|()| {
+            let checked = payload::verify_audio_blocking(src, dst_tmp)
+                .and_then(|()| tags::verify_names_blocking(dst_tmp, file_type, wanted));
+            // A source that changed meanwhile fails the check through no fault
+            // of its own.
+            if staging::file_stamp_blocking(src).is_ok_and(|after| after == before) {
+                checked.map_err(|err| retag_refused(src, err))
+            } else {
+                Err(FileOpError::SourceChanged {
+                    path: src.display().to_string(),
+                })
             }
         })
+        .inspect_err(|_err| staging::remove_staged_blocking(dst_tmp))
+        .map(|()| true)
+}
+
+// The tags go only into this private copy, never into an inode a download or
+// another library name still links.
+fn write_retagged_blocking(
+    source: &mut File,
+    mut copy: File,
+    edit: &Edit,
+    dst_tmp: &Path,
+) -> Result<(), FileOpError> {
+    let failed = |err: io::Error| FileOpError::from_io(dst_tmp, err);
+    edit.copy_blocking(source, &mut copy).map_err(failed)?;
+    let meta = source.metadata().map_err(failed)?;
+    if let Err(err) = std::os::unix::fs::fchown(&copy, Some(meta.uid()), Some(meta.gid())) {
+        tracing::debug!(path = %dst_tmp.display(), error = %err, "a retagged copy keeps the owner cider runs as");
+    }
+    copy.set_permissions(meta.permissions()).map_err(failed)?;
+    copy.sync_all().map_err(failed)
+}
+
+fn retag_refused(src: &Path, source: RetagError) -> FileOpError {
+    FileOpError::Retag {
+        path: src.display().to_string(),
+        source: Box::new(source),
+    }
 }
 
 fn commit_replacements_blocking(pending: Vec<PendingReplacement>) -> Result<(), FileOpError> {

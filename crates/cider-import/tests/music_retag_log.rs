@@ -26,10 +26,10 @@ pub mod common;
 
 const LENGTH: Duration = Duration::from_secs(200);
 const HANDLE: &str = "slsk://peer/OK Computer";
-// An ID3v2.4 tag of a title and a date holding the year twice, which lofty's default read refuses.
-const TWO_YEARS: &[u8] = b"ID3\x04\0\0\0\0\0\x24\
+// An ID3v2.4 tag of a title and a frame no version knows, behind which nobody can say what lies.
+const ODD_FRAME: &[u8] = b"ID3\x04\0\0\0\0\0\x1b\
     TIT2\0\0\0\x06\0\0\x03Lucky\
-    TDRC\0\0\0\x0a\0\0\x032019\x002019";
+    odd!\0\0\0\x01\0\0x";
 
 async fn one_song_album(storage: &Storage, root: &Path, title: &str) -> SeededAlbum {
     let artist_id = music::seed_artist(
@@ -74,7 +74,7 @@ async fn one_song_album(storage: &Storage, root: &Path, title: &str) -> SeededAl
 }
 
 #[tokio::test]
-async fn an_item_whose_retag_is_refused_logs_the_tag_reader_s_own_reason() {
+async fn an_item_whose_retag_is_refused_logs_why() {
     let capture = LogCapture::ciderd();
     let TestStorage { storage, dir: _db } = storage().await;
     let root = TempDir::new().expect("library root");
@@ -82,7 +82,7 @@ async fn an_item_whose_retag_is_refused_logs_the_tag_reader_s_own_reason() {
     let download = TempDir::new().expect("download folder");
     let source = download.path().join("06 Lucky.mp3");
     let stream = media_files::mp3(LENGTH, 320, 0).expect("an MP3 stream");
-    std::fs::write(&source, [TWO_YEARS, &stream].concat()).expect("write the download");
+    std::fs::write(&source, [ODD_FRAME, &stream].concat()).expect("write the download");
     let client =
         FakeDownloadClient::completed(HANDLE, "OK Computer", download.path().to_path_buf());
     let (bus, _dispatch) = common::quiet_bus();
@@ -110,10 +110,9 @@ async fn an_item_whose_retag_is_refused_logs_the_tag_reader_s_own_reason() {
             " WARN ",
             "an item file stays in its download: its retag could not be checked",
             &source.display().to_string(),
-            "cause=the file could not be read or written as audio",
-            "cause.sources=[Encountered an invalid timestamp",
+            "cause=the file's tag cannot be written: ID3v2 frames that do not end",
         ]),
-        "the line says why the copy was refused, down to the tag reader's error; log:\n{}",
+        "the line says why the copy was refused; log:\n{}",
         capture.text(),
     );
 }
@@ -138,7 +137,7 @@ async fn a_settled_file_whose_retag_is_refused_logs_why() {
     track_files::record(&storage, library.tracks[0].id, &held, QualityTier::Mp3_320).await;
     let better = artist.join("OK Computer [FLAC]/01 Airbag.flac");
     media_files::write_tagged_flac(&better, Some(LENGTH), &tags);
-    // More metadata blocks than the audio check walks, so it refuses the retag.
+    // More metadata blocks than cider walks, so it refuses the retag.
     let mut bytes = std::fs::read(&better).expect("read the copy");
     bytes.splice(42..42, [1_u8, 0, 0, 0].repeat(1_100));
     std::fs::write(&better, bytes).expect("pad the copy");
@@ -154,7 +153,7 @@ async fn a_settled_file_whose_retag_is_refused_logs_why() {
             " WARN ",
             "a settled file stays where it is: it could not be placed",
             &better.display().to_string(),
-            "cause=the tag write changed the audio",
+            "cause=the file's tag cannot be written: FLAC blocks that do not end",
         ]),
         "the line says why the copy was refused; log:\n{}",
         capture.text(),
