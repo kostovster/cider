@@ -202,9 +202,13 @@ mod test {
         }
 
         async fn switch(&self, tidy_music_folders: bool) {
+            let update = LibrarySettingsUpdate {
+                tidy_music_folders,
+                tag_music_files: false,
+            };
             self.storage
                 .library_settings()
-                .put(&LibrarySettingsUpdate { tidy_music_folders }, 1)
+                .put(&update, 1)
                 .await
                 .expect("the switch is stored");
         }

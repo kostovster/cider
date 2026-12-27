@@ -4817,6 +4817,10 @@
       "LibrarySettingsView": {
         "description": "The library settings as the UI reads them.",
         "properties": {
+          "tag_music_files": {
+            "description": "Whether the songs cider knows are to carry cider's own names, numbers,\nyear and ids.",
+            "type": "boolean"
+          },
           "tidy_music_folders": {
             "description": "Whether the songs cider knows are to lie in the folders and under the\nnames of new downloads.",
             "type": "boolean"
@@ -4831,7 +4835,8 @@
           }
         },
         "required": [
-          "tidy_music_folders"
+          "tidy_music_folders",
+          "tag_music_files"
         ],
         "type": "object"
       },
@@ -11431,13 +11436,18 @@
         "additionalProperties": false,
         "description": "The `PUT /api/library-settings` body.",
         "properties": {
+          "tag_music_files": {
+            "description": "Write cider's own names, numbers, year and ids into the songs cider\nknows.",
+            "type": "boolean"
+          },
           "tidy_music_folders": {
             "description": "Bring the songs cider knows into the folders and under the names of new\ndownloads.",
             "type": "boolean"
           }
         },
         "required": [
-          "tidy_music_folders"
+          "tidy_music_folders",
+          "tag_music_files"
         ],
         "type": "object"
       },

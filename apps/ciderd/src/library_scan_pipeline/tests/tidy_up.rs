@@ -42,6 +42,7 @@ impl Shelf {
             .put(
                 &LibrarySettingsUpdate {
                     tidy_music_folders: tidy,
+                    tag_music_files: false,
                 },
                 1,
             )

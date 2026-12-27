@@ -205,7 +205,7 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     }),
     roots: makeLibraryRoots(),
     scan: makeLastScan(),
-    settings: { tidy_music_folders: false, updated_at: null },
+    settings: { tidy_music_folders: false, tag_music_files: false, updated_at: null },
     layout: makeLibraryLayout(),
     cleanup: makeCleanupPolicy(),
     runs: makeCleanupRuns(now),

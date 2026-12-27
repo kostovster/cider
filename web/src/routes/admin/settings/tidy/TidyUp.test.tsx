@@ -5,7 +5,7 @@ import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
 import { Toaster } from "sonner";
 
-import type { LibraryLayoutView, ScanStatusView } from "@/lib/api";
+import type { LibraryLayoutView, LibrarySettingsView, ScanStatusView } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
 import { holdClosing } from "@/test/closing";
 import { apiError, makeHomeView } from "@/test/fixtures";
@@ -39,14 +39,19 @@ interface Backend {
   readonly log: string[];
 }
 
-// A cider that keeps the switch and starts a scan when asked, and what it was asked.
+// A cider that keeps the switch and starts a scan when asked, and what it was asked. Its other
+// switch is on, which no write of this one may change.
 function serveTidy({
   on = false,
   layout = makeLibraryLayout(),
   scan = makeLastScan(),
 }: { on?: boolean; layout?: LibraryLayoutView; scan?: ScanStatusView } = {}): Backend {
   const backend: Backend = { on, scan, log: [] };
-  const settings = () => ({ tidy_music_folders: backend.on, updated_at: null });
+  const settings = (): LibrarySettingsView => ({
+    tidy_music_folders: backend.on,
+    tag_music_files: true,
+    updated_at: null,
+  });
   server.use(
     http.get("/api/library-settings", () => HttpResponse.json(settings())),
     http.put("/api/library-settings", async ({ request }) => {
@@ -279,7 +284,11 @@ describe("turning it on", () => {
     expect(await screen.findByText(/^Scanning since /)).toBeInTheDocument();
     await closed();
     await theSwitch(true);
-    expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true}', "scan"]);
+    expect(backend.log).toEqual([
+      "read",
+      'PUT {"tidy_music_folders":true,"tag_music_files":true}',
+      "scan",
+    ]);
   });
 
   it("just turns on when no album would change, and starts no scan", async () => {
@@ -291,7 +300,7 @@ describe("turning it on", () => {
     await waitFor(() => expect(backend.on).toBe(true));
     await closed();
     await theSwitch(true);
-    expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true}']);
+    expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true,"tag_music_files":true}']);
   });
 
   it("then says on its row which library folders are left out, while it is on", async () => {
@@ -489,7 +498,11 @@ describe("turning it on", () => {
     await user.click(within(dialog).getByRole("button", { name: TURN_ON }));
 
     await closed();
-    expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true}', "scan"]);
+    expect(backend.log).toEqual([
+      "read",
+      'PUT {"tidy_music_folders":true,"tag_music_files":true}',
+      "scan",
+    ]);
   });
 
   it("can be asked for once, while it is stored and as the list closes", async () => {
@@ -508,7 +521,11 @@ describe("turning it on", () => {
     await waitFor(() => expect(dialog).toHaveAttribute("data-state", "closed"));
     expect(button).toBeDisabled();
     await user.click(button);
-    expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true}', "scan"]);
+    expect(backend.log).toEqual([
+      "read",
+      'PUT {"tidy_music_folders":true,"tag_music_files":true}',
+      "scan",
+    ]);
   });
 
   it("has the pages that show folders and files read again", async () => {
@@ -544,8 +561,8 @@ describe("turning it off", () => {
     await waitFor(() => expect(backend.on).toBe(true));
     await theSwitch(true);
     expect(backend.log).toEqual([
-      'PUT {"tidy_music_folders":false}',
-      'PUT {"tidy_music_folders":true}',
+      'PUT {"tidy_music_folders":false,"tag_music_files":true}',
+      'PUT {"tidy_music_folders":true,"tag_music_files":true}',
     ]);
   });
 });

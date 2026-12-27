@@ -305,6 +305,7 @@ impl Library {
             .put(
                 &LibrarySettingsUpdate {
                     tidy_music_folders: true,
+                    tag_music_files: false,
                 },
                 1,
             )

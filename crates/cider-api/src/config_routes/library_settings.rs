@@ -20,6 +20,9 @@ pub struct LibrarySettingsView {
     /// Whether the songs cider knows are to lie in the folders and under the
     /// names of new downloads.
     pub tidy_music_folders: bool,
+    /// Whether the songs cider knows are to carry cider's own names, numbers,
+    /// year and ids.
+    pub tag_music_files: bool,
     /// Last write time, Unix seconds, or `None` when never edited.
     pub updated_at: Option<i64>,
 }
@@ -31,11 +34,15 @@ pub struct UpdateLibrarySettingsRequest {
     /// Bring the songs cider knows into the folders and under the names of new
     /// downloads.
     pub tidy_music_folders: bool,
+    /// Write cider's own names, numbers, year and ids into the songs cider
+    /// knows.
+    pub tag_music_files: bool,
 }
 
 fn to_view(settings: &LibrarySettings) -> LibrarySettingsView {
     LibrarySettingsView {
         tidy_music_folders: settings.tidy_music_folders,
+        tag_music_files: settings.tag_music_files,
         updated_at: settings.updated_at,
     }
 }
@@ -72,8 +79,13 @@ pub async fn update_library_settings(
     State(storage): State<Storage>,
     body: AppJson<UpdateLibrarySettingsRequest>,
 ) -> Result<Json<LibrarySettingsView>, CiderError> {
+    let UpdateLibrarySettingsRequest {
+        tidy_music_folders,
+        tag_music_files,
+    } = body.into_inner();
     let update = LibrarySettingsUpdate {
-        tidy_music_folders: body.into_inner().tidy_music_folders,
+        tidy_music_folders,
+        tag_music_files,
     };
     let stored = storage
         .library_settings()

@@ -5473,6 +5473,11 @@ export interface components {
         /** @description The library settings as the UI reads them. */
         LibrarySettingsView: {
             /**
+             * @description Whether the songs cider knows are to carry cider's own names, numbers,
+             *     year and ids.
+             */
+            tag_music_files: boolean;
+            /**
              * @description Whether the songs cider knows are to lie in the folders and under the
              *     names of new downloads.
              */
@@ -8529,6 +8534,11 @@ export interface components {
         };
         /** @description The `PUT /api/library-settings` body. */
         UpdateLibrarySettingsRequest: {
+            /**
+             * @description Write cider's own names, numbers, year and ids into the songs cider
+             *     knows.
+             */
+            tag_music_files: boolean;
             /**
              * @description Bring the songs cider knows into the folders and under the names of new
              *     downloads.
