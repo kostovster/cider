@@ -35,7 +35,7 @@ pub const POLL: Duration = Duration::from_millis(20);
 pub const MUSIC_REFRESH: &str = "/library/sections/7/refresh";
 
 pub struct Library {
-    pub data: TempDir,
+    data: TempDir,
     pub music: PathBuf,
     api_key: String,
     musicbrainz: MockServer,
@@ -219,11 +219,11 @@ pub struct Cider {
 }
 
 impl Cider {
-    pub fn client(&self) -> ApiClient {
+    fn client(&self) -> ApiClient {
         ApiClient::new(self.addr, self.api_key.clone())
     }
 
-    pub async fn status(&self) -> Value {
+    async fn status(&self) -> Value {
         self.client()
             .get_json("/api/library/scan", StatusCode::OK)
             .await

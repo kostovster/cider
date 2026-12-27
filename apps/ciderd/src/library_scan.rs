@@ -270,7 +270,6 @@ pub enum ScanError {
     },
 }
 
-// `1,204 songs`
 fn song_count(songs: i64) -> String {
     let digits = songs.to_string();
     let grouped: String = digits
