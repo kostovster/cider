@@ -3,14 +3,16 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use cider_common::log_capture::LogCapture;
 use cider_core::{MediaType, QualityProfile, QualityTier, ReleaseType};
 use cider_import::AdoptionLock;
+use cider_import::music::tagging::{Run, Step};
 use cider_import::music::{CoveredTrack, ItemHint, Listings, MusicImportPipeline};
-use cider_storage::Storage;
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
+use cider_storage::{LibrarySettingsUpdate, Storage};
 use cider_test_support::FakeDownloadClient;
 use cider_test_support::media_files::{self, AudioTags};
 use lofty::tag::TagType;
@@ -113,6 +115,53 @@ async fn an_item_whose_retag_is_refused_logs_why() {
             "cause=the file's tag cannot be written: ID3v2 frames that do not end",
         ]),
         "the line says why the copy was refused; log:\n{}",
+        capture.text(),
+    );
+}
+
+#[tokio::test]
+async fn a_run_over_the_recorded_songs_logs_no_line_for_a_song_it_names() {
+    let capture = LogCapture::ciderd();
+    let TestStorage { storage, dir: _db } = storage().await;
+    let root = TempDir::new().expect("library root");
+    let library = one_song_album(&storage, root.path(), "Airbag").await;
+    let song = root.path().join("Radiohead/OK Computer/01 - Airbag.flac");
+    media_files::write_tagged_flac(
+        &song,
+        Some(LENGTH),
+        &AudioTags {
+            title: Some("Airbag"),
+            album: Some("Rip"),
+            ..AudioTags::default()
+        },
+    );
+    track_files::record(&storage, library.tracks[0].id, &song, QualityTier::Flac).await;
+    storage
+        .library_settings()
+        .put(
+            &LibrarySettingsUpdate {
+                tidy_music_folders: false,
+                tag_music_files: true,
+            },
+            5,
+        )
+        .await
+        .expect("names in songs go on");
+    let (folders, adoptions) = ([root.path().to_path_buf()], AdoptionLock::default());
+    let stopping = AtomicBool::new(false);
+    let mut run = Run::open(&storage, &folders, &adoptions, &stopping)
+        .await
+        .expect("the run opens");
+
+    let step = run.next_step().await.expect("the song's turn");
+
+    assert_eq!(
+        (true, false),
+        (
+            matches!(&step, Step::Turn(turn) if turn.songs[0].outcome.written().is_some()),
+            capture.has_line_with(&[&root.path().display().to_string()]),
+        ),
+        "a big library is written in one run; log:\n{}",
         capture.text(),
     );
 }
