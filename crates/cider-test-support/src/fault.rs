@@ -169,6 +169,33 @@ pub async fn delete_behind_the_repo(storage: &Storage, table: &'static str, id: 
     assert_eq!(1, removed, "the raw DELETE removes the row {table}.{id}");
 }
 
+/// Set `column` of row `id` of `table` to `value` with one raw `UPDATE`, for a
+/// value no repo changes on its own.
+///
+/// `table` and `column` are `&'static str`s for the same reason as
+/// [`drop_table`].
+///
+/// # Panics
+/// Panics when the `UPDATE` fails or changes no row.
+pub async fn set_behind_the_repo(
+    storage: &Storage,
+    table: &'static str,
+    column: &'static str,
+    id: i64,
+    value: &str,
+) {
+    let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE {table} SET {column} = ?2 WHERE id = ?1"
+    )))
+    .bind(id)
+    .bind(value)
+    .execute(storage.pool().write())
+    .await
+    .expect("the raw UPDATE applies")
+    .rows_affected();
+    assert_eq!(1, changed, "the raw UPDATE changes the row {table}.{id}");
+}
+
 /// Set season `id`'s monitored flag alone, leaving its episodes' flags as they
 /// are: what a season toggle followed by episode picks leaves behind.
 ///
