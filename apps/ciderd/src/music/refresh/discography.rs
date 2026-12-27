@@ -23,8 +23,8 @@ const RECHECK_DAYS: i32 = 7;
 /// Re-read the release groups of a few artists whose check is a week old or
 /// never ran: each stored album is marked as listed or left out and takes the
 /// date the list gives, each group the library neither holds nor had deleted
-/// becomes an album, and `library` is told of each artist this changed. Nothing
-/// is removed; Various Artists is only stamped as checked.
+/// becomes an album, and `library` is told of each artist that gained an album
+/// or a date. Nothing is removed; Various Artists is only stamped as checked.
 pub async fn recheck_due(
     storage: &Storage,
     provider: &dyn MusicMetadataProviderCore,
