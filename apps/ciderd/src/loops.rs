@@ -9,6 +9,7 @@ use cider_events::LibraryPublisher;
 use crate::acquire::SearchWakes;
 use crate::cleanup::{self, CleanupEngine};
 use crate::library_scan::{self, LibraryScanEngine, ScanPipeline};
+use crate::library_scan_pipeline::plex_looks::CoverSources;
 use crate::library_scan_pipeline::{CiderScanPipeline, rejudge};
 use crate::movies::MovieCollaborators;
 use crate::music::MusicCollaborators;
@@ -68,13 +69,15 @@ pub fn start_shared(
 
 /// Start the library scan on a task of `awaited`, whatever is configured, and
 /// its review pass, which a shutdown cuts. The scan says in `live` where it
-/// stands and sends its progress through `hub`.
+/// stands and sends its progress through `hub`. The review pass takes the covers
+/// it gives Plex from `covers`.
 pub fn start_scan(
     awaited: &mut AwaitedTasks,
     shared: &SharedParts,
     hub: &EventHub,
     live: ScanLive,
     scan: Arc<CiderScanPipeline>,
+    covers: CoverSources,
 ) {
     let scan_seam: Arc<dyn ScanPipeline> = scan.clone();
     let engine = LibraryScanEngine::new(
@@ -89,7 +92,11 @@ pub fn start_scan(
         "library scan",
         library_scan::run_library_scan_loop(Arc::new(engine)),
     );
-    tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
+    tokio::spawn(rejudge::run_review_rejudge(
+        scan,
+        shared.plex.clone(),
+        covers,
+    ));
 }
 
 /// Start the movie leg's loops: import, art / metadata backfill, and the

@@ -22,6 +22,7 @@ use crate::library_scan::{ScanError, ScanPipeline as _};
 use crate::music::MusicCollaborators;
 
 use super::music_judge::{Contender, MusicJudging, MusicSearched, PROVEN_CANDIDATES_PER_UNIT};
+use super::plex_looks::{AlbumLooks, CoverSources};
 use super::plex_merge::SplitAlbumMerges;
 use super::{CiderScanPipeline, Halt, REFRESH_SITE, RecordedFiles, music_adopt};
 
@@ -38,14 +39,21 @@ const PENDING_PAGE: u16 = 200;
 /// Run the review pass at boot and then every [`REJUDGE_REPEAT`], logging
 /// what the boot pass did and every later pass that settled, adopted or kept
 /// a row; after each pass `plex` is asked to merge the entries of the moved
-/// albums that are due, as [`SplitAlbumMerges`] says.
-pub async fn run_review_rejudge(pipeline: Arc<CiderScanPipeline>, plex: Option<Arc<PlexClient>>) {
-    let mut merges = SplitAlbumMerges::new(plex, Timestamp::now());
+/// albums that are due, as [`SplitAlbumMerges`] says, then given the albums'
+/// genres and sharper covers, as [`AlbumLooks`] says.
+pub async fn run_review_rejudge(
+    pipeline: Arc<CiderScanPipeline>,
+    plex: Option<Arc<PlexClient>>,
+    covers: CoverSources,
+) {
+    let mut merges = SplitAlbumMerges::new(plex.clone(), Timestamp::now());
+    let looks = AlbumLooks::new(plex, covers, pipeline.stop.clone());
     let mut repeat = tokio::time::interval(REJUDGE_REPEAT);
     repeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     repeat.tick().await;
     log_rejudged(pipeline.rejudge_pending_reviews().await);
     merge_split_plex_albums(&pipeline.storage, &mut merges).await;
+    look_at_plex_albums(&pipeline.storage, &looks).await;
     loop {
         repeat.tick().await;
         match pipeline.rejudge_pending_reviews().await {
@@ -53,6 +61,16 @@ pub async fn run_review_rejudge(pipeline: Arc<CiderScanPipeline>, plex: Option<A
             pass => log_rejudged(pass),
         }
         merge_split_plex_albums(&pipeline.storage, &mut merges).await;
+        look_at_plex_albums(&pipeline.storage, &looks).await;
+    }
+}
+
+async fn look_at_plex_albums(storage: &Storage, looks: &AlbumLooks) {
+    if let Err(err) = looks.pass(storage, Timestamp::now()).await {
+        tracing::warn!(
+            error = %err,
+            "[scan] the albums' genres and covers could not be read or recorded for Plex",
+        );
     }
 }
 

@@ -76,7 +76,12 @@ impl SplitAlbumMerges {
     }
 }
 
-async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
+/// The albums `ids` as Plex's entries are compared with them; one deleted since
+/// is left out.
+///
+/// # Errors
+/// [`StorageError`] when they cannot be read.
+pub async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
     let roots = storage.root_folders().paths_for(MediaType::Music).await?;
     let mut titles = storage.albums().titles_for(ids).await?;
     let mut albums = Vec::with_capacity(ids.len());

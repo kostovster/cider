@@ -1,0 +1,295 @@
+//! A Plex that keeps what it is told, over the calls the looks make.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use cider_common::base_url::BaseUrl;
+use cider_common::config::SecretString;
+use cider_http::test_util;
+use cider_mediaserver::{PictureSize, PlexClient, PlexConfig, PlexSections};
+use serde_json::{Value, json};
+use wiremock::matchers::any;
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+pub const MUSIC: &str = "7";
+const PLEX_FOLDER: &str = "/data/Music";
+const SENT: &str = "upload://posters/sent";
+
+/// An album's entry as the stand-in shows it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Entry {
+    pub artist: String,
+    pub title: String,
+    /// Below the section's folder.
+    pub files: Vec<String>,
+    pub genre: Vec<String>,
+    pub style: Vec<String>,
+    pub locked: BTreeSet<String>,
+    pub cover: Option<String>,
+    /// The covers it lists, one shown among them included.
+    pub covers: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Shown {
+    pub entries: BTreeMap<String, Entry>,
+    /// The width of each picture it can hand over.
+    pub widths: BTreeMap<String, u32>,
+    /// Whether an entry's covers are listed from the second ask on alone.
+    pub lists_covers_late: bool,
+    /// The status it answers a path holding one of these with.
+    pub fails: Vec<(String, u16)>,
+    /// Each request as `METHOD path`, in the order they came.
+    pub asked: Vec<String>,
+    asked_for_covers: BTreeSet<String>,
+}
+
+#[derive(Clone, Default)]
+struct StandIn(Arc<Mutex<Shown>>);
+
+pub struct Plex {
+    server: MockServer,
+    shown: StandIn,
+}
+
+impl Plex {
+    pub async fn new() -> Self {
+        let server = MockServer::start().await;
+        let shown = StandIn::default();
+        Mock::given(any())
+            .respond_with(shown.clone())
+            .mount(&server)
+            .await;
+        Self { server, shown }
+    }
+
+    pub fn client(&self) -> Arc<PlexClient> {
+        client_at(&self.server.uri())
+    }
+
+    /// Read or change what it shows.
+    pub fn with<T>(&self, act: impl FnOnce(&mut Shown) -> T) -> T {
+        act(&mut self.shown.lock())
+    }
+
+    pub fn change(&self, key: &str, act: impl FnOnce(&mut Entry)) {
+        self.with(|shown| act(shown.entries.get_mut(key).expect("the entry is shown")));
+    }
+
+    pub fn entry(&self, key: &str) -> Entry {
+        self.with(|shown| shown.entries.get(key).cloned())
+            .expect("the entry is shown")
+    }
+
+    /// What was asked since the last time, as `METHOD path`.
+    pub fn take_asked(&self) -> Vec<String> {
+        self.with(|shown| std::mem::take(&mut shown.asked))
+    }
+}
+
+pub fn client_at(url: &str) -> Arc<PlexClient> {
+    PlexClient::create(
+        PlexConfig::new(
+            BaseUrl::parse(url).expect("a base url"),
+            SecretString::new("plex-token"),
+            PlexSections {
+                movies: None,
+                series: None,
+                music: Some(MUSIC.to_owned()),
+            },
+            test_util::open_egress(),
+        ),
+        test_util::roomy_bucket(),
+        test_util::fast_retry(1),
+    )
+    .map(Arc::new)
+    .expect("a Plex client")
+}
+
+/// The head of a PNG `width` pixels wide.
+pub fn picture(width: u32) -> Vec<u8> {
+    [
+        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(),
+        &width.to_be_bytes(),
+        &width.to_be_bytes(),
+    ]
+    .concat()
+}
+
+impl StandIn {
+    fn lock(&self) -> MutexGuard<'_, Shown> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Respond for StandIn {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        self.lock().answer(request)
+    }
+}
+
+fn rows(name: &str, rows: &[Value]) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_json(json!({ "MediaContainer": { "size": rows.len(), name: rows } }))
+}
+
+fn tags(names: &[String]) -> Vec<Value> {
+    names.iter().map(|name| json!({ "tag": name })).collect()
+}
+
+fn pair(request: &Request, name: &str) -> Option<String> {
+    request
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.into_owned())
+}
+
+impl Shown {
+    fn answer(&mut self, request: &Request) -> ResponseTemplate {
+        let path = request.url.path().to_owned();
+        let line = format!("{} {path}", request.method);
+        self.asked.push(line.clone());
+        if let Some((_, status)) = self.fails.iter().find(|(part, _)| line.contains(part)) {
+            return ResponseTemplate::new(*status);
+        }
+        let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        match (request.method.as_str(), segments.as_slice()) {
+            ("GET", ["library", "sections"]) => rows(
+                "Directory",
+                &[json!({ "key": MUSIC, "type": "artist", "Location": [{ "path": PLEX_FOLDER }] })],
+            ),
+            ("GET", ["library", "sections", MUSIC, "search"]) => self.search(request),
+            ("PUT", ["library", "sections", MUSIC, "all"]) => self.write_tags(request),
+            ("GET", ["photo", ":", "transcode"]) => pair(request, "url")
+                .and_then(|key| self.widths.get(&key).copied())
+                .map_or_else(
+                    || ResponseTemplate::new(404),
+                    |width| ResponseTemplate::new(200).set_body_bytes(picture(width)),
+                ),
+            (method, ["library", "metadata", key, rest @ ..]) => {
+                self.of_entry(request, method, key, rest)
+            }
+            _ => ResponseTemplate::new(404),
+        }
+    }
+
+    fn search(&self, request: &Request) -> ResponseTemplate {
+        let title = pair(request, "title").unwrap_or_default();
+        let found: Vec<Value> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.title.contains(&title))
+            .map(|(key, entry)| {
+                json!({ "ratingKey": key, "title": entry.title, "parentTitle": entry.artist })
+            })
+            .collect();
+        rows("Metadata", &found)
+    }
+
+    // As Plex does: a name not taken out stays beside the new ones.
+    fn write_tags(&mut self, request: &Request) -> ResponseTemplate {
+        let key = pair(request, "id").unwrap_or_default();
+        let Some(entry) = self.entries.get_mut(&key) else {
+            return ResponseTemplate::new(404);
+        };
+        for (name, field) in [("genre", &mut entry.genre), ("style", &mut entry.style)] {
+            let gone: Vec<String> = pair(request, &format!("{name}[].tag.tag-"))
+                .map(|gone| {
+                    gone.split(',')
+                        .map(|one| one.replace("%2C", ",").replace("%25", "%"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            field.retain(|one| !gone.contains(one));
+            for (_, new) in request.url.query_pairs().filter(|(key, _)| {
+                key.starts_with(&format!("{name}[")) && key.ends_with("].tag.tag")
+            }) {
+                let new = new.into_owned();
+                if !field.contains(&new) {
+                    field.push(new);
+                }
+            }
+            if pair(request, &format!("{name}.locked")).as_deref() == Some("1") {
+                entry.locked.insert(name.to_owned());
+            }
+        }
+        ResponseTemplate::new(200)
+    }
+
+    fn of_entry(
+        &mut self,
+        request: &Request,
+        method: &str,
+        key: &str,
+        rest: &[&str],
+    ) -> ResponseTemplate {
+        let Some(entry) = self.entries.get_mut(key) else {
+            return ResponseTemplate::new(404);
+        };
+        match (method, rest) {
+            ("GET", []) => rows(
+                "Metadata",
+                &[json!({
+                    "ratingKey": key,
+                    "thumb": entry.cover,
+                    "Genre": tags(&entry.genre),
+                    "Style": tags(&entry.style),
+                    "Field": entry
+                        .locked
+                        .iter()
+                        .map(|name| json!({ "name": name, "locked": true }))
+                        .collect::<Vec<_>>(),
+                })],
+            ),
+            ("GET", ["children"]) => rows(
+                "Metadata",
+                &entry
+                    .files
+                    .iter()
+                    .map(|file| {
+                        let file = format!("{PLEX_FOLDER}/{file}");
+                        json!({ "Media": [{ "Part": [{ "file": file }] }] })
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            ("GET", ["posters"]) => {
+                let first = self.asked_for_covers.insert(key.to_owned());
+                let listed: Vec<Value> = entry
+                    .covers
+                    .iter()
+                    .filter(|_| !(first && self.lists_covers_late))
+                    .map(|cover| {
+                        json!({ "key": cover, "selected": Some(cover) == entry.cover.as_ref() })
+                    })
+                    .collect();
+                rows("Metadata", &listed)
+            }
+            ("PUT", ["poster"]) => {
+                entry.cover = pair(request, "url");
+                entry.locked.insert("thumb".to_owned());
+                ResponseTemplate::new(200)
+            }
+            ("POST", ["posters"]) => {
+                let width = PictureSize::read(&request.body).map_or(0, |size| size.width);
+                entry.cover = Some(SENT.to_owned());
+                entry.locked.insert("thumb".to_owned());
+                self.widths.insert(SENT.to_owned(), width);
+                ResponseTemplate::new(200)
+            }
+            ("PUT", ["merge"]) => {
+                let others = pair(request, "ids").unwrap_or_default();
+                let files: Vec<String> = others
+                    .split(',')
+                    .filter_map(|other| self.entries.remove(other))
+                    .flat_map(|other| other.files)
+                    .collect();
+                if let Some(entry) = self.entries.get_mut(key) {
+                    entry.files.extend(files);
+                }
+                ResponseTemplate::new(200)
+            }
+            _ => ResponseTemplate::new(404),
+        }
+    }
+}

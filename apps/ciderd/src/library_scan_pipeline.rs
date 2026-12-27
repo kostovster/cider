@@ -49,6 +49,7 @@ use crate::tv::TvCollaborators;
 mod answers;
 mod music_adopt;
 mod music_judge;
+pub mod plex_looks;
 mod plex_merge;
 mod reading;
 pub mod rejudge;

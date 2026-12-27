@@ -35,6 +35,7 @@ cider-storage = { path = "../../crates/cider-storage", features = ["crypto"] }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
+bytes = { workspace = true }
 futures-util = { workspace = true }
 # The cleanup schedule reads the host zone (TZ, then /etc/localtime) and its
 # rules from the system zoneinfo files.
@@ -66,7 +67,6 @@ cider-http = { path = "../../crates/cider-http", features = ["test-util"] }
 # `JellyfinClient::with_probe_deadline` for the stalled-server Test probe.
 cider-mediaserver = { path = "../../crates/cider-mediaserver", features = ["test-util"] }
 cider-search = { path = "../../crates/cider-search", features = ["test-util"] }
-bytes = { workspace = true }
 lofty = { workspace = true }
 log = { workspace = true }
 proptest = { workspace = true }
