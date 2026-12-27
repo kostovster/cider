@@ -1,5 +1,5 @@
 //! What the library scan says of itself while it runs: where it stands in each
-//! root folder, and what it waits for.
+//! root folder, what it waits for, and how far its writing of names has got.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -75,11 +75,22 @@ pub struct ScanDeferral {
     pub waiting_on: Option<String>,
 }
 
+/// How far the scan's step that writes cider's names into the songs has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct NamingView {
+    /// Songs the step is done with, those it had nothing to write into
+    /// included.
+    pub done: usize,
+    /// Songs the step looks at in all.
+    pub total: usize,
+}
+
 /// What the library scan last said of itself. Clones share it.
 #[derive(Debug, Clone, Default)]
 pub struct ScanLive {
     deferral: Arc<Mutex<ScanDeferral>>,
     roots: Arc<Mutex<RunRoots>>,
+    naming: Arc<Mutex<Option<NamingView>>>,
 }
 
 impl ScanLive {
@@ -131,6 +142,19 @@ impl ScanLive {
         } else {
             Vec::new()
         }
+    }
+
+    /// Record how far the writing of names has got, or `None` once that step
+    /// ended, however it did.
+    pub fn set_naming(&self, naming: Option<NamingView>) {
+        *self.naming.lock().unwrap_or_else(PoisonError::into_inner) = naming;
+    }
+
+    /// How far the writing of names has got; `None` while that step is not
+    /// running.
+    #[must_use]
+    pub fn naming(&self) -> Option<NamingView> {
+        *self.naming.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

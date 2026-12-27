@@ -21,7 +21,9 @@ use cider_test_support::{FakeFailure, as_plain_user};
 use tempfile::TempDir;
 
 use cider_api::folder::FolderJudge;
-use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanLive, ScanRootView};
+use cider_api::{
+    EventHub, LibraryMediaView, MissingSetting, NamingView, RootWalk, ScanLive, ScanRootView,
+};
 
 use crate::stopping::StopSignal;
 
@@ -862,7 +864,9 @@ async fn the_scan_progress_frame_carries_the_deferral() {
 }
 
 #[tokio::test]
-async fn the_scan_progress_frame_carries_the_albums_the_run_tidied_up() {
+async fn the_scan_progress_frame_carries_what_the_run_tidied_up_and_named_and_how_far_it_is() {
+    const NAMING: NamingView = NamingView { done: 5, total: 9 };
+
     let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
     let engine = &staged.engine;
     for _album in 0..2 {
@@ -873,6 +877,13 @@ async fn the_scan_progress_frame_carries_the_albums_the_run_tidied_up() {
             .await
             .expect("an album is counted");
     }
+    engine
+        .storage
+        .scan_run()
+        .add_named_songs(7, 1_050)
+        .await
+        .expect("songs are counted");
+    engine.live.set_naming(Some(NAMING));
     let mut frames = engine.hub.subscribe();
 
     engine.scan_tick(1_100).await.expect("tick");
@@ -883,8 +894,13 @@ async fn the_scan_progress_frame_carries_the_albums_the_run_tidied_up() {
         panic!("a tick sends a scan.progress frame alone");
     };
     assert_eq!(
-        2, progress.tidied_albums,
-        "the tick's own counts leave the albums' alone and the frame tells them",
+        (2, 7, Some(NAMING)),
+        (
+            progress.tidied_albums,
+            progress.named_songs,
+            progress.naming
+        ),
+        "the tick's own counts leave those of the last step alone and the frame tells them",
     );
 }
 

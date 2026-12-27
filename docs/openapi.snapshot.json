@@ -6269,6 +6269,26 @@
         ],
         "type": "string"
       },
+      "NamingView": {
+        "description": "How far the scan's step that writes cider's names into the songs has got.",
+        "properties": {
+          "done": {
+            "description": "Songs the step is done with, those it had nothing to write into\nincluded.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "description": "Songs the step looks at in all.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "type": "object"
+      },
       "NewSeasonsView": {
         "description": "What happens to a series' seasons that have not started.",
         "properties": {
@@ -8559,6 +8579,22 @@
               "null"
             ]
           },
+          "named_songs": {
+            "description": "Songs this run wrote cider's own names into.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "naming": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NamingView",
+                "description": "How far the writing of names into the songs has got; `null` while that\nstep is not running."
+              }
+            ]
+          },
           "needs_review": {
             "description": "Units this run could not match confidently (`NeedsReview` verdicts);\nno-match units are counted in `no_match`.",
             "format": "int64",
@@ -8621,8 +8657,10 @@
           "needs_review",
           "no_match",
           "tidied_albums",
+          "named_songs",
           "deferred",
-          "roots"
+          "roots",
+          "naming"
         ],
         "type": "object"
       },

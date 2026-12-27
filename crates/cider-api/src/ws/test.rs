@@ -7,6 +7,7 @@ use super::{
 use cider_search::{QueueItemView, QueueStateView};
 
 use crate::client_queues::ClientQueue;
+use crate::scan_live::NamingView;
 use crate::search_missing::SearchMissingSummary;
 
 fn sample_item() -> QueueItemView {
@@ -94,11 +95,16 @@ fn sample_progress() -> ScanProgressPayload {
         needs_review: 4,
         no_match: 1,
         tidied_albums: 3,
+        named_songs: 36,
         current_root: Some("/movies".to_owned()),
         current_unit: Some("/movies/The.Matrix.1999".to_owned()),
         deferred: 0,
         waiting_on: None,
         roots: Vec::new(),
+        naming: Some(NamingView {
+            done: 36,
+            total: 40,
+        }),
     }
 }
 
@@ -112,6 +118,11 @@ fn scan_progress_serializes_with_dotted_type_tag() {
     assert_eq!(12, json["payload"]["total_seen"]);
     assert_eq!(7, json["payload"]["confident"]);
     assert_eq!(3, json["payload"]["tidied_albums"]);
+    assert_eq!(36, json["payload"]["named_songs"]);
+    assert_eq!(
+        serde_json::json!({"done": 36, "total": 40}),
+        json["payload"]["naming"],
+    );
     assert_eq!("running", json["payload"]["state"]);
 }
 

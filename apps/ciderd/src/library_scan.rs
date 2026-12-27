@@ -642,11 +642,13 @@ impl LibraryScanEngine {
                 needs_review: run.needs_review,
                 no_match: run.no_match,
                 tidied_albums: run.tidied_albums,
+                named_songs: run.named_songs,
                 current_root,
                 current_unit,
                 deferred: deferral.deferred,
                 waiting_on: deferral.waiting_on,
                 roots,
+                naming: self.live.naming(),
             });
         }
     }
