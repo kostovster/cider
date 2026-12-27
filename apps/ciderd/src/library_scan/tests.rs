@@ -19,10 +19,13 @@ use cider_storage::{
 };
 use cider_test_support::{FakeFailure, as_plain_user};
 use tempfile::TempDir;
+use tokio::sync::Notify;
+use tokio::sync::broadcast::Receiver;
 
 use cider_api::folder::FolderJudge;
 use cider_api::{
-    EventHub, LibraryMediaView, MissingSetting, NamingView, RootWalk, ScanLive, ScanRootView,
+    EventHub, LibraryMediaView, MissingSetting, NamingView, RootWalk, ScanLive,
+    ScanProgressPayload, ScanRootView, ServerEvent,
 };
 
 use crate::stopping::StopSignal;
@@ -31,8 +34,9 @@ use super::waits::MAX_CONSECUTIVE_DEFERRALS;
 use super::walk::ScanUnit;
 use super::walk::tests::walk;
 use super::{
-    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, RunEnd, SCAN_MAX_UNITS_PER_TICK,
-    ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict, run_library_scan_loop,
+    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, NAMING_FRAME_EVERY, POLL, RunEnd,
+    SCAN_MAX_UNITS_PER_TICK, ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
+    run_library_scan_loop,
 };
 
 const RUN_START: i64 = 1_000;
@@ -64,6 +68,9 @@ struct FakePipeline {
     // From that stop until the next start.
     stopping: AtomicBool,
     last_step_fails: bool,
+    // How far the last step says the naming is, one after the other, each until `goes_on` wakes it.
+    names: Vec<NamingView>,
+    goes_on: Notify,
     unit_takes: Duration,
     last_step_takes: Duration,
 }
@@ -181,9 +188,14 @@ impl ScanPipeline for FakePipeline {
         Ok(false)
     }
 
-    async fn finalize(&self) -> Result<RunEnd, ScanError> {
+    async fn finalize(&self, live: &ScanLive) -> Result<RunEnd, ScanError> {
         if self.stopping.load(Ordering::SeqCst) {
             return Ok(RunEnd::Stopped);
+        }
+        for naming in self.names.iter().copied() {
+            live.set_naming(Some(naming));
+            pass(NAMING_FRAME_EVERY).await;
+            self.goes_on.notified().await;
         }
         if self.last_step_fails {
             return Err(ScanError::Config("the last step failed".to_owned()));
@@ -864,9 +876,7 @@ async fn the_scan_progress_frame_carries_the_deferral() {
 }
 
 #[tokio::test]
-async fn the_scan_progress_frame_carries_what_the_run_tidied_up_and_named_and_how_far_it_is() {
-    const NAMING: NamingView = NamingView { done: 5, total: 9 };
-
+async fn the_scan_progress_frame_carries_what_the_run_tidied_up_and_named() {
     let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
     let engine = &staged.engine;
     for _album in 0..2 {
@@ -883,18 +893,13 @@ async fn the_scan_progress_frame_carries_what_the_run_tidied_up_and_named_and_ho
         .add_named_songs(7, 1_050)
         .await
         .expect("songs are counted");
-    engine.live.set_naming(Some(NAMING));
     let mut frames = engine.hub.subscribe();
 
     engine.scan_tick(1_100).await.expect("tick");
 
-    let cider_api::ServerEvent::ScanProgress(progress) =
-        frames.try_recv().expect("the tick sent its frame")
-    else {
-        panic!("a tick sends a scan.progress frame alone");
-    };
+    let progress = next_progress(&mut frames).await;
     assert_eq!(
-        (2, 7, Some(NAMING)),
+        (2, 7, None),
         (
             progress.tidied_albums,
             progress.named_songs,
@@ -902,6 +907,77 @@ async fn the_scan_progress_frame_carries_what_the_run_tidied_up_and_named_and_ho
         ),
         "the tick's own counts leave those of the last step alone and the frame tells them",
     );
+}
+
+#[tokio::test]
+async fn open_pages_follow_the_naming_while_it_runs_and_it_is_over_however_the_step_ends() {
+    const NAMES: [NamingView; 2] = [
+        NamingView { done: 5, total: 9 },
+        NamingView { done: 8, total: 9 },
+    ];
+
+    for fails in [false, true] {
+        let staged = two_root_scan(
+            FakePipeline {
+                names: NAMES.to_vec(),
+                last_step_fails: fails,
+                ..FakePipeline::default()
+            },
+            1,
+            1,
+        )
+        .await;
+        let mut frames = staged.engine.hub.subscribe();
+        let engine = staged.engine.clone();
+
+        let ticking = tokio::spawn(async move { engine.scan_tick(1_100).await });
+        let mut told = Vec::new();
+        for _naming in NAMES {
+            let progress = next_progress(&mut frames).await;
+            told.push((
+                progress.state,
+                progress.naming,
+                progress.roots.iter().map(|root| root.walk).collect(),
+            ));
+            staged.pipeline.goes_on.notify_one();
+        }
+        let ended = ticking.await.expect("the tick joins");
+
+        assert_eq!(
+            (
+                NAMES
+                    .map(|naming| {
+                        (
+                            "running".to_owned(),
+                            Some(naming),
+                            vec![RootWalk::Finished; 2],
+                        )
+                    })
+                    .to_vec(),
+                fails,
+                None,
+            ),
+            (told, ended.is_err(), staged.engine.live.naming()),
+        );
+        if !fails {
+            let last = next_progress(&mut frames).await;
+            assert_eq!(("completed", None), (last.state.as_str(), last.naming));
+        }
+    }
+}
+
+async fn next_progress(frames: &mut Receiver<ServerEvent>) -> ScanProgressPayload {
+    tokio::time::timeout(DEADLOCK_GUARD, async {
+        loop {
+            if let ServerEvent::ScanProgress(progress) =
+                frames.recv().await.expect("the hub stays open")
+            {
+                break progress;
+            }
+        }
+    })
+    .await
+    .expect("a scan.progress frame comes")
 }
 
 #[tokio::test]

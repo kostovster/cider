@@ -8,13 +8,18 @@ pub mod boot_inputs;
 // `pub`: this binary uses only part of the module, and a private module's unused items fail the build as dead code.
 pub mod daemon;
 
-use std::path::Path;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use lofty::file::TaggedFileExt as _;
+use lofty::tag::ItemKey;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wiremock::MockServer;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use cider_common::cadence;
 use cider_core::{
@@ -23,7 +28,8 @@ use cider_core::{
 };
 use cider_storage::test_util::at;
 use cider_storage::{
-    GrabTarget, NewAlbum, NewArtist, NewIndexer, NewRootFolder, NewTrack, NewTrackFile, Storage,
+    GrabTarget, LibrarySettingsUpdate, NewAlbum, NewArtist, NewIndexer, NewRootFolder, NewTrack,
+    NewTrackFile, PlexSettingsUpdate, Storage,
 };
 use cider_test_support::media_files::{self, AudioTags};
 use cider_test_support::mocks::{
@@ -58,6 +64,9 @@ const TRACK_JOB: &str = "5a7e3b2f-4c6d-4e8f-8a91-2b3c4d5e6f70";
 // give it rather than the one its NZB quotes.
 const TRACK_JOB_FILE: &str = "Late Night Tales.flac";
 const KEPT_TRACK_FILE: &str = "05 - Cider Test Band - Second Song.flac";
+// The album artist a download's songs name, who is not the library's.
+const SOMEBODY: &str = "Somebody Else";
+const MUSIC_REFRESH: &str = "/library/sections/7/refresh";
 
 #[tokio::test]
 async fn a_usenet_album_grab_imports_and_leaves_sabnzbd_with_its_output() {
@@ -111,6 +120,151 @@ async fn a_usenet_album_grab_imports_and_leaves_sabnzbd_with_its_output() {
         "the loop fetches the album's NZB once, checks its file list and sends it whole; \
          its tracks land, and the job and its folder leave SABnzbd",
     );
+}
+
+#[tokio::test]
+async fn an_album_carries_cider_s_names_when_plex_hears_of_it_and_with_the_switch_off_the_download_s()
+ {
+    for switched_on in [true, false] {
+        let provider = MockServer::start().await;
+        let indexer =
+            usenet_newznab_mock(ALBUM_RELEASE, &MUSIC_CATEGORY.to_string(), ALBUM_NZB).await;
+        let sab =
+            sabnzbd_mock_completing(completed_job(ALBUM_JOB, ALBUM_RELEASE, ALBUM_RELEASE)).await;
+        let downloads = TempDir::new().expect("the SABnzbd downloads folder");
+        let job = downloads.path().join("cider").join(ALBUM_RELEASE);
+        let builder = Harness::builder(env!("CARGO_BIN_EXE_ciderd")).expect("harness builder");
+        let music_root = builder.dir().join("music");
+        let mut downloaded = Vec::new();
+        let mut landed = Vec::new();
+        for (index, title) in TITLES.iter().enumerate() {
+            let name = format!("0{} - {title}.flac", index + 1);
+            let source = job.join(&name);
+            flac(
+                &source,
+                &Tags {
+                    album_artist: SOMEBODY,
+                    ..Tags::of_the_album(index)
+                },
+            );
+            downloaded.push(Landed::at(&source));
+            landed.push(
+                music_root
+                    .join(ARTIST)
+                    .join("Cider Album (2001)")
+                    .join(name),
+            );
+        }
+        let (plex, heard) = plex_reading(landed.clone()).await;
+        let db_path = builder.db_path().to_path_buf();
+        let seeded = seed(&db_path, &music_root, &indexer, &sab, downloads.path()).await;
+        name_songs_and_refresh(&db_path, switched_on, &plex).await;
+        let mut harness = boot(builder, &provider).await;
+        let client = ApiClient::new(harness.addr(), seeded.api_key.clone());
+
+        await_every_track_filed(&client, seeded.album_id).await;
+        await_job_removed(&sab, ALBUM_JOB).await;
+        harness.shutdown().await.expect("shutdown");
+
+        let now: Vec<Landed> = landed.iter().map(|song| Landed::at(song)).collect();
+        assert_eq!(
+            Some(&now),
+            heard.lock().expect("lock").first(),
+            "the songs are what they stay by the time Plex is asked",
+        );
+        if switched_on {
+            assert_eq!(
+                (
+                    vec![Some(ARTIST.to_owned()); 2],
+                    vec![Some("2001".to_owned()); 2],
+                    true,
+                ),
+                (
+                    now.iter().map(|song| song.album_artist.clone()).collect(),
+                    now.iter().map(|song| song.year.clone()).collect(),
+                    now.iter()
+                        .zip(&downloaded)
+                        .all(|(song, source)| song.inode != source.inode),
+                ),
+                "each song is a copy of its own with cider's names",
+            );
+        } else {
+            assert_eq!(downloaded, now, "each song is the download's own file");
+        }
+    }
+}
+
+// A song as it lies on the disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Landed {
+    inode: u64,
+    bytes: Vec<u8>,
+    album_artist: Option<String>,
+    year: Option<String>,
+}
+
+impl Landed {
+    fn at(path: &Path) -> Self {
+        let song = lofty::read_from_path(path).expect("a song");
+        let text = |key| {
+            song.primary_tag()
+                .and_then(|tag| tag.get_string(key))
+                .map(str::to_owned)
+        };
+        Self {
+            inode: std::fs::metadata(path).expect("a song").ino(),
+            bytes: std::fs::read(path).expect("a song"),
+            album_artist: text(ItemKey::AlbumArtist),
+            year: text(ItemKey::RecordingDate),
+        }
+    }
+}
+
+// A Plex server that reads `songs` each time it is asked to refresh its music, as the real one does.
+async fn plex_reading(songs: Vec<PathBuf>) -> (MockServer, Arc<Mutex<Vec<Vec<Landed>>>>) {
+    let server = MockServer::builder().start().await;
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let reads = Arc::clone(&heard);
+    Mock::given(method("GET"))
+        .and(path(MUSIC_REFRESH))
+        .respond_with(move |_request: &Request| {
+            let read = songs.iter().map(|song| Landed::at(song)).collect();
+            reads.lock().expect("lock").push(read);
+            ResponseTemplate::new(200)
+        })
+        .mount(&server)
+        .await;
+    (server, heard)
+}
+
+async fn name_songs_and_refresh(db_path: &Path, switched_on: bool, plex: &MockServer) {
+    let storage = Storage::open(db_path).await.expect("open seed db");
+    storage
+        .library_settings()
+        .put(
+            &LibrarySettingsUpdate {
+                tidy_music_folders: false,
+                tag_music_files: switched_on,
+            },
+            SEED_UNIX,
+        )
+        .await
+        .expect("the switch is stored");
+    storage
+        .plex_settings()
+        .put(
+            &PlexSettingsUpdate {
+                url: Some(plex.uri()),
+                token: Some("plex-token".to_owned()),
+                movies_section: None,
+                series_section: None,
+                music_section: Some("7".to_owned()),
+            },
+            SEED_UNIX,
+        )
+        .await
+        .expect("the Plex server is stored");
+    storage.close().await;
 }
 
 #[tokio::test]

@@ -13,6 +13,9 @@ use lofty::tag::{Tag, TagType};
 /// An MP4 file of AAC silence, 50 ms at 8 kHz mono, as an encoder wrote it.
 pub const SILENT_M4A: &[u8] = include_bytes!("../fixtures/audio/silence.m4a");
 
+/// An Ogg file of Opus silence, 50 ms mono, as an encoder wrote it.
+pub const SILENT_OPUS: &[u8] = include_bytes!("../fixtures/audio/silence.opus");
+
 /// A Matroska file of black video, 100 minutes long, as an encoder wrote it.
 pub const FILM_MKV: &[u8] = include_bytes!("../fixtures/video/film.mkv");
 
