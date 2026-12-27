@@ -1483,6 +1483,7 @@ fn stage_edition_folder(
                     track: Some(file.track),
                     title: Some(file.title),
                     artist: Some(file.album_artist),
+                    genre: None,
                     album: Some(file.album),
                     album_artist: Some(file.album_artist),
                     release: file.release,

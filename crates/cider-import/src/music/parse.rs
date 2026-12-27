@@ -62,6 +62,7 @@ const ID3_RECORDING_DESCRIPTION: &str = "MusicBrainz Recording Id";
 
 // Tag strings are untrusted input of any length, and every file's tags are held until its whole download resolves.
 const MAX_TAG_BYTES: usize = 1024;
+const MAX_GENRE_TEXTS: usize = 50;
 
 /// The track identity recovered from a music file's tags + name.
 ///
@@ -89,6 +90,9 @@ pub struct MusicTags {
     /// untagged-import fallback resolves the candidate artist by this; it falls
     /// back to [`Self::artist`] when absent.
     pub album_artist: Option<String>,
+    /// Every genre text of the tag as it is written, a joined one whole; an
+    /// ID3 genre number reads as its name.
+    pub genres: Vec<String>,
     /// The album's MusicBrainz release-group id from the tag, when tagged and
     /// valid. The pipeline matches the album by this id (the strict path).
     pub album_release_group_mbid: Option<MbId>,
@@ -225,6 +229,11 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         artist: tag.artist().as_deref().map(capped_tag),
         album_title: tag.album().as_deref().map(capped_tag),
         album_artist: tag.get_string(ItemKey::AlbumArtist).map(capped_tag),
+        genres: tag
+            .get_strings(ItemKey::Genre)
+            .take(MAX_GENRE_TEXTS)
+            .map(capped_tag)
+            .collect(),
         album_release_group_mbid: tag
             .get_string(ItemKey::MusicBrainzReleaseGroupId)
             .and_then(|raw| MbId::try_from(raw).ok()),

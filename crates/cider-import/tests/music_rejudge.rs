@@ -183,6 +183,7 @@ fn write(path: &Path, audio: Audio, tags: Tags<'_>) {
             artist: Some(ARTIST),
             album: None,
             album_artist: Some(ARTIST),
+            genre: None,
             release: None,
             release_group: tags.release_group,
             recording: tags.recording,
