@@ -307,6 +307,7 @@ impl LibraryScanEngine {
     // allow-reason: scan_tick is the cohesive per-tick orchestration (resume-cursor resolution, the bounded walk, and the counter/cursor/completion commit) whose phases share the same accumulators; extracting a phase threads more state across the boundary than it removes.
     #[allow(clippy::too_many_lines)]
     pub async fn scan_tick(&self, now: i64) -> Result<TickOutcome, ScanError> {
+        let started = Instant::now();
         let run = self.storage.scan_run().get().await?;
         if run.state != ScanPhase::Running {
             // Idle / terminal: nothing is waiting on a provider, so the live
@@ -480,11 +481,10 @@ impl LibraryScanEngine {
 
         if !outcome.more_remaining {
             self.waits.clear_deferral();
-            let last_step = Instant::now();
             match self.pipeline.finalize().await? {
                 RunEnd::Finished => {
-                    // Over a large library the step takes its time, which is the run's too.
-                    let took = i64::try_from(last_step.elapsed().as_secs()).unwrap_or(i64::MAX);
+                    // Over a large library the tick and its last step take their time, which is the run's too.
+                    let took = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
                     self.storage
                         .scan_run()
                         .finish(ScanEnd::Completed, now.saturating_add(took), None)

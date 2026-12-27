@@ -62,6 +62,7 @@ struct FakePipeline {
     // From that stop until the next start.
     stopping: AtomicBool,
     last_step_fails: bool,
+    unit_takes: Duration,
     last_step_takes: Duration,
 }
 
@@ -131,6 +132,7 @@ impl ScanPipeline for FakePipeline {
     }
 
     async fn process(&self, unit: &ScanUnit, _now: i64) -> Result<UnitVerdict, ScanError> {
+        pass(self.unit_takes).await;
         let nth = self.processed.fetch_add(1, Ordering::SeqCst) + 1;
         let stops = self
             .stops_at
@@ -184,13 +186,17 @@ impl ScanPipeline for FakePipeline {
         if self.last_step_fails {
             return Err(ScanError::Config("the last step failed".to_owned()));
         }
-        if !self.last_step_takes.is_zero() {
-            tokio::time::pause();
-            tokio::time::advance(self.last_step_takes).await;
-            tokio::time::resume();
-        }
+        pass(self.last_step_takes).await;
         self.finalized.fetch_add(1, Ordering::SeqCst);
         Ok(RunEnd::Finished)
+    }
+}
+
+async fn pass(time: Duration) {
+    if !time.is_zero() {
+        tokio::time::pause();
+        tokio::time::advance(time).await;
+        tokio::time::resume();
     }
 }
 
@@ -2667,6 +2673,7 @@ async fn a_scan_stopped_at_any_unit_finishes_it_and_goes_on_after_it_at_the_next
 async fn a_run_ends_when_its_last_step_did() {
     let staged = two_root_scan(
         FakePipeline {
+            unit_takes: Duration::from_secs(4),
             last_step_takes: Duration::from_secs(50),
             ..FakePipeline::default()
         },
@@ -2685,9 +2692,9 @@ async fn a_run_ends_when_its_last_step_did() {
         .await
         .expect("run row");
     assert_eq!(
-        (ScanPhase::Completed, Some(1_150)),
+        (ScanPhase::Completed, Some(1_158)),
         (run.state, run.finished_at),
-        "the 50 s of the last step count into how long the run took",
+        "the last tick's two units of 4 s and the 50 s of the last step count into how long the run took",
     );
 }
 
