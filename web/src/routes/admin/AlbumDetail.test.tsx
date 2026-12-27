@@ -96,6 +96,20 @@ describe("AlbumDetail header", () => {
   it.each([
     ["desktop", stubDesktop],
     ["phone", () => undefined],
+  ])("names the album's genres after its year on the %s", async (_layout, stubLayout) => {
+    stubLayout();
+    serveAlbum({ detail: { ...MOCKUP.detail, genres: ["Nu Disco", "House", "Deep House"] } });
+    renderAlbum();
+
+    await loaded();
+    expect(screen.getByText(/^Single · 2012/)).toHaveTextContent(
+      /^Single · 2012 · Nu Disco, House, Deep House · The 2 Bears$/,
+    );
+  });
+
+  it.each([
+    ["desktop", stubDesktop],
+    ["phone", () => undefined],
   ])("says Not monitored after the artist on the %s", async (_layout, stubLayout) => {
     stubLayout();
     serveAlbum({ detail: { ...MOCKUP.detail, album: { ...ALBUM, monitored: false } } });

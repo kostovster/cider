@@ -3484,6 +3484,11 @@ export interface components {
             artist_name: string;
             /** @description The roll-up of every file backing the album. */
             files: components["schemas"]["TrackFileAggregateView"];
+            /**
+             * @description The album's genres as a page shows them, the most fitting first; three at
+             *     most, none when none is known.
+             */
+            genres: string[];
             /** @description The album's newest History lines, newest first. */
             history: components["schemas"]["HistoryLineView"][];
             /** @description The album's tracks, disc then track order. */

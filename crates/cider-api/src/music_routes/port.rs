@@ -12,8 +12,8 @@ use async_trait::async_trait;
 use jiff::Timestamp;
 
 use cider_core::{
-    Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra, MbId,
-    Track, TrackHistory,
+    Album, AlbumGenres, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
+    EditionExtra, MbId, Track, TrackHistory,
 };
 use cider_import::music::{DownloadFile, FileMapping, MappedFile};
 use cider_import::{AlbumRescanSummary, ImportError};
@@ -89,6 +89,8 @@ pub struct AlbumDetail {
     pub artist_id: i64,
     /// The owning artist's display name.
     pub artist_name: String,
+    /// The genres picked for the album; `None` when it has none.
+    pub genres: Option<AlbumGenres>,
     /// The album's tracks, disc then track order.
     pub tracks: Vec<Track>,
     /// The ids of tracks with at least one imported file — the per-track

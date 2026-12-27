@@ -258,6 +258,7 @@ export function makeAlbumDetail(overrides: Partial<AlbumDetailView> = {}): Album
     album: makeAlbum({ title: "In Rainbows", track_count: 10, have_track_count: 10 }),
     artist_id: 1,
     artist_name: "Radiohead",
+    genres: [],
     files: makeTrackFileAggregate(),
     history: [],
     tracks: [makeTrackView()],

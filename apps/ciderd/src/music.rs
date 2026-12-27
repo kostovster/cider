@@ -1011,6 +1011,7 @@ impl ArtistLibrary for MusicCollaborators {
             .remove(&album_id)
             .unwrap_or_default();
         let edition_extras = self.storage.tracks().edition_extras(album_id).await?;
+        let genres = self.storage.albums().genres(album_id).await?;
         let history = self
             .storage
             .track_history()
@@ -1025,6 +1026,7 @@ impl ArtistLibrary for MusicCollaborators {
             facets,
             artist_id: artist.id,
             artist_name: artist.name,
+            genres,
             tracks,
             tracks_with_files,
             edition_extras,

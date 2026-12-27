@@ -899,6 +899,13 @@
             "$ref": "#/components/schemas/TrackFileAggregateView",
             "description": "The roll-up of every file backing the album."
           },
+          "genres": {
+            "description": "The album's genres as a page shows them, the most fitting first; three at\nmost, none when none is known.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "history": {
             "description": "The album's newest History lines, newest first.",
             "items": {
@@ -918,6 +925,7 @@
           "album",
           "artist_id",
           "artist_name",
+          "genres",
           "tracks",
           "files",
           "history"
