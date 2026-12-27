@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums\n                SET released_at = dated.value\n               FROM json_each(?2) AS dated\n              WHERE albums.artist_id = ?1\n                AND albums.mb_id = dated.key\n                AND albums.released_at IS NOT dated.value",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "e1b2fd414f4c891cb2f2dc5ee77826f5d20dda35d06d0f7b429c869398c00723"
+}
