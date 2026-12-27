@@ -19,7 +19,7 @@ const SONG_NAMES: LibrarySwitch = {
  * question asked before it goes on. Going on from there starts a scan through `scan`.
  */
 export function useSongNames(scan: StartScan): { row: ReactNode; dialog: ReactNode } {
-  const { setting, state, turnOn } = useLibrarySwitch(scan, SONG_NAMES);
+  const { setting, state, turnOn } = useLibrarySwitch({ scan, of: SONG_NAMES });
   const { confirm, dialog } = useConfirmDialog();
 
   const ask = async () => {

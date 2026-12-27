@@ -7,7 +7,7 @@ import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
 import { PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
-import { hasRun, scanCounts } from "@/hooks/useLibraryScan";
+import { hasRun, NAMING_WORDS, namingFigure, scanCounts } from "@/hooks/useLibraryScan";
 import type {
   LibraryMediaView,
   MissingSetting,
@@ -186,17 +186,12 @@ function RootProgress({ root }: { root: ScanRootView }) {
   );
 }
 
-function NamingProgress({ naming: { done, total } }: { naming: NamingView }) {
-  const due = total > 0;
-  const fraction = due ? done / total : 0;
-  const figure = `${formatCount(done)} of ${formatCount(total)}`;
+function NamingProgress({ naming }: { naming: NamingView }) {
+  const figure = namingFigure(naming);
+  const progress = figure === null ? null : { fraction: naming.done / naming.total, figure };
   return (
-    <ProgressRow
-      icon={Tag}
-      title="Writing names into songs"
-      progress={due ? { fraction, figure } : null}
-    >
-      {due ? <p className={ROW_WORD}>{wholePercent(fraction)}%</p> : null}
+    <ProgressRow icon={Tag} title={NAMING_WORDS} progress={progress}>
+      {progress === null ? null : <p className={ROW_WORD}>{wholePercent(progress.fraction)}%</p>}
     </ProgressRow>
   );
 }

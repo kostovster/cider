@@ -605,6 +605,19 @@ describe("Scan review on desktop", () => {
     );
   });
 
+  it.each([
+    [{ done: 4210, total: 30_052 }, "Writing names into songs · 4,210 of 30,052"],
+    [{ done: 0, total: 0 }, "Writing names into songs"],
+  ])("says of a scan writing names into songs how far it has got at %j", async (naming, words) => {
+    stubDesktop();
+    serveReview({ scan: { ...makeScanRunningMockup(), naming } });
+    renderReview();
+
+    const strip = await screen.findByRole("status");
+    expect(strip).toHaveTextContent(new RegExp(`^${words}Library scan$`));
+    expect(within(strip).getByRole("link", { name: "Library scan" })).toBeInTheDocument();
+  });
+
   it("shows no scan strip while no scan runs", async () => {
     stubDesktop();
     serveReview();
@@ -912,6 +925,17 @@ describe("Scan review on the phone", () => {
 
     expect(await screen.findByRole("status")).toHaveTextContent(
       "Scan running: music 1,312 of 3,101 folders. New folders join this list as they are found.",
+    );
+  });
+
+  it("says of a scan writing names into songs how far it has got", async () => {
+    serveReview({
+      scan: { ...makeScanRunningMockup(), naming: { done: 4210, total: 30_052 } },
+    });
+    renderReview();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Writing names into songs · 4,210 of 30,052$/,
     );
   });
 

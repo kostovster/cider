@@ -25,9 +25,11 @@ const TIDY_UP: LibrarySwitch = {
  */
 export function useTidyUp(scan: StartScan): { row: ReactNode; dialog: ReactNode } {
   const queryClient = useQueryClient();
-  const { setting, state, turnOn } = useLibrarySwitch(scan, TIDY_UP, () => {
+  const { setting, state, turnOn } = useLibrarySwitch({
+    scan,
+    of: TIDY_UP,
     // Never rejects: a failed re-read shows in that query's own error state.
-    void invalidateLibrary(queryClient, "music");
+    onStoredOn: () => void invalidateLibrary(queryClient, "music"),
   });
   const [open, setOpen] = useState(false);
   const read = useMutation({
