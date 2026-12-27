@@ -1,7 +1,9 @@
 use lofty::file::FileType;
 
 use crate::audio_fixtures::atom;
-use crate::music::tags::test::{RELEASE_GROUP, mbid, named, song_tags, title_tags};
+use crate::music::tags::test::{
+    Part, RELEASE_GROUP, mbid, named, put_into_holes, song_tags, title_tags,
+};
 use crate::music::tags::{SongTags, TitleTags};
 
 const RECORDING: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -203,6 +205,81 @@ fn a_layout_cider_does_not_know_is_refused() {
         .map(|why| format!("the file's tag cannot be written: {why}")),
         refused,
     );
+}
+
+#[test]
+fn what_an_mp4_makes_cider_hold_is_bounded() {
+    const LARGE: u32 = 200 * 1024 * 1024;
+    let metadata = |list: &[u8]| [&[0; 4], &Song::default().metadata[..], list].concat();
+    let in_metadata = |before: &[u8], inner: &[([u8; 4], Vec<u8>)]| {
+        let around = [
+            (*b"moov", Vec::new()),
+            (*b"udta", Vec::new()),
+            (*b"meta", metadata(before)),
+        ];
+        [&around, inner].concat()
+    };
+    let in_list = |field: [u8; 4], before: Vec<u8>| {
+        in_metadata(&[], &[(*b"ilst", before), (field, Vec::new())])
+    };
+    let in_table = |stated: u32| {
+        let empty = atom(b"meta", &metadata(&atom(b"ilst", &[])));
+        vec![
+            (*b"moov", atom(b"udta", &empty)),
+            (*b"trak", Vec::new()),
+            (*b"mdia", Vec::new()),
+            (*b"minf", Vec::new()),
+            (*b"stbl", Vec::new()),
+            (*b"stco", [[0; 4], stated.to_be_bytes()].concat()),
+        ]
+    };
+    let free = in_metadata(&atom(b"ilst", &[]), &[(*b"free", Vec::new())]);
+    let crowd = atom(b"----", &vec![b'x'; 1_000_000]).repeat(9);
+
+    let put = [
+        (free, LARGE),
+        (in_list(*b"covr", Vec::new()), LARGE),
+        (in_table(2), 8),
+        (in_list(*b"aART", Vec::new()), 2 * 1024 * 1024),
+        (in_list(*b"covr", crowd), 0),
+        (in_table(3), 8),
+        (in_table(5 * 1024 * 1024), 20 * 1024 * 1024),
+    ]
+    .map(|(around, hole)| {
+        let song = [Part::Bytes(opened(&around, hole)), Part::Hole(hole.into())];
+        put_into_holes(&song, FileType::Mp4, &album_only())
+    });
+
+    let names = (8 + 16 + 28) + (8 + 16 + 11);
+    let grown = names + 4 + (8 + 1024) + 3 * 4;
+    let too_long = "the file's tag cannot be written: more than the metadata of a song holds";
+    let runs_past = "the file's tag cannot be written: MP4 atoms that do not fill their place";
+    assert_eq!(
+        [
+            Ok(names + 4 + 8),
+            Ok(grown),
+            Ok(grown + 2 * 4),
+            Err(too_long),
+            Err(too_long),
+            Err(runs_past),
+            Err(runs_past),
+        ],
+        put.each_ref()
+            .map(|put| put.as_ref().copied().map_err(String::as_str)),
+        "what is not cider's is copied from where it lies, whatever its size",
+    );
+}
+
+// Atoms inside each other, each behind `before` of the one around it, the
+// innermost with `hole` more bytes than given.
+fn opened(around: &[([u8; 4], Vec<u8>)], hole: u32) -> Vec<u8> {
+    let mut size = hole;
+    let mut opened = Vec::new();
+    for (kind, before) in around.iter().rev() {
+        size += u32::try_from(8 + before.len()).expect("size");
+        opened = [&size.to_be_bytes()[..], kind, before, &opened].concat();
+    }
+    opened
 }
 
 fn album_only() -> TitleTags {

@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::io::{Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -487,6 +488,37 @@ pub(super) fn named(
         .and_then(|()| verify_names_blocking(&copy, file_type, wanted))
         .map_err(|err| err.to_string())?;
     Ok(Some(std::fs::read(&copy).expect("the copy reads")))
+}
+
+// How many bytes `wanted` puts into a song of `parts`, the numbers holes of so
+// many bytes the disk does not store.
+pub(super) fn put_into_holes(
+    parts: &[Part],
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<usize, String> {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("song");
+    let mut song = std::fs::File::create(&path).expect("the song opens");
+    for part in parts {
+        match part {
+            Part::Bytes(bytes) => song.write_all(bytes).expect("the bytes are written"),
+            Part::Hole(len) => {
+                let at = song.stream_position().expect("the song's end");
+                song.set_len(at + len).expect("the hole is made");
+                song.seek(SeekFrom::End(0)).expect("behind the hole");
+            }
+        }
+    }
+    let mut source = std::fs::File::open(&path).expect("the song opens");
+    edit_blocking(&path, &mut source, file_type, wanted)
+        .map(|edit| edit.new_bytes())
+        .map_err(|err| err.to_string())
+}
+
+pub(super) enum Part {
+    Bytes(Vec<u8>),
+    Hole(u64),
 }
 
 pub(super) fn title_tags() -> TitleTags {

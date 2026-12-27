@@ -1,7 +1,7 @@
 use lofty::file::FileType;
 
 use crate::audio_fixtures;
-use crate::music::tags::test::{RELEASE_GROUP, named, song_tags, title_tags};
+use crate::music::tags::test::{Part, RELEASE_GROUP, named, put_into_holes, song_tags, title_tags};
 use crate::music::tags::{SongTags, TitleTags};
 
 const OTHER_GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -260,6 +260,62 @@ fn a_head_cider_would_not_write_is_refused() {
             "the file's tag cannot be written: comments over the 16 MB a block holds",
         ],
         refused.each_ref().map(String::as_str),
+    );
+}
+
+#[test]
+fn what_a_flac_makes_cider_hold_is_bounded() {
+    const LARGEST: u32 = 0x00FF_FFFF;
+    let stream = audio_fixtures::flac_stream();
+    let opening = |blocks: &[Part]| -> Vec<Part> {
+        let facts = Part::Bytes([b"fLaC\0\0\0\x22", &stream[8..42]].concat());
+        let sound = Part::Bytes(stream[42..].to_vec());
+        std::iter::once(facts)
+            .chain(blocks.iter().map(|part| match part {
+                Part::Bytes(bytes) => Part::Bytes(bytes.clone()),
+                Part::Hole(len) => Part::Hole(*len),
+            }))
+            .chain([sound])
+            .collect()
+    };
+    let header = |kind: u8, len: u32| {
+        let [_, high, middle, low] = len.to_be_bytes();
+        Part::Bytes(vec![kind, high, middle, low])
+    };
+    let picture = opening(&[header(PICTURE | 0x80, LARGEST), Part::Hole(LARGEST.into())]);
+    let half = LARGEST / 2 + 1;
+    let two_long = opening(&[
+        header(COMMENTS, half),
+        Part::Hole(half.into()),
+        header(COMMENTS | 0x80, half),
+        Part::Hole(half.into()),
+    ]);
+    let countless = [&[0; 4][..], &100_001_u32.to_le_bytes(), &vec![0; 400_004]].concat();
+    let countless = opening(&[
+        header(
+            COMMENTS | 0x80,
+            u32::try_from(countless.len()).expect("length"),
+        ),
+        Part::Bytes(countless),
+    ]);
+
+    let put = [&picture, &two_long, &countless]
+        .map(|song| put_into_holes(song, FileType::Flac, &album_only()));
+
+    assert_eq!(
+        [
+            Ok(4 + 9 + 4 + 38 + 27 + 1 + 4 + 1024),
+            Err(
+                "the file's tag cannot be written: comments over the 16 MB a block holds"
+                    .to_owned()
+            ),
+            Err(
+                "the file's tag cannot be written: comments that do not fill their block"
+                    .to_owned()
+            ),
+        ],
+        put,
+        "a picture is never held, and comments only so many",
     );
 }
 
