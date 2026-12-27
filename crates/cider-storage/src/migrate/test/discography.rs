@@ -538,3 +538,56 @@ async fn s2_0128_soft_rollback_keeps_every_album_and_drops_what_it_marked() {
     );
     pool.close().await;
 }
+
+const ALBUM_GENRES_VERSION: u32 = 141;
+
+// Votes, genres and their source of each album, by id.
+async fn album_genres(pool: &Pool) -> Vec<(i64, Option<String>, Option<String>, Option<String>)> {
+    sqlx::query_as("SELECT id, genre_votes, genres, genres_source FROM albums ORDER BY id")
+        .fetch_all(pool.read())
+        .await
+        .expect("the albums read")
+}
+
+#[tokio::test]
+async fn an_album_s_genres_come_empty_and_go_leaving_every_album() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, i64::from(ALBUM_GENRES_VERSION) - 1).await;
+    seed(&pool, &SEED_TWO_ARTISTS_AND_THEIR_ALBUMS).await;
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+
+    run(&pool).await.expect("0141 applies");
+    let at_first = album_genres(&pool).await;
+    let mut taken = Vec::new();
+    for source in ["musicbrainz", "songs", "artist", "discogs"] {
+        taken.push(
+            sqlx::query("UPDATE albums SET genres = '[\"house\"]', genres_source = ?1")
+                .bind(source)
+                .execute(pool.write())
+                .await
+                .is_ok(),
+        );
+    }
+    run_soft_rollback(&pool, &soft_rollback_through(ALBUM_GENRES_VERSION)).await;
+
+    assert_eq!(
+        (
+            vec![(10, None, None, None), (11, None, None, None)],
+            vec![true, true, true, false],
+            earlier,
+            vec![(10, 1), (11, 0)],
+        ),
+        (
+            at_first,
+            taken,
+            (applied_versions(&pool).await, schema_objects(&pool).await),
+            album_flags(&pool).await,
+        ),
+        "every album starts with neither votes nor a pick, only a known source is taken, and \
+             the rollback drops the columns alone",
+    );
+    pool.close().await;
+}
