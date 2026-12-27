@@ -362,6 +362,27 @@ fn a_song_with_an_older_tag_alone_takes_its_own_title_and_artist_along() {
 }
 
 #[test]
+fn a_tag_behind_zeros_or_junk_is_refused_and_gets_no_other_before_it() {
+    let song = tagged(&[Tag::new(4)
+        .frame("TIT2", b"\x03Own Title")
+        .frame("TCON", b"\x03Tech House")
+        .padding(100)]);
+
+    let refused = [vec![0; 40], b"junk in front".to_vec()].map(|front| {
+        named(
+            &[front, song.clone()].concat(),
+            FileType::Mpeg,
+            &title_tags(),
+        )
+        .map(|written| written.is_some())
+    });
+
+    let elsewhere =
+        "the file's tag cannot be written: an ID3v2 tag that is not at the start".to_owned();
+    assert_eq!([Err(elsewhere.clone()), Err(elsewhere)], refused);
+}
+
+#[test]
 fn a_recording_id_in_any_spelling_or_tag_keeps_cider_s_out() {
     let wanted = TitleTags {
         song: Some(SongTags {

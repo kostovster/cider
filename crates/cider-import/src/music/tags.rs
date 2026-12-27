@@ -7,8 +7,10 @@ use std::io;
 use std::path::Path;
 
 use cider_core::MbId;
+use lofty::config::{ParseOptions, ParsingMode};
 use lofty::error::{ErrorKind, LoftyError};
-use lofty::file::FileType;
+use lofty::file::{AudioFile as _, FileType};
+use lofty::mpeg::MpegFile;
 
 use crate::fs::{self, FileOpError};
 
@@ -136,11 +138,30 @@ pub(crate) fn edit_blocking(
     match file_type {
         FileType::Flac => vorbis::edit_blocking(file, end, wanted),
         FileType::Mpeg => {
-            let older = || parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio);
+            let older = || older_tags_blocking(path);
             id3v2::edit_blocking(file, end, wanted, older)
         }
         FileType::Mp4 => mp4::edit_blocking(file, end, wanted),
         _ => Err(RetagError::Unsupported),
+    }
+}
+
+// What the older tags name of an MP3 without an ID3v2 tag at its start. One the
+// import's reader finds further on would be lost to it behind a new one.
+fn older_tags_blocking(path: &Path) -> Result<MusicTags, RetagError> {
+    let options = ParseOptions::new()
+        .read_properties(false)
+        .parsing_mode(ParsingMode::Relaxed);
+    let has_tag = File::open(path)
+        .map_err(LoftyError::from)
+        .and_then(|mut song| MpegFile::read_from(&mut song, options))
+        .map_err(RetagError::Audio)?
+        .id3v2()
+        .is_some();
+    if has_tag {
+        Err(RetagError::Layout("an ID3v2 tag that is not at the start"))
+    } else {
+        parse::written_tags_blocking(path, FileType::Mpeg).map_err(RetagError::Audio)
     }
 }
 
