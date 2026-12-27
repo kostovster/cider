@@ -146,7 +146,7 @@ impl Version {
         }
     }
 
-    // The year frame of a 2.3 tag for a 2.4 date, and three letters in 2.2.
+    // Three letters in 2.2, `None` for a frame it does not have.
     fn id(self, key: &'static str) -> Option<&'static [u8]> {
         match self {
             Self::V2_2 if key == USER_TEXT => Some(V2_2_USER_TEXT),
@@ -733,7 +733,11 @@ impl Head for Id3v2 {
                 self.put_frame(field, UNIQUE_FILE_ID, body);
             }
             Some(field @ Field::Date) => {
-                let body = self.encoded(&[value]);
+                let year = value.get(..YEAR_DIGITS).unwrap_or(value);
+                let body = self.encoded(&[match self.version {
+                    Version::V2_4 => value,
+                    Version::V2_2 | Version::V2_3 => year,
+                }]);
                 self.put_frame(field, self.version.year(), body);
             }
             Some(field @ Field::Frame(_)) => {

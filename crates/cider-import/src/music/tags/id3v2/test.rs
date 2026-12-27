@@ -116,6 +116,27 @@ fn the_older_versions_stay_and_take_utf_16_where_latin_1_does_not_fit() {
 }
 
 #[test]
+fn a_date_goes_into_an_older_version_s_year_with_four_digits() {
+    let song = tagged(&[Tag::new(3)
+        .frame("TYER", b"\x001999")
+        .frame("TDRC", b"\x002003-05-01")
+        .padding(300)]);
+    let wanted = TitleTags {
+        year: Some(2003),
+        ..album_only()
+    };
+
+    let written = names(&song, &wanted);
+
+    let expected = Tag::new(3)
+        .frame("TYER", b"\x002003")
+        .frame("TALB", b"\0The Six Million Names Of God")
+        .frame("TPE2", b"\0Blu Mar Ten")
+        .filling(&song);
+    assert_eq!(tagged(&[expected]), written);
+}
+
+#[test]
 fn a_tag_unsynchronised_as_a_whole_is_undone_and_its_extended_header_goes() {
     let extended = b"\0\0\0\x06\0\0\0\0\0\0";
     let plain = Tag::new(3).frame("APIC", PICTURE).padding(400);
