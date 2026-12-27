@@ -2,6 +2,7 @@
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
+use std::error::Error as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,9 +24,12 @@ use super::matching::{self, CandidateTrack, Claim, ReadFile, SlotAgreement, Slot
 use super::outcome::{LandedTrack, MusicImportOutcome, TrackRefusal};
 use super::own_length::{self, Listings};
 use super::parse::{FilePlacement, MusicTags, read_tags};
-use super::settling::TitlePlacement;
+use super::payload;
+use super::settling::{Naming, TitlePlacement};
+use super::tags::TitleTags;
 use crate::AdoptionLock;
 use crate::error::ImportError;
+use crate::fs::moves::{self, Move};
 use crate::fs::{self, FileOpError};
 use crate::landing::{self, CollisionVerdict, DestinationRecord};
 use crate::reference;
@@ -545,18 +549,69 @@ impl<'a> MusicImportPipeline<'a> {
         destination: &Path,
         context: &AlbumContext,
     ) -> Result<MusicImportOutcome, ImportError> {
-        match fs::staging::stage_and_commit(landing.source, destination).await {
+        match self.place(landing, destination, context).await {
             Ok(()) => {
                 self.persist_import(landing, destination, context.compilation())
                     .await
             }
-            Err(FileOpError::DestinationExists { .. }) => {
+            Err(ImportError::File(FileOpError::DestinationExists { .. })) => {
                 self.resolve_collision(landing, destination, context).await
             }
-            Err(err) => Err(ImportError::File(err)),
+            Err(err) => Err(err),
         }
     }
 
+    // While names go into songs, a copy that carries them, so that no media
+    // server ever sees the file without; one that cannot take them lands as it
+    // came.
+    async fn place(
+        &self,
+        landing: &Landing<'_>,
+        destination: &Path,
+        context: &AlbumContext,
+    ) -> Result<(), ImportError> {
+        if let Some(names) = self.names(landing, context).await? {
+            let roots = self
+                .storage
+                .root_folders()
+                .paths_for(MediaType::Music)
+                .await?;
+            let named = Move::new(landing.source.to_path_buf(), destination.to_path_buf());
+            match moves::stage_moves(roots, vec![named.retagged(names)]).await {
+                Ok(_landed) => return Ok(()),
+                Err(err @ (FileOpError::Retag { .. } | FileOpError::NoSpace { .. })) => {
+                    tracing::warn!(
+                        source = %landing.source.display(),
+                        error = %err,
+                        cause = err.source(),
+                        "an imported song could not take cider's names and lands as it came",
+                    );
+                }
+                Err(err) => return Err(ImportError::File(err)),
+            }
+        }
+        fs::staging::stage_and_commit(landing.source, destination)
+            .await
+            .map_err(ImportError::File)
+    }
+
+    // `None` while the switch is off, and for a format cider does not write.
+    async fn names(
+        &self,
+        landing: &Landing<'_>,
+        context: &AlbumContext,
+    ) -> Result<Option<TitleTags>, ImportError> {
+        if !self.storage.library_settings().get().await?.tag_music_files {
+            return Ok(None);
+        }
+        TitlePlacement::read(self.storage, landing.album, &context.artist)
+            .await?
+            .retag(&Naming::new(landing.source, landing.track, landing.tags))
+            .await
+    }
+
+    // A song at the name is told by its sound: this import's own copy can carry
+    // other names than its source.
     async fn resolve_collision(
         &self,
         landing: &Landing<'_>,
@@ -574,16 +629,20 @@ impl<'a> MusicImportPipeline<'a> {
             None => DestinationRecord::Unrecorded,
         };
         // An earlier pass's row (in the whole seconds storage keeps) is this file
-        // already landed with no compare: the album enhancer rewrites the library
-        // file in place, and a copy-mode library is not the download's inode.
+        // already landed with no compare: a seeding download is walked at every
+        // tick.
         let earlier_pass = record == DestinationRecord::Ours
             && recorded
                 .as_ref()
                 .is_some_and(|file| file.imported_at.as_second() < landing.now.as_second());
-        let verdict = if earlier_pass {
-            CollisionVerdict::AlreadyLanded
-        } else {
-            record.judge(landing.source, destination).await?
+        let same_song = earlier_pass
+            || record != DestinationRecord::Others
+                && (fs::is_same_file(landing.source, destination).await?
+                    || payload::is_landed_as(destination, landing.source).await?);
+        let verdict = match record {
+            DestinationRecord::Ours if same_song => CollisionVerdict::AlreadyLanded,
+            DestinationRecord::Unrecorded if same_song => CollisionVerdict::AdoptInPlace,
+            _ => CollisionVerdict::Conflict,
         };
         match verdict {
             CollisionVerdict::AlreadyLanded => {

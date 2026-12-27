@@ -222,7 +222,7 @@ impl<'file> TaggedFile<'file> {
             tags,
             size_bytes: _,
             claim,
-            as_written,
+            as_written: _,
         } = self;
         match claim {
             AlbumClaim::Slot(slot) => {
@@ -235,7 +235,6 @@ impl<'file> TaggedFile<'file> {
                     path,
                     tags,
                     slot,
-                    as_written,
                     verdict,
                 })
             }

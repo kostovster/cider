@@ -347,7 +347,6 @@ impl RescanFile {
                 path: self.path.clone(),
                 tags: self.tags.clone(),
                 slot: slot.clone(),
-                as_written: self.as_written,
                 verdict: verdict.unwrap_or_else(|| Verdict::Yields {
                     held: held.contains(&slot.track.id),
                 }),

@@ -493,7 +493,6 @@ pub struct HeldFile {
     row: TrackFile,
     track: Track,
     tags: MusicTags,
-    title_as_written: bool,
     copy: SlotCopy,
 }
 
@@ -510,14 +509,8 @@ impl HeldFile {
         Path::new(&self.row.path)
     }
 
-    /// The track artist its tags name.
-    pub fn track_artist(&self) -> Option<&str> {
-        self.tags.artist.as_deref()
-    }
-
-    /// Whether its number and its title as written name its track.
-    pub const fn title_as_written(&self) -> bool {
-        self.title_as_written
+    pub const fn tags(&self) -> &MusicTags {
+        &self.tags
     }
 
     async fn read(
@@ -543,7 +536,6 @@ impl HeldFile {
             row: row.clone(),
             track: track.clone(),
             tags: facts.tags,
-            title_as_written,
             copy,
         })
     }
@@ -893,7 +885,6 @@ impl LibraryCopies {
             judged.push(verdict.map(|(verdict, held)| Elsewhere {
                 track: track.clone(),
                 verdict,
-                as_written,
                 held: held.clone(),
             }));
         }
@@ -934,7 +925,6 @@ pub(super) struct LeftOver {
 pub(super) struct Elsewhere {
     pub track: Track,
     pub verdict: ElsewhereVerdict,
-    pub as_written: bool,
     // The track's one file the file was judged against; the album's held
     // files are read on, so the verdict keeps its own copy of it.
     pub held: HeldFile,

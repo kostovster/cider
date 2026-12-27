@@ -1,0 +1,920 @@
+//! An MP3's ID3v2 tags, frame by frame as they are written: 2.2, 2.3 and 2.4,
+//! each written back in its own version.
+
+use std::fs::File;
+use std::io::{Cursor, Read, Seek};
+use std::ops::Range;
+
+use lofty::tag::{ItemKey, TagType};
+
+use crate::music::parse::MusicTags;
+use crate::music::payload;
+
+use super::edit::{self, Edit, Piece, Splice};
+use super::head::{self, Head, Spellings};
+use super::{RetagError, TitleTags};
+
+const HEADER_BYTES: u64 = 10;
+const MAGIC: &[u8] = b"ID3";
+const VERSION_AT: usize = 3;
+const FLAGS_AT: usize = 5;
+const FLAG_UNSYNCHRONISED: u8 = 0x80;
+// Compression of the whole tag in 2.2, an extended header since.
+const FLAG_EXTENDED: u8 = 0x40;
+const FLAG_FOOTER: u8 = 0x10;
+// Of a 2.4 frame's second flag byte.
+const FRAME_UNSYNCHRONISED: u8 = 0x02;
+// Seven bits of each byte of a synchsafe size count.
+const SYNCHSAFE_BITS: u32 = 7;
+const SYNCHSAFE_HIGH: u8 = 0x80;
+const MAX_SYNCHSAFE: usize = 0x0FFF_FFFF;
+const SIZE_BYTES: usize = 4;
+const EXTENDED_SIZE_BYTES: u64 = 4;
+// Room for the next change of a tag that had too little left.
+const NEW_PADDING_BYTES: u64 = 1024;
+// What a stranger's song may make cider hold in memory: a name is far shorter
+// than the longest field read, a song has far fewer frames, and only a tag that
+// has to be undone is read whole.
+const MAX_FIELD_BYTES: u64 = 1024 * 1024;
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_UNDONE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_FRAMES: usize = 10_000;
+const TOO_LONG: RetagError = RetagError::Layout("more than an ID3v2 tag of a song holds");
+const MUSICBRAINZ: &[u8] = b"http://musicbrainz.org";
+const UNIQUE_FILE_ID: &str = "UFID";
+const USER_TEXT: &str = "TXXX";
+const YEAR_OF_V2_3: &str = "TYER";
+const DATE_OF_V2_4: &str = "TDRC";
+// The day and the hour 2.3 keeps beside the year, wrong once the year changes.
+const BESIDE_THE_YEAR: [&str; 2] = ["TDAT", "TIME"];
+const YEAR_DIGITS: usize = 4;
+const LATIN_1: u8 = 0;
+const UTF_16: u8 = 1;
+const UTF_16_BE: u8 = 2;
+const UTF_8: u8 = 3;
+const LITTLE_ENDIAN_MARK: [u8; 2] = [0xFF, 0xFE];
+const BIG_ENDIAN_MARK: [u8; 2] = [0xFE, 0xFF];
+// What a packed or encrypted frame says, which no name is.
+const UNREADABLE: &str = "\u{FFFD}";
+const V2_2_IDS: [(&str, &[u8]); 17] = [
+    ("TALB", b"TAL"),
+    ("TPE1", b"TP1"),
+    ("TPE2", b"TP2"),
+    ("TIT2", b"TT2"),
+    ("TRCK", b"TRK"),
+    ("TPOS", b"TPA"),
+    ("TYER", b"TYE"),
+    ("TDAT", b"TDA"),
+    ("TIME", b"TIM"),
+    ("TSOA", b"TSA"),
+    ("TSO2", b"TS2"),
+    ("TSOT", b"TST"),
+    ("TCMP", b"TCP"),
+    ("TPUB", b"TPB"),
+    ("TMED", b"TMT"),
+    ("TORY", b"TOR"),
+    ("UFID", b"UFI"),
+];
+const OWN_IDS: [&str; 21] = [
+    "TALB",
+    "TPE2",
+    "TIT2",
+    "TRCK",
+    "TPOS",
+    "TDRC",
+    "TYER",
+    "TDAT",
+    "TIME",
+    "TSOA",
+    "TSO2",
+    "TSOT",
+    "TCMP",
+    "TPUB",
+    "TMED",
+    "TDOR",
+    "TORY",
+    "TDRL",
+    "TSST",
+    UNIQUE_FILE_ID,
+    USER_TEXT,
+];
+const NAMES: [ItemKey; 10] = [
+    ItemKey::TrackTitle,
+    ItemKey::AlbumTitle,
+    ItemKey::AlbumArtist,
+    ItemKey::DiscNumber,
+    ItemKey::TrackNumber,
+    ItemKey::RecordingDate,
+    ItemKey::MusicBrainzRecordingId,
+    ItemKey::MusicBrainzReleaseGroupId,
+    ItemKey::MusicBrainzReleaseId,
+    ItemKey::MusicBrainzReleaseArtistId,
+];
+const V2_2_USER_TEXT: &[u8] = b"TXX";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Version {
+    V2_2,
+    V2_3,
+    V2_4,
+}
+
+impl Version {
+    const fn number(self) -> u8 {
+        match self {
+            Self::V2_2 => 2,
+            Self::V2_3 => 3,
+            Self::V2_4 => 4,
+        }
+    }
+
+    const fn id_bytes(self) -> usize {
+        match self {
+            Self::V2_2 => 3,
+            Self::V2_3 | Self::V2_4 => 4,
+        }
+    }
+
+    const fn frame_header_bytes(self) -> u64 {
+        match self {
+            Self::V2_2 => 6,
+            Self::V2_3 | Self::V2_4 => HEADER_BYTES,
+        }
+    }
+
+    // The year frame of a 2.3 tag for a 2.4 date, and three letters in 2.2.
+    fn id(self, key: &'static str) -> Option<&'static [u8]> {
+        match self {
+            Self::V2_2 if key == USER_TEXT => Some(V2_2_USER_TEXT),
+            Self::V2_2 => V2_2_IDS
+                .iter()
+                .find(|(id, _short)| *id == key)
+                .map(|(_id, short)| *short),
+            Self::V2_3 | Self::V2_4 => Some(key.as_bytes()),
+        }
+    }
+
+    // Whether cider reads or changes a frame of this id.
+    fn is_own(self, id: &[u8]) -> bool {
+        OWN_IDS
+            .into_iter()
+            .any(|own| self.id(own).is_some_and(|own| own == id))
+    }
+
+    const fn year(self) -> &'static str {
+        match self {
+            Self::V2_2 | Self::V2_3 => YEAR_OF_V2_3,
+            Self::V2_4 => DATE_OF_V2_4,
+        }
+    }
+}
+
+// How a 2.4 tag states its frames' sizes: old writers left them plain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sizes {
+    Plain,
+    Synchsafe,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Frame {
+    id: Vec<u8>,
+    flags: [u8; 2],
+    body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Body {
+    // Of a frame that is none of cider's, never read.
+    At(Range<u64>),
+    Read(Vec<u8>),
+}
+
+impl Body {
+    fn len(&self) -> Option<usize> {
+        match self {
+            Self::At(at) => usize::try_from(length(at)).ok(),
+            Self::Read(bytes) => Some(bytes.len()),
+        }
+    }
+}
+
+struct Id3v2 {
+    version: Version,
+    flags: u8,
+    frames: Vec<Frame>,
+    padding: Range<u64>,
+    // What lies behind the padding.
+    tail: Range<u64>,
+    // The body of a tag unsynchronised as a whole, undone, which the ranges
+    // then lie in instead of the file.
+    undone: Option<Vec<u8>>,
+    changed: bool,
+}
+
+// A field as the tag keeps it: a frame of its own, or a described user text.
+#[derive(Debug, Clone, Copy)]
+enum Field {
+    Recording,
+    Date,
+    Frame(&'static [u8]),
+    UserText(&'static str),
+}
+
+impl Id3v2 {
+    const fn new() -> Self {
+        Self {
+            version: Version::V2_4,
+            flags: 0,
+            frames: Vec::new(),
+            padding: 0..0,
+            tail: 0..0,
+            undone: None,
+            changed: false,
+        }
+    }
+
+    // Reads the heads of the tag's frames and the bodies of cider's own.
+    fn parse_blocking(file: &mut File, place: &Range<u64>) -> Result<Self, RetagError> {
+        let header =
+            payload::read_at_blocking(file, place.start, HEADER_BYTES).map_err(RetagError::Read)?;
+        let version = match header[VERSION_AT] {
+            2 => Ok(Version::V2_2),
+            3 => Ok(Version::V2_3),
+            4 => Ok(Version::V2_4),
+            _ => Err(RetagError::Layout("an unknown ID3v2 version")),
+        }?;
+        let flags = header[FLAGS_AT];
+        if version == Version::V2_2 && flags & FLAG_EXTENDED != 0 {
+            return Err(RetagError::Layout("an ID3v2.2 tag that is packed"));
+        }
+        let footer = if flags & FLAG_FOOTER == 0 {
+            0
+        } else {
+            HEADER_BYTES
+        };
+        let body = place.start.strict_add(HEADER_BYTES)..place.end.strict_sub(footer);
+        if flags & FLAG_UNSYNCHRONISED == 0 || version == Version::V2_4 {
+            return Self::read_blocking(file, version, flags, body);
+        }
+        if MAX_UNDONE_BYTES < length(&body) {
+            return Err(TOO_LONG);
+        }
+        let body = payload::read_at_blocking(file, body.start, length(&body))
+            .map(|body| synchronised(&body))
+            .map_err(RetagError::Read)?;
+        let end = u64::try_from(body.len()).map_err(|_err| TOO_LONG)?;
+        let mut undone = Cursor::new(body);
+        Self::read_blocking(&mut undone, version, flags, 0..end).map(|tag| Self {
+            undone: Some(undone.into_inner()),
+            ..tag
+        })
+    }
+
+    fn read_blocking<S>(
+        source: &mut S,
+        version: Version,
+        flags: u8,
+        body: Range<u64>,
+    ) -> Result<Self, RetagError>
+    where
+        S: Read + Seek,
+    {
+        let start = if flags & FLAG_EXTENDED == 0 {
+            Some(body.start)
+        } else {
+            behind_extended_header_blocking(source, version, &body)?
+        }
+        .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
+        let (mut frames, end) = frames_blocking(source, version, &(start..body.end))?
+            .ok_or(RetagError::Layout("ID3v2 frames that do not end"))?;
+        read_own_blocking(source, version, &mut frames)?;
+        // 2.4 says it of every frame, which stops being true with the first of
+        // cider's, so each of the tag's own says it for itself.
+        if flags & FLAG_UNSYNCHRONISED != 0 && version == Version::V2_4 {
+            for frame in &mut frames {
+                frame.flags[1] |= FRAME_UNSYNCHRONISED;
+            }
+        }
+        let padded =
+            payload::zeros_end_blocking(source, &(end..body.end)).map_err(RetagError::Read)?;
+        Ok(Self {
+            version,
+            flags: flags & !(FLAG_EXTENDED | FLAG_FOOTER | FLAG_UNSYNCHRONISED),
+            frames,
+            padding: end..padded,
+            tail: padded..body.end,
+            undone: None,
+            changed: false,
+        })
+    }
+
+    // The frames that name the song, then the others, each in their order: a
+    // reader that stops at a frame it cannot read has the names by then.
+    fn names_first(&self) -> impl Iterator<Item = &Frame> {
+        let is_name = |frame: &&Frame| {
+            NAMES
+                .into_iter()
+                .filter_map(Self::native)
+                .filter_map(|key| self.field(key))
+                .any(|field| self.holds(frame, field))
+        };
+        let (first, others): (Vec<&Frame>, Vec<&Frame>) = self.frames.iter().partition(is_name);
+        first.into_iter().chain(others)
+    }
+
+    // The tag in the `held` bytes it had, or with a little padding.
+    fn pieces(&self, held: u64) -> Result<Vec<Piece>, RetagError> {
+        let mut pieces = Vec::with_capacity(self.frames.len().strict_mul(2));
+        let mut size = length(&self.tail);
+        for frame in self.names_first() {
+            let header = self.frame_header(frame).ok_or(TOO_LONG)?;
+            let body = frame.body.len().ok_or(TOO_LONG)?;
+            size = u64::try_from(header.len().strict_add(body))
+                .ok()
+                .and_then(|frame| size.checked_add(frame))
+                .ok_or(TOO_LONG)?;
+            pieces.push(Piece::New(header));
+            pieces.push(match &frame.body {
+                Body::At(at) => self.kept(at),
+                Body::Read(bytes) => Piece::New(bytes.clone()),
+            });
+        }
+        let room = held
+            .checked_sub(HEADER_BYTES)
+            .and_then(|room| room.checked_sub(size))
+            .unwrap_or(NEW_PADDING_BYTES);
+        let kept = room.min(length(&self.padding));
+        let added = room.strict_sub(kept).min(MAX_READ_BYTES);
+        pieces.push(Piece::New(zeros(added)?));
+        pieces.push(self.kept(&(self.padding.end.strict_sub(kept)..self.padding.end)));
+        pieces.push(self.kept(&self.tail));
+
+        let size = size
+            .checked_add(kept.strict_add(added))
+            .and_then(|size| usize::try_from(size).ok())
+            .and_then(to_synchsafe)
+            .ok_or(TOO_LONG)?;
+        let header = [MAGIC, &[self.version.number(), 0, self.flags], &size].concat();
+        pieces.insert(0, Piece::New(header));
+        Ok(pieces)
+    }
+
+    fn kept(&self, at: &Range<u64>) -> Piece {
+        self.undone.as_ref().map_or_else(
+            || Piece::Kept(at.clone()),
+            |undone| {
+                let index = |at: u64| usize::try_from(at).unwrap_or(usize::MAX);
+                Piece::New(
+                    undone
+                        .get(index(at.start)..index(at.end))
+                        .unwrap_or_default()
+                        .to_vec(),
+                )
+            },
+        )
+    }
+
+    fn frame_header(&self, frame: &Frame) -> Option<Vec<u8>> {
+        let len = frame.body.len()?;
+        let plain = u32::try_from(len).ok().map(u32::to_be_bytes);
+        match self.version {
+            Version::V2_2 => plain
+                .filter(|size| size[0] == 0)
+                .map(|size| [&frame.id, &size[1..]].concat()),
+            Version::V2_3 => plain.map(|size| [&frame.id, &size[..], &frame.flags].concat()),
+            Version::V2_4 => {
+                to_synchsafe(len).map(|size| [&frame.id, &size[..], &frame.flags].concat())
+            }
+        }
+    }
+
+    fn field(&self, key: &'static str) -> Option<Field> {
+        match key {
+            UNIQUE_FILE_ID => Some(Field::Recording),
+            DATE_OF_V2_4 => Some(Field::Date),
+            // Every text frame's id opens with a T and has four letters.
+            _ if key.len() == Version::V2_4.id_bytes() && key.starts_with('T') => {
+                self.version.id(key).map(Field::Frame)
+            }
+            _ => Some(Field::UserText(key)),
+        }
+    }
+
+    fn holds(&self, frame: &Frame, field: Field) -> bool {
+        let is = |key: &'static str| self.version.id(key).is_some_and(|id| frame.id == id);
+        match field {
+            Field::Recording => is(UNIQUE_FILE_ID) && recording(frame).is_some(),
+            Field::Date => [YEAR_OF_V2_3, DATE_OF_V2_4]
+                .into_iter()
+                .chain(BESIDE_THE_YEAR)
+                .any(is),
+            Field::Frame(id) => frame.id == id,
+            Field::UserText(description) => {
+                is(USER_TEXT)
+                    && self
+                        .texts(frame)
+                        .is_some_and(|texts| texts[0].eq_ignore_ascii_case(description))
+            }
+        }
+    }
+
+    // The texts of a frame, one at least; `None` for one that is packed or
+    // encrypted.
+    fn texts(&self, frame: &Frame) -> Option<Vec<String>> {
+        let body = self.plain(frame)?;
+        let (encoding, text) = body.split_first()?;
+        let decoded = decode(*encoding, text);
+        let kept = decoded.trim_end_matches('\0');
+        Some(
+            kept.split('\0')
+                .map(|text| text.trim_start_matches('\u{FEFF}').to_owned())
+                .collect(),
+        )
+    }
+
+    // A frame's body without what its flags put before it.
+    fn plain(&self, frame: &Frame) -> Option<Vec<u8>> {
+        const V2_3_PACKED: u8 = 0x80 | 0x40;
+        const V2_3_GROUPED: u8 = 0x20;
+        const V2_4_GROUPED: u8 = 0x40;
+        const V2_4_PACKED: u8 = 0x08 | 0x04;
+        const V2_4_STATES_LENGTH: u8 = 0x01;
+        let flags = frame.flags[1];
+        let has = |flag: u8| flags & flag != 0;
+        let Body::Read(body) = &frame.body else {
+            return None;
+        };
+        let before = |bytes: usize| body.get(bytes..).map(<[u8]>::to_vec);
+        match self.version {
+            Version::V2_2 => before(0),
+            Version::V2_3 if has(V2_3_PACKED) => None,
+            Version::V2_3 => before(usize::from(has(V2_3_GROUPED))),
+            Version::V2_4 if has(V2_4_PACKED) => None,
+            Version::V2_4 => {
+                let stated = if has(V2_4_STATES_LENGTH) {
+                    SIZE_BYTES
+                } else {
+                    0
+                };
+                before(usize::from(has(V2_4_GROUPED)).strict_add(stated)).map(|body| {
+                    if has(FRAME_UNSYNCHRONISED) {
+                        synchronised(&body)
+                    } else {
+                        body
+                    }
+                })
+            }
+        }
+    }
+
+    // The year frame of the tag's own version first, then one of another
+    // version that says something else: some players believe that one.
+    fn dates(&self) -> Vec<String> {
+        let of = |key: &'static str| {
+            self.frames
+                .iter()
+                .filter(move |frame| self.version.id(key).is_some_and(|id| frame.id == id))
+                .flat_map(|frame| {
+                    self.texts(frame)
+                        .unwrap_or_else(|| vec![UNREADABLE.to_owned()])
+                })
+                .collect::<Vec<String>>()
+        };
+        let own = of(self.version.year());
+        let foreign = match self.version {
+            Version::V2_4 => of(YEAR_OF_V2_3),
+            Version::V2_2 | Version::V2_3 => of(DATE_OF_V2_4),
+        };
+        let year = own.first().and_then(|date| date.get(..YEAR_DIGITS));
+        let differing: Vec<String> = foreign
+            .into_iter()
+            .filter(|date| !year.is_some_and(|year| date.starts_with(year)))
+            .collect();
+        [own, differing].concat()
+    }
+
+    fn put_frame(&mut self, field: Field, key: &'static str, body: Vec<u8>) {
+        if let Some(id) = self.version.id(key) {
+            let at = self
+                .frames
+                .iter()
+                .position(|frame| self.holds(frame, field))
+                .unwrap_or(self.frames.len());
+            self.drop_frames(field);
+            self.frames.insert(
+                at,
+                Frame {
+                    id: id.to_vec(),
+                    flags: [0; 2],
+                    body: Body::Read(body),
+                },
+            );
+            self.changed = true;
+        }
+    }
+
+    fn drop_frames(&mut self, field: Field) {
+        let kept: Vec<bool> = self
+            .frames
+            .iter()
+            .map(|frame| !self.holds(frame, field))
+            .collect();
+        self.changed |= kept.contains(&false);
+        let mut kept = kept.into_iter();
+        self.frames.retain(|_frame| kept.next().unwrap_or(true));
+    }
+
+    // 2.4 in UTF-8, which needs no unsynchronisation; the older ones know only
+    // Latin-1 and UTF-16.
+    fn encoded(&self, texts: &[&str]) -> Vec<u8> {
+        let latin_1: Option<Vec<Vec<u8>>> = texts
+            .iter()
+            .map(|text| {
+                text.chars()
+                    .map(|letter| u8::try_from(letter).ok())
+                    .collect()
+            })
+            .collect();
+        match (self.version, latin_1) {
+            (Version::V2_4, _) => [&[UTF_8][..], texts.join("\0").as_bytes()].concat(),
+            (_, Some(latin_1)) => [&[LATIN_1][..], &latin_1.join(&0)].concat(),
+            (_, None) => {
+                let marked: Vec<Vec<u8>> = texts
+                    .iter()
+                    .map(|text| {
+                        LITTLE_ENDIAN_MARK
+                            .into_iter()
+                            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+                            .collect()
+                    })
+                    .collect();
+                [&[UTF_16][..], &marked.join(&[0, 0][..])].concat()
+            }
+        }
+    }
+}
+
+impl Head for Id3v2 {
+    const TYPE: TagType = TagType::Id3v2;
+    const SPELLINGS: Spellings = Spellings {
+        album_artists: &[
+            "ALBUMARTIST",
+            "ALBUM ARTIST",
+            "ALBUM_ARTIST",
+            "ALBUMARTISTS",
+        ],
+        disc_totals: &["TOTALDISCS", "DISCTOTAL"],
+        track_totals: &["TOTALTRACKS", "TRACKTOTAL"],
+        recordings: &[
+            "MusicBrainz Recording Id",
+            "MusicBrainz Track Id",
+            "MUSICBRAINZ_TRACKID",
+            "MUSICBRAINZ_RECORDINGID",
+        ],
+        releases: &["MUSICBRAINZ_ALBUMID"],
+        release_tracks: &["MUSICBRAINZ_RELEASETRACKID"],
+        source_release: &["TORY"],
+    };
+
+    // lofty keeps the recording's frame out of its key table.
+    fn native(key: ItemKey) -> Option<&'static str> {
+        if key == ItemKey::MusicBrainzRecordingId {
+            Some(UNIQUE_FILE_ID)
+        } else {
+            key.map_key(Self::TYPE)
+        }
+    }
+
+    fn values(&self, key: &'static str) -> Vec<String> {
+        match self.field(key) {
+            None => Vec::new(),
+            Some(Field::Date) => self.dates(),
+            Some(field) => self
+                .frames
+                .iter()
+                .filter(|frame| self.holds(frame, field))
+                .flat_map(|frame| match field {
+                    Field::Recording => recording(frame)
+                        .into_iter()
+                        .map(|id| String::from_utf8_lossy(id).into_owned())
+                        .collect(),
+                    Field::UserText(_) => self
+                        .texts(frame)
+                        .map(|texts| texts[1..].to_vec())
+                        .unwrap_or_default(),
+                    Field::Date | Field::Frame(_) => self
+                        .texts(frame)
+                        .unwrap_or_else(|| vec![UNREADABLE.to_owned()]),
+                })
+                .collect(),
+        }
+    }
+
+    fn put(&mut self, key: &'static str, value: &str) {
+        match self.field(key) {
+            None => {}
+            Some(field @ Field::Recording) => {
+                let body = [MUSICBRAINZ, &[0], value.as_bytes()].concat();
+                self.put_frame(field, UNIQUE_FILE_ID, body);
+            }
+            Some(field @ Field::Date) => {
+                let body = self.encoded(&[value]);
+                self.put_frame(field, self.version.year(), body);
+            }
+            Some(field @ Field::Frame(_)) => {
+                let body = self.encoded(&[value]);
+                self.put_frame(field, key, body);
+            }
+            Some(field @ Field::UserText(description)) => {
+                let body = self.encoded(&[description, value]);
+                self.put_frame(field, USER_TEXT, body);
+            }
+        }
+    }
+
+    fn remove(&mut self, key: &'static str) {
+        if let Some(field) = self.field(key) {
+            self.drop_frames(field);
+        }
+    }
+
+    fn put_number(&mut self, key: &'static str, number: u16, total: u16) {
+        self.put(key, &format!("{number}/{total}"));
+    }
+}
+
+// `older` reads what a tag of another kind names, which a player no longer reads
+// beside a new ID3v2 one.
+pub fn edit_blocking<F>(
+    file: &mut File,
+    path_end: u64,
+    wanted: &TitleTags,
+    older: F,
+) -> Result<Edit, RetagError>
+where
+    F: FnOnce() -> Result<MusicTags, RetagError>,
+{
+    let places = payload::id3v2_tags_blocking(file, path_end)
+        .map_err(RetagError::Read)?
+        .ok_or(RetagError::Layout("an ID3v2 tag that runs past the file"))?;
+    if places.is_empty() {
+        first_tag(wanted, older()?)
+    } else {
+        rewritten_blocking(file, &places, wanted)
+    }
+}
+
+fn first_tag(wanted: &TitleTags, older: MusicTags) -> Result<Edit, RetagError> {
+    let mut tag = Id3v2::new();
+    for (key, value) in [
+        (ItemKey::TrackTitle, older.title),
+        (ItemKey::TrackArtist, older.artist),
+        (
+            ItemKey::MusicBrainzRecordingId,
+            older.recording_mbid.map(|id| id.to_string()),
+        ),
+    ] {
+        if let Some((key, value)) = Id3v2::native(key).zip(value) {
+            tag.put(key, &value);
+        }
+    }
+    head::name(wanted, std::slice::from_mut(&mut tag));
+    tag.pieces(0)
+        .map(|pieces| Edit::new(edit::in_place_of(&(0..0), pieces)))
+}
+
+fn rewritten_blocking(
+    file: &mut File,
+    places: &[Range<u64>],
+    wanted: &TitleTags,
+) -> Result<Edit, RetagError> {
+    let mut tags = places
+        .iter()
+        .map(|place| Id3v2::parse_blocking(file, place))
+        .collect::<Result<Vec<Id3v2>, RetagError>>()?;
+    if head::name(wanted, &mut tags) {
+        tags.iter()
+            .zip(places)
+            .filter(|(tag, _place)| tag.changed)
+            .map(|(tag, place)| {
+                tag.pieces(length(place))
+                    .map(|pieces| edit::in_place_of(place, pieces))
+            })
+            .collect::<Result<Vec<Vec<Splice>>, RetagError>>()
+            .map(|splices| Edit::new(splices.concat()))
+    } else {
+        Ok(Edit::default())
+    }
+}
+
+// Where the frames begin behind an extended header; `None` when that lies out
+// of the tag.
+fn behind_extended_header_blocking<S>(
+    source: &mut S,
+    version: Version,
+    body: &Range<u64>,
+) -> Result<Option<u64>, RetagError>
+where
+    S: Read + Seek,
+{
+    if length(body) < EXTENDED_SIZE_BYTES {
+        return Ok(None);
+    }
+    let stated = payload::read_at_blocking(source, body.start, EXTENDED_SIZE_BYTES)
+        .map_err(RetagError::Read)?;
+    // The size counts itself in 2.4 alone.
+    let len = stated.first_chunk().and_then(|size| match version {
+        Version::V2_4 => from_synchsafe(*size).filter(|size| EXTENDED_SIZE_BYTES < *size),
+        Version::V2_2 | Version::V2_3 => {
+            u64::from(u32::from_be_bytes(*size)).checked_add(EXTENDED_SIZE_BYTES)
+        }
+    });
+    Ok(len
+        .and_then(|len| body.start.checked_add(len))
+        .filter(|start| *start <= body.end))
+}
+
+type Walked = Option<(Vec<Frame>, u64)>;
+
+// The frames and where they end; `None` for a walk that does not end on padding
+// or on the end. Of a 2.4 tag's two size forms the one whose walk ends counts.
+fn frames_blocking<S>(
+    source: &mut S,
+    version: Version,
+    within: &Range<u64>,
+) -> Result<Walked, RetagError>
+where
+    S: Read + Seek,
+{
+    match version {
+        Version::V2_4 => {
+            let walked = walk_blocking(source, version, Sizes::Synchsafe, within)?;
+            if walked.is_some() {
+                Ok(walked)
+            } else {
+                walk_blocking(source, version, Sizes::Plain, within)
+            }
+        }
+        Version::V2_2 | Version::V2_3 => walk_blocking(source, version, Sizes::Plain, within),
+    }
+}
+
+fn walk_blocking<S>(
+    source: &mut S,
+    version: Version,
+    sizes: Sizes,
+    within: &Range<u64>,
+) -> Result<Walked, RetagError>
+where
+    S: Read + Seek,
+{
+    let mut frames = Vec::new();
+    let mut at = within.start;
+    while at < within.end {
+        let left = within.end.strict_sub(at);
+        let header = payload::read_at_blocking(source, at, left.min(version.frame_header_bytes()))
+            .map_err(RetagError::Read)?;
+        if header[0] == 0 {
+            break;
+        }
+        let Some((frame, end)) = frame_at(version, sizes, &header, at)
+            .filter(|(_frame, end)| *end <= within.end && frames.len() < MAX_FRAMES)
+        else {
+            return Ok(None);
+        };
+        frames.push(frame);
+        at = end;
+    }
+    Ok(Some((frames, at)))
+}
+
+// The frame whose header stands at `at`, and where it ends.
+fn frame_at(version: Version, sizes: Sizes, header: &[u8], at: u64) -> Option<(Frame, u64)> {
+    let (id, rest) = header.split_at_checked(version.id_bytes())?;
+    let (size, flags) = match (version, rest) {
+        (Version::V2_2, [high, middle, low]) => (
+            Some(u64::from(u32::from_be_bytes([0, *high, *middle, *low]))),
+            [0; 2],
+        ),
+        (_, [first, second, third, fourth, status, format]) => {
+            let size = [*first, *second, *third, *fourth];
+            let size = match sizes {
+                Sizes::Plain => Some(u64::from(u32::from_be_bytes(size))),
+                Sizes::Synchsafe => from_synchsafe(size),
+            };
+            (size, [*status, *format])
+        }
+        _ => (None, [0; 2]),
+    };
+    let body = at.checked_add(version.frame_header_bytes())?;
+    let end = body.checked_add(size?)?;
+    let named = id
+        .iter()
+        .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit());
+    named.then(|| {
+        let frame = Frame {
+            id: id.to_vec(),
+            flags,
+            body: Body::At(body..end),
+        };
+        (frame, end)
+    })
+}
+
+// A user text too long to be a name stays unread: what it is called says that
+// it is none of cider's.
+fn read_own_blocking<S>(
+    source: &mut S,
+    version: Version,
+    frames: &mut [Frame],
+) -> Result<(), RetagError>
+where
+    S: Read + Seek,
+{
+    let mut read = 0_u64;
+    for frame in frames.iter_mut().filter(|frame| version.is_own(&frame.id)) {
+        let Body::At(at) = &frame.body else {
+            continue;
+        };
+        let len = length(at);
+        if MAX_FIELD_BYTES < len {
+            if version.id(USER_TEXT).is_some_and(|id| frame.id == id) {
+                continue;
+            }
+            return Err(TOO_LONG);
+        }
+        read = read.strict_add(len);
+        if MAX_READ_BYTES < read {
+            return Err(TOO_LONG);
+        }
+        let bytes = payload::read_at_blocking(source, at.start, len).map_err(RetagError::Read)?;
+        frame.body = Body::Read(bytes);
+    }
+    Ok(())
+}
+
+fn recording(frame: &Frame) -> Option<&[u8]> {
+    match &frame.body {
+        Body::Read(body) => body.strip_prefix(MUSICBRAINZ)?.strip_prefix(&[0]),
+        Body::At(_) => None,
+    }
+}
+
+fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
+    usize::try_from(len)
+        .map(|len| vec![0; len])
+        .map_err(|_err| TOO_LONG)
+}
+
+fn length(range: &Range<u64>) -> u64 {
+    range.end.strict_sub(range.start)
+}
+
+fn synchronised(bytes: &[u8]) -> Vec<u8> {
+    let mut whole = Vec::with_capacity(bytes.len());
+    let mut after_ones = false;
+    for byte in bytes {
+        if !(after_ones && *byte == 0) {
+            whole.push(*byte);
+        }
+        after_ones = *byte == u8::MAX;
+    }
+    whole
+}
+
+fn decode(encoding: u8, text: &[u8]) -> String {
+    let wide = |text: &[u8], unit: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = text
+            .chunks_exact(2)
+            .map(|pair| unit([pair[0], pair[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match encoding {
+        LATIN_1 => text.iter().copied().map(char::from).collect(),
+        UTF_16 if text.starts_with(&BIG_ENDIAN_MARK) => wide(text, u16::from_be_bytes),
+        UTF_16 => wide(text, u16::from_le_bytes),
+        UTF_16_BE => wide(text, u16::from_be_bytes),
+        UTF_8 => String::from_utf8_lossy(text).into_owned(),
+        _ => UNREADABLE.to_owned(),
+    }
+}
+
+fn from_synchsafe(size: [u8; SIZE_BYTES]) -> Option<u64> {
+    size.iter().try_fold(0_u64, |sum, byte| {
+        (byte & SYNCHSAFE_HIGH == 0).then(|| (sum << SYNCHSAFE_BITS) | u64::from(*byte))
+    })
+}
+
+fn to_synchsafe(size: usize) -> Option<[u8; SIZE_BYTES]> {
+    let seven = |shift: u32| u8::try_from((size >> (shift * SYNCHSAFE_BITS)) & 0x7F).ok();
+    if size <= MAX_SYNCHSAFE {
+        Some([seven(3)?, seven(2)?, seven(1)?, seven(0)?])
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod test;

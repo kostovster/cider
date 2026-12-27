@@ -1,67 +1,58 @@
-//! Writing the tags that name a music file's title.
+//! Writing the tags that name a music file's title into its head, whose every
+//! other byte stays.
 
 use std::error::Error as _;
-use std::fs::OpenOptions;
-use std::io::{self, Seek as _};
+use std::fs::File;
+use std::io;
 use std::path::Path;
 
 use cider_core::MbId;
-use lofty::config::{ParseOptions, WriteOptions};
-use lofty::error::LoftyError;
-use lofty::file::{AudioFile, FileType};
-use lofty::flac::FlacFile;
-use lofty::id3::v2::{Id3v2Tag, Id3v2Version};
-use lofty::mp4::{Ilst, Mp4File};
-use lofty::mpeg::MpegFile;
-use lofty::ogg::VorbisComments;
-use lofty::prelude::Accessor as _;
-use lofty::tag::{ItemKey, ItemValue, MergeTag, SplitTag, Tag, TagItem};
+use lofty::error::{ErrorKind, LoftyError};
+use lofty::file::FileType;
 
 use crate::fs::{self, FileOpError};
 
-use super::payload;
+use self::edit::Edit;
+use super::{parse, payload};
 
-const COMPILATION_FLAG_SET: &str = "1";
-const SOURCE_RELEASE_KEYS: [ItemKey; 11] = [
-    ItemKey::Barcode,
-    ItemKey::CatalogNumber,
-    ItemKey::Label,
-    ItemKey::Publisher,
-    ItemKey::ReleaseCountry,
-    ItemKey::OriginalMediaType,
-    ItemKey::MusicBrainzReleaseType,
-    ItemKey::OriginalReleaseDate,
-    ItemKey::ReleaseDate,
-    ItemKey::Script,
-    ItemKey::SetSubtitle,
-];
-// Totals a generic tag cannot hold, beside the ones it writes.
-const VORBIS_OTHER_TOTALS: [&str; 2] = ["DISCC", "TRACKC"];
-const ID3V2_OTHER_TOTALS: [&str; 4] = ["TOTALTRACKS", "TOTALDISCS", "DISCTOTAL", "TRACKTOTAL"];
+pub mod edit;
+mod head;
+mod id3v2;
+mod mp4;
+mod vorbis;
 
 /// The tags that name the title a music file is placed into. A `None` field
-/// leaves the file's own value; the track artist is never written; its totals
-/// are the only ones the file keeps.
+/// leaves the file's own value; the track artist is never written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleTags {
-    /// The track's title, given only when the file's own title agreed with it
-    /// as written.
-    pub title: Option<String>,
     pub album: String,
     pub album_artist: String,
-    pub disc: u16,
-    pub disc_total: u16,
-    pub track: u16,
-    pub track_total: u16,
     /// The album's release year.
     pub year: Option<i32>,
-    /// The track's MusicBrainz recording.
-    pub recording: Option<MbId>,
     pub release_group: Option<MbId>,
     /// The MusicBrainz release the album's tracklist came from.
     pub release: Option<MbId>,
     pub album_artist_id: Option<MbId>,
+    /// What names the song itself; `None` for a file whose own title names
+    /// another song of the album.
+    pub song: Option<SongTags>,
     pub source_release: SourceRelease,
+}
+
+/// The tags that name one song of an album.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SongTags {
+    /// The track's title, when the file has earned it.
+    pub title: Option<String>,
+    pub disc: u16,
+    /// Written with the disc; one that differs alone is no reason to write.
+    pub disc_total: u16,
+    pub track: u16,
+    /// Written with the track; one that differs alone is no reason to write.
+    pub track_total: u16,
+    /// The track's MusicBrainz recording, written only into a file that names
+    /// none.
+    pub recording: Option<MbId>,
 }
 
 /// What becomes of the marks of the release a file came from.
@@ -70,98 +61,12 @@ pub struct TitleTags {
 /// release track id, its compilation flag and that release's own tags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceRelease {
+    /// They stay, but for the two ids once they contradict what is written.
     Kept,
     /// The file came from another release than its title's: the ids and the
     /// release's tags go, and the flag is set when `compilation` (its title is
     /// a compilation), else removed.
-    Dropped {
-        compilation: bool,
-    },
-}
-
-impl TitleTags {
-    // `true` when any field differed from what `tag` held.
-    fn apply(&self, tag: &mut Tag) -> bool {
-        let dropped = self.drop_source_release(tag);
-        let id = |id: Option<&MbId>| id.map(ToString::to_string);
-        let year = self.year.map(|year| year.to_string()).filter(|year| {
-            !tag.get_string(ItemKey::RecordingDate)
-                .is_some_and(|date| date.starts_with(year.as_str()))
-        });
-        let differing: Vec<(ItemKey, String)> = [
-            (ItemKey::TrackTitle, self.title.clone()),
-            (ItemKey::AlbumTitle, Some(self.album.clone())),
-            (ItemKey::AlbumArtist, Some(self.album_artist.clone())),
-            (ItemKey::MusicBrainzRecordingId, id(self.recording.as_ref())),
-            (
-                ItemKey::MusicBrainzReleaseGroupId,
-                id(self.release_group.as_ref()),
-            ),
-            (ItemKey::MusicBrainzReleaseId, id(self.release.as_ref())),
-            (
-                ItemKey::MusicBrainzReleaseArtistId,
-                id(self.album_artist_id.as_ref()),
-            ),
-        ]
-        .into_iter()
-        .filter_map(|(key, wanted)| {
-            wanted
-                .filter(|wanted| tag.get_string(key) != Some(wanted.as_str()))
-                .map(|wanted| (key, wanted))
-        })
-        .chain(year.map(|year| (ItemKey::RecordingDate, year)))
-        .collect();
-        let texts_changed = !differing.is_empty();
-        for (key, wanted) in differing {
-            put_text(tag, key, wanted);
-        }
-        dropped | texts_changed | self.apply_numbers(tag)
-    }
-
-    fn drop_source_release(&self, tag: &mut Tag) -> bool {
-        match self.source_release {
-            SourceRelease::Kept => false,
-            SourceRelease::Dropped { compilation } => {
-                let release = self
-                    .release
-                    .is_none()
-                    .then_some(ItemKey::MusicBrainzReleaseId);
-                let flag = (!compilation).then_some(ItemKey::FlagCompilation);
-                let held: Vec<ItemKey> = release
-                    .into_iter()
-                    .chain(flag)
-                    .chain([ItemKey::MusicBrainzTrackId])
-                    .chain(SOURCE_RELEASE_KEYS)
-                    .filter(|key| tag.get(*key).is_some())
-                    .collect();
-                for key in &held {
-                    tag.remove_key(*key);
-                }
-                let flagged = compilation
-                    && tag.get_string(ItemKey::FlagCompilation) != Some(COMPILATION_FLAG_SET);
-                if flagged {
-                    put_text(
-                        tag,
-                        ItemKey::FlagCompilation,
-                        COMPILATION_FLAG_SET.to_owned(),
-                    );
-                }
-                !held.is_empty() | flagged
-            }
-        }
-    }
-
-    fn apply_numbers(&self, tag: &mut Tag) -> bool {
-        renumber(tag, Tag::disk, Tag::set_disk, self.disc)
-            | renumber(tag, Tag::disk_total, Tag::set_disk_total, self.disc_total)
-            | renumber(tag, Tag::track, Tag::set_track, self.track)
-            | renumber(
-                tag,
-                Tag::track_total,
-                Tag::set_track_total,
-                self.track_total,
-            )
-    }
+    Dropped { compilation: bool },
 }
 
 /// Why a music file could not be retagged safely.
@@ -170,111 +75,91 @@ pub enum RetagError {
     /// Its format has no retag whose audio cider can check afterwards.
     #[error("cider does not retag this format")]
     Unsupported,
-    /// The file could not be read or written as audio.
-    #[error("the file could not be read or written as audio")]
+    /// Its head is not laid out as cider writes one.
+    #[error("the file's tag cannot be written: {0}")]
+    Layout(&'static str),
+    /// The file could not be read as audio.
+    #[error("the file could not be read as audio")]
     Audio(#[source] LoftyError),
+    /// The file's head could not be read.
+    #[error("the file's tag could not be read")]
+    Read(#[source] io::Error),
     /// The file could not be read to check its audio.
     #[error("the audio could not be checked")]
     Check(#[source] FileOpError),
     /// The audio bytes or the length differ from the source's after the write.
     #[error("the tag write changed the audio")]
     AudioChanged,
+    /// The names written do not read back.
+    #[error("the names written do not read back")]
+    NamesUnread,
 }
 
-// A format's own tag: how it is written back (an ID3v2.3 tag stays 2.3), and
-// the totals it holds beside the ones the generic tag writes.
-trait NativeTag {
-    fn write_options(&self) -> WriteOptions;
-    // `true` when such a total was held and is now gone.
-    fn drop_other_totals(&mut self) -> bool;
-}
-
-impl NativeTag for Id3v2Tag {
-    fn write_options(&self) -> WriteOptions {
-        WriteOptions::default().use_id3v23(self.original_version() == Id3v2Version::V3)
-    }
-
-    fn drop_other_totals(&mut self) -> bool {
-        0 < ID3V2_OTHER_TOTALS
-            .iter()
-            .map(|description| std::iter::from_fn(|| self.remove_user_text(description)).count())
-            .sum::<usize>()
-    }
-}
-
-impl NativeTag for VorbisComments {
-    fn write_options(&self) -> WriteOptions {
-        WriteOptions::default()
-    }
-
-    // `remove` reorders the comments it leaves, so the others are taken out and
-    // pushed back in their order.
-    fn drop_other_totals(&mut self) -> bool {
-        let other_total = |key: &str| {
-            VORBIS_OTHER_TOTALS
-                .iter()
-                .any(|total| total.eq_ignore_ascii_case(key))
-        };
-        let held = self.items().any(|(key, _value)| other_total(key));
-        if held {
-            for (key, value) in self.take_items().filter(|(key, _value)| !other_total(key)) {
-                self.push(key, value);
-            }
+impl RetagError {
+    /// Whether the file's own format or tag refuses the names, so that another
+    /// try ends the same way; `false` for a failure of the moment.
+    #[must_use]
+    pub fn is_of_the_file(&self) -> bool {
+        match self {
+            Self::Unsupported | Self::Layout(_) | Self::AudioChanged | Self::NamesUnread => true,
+            Self::Audio(err) => !matches!(err.kind(), ErrorKind::Io(_)),
+            Self::Read(_) | Self::Check(_) => false,
         }
-        held
     }
 }
 
-// `trkn` and `disk` hold an MP4's only totals.
-impl NativeTag for Ilst {
-    fn write_options(&self) -> WriteOptions {
-        WriteOptions::default()
-    }
-
-    fn drop_other_totals(&mut self) -> bool {
-        false
-    }
-}
-
-// Unchecked: an ID3v2 tag maps its recording id onto a UFID frame only when the
-// tag is merged back, so the checked insert would refuse that key.
-fn put_text(tag: &mut Tag, key: ItemKey, value: String) {
-    tag.insert_unchecked(TagItem::new(key, ItemValue::Text(value)));
-}
-
-// `true` when the number `held` reads differs from `wanted`, which `set` writes.
-fn renumber(
-    tag: &mut Tag,
-    held: fn(&Tag) -> Option<u32>,
-    set: fn(&mut Tag, u32),
-    wanted: u16,
-) -> bool {
-    let differs = held(tag) != Some(u32::from(wanted));
-    if differs {
-        set(tag, u32::from(wanted));
-    }
-    differs
-}
-
-// `true` when a field differed and the file was rewritten.
-pub(crate) fn write_title_tags_blocking(
+// What of `file` changes to carry `wanted`; empty when it names all of it.
+pub(crate) fn edit_blocking(
     path: &Path,
+    file: &mut File,
+    file_type: FileType,
     wanted: &TitleTags,
-) -> Result<bool, RetagError> {
-    match payload::retaggable_type_blocking(path)? {
-        FileType::Flac => edit_blocking::<FlacFile, VorbisComments>(
-            path,
-            wanted,
-            FlacFile::remove_vorbis_comments,
-            FlacFile::set_vorbis_comments,
-        ),
-        FileType::Mpeg => edit_blocking::<MpegFile, Id3v2Tag>(
-            path,
-            wanted,
-            MpegFile::remove_id3v2,
-            MpegFile::set_id3v2,
-        ),
-        _ => edit_blocking::<Mp4File, Ilst>(path, wanted, Mp4File::remove_ilst, Mp4File::set_ilst),
+) -> Result<Edit, RetagError> {
+    let end = file.metadata().map_err(RetagError::Read)?.len();
+    match file_type {
+        FileType::Flac => vorbis::edit_blocking(file, end, wanted),
+        FileType::Mpeg => {
+            let older = || parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio);
+            id3v2::edit_blocking(file, end, wanted, older)
+        }
+        FileType::Mp4 => mp4::edit_blocking(file, end, wanted),
+        _ => Err(RetagError::Unsupported),
+    }
+}
+
+// The names of `wanted` in the file at `path`: read by the other reader, and
+// with nothing left to write.
+pub(crate) fn verify_names_blocking(
+    path: &Path,
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<(), RetagError> {
+    let mut file = File::open(path).map_err(RetagError::Read)?;
+    let held = parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio)?;
+    let text = |wanted: &str, held: Option<&String>| {
+        held.is_some_and(|held| *held == parse::capped_tag(wanted))
+    };
+    let id = |wanted: Option<&MbId>, held: Option<&MbId>| wanted.is_none() || wanted == held;
+    let song = wanted.song.as_ref().is_none_or(|song| {
+        song.title
+            .as_ref()
+            .is_none_or(|title| text(title, held.title.as_ref()))
+            && held.disc.unwrap_or_default() == song.disc
+            && held.track.unwrap_or_default() == song.track
+    });
+    if song
+        && text(&wanted.album, held.album_title.as_ref())
+        && text(&wanted.album_artist, held.album_artist.as_ref())
+        && id(
+            wanted.release_group.as_ref(),
+            held.album_release_group_mbid.as_ref(),
+        )
+        && id(wanted.release.as_ref(), held.release_mbid.as_ref())
+        && edit_blocking(path, &mut file, file_type, wanted)?.is_empty()
+    {
+        Ok(())
+    } else {
+        Err(RetagError::NamesUnread)
     }
 }
 
@@ -293,42 +178,6 @@ pub(crate) async fn retaggable(path: &Path) -> Result<bool, FileOpError> {
         })
     })
     .await
-}
-
-// The file's own tag is split, so every item the generic tag cannot hold (art,
-// ReplayGain, comments, a format's own frames) but another total goes back
-// untouched.
-fn edit_blocking<A, T>(
-    path: &Path,
-    wanted: &TitleTags,
-    take: fn(&mut A) -> Option<T>,
-    put: fn(&mut A, T) -> Option<T>,
-) -> Result<bool, RetagError>
-where
-    A: AudioFile,
-    T: SplitTag + Default + NativeTag,
-    <T as SplitTag>::Remainder: MergeTag<Merged = T>,
-{
-    let write_err = |err: io::Error| RetagError::Audio(LoftyError::from(err));
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(path)
-        .map_err(write_err)?;
-    let mut audio = A::read_from(&mut file, ParseOptions::new()).map_err(RetagError::Audio)?;
-    let mut held = take(&mut audio).unwrap_or_default();
-    let options = held.write_options();
-    let totals_dropped = held.drop_other_totals();
-    let (remainder, mut tag) = held.split_tag();
-    let changed = totals_dropped | wanted.apply(&mut tag);
-    if changed {
-        put(&mut audio, remainder.merge_tag(tag));
-        file.rewind().map_err(write_err)?;
-        audio
-            .save_to(&mut file, options)
-            .map_err(RetagError::Audio)?;
-    }
-    Ok(changed)
 }
 
 #[cfg(test)]

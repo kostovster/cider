@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 
-use cider_core::{Album, Artist, FileTitle, MediaType, ReleaseType, SlotTitle, Track, TrackFile};
+use cider_core::{Album, Artist, MediaType, ReleaseType, SlotTitle, Track, TrackFile};
 use cider_storage::{RecordedUnder, Storage, StorageError};
 
 use super::{LibraryFolders, Names, StayReason, Staying};
@@ -16,7 +16,7 @@ use crate::error::ImportError;
 use crate::fs::contents::FolderEntry;
 use crate::fs::{self, FileIdentity, FileOpError};
 use crate::music::folder::ArtistAlbums;
-use crate::music::matching;
+use crate::music::matching::OwnTitle;
 use crate::music::parse;
 use crate::music::partial;
 use crate::music::settling::TitlePlacement;
@@ -480,22 +480,16 @@ impl Planning<'_> {
 
     // An old name that says which song it is spares the look into its file.
     async fn titled_as_recorded(&self, tracks: &[Track], moving: &[&Song]) -> Result<(), NoMoves> {
-        let titles: Vec<(i64, SlotTitle)> = tracks
-            .iter()
-            .map(|track| (track.id, SlotTitle::new(&track.title)))
-            .collect();
         let mut wrong = Vec::new();
         for song in moving {
             let own = SlotTitle::new(&song.track.title);
             if own.named_by_file_name(&moves::file_name(song.path())) {
                 continue;
             }
-            let title = parse::read_tags(song.path())
+            let tags = parse::read_tags(song.path())
                 .await
-                .map_err(ImportError::from)?
-                .title
-                .and_then(|title| FileTitle::new(&title, Some(song.track.track_number)));
-            if title.is_some_and(|title| names_another(&title, &own, song.track.id, &titles)) {
+                .map_err(ImportError::from)?;
+            if OwnTitle::of(&tags, &song.track, tracks) == OwnTitle::AnotherSong {
                 wrong.push(self.below(song.path()));
             }
         }
@@ -574,18 +568,4 @@ fn own_folder_names(album: &Album) -> [String; 3] {
     };
     [None, beside(another_type), beside(album.release_type)]
         .map(|mark| naming::album_folder_of(album, mark.as_ref()))
-}
-
-fn names_another(
-    title: &FileTitle,
-    own: &SlotTitle,
-    own_track: i64,
-    titles: &[(i64, SlotTitle)],
-) -> bool {
-    title.decorations_to_agree(own).is_none()
-        && titles.iter().any(|(track, other)| {
-            *track != own_track
-                && !other.is_placeholder()
-                && title.decorations_to_agree(other) == Some(matching::AS_WRITTEN)
-        })
 }

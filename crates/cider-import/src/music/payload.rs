@@ -3,10 +3,11 @@
 
 use std::error::Error as _;
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _, SeekFrom, Take};
+use std::io::{self, Read, Seek, SeekFrom, Take};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
 
+use lofty::config::ParseOptions;
 use lofty::error::LoftyError;
 use lofty::file::{AudioFile as _, FileType};
 use lofty::probe::Probe;
@@ -20,6 +21,8 @@ const ID3V2_HEADER_BYTES: u64 = 10;
 const ID3V2_FLAGS_AT: usize = 5;
 const ID3V2_SIZE_AT: Range<usize> = 6..10;
 const ID3V2_FOOTER_FLAG: u8 = 0x10;
+// A real file carries one or two, so a longer row is refused.
+const ID3V2_MAX_TAGS: usize = 16;
 // Seven bits of each byte of an ID3v2 size count.
 const SYNCHSAFE_BITS: u32 = 7;
 const SYNCHSAFE_MASK: u8 = 0x7F;
@@ -30,6 +33,7 @@ const APE_FOOTER_BYTES: u64 = 32;
 const APE_SIZE_AT: Range<usize> = 12..16;
 const APE_FLAGS_AT: Range<usize> = 20..24;
 const APE_HAS_HEADER_FLAG: u32 = 0x8000_0000;
+const ZEROS_READ_BYTES: u64 = 64 * 1024;
 const FLAC_MAGIC: &[u8] = b"fLaC";
 const FLAC_MAGIC_BYTES: u64 = 4;
 const FLAC_BLOCK_HEADER_BYTES: u64 = 4;
@@ -39,13 +43,18 @@ const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
 // A real file carries a handful of metadata blocks, so a longer chain is refused.
 const FLAC_MAX_METADATA_BLOCKS: usize = 1024;
 const MP4_MEDIA_DATA: &[u8; 4] = b"mdat";
-const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 5] = [b"moov", b"trak", b"mdia", b"minf", b"stbl"];
+const MP4_MOVIE: &[u8; 4] = b"moov";
+const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 4] = [b"trak", b"mdia", b"minf", b"stbl"];
 const MP4_CHUNK_OFFSETS: &[u8; 4] = b"stco";
 const MP4_LARGE_CHUNK_OFFSETS: &[u8; 4] = b"co64";
 const MP4_CHUNK_OFFSET_BYTES: usize = 4;
 const MP4_LARGE_CHUNK_OFFSET_BYTES: usize = 8;
 // A full atom's version and flags, then its entry count.
-const MP4_OFFSETS_AT: usize = 8;
+const MP4_OFFSETS_AT: u64 = 8;
+const MP4_OFFSET_COUNT_AT: u64 = 4;
+const MP4_OFFSET_COUNT_BYTES: u64 = 4;
+// Days of sound stay far below it.
+const MP4_MAX_OFFSETS_BYTES: u64 = 16 * 1024 * 1024;
 const MP4_HEADER_BYTES: u64 = 8;
 const MP4_SIZE_AT: Range<usize> = 0..4;
 const MP4_KIND_AT: Range<usize> = 4..8;
@@ -56,20 +65,38 @@ const MP4_TO_END: u64 = 0;
 // A real atom holds a handful of children, so a longer list is refused.
 const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 
-struct Atom {
-    kind: [u8; 4],
-    body: Range<u64>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Atom {
+    pub(super) kind: [u8; 4],
+    pub(super) start: u64,
+    pub(super) body: Range<u64>,
 }
 
-// One FLAC metadata block's end, and whether it was the last.
-struct FlacBlock {
-    next: u64,
-    last: bool,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct FlacBlock {
+    pub(super) kind: u8,
+    pub(super) start: u64,
+    pub(super) body: Range<u64>,
+    pub(super) last: bool,
 }
 
 pub(super) async fn carries_audio_of(copy: &Path, source: &Path) -> Result<bool, FileOpError> {
     let (placed, source) = (copy.to_path_buf(), source.to_path_buf());
     fs::blocking(copy, move || carries_audio_blocking(&placed, &source)).await
+}
+
+// Whether the file at the name of `source`'s landing is that song, whatever
+// names it carries; two streams that hold no sound are one only byte for byte.
+pub(super) async fn is_landed_as(landed: &Path, source: &Path) -> Result<bool, FileOpError> {
+    let (landed, source) = (landed.to_path_buf(), source.to_path_buf());
+    fs::blocking(&landed.clone(), move || {
+        if holds_audio_blocking(&source) {
+            carries_audio_blocking(&landed, &source)
+        } else {
+            fs::compare::same_bytes_blocking(&landed, &source)
+        }
+    })
+    .await
 }
 
 // Whether `copy` holds `held`'s audio under any tags; a file whose audio holds
@@ -112,7 +139,7 @@ fn holds_audio_blocking(path: &Path) -> bool {
 }
 
 // FLAC, MPEG or MP4: the formats whose audio the check can find.
-pub(super) fn retaggable_type_blocking(path: &Path) -> Result<FileType, RetagError> {
+pub fn retaggable_type_blocking(path: &Path) -> Result<FileType, RetagError> {
     Probe::open(path)
         .map_err(RetagError::Audio)?
         .guess_file_type()
@@ -125,11 +152,18 @@ pub(super) fn retaggable_type_blocking(path: &Path) -> Result<FileType, RetagErr
 // The copy's audio must be the source's byte for byte, and read as long.
 pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagError> {
     let file_type = retaggable_type_blocking(source)?;
-    // Read as the source's type: a staged copy's name carries no audio extension.
+    // Read as the source's type, since a staged copy's name carries no audio
+    // extension; without the tags where lofty refuses a field of one, and with
+    // them first, since it loses its way over an extended header it skips.
+    let read = |path: &Path, tags: bool| {
+        Probe::open(path)?
+            .set_file_type(file_type)
+            .options(ParseOptions::new().read_tags(tags))
+            .read()
+    };
     let length = |path: &Path| {
-        Probe::open(path)
-            .map(|probe| probe.set_file_type(file_type))
-            .and_then(Probe::read)
+        read(path, true)
+            .or_else(|_err| read(path, false))
             .map(|tagged| tagged.properties().duration())
             .map_err(RetagError::Audio)
     };
@@ -208,40 +242,66 @@ fn span_reader_blocking<'file>(
 }
 
 // Where the audio lies: FLAC frames after the metadata blocks, the MP4 `mdat`
-// atoms, MPEG frames between an ID3v2 tag and an APE or ID3v1 trailer. `None`
+// atoms, MPEG frames between the ID3v2 tags and an APE or ID3v1 trailer. `None`
 // when the file is not laid out as its type says, which fails the check.
 fn audio_spans_blocking(
     file: &mut File,
     file_type: FileType,
 ) -> io::Result<Option<Vec<Range<u64>>>> {
     let end = file.metadata()?.len();
-    match (file_type, id3v2_end_blocking(file, end)?) {
+    let tags_end = id3v2_tags_blocking(file, end)?.map(|tags| tags.last().map_or(0, |tag| tag.end));
+    match (file_type, tags_end) {
         (_, None) => Ok(None),
-        (FileType::Flac, Some(tag_end)) => {
-            flac_audio_start_blocking(file, tag_end, end).map(|start| {
-                start.map(|start| {
-                    let frames = start..end;
+        (FileType::Flac, Some(from)) => flac_blocks_blocking(file, from, end).map(|blocks| {
+            blocks.and_then(|blocks| {
+                blocks.last().map(|last| {
+                    let frames = last.body.end..end;
                     vec![frames]
                 })
             })
-        }
-        (FileType::Mpeg, Some(tag_end)) => mpeg_trailer_start_blocking(file, end).map(|stop| {
-            stop.filter(|stop| tag_end < *stop).map(|stop| {
-                let frames = tag_end..stop;
+        }),
+        (FileType::Mpeg, Some(from)) => mpeg_trailer_start_blocking(file, end).map(|stop| {
+            stop.filter(|stop| from < *stop).map(|stop| {
+                let frames = from..stop;
                 vec![frames]
             })
         }),
-        (_, Some(_tag_end)) => mp4_media_spans_blocking(file, end),
+        (_, Some(_from)) => mp4_media_spans_blocking(file, end),
     }
 }
 
-// Where a leading ID3v2 tag ends (0 with none); `None` when it runs past `end`.
-fn id3v2_end_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
-    let header = (ID3V2_HEADER_BYTES <= end)
-        .then(|| read_at_blocking(file, 0, ID3V2_HEADER_BYTES))
+// The ID3v2 tags standing one behind the other at the start; `None` when one
+// runs past `end` or they are too many.
+pub(super) fn id3v2_tags_blocking(
+    file: &mut File,
+    end: u64,
+) -> io::Result<Option<Vec<Range<u64>>>> {
+    let mut tags: Vec<Range<u64>> = Vec::new();
+    while tags.len() < ID3V2_MAX_TAGS {
+        let start = tags.last().map_or(0, |tag| tag.end);
+        match id3v2_tag_blocking(file, start, end)? {
+            Id3v2At::Tag(tag) => tags.push(tag),
+            Id3v2At::Nothing => return Ok(Some(tags)),
+            Id3v2At::PastTheEnd => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+enum Id3v2At {
+    Tag(Range<u64>),
+    Nothing,
+    PastTheEnd,
+}
+
+fn id3v2_tag_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Id3v2At> {
+    let header = at
+        .checked_add(ID3V2_HEADER_BYTES)
+        .filter(|header_end| *header_end <= end)
+        .map(|_header_end| read_at_blocking(file, at, ID3V2_HEADER_BYTES))
         .transpose()?
         .filter(|header| header.starts_with(ID3V2_MAGIC));
-    Ok(header.map_or(Some(0), |header| {
+    Ok(header.map_or(Id3v2At::Nothing, |header| {
         let size = header[ID3V2_SIZE_AT].iter().fold(0_u64, |size, byte| {
             (size << SYNCHSAFE_BITS) | u64::from(byte & SYNCHSAFE_MASK)
         });
@@ -250,33 +310,45 @@ fn id3v2_end_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
         } else {
             ID3V2_HEADER_BYTES
         };
-        ID3V2_HEADER_BYTES
-            .checked_add(size)
-            .and_then(|tag_end| tag_end.checked_add(footer))
+        at.checked_add(ID3V2_HEADER_BYTES)
+            .and_then(|body| body.checked_add(size))
+            .and_then(|body_end| body_end.checked_add(footer))
             .filter(|tag_end| *tag_end <= end)
+            .map_or(Id3v2At::PastTheEnd, |tag_end| Id3v2At::Tag(at..tag_end))
     }))
 }
 
-// `None` when no whole FLAC metadata section starts at `start`.
-fn flac_audio_start_blocking(file: &mut File, start: u64, end: u64) -> io::Result<Option<u64>> {
-    let blocks = start
+// Every metadata block of the FLAC stream at `start`, at least one; `None` when
+// the chain does not end within `end`.
+pub(super) fn flac_blocks_blocking(
+    file: &mut File,
+    start: u64,
+    end: u64,
+) -> io::Result<Option<Vec<FlacBlock>>> {
+    let first = start
         .checked_add(FLAC_MAGIC_BYTES)
-        .filter(|blocks| *blocks <= end);
-    match blocks {
-        Some(blocks) if read_at_blocking(file, start, FLAC_MAGIC_BYTES)? == FLAC_MAGIC => (0
-            ..FLAC_MAX_METADATA_BLOCKS)
-            .try_fold(blocks, |at, _block| {
-                match flac_block_blocking(file, at, end) {
-                    Ok(Some(FlacBlock { next, last: false })) => ControlFlow::Continue(next),
-                    Ok(Some(FlacBlock { next, last: true })) => ControlFlow::Break(Ok(Some(next))),
-                    Ok(None) => ControlFlow::Break(Ok(None)),
-                    Err(err) => ControlFlow::Break(Err(err)),
-                }
-            })
-            .break_value()
-            .unwrap_or(Ok(None)),
-        _ => Ok(None),
+        .filter(|first| *first <= end);
+    let Some(first) = first else {
+        return Ok(None);
+    };
+    if read_at_blocking(file, start, FLAC_MAGIC_BYTES)? != FLAC_MAGIC {
+        return Ok(None);
     }
+    let mut blocks: Vec<FlacBlock> = Vec::new();
+    while blocks.len() < FLAC_MAX_METADATA_BLOCKS {
+        let at = blocks.last().map_or(first, |block| block.body.end);
+        match flac_block_blocking(file, at, end)? {
+            Some(block) => {
+                let last = block.last;
+                blocks.push(block);
+                if last {
+                    return Ok(Some(blocks));
+                }
+            }
+            None => return Ok(None),
+        }
+    }
+    Ok(None)
 }
 
 // The metadata block at `at`; `None` when its header or body passes `end`.
@@ -292,7 +364,9 @@ fn flac_block_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<
             .checked_add(big_endian(&header[FLAC_BLOCK_LENGTH_AT]))
             .filter(|next| *next <= end)
             .map(|next| FlacBlock {
-                next,
+                kind: header[FLAC_BLOCK_FLAGS_AT] & !FLAC_LAST_BLOCK_FLAG,
+                start: at,
+                body: header_end..next,
                 last: header[FLAC_BLOCK_FLAGS_AT] & FLAC_LAST_BLOCK_FLAG != 0,
             })
     }))
@@ -331,7 +405,10 @@ fn mpeg_trailer_start_blocking(file: &mut File, end: u64) -> io::Result<Option<u
 
 // The atoms laid end to end over all of `within`; `None` when they do not fill
 // it exactly, one is shorter than its header, or there are too many.
-fn atoms_blocking(file: &mut File, within: &Range<u64>) -> io::Result<Option<Vec<Atom>>> {
+pub(super) fn atoms_blocking(
+    file: &mut File,
+    within: &Range<u64>,
+) -> io::Result<Option<Vec<Atom>>> {
     (0..=MP4_MAX_ATOMS_PER_LEVEL)
         .try_fold((within.start, Vec::new()), |(at, mut atoms), count| match (
             at < within.end,
@@ -373,6 +450,7 @@ fn atom_at_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<Ato
             .filter(|_atom_end| header_len <= atom_len)
             .map(|atom_end| Atom {
                 kind,
+                start: at,
                 body: at.strict_add(header_len)..atom_end,
             })
     }))
@@ -419,74 +497,87 @@ fn mp4_media_spans_blocking(file: &mut File, end: u64) -> io::Result<Option<Vec<
     })
 }
 
-// Every chunk offset the sample tables of the `moov` atom hold, in file order;
-// `None` when an atom on the way cannot be read.
-fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<u64>>> {
-    let whole = 0..file.metadata()?.len();
-    let tables = MP4_SAMPLE_TABLE_PATH
-        .iter()
-        .try_fold(Some(vec![whole]), |found, kind| {
-            found.map_or(Ok(None), |found| descend_blocking(file, &found, **kind))
-        })?;
-    tables.map_or(Ok(None), |tables| {
-        tables.iter().try_fold(Some(Vec::new()), |offsets, table| {
-            table_offsets_blocking(file, table).map(|listed| {
-                offsets.zip(listed).map(|(mut offsets, listed)| {
-                    offsets.extend(listed);
-                    offsets
-                })
-            })
-        })
-    })
+// The entries of one table of chunk offsets, each `width` bytes long.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ChunkOffsets {
+    pub(super) entries: Range<u64>,
+    pub(super) width: usize,
 }
 
-fn descend_blocking(
+// The tables of every track of a `moov` atom's body, in file order; `None` when
+// an atom on the way cannot be read, or a table does not hold the entries it
+// states or is longer than any song's.
+pub(super) fn chunk_offsets_blocking(
     file: &mut File,
-    found: &[Range<u64>],
-    kind: [u8; 4],
-) -> io::Result<Option<Vec<Range<u64>>>> {
-    found.iter().try_fold(Some(Vec::new()), |deeper, within| {
-        atoms_blocking(file, within).map(|atoms| {
-            deeper.zip(atoms).map(|(mut deeper, atoms)| {
-                deeper.extend(
-                    atoms
-                        .into_iter()
-                        .filter(|atom| atom.kind == kind)
-                        .map(|atom| atom.body),
-                );
-                deeper
-            })
-        })
-    })
+    movie: &Range<u64>,
+) -> io::Result<Option<Vec<ChunkOffsets>>> {
+    let mut within = vec![movie.clone()];
+    for kind in MP4_SAMPLE_TABLE_PATH {
+        match children_blocking(file, &within)? {
+            Some(atoms) => {
+                within = atoms
+                    .into_iter()
+                    .filter(|atom| atom.kind == *kind)
+                    .map(|atom| atom.body)
+                    .collect();
+            }
+            None => return Ok(None),
+        }
+    }
+    let Some(atoms) = children_blocking(file, &within)? else {
+        return Ok(None);
+    };
+    let mut tables = Vec::new();
+    for atom in atoms {
+        let width = match &atom.kind {
+            MP4_CHUNK_OFFSETS => MP4_CHUNK_OFFSET_BYTES,
+            MP4_LARGE_CHUNK_OFFSETS => MP4_LARGE_CHUNK_OFFSET_BYTES,
+            _ => continue,
+        };
+        match entries_blocking(file, &atom.body, width)? {
+            Some(entries) => tables.push(ChunkOffsets { entries, width }),
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(tables))
 }
 
-fn table_offsets_blocking(file: &mut File, table: &Range<u64>) -> io::Result<Option<Vec<u64>>> {
-    let offset_tables = atoms_blocking(file, table)?.map(|atoms| {
-        atoms
-            .into_iter()
-            .filter_map(|atom| match &atom.kind {
-                MP4_CHUNK_OFFSETS => Some((atom.body, MP4_CHUNK_OFFSET_BYTES)),
-                MP4_LARGE_CHUNK_OFFSETS => Some((atom.body, MP4_LARGE_CHUNK_OFFSET_BYTES)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    });
-    offset_tables.map_or(Ok(None), |offset_tables| {
-        offset_tables
-            .into_iter()
-            .try_fold(Some(Vec::new()), |offsets, (body, width)| {
-                read_at_blocking(file, body.start, body.end.strict_sub(body.start)).map(|entries| {
-                    let listed = entries
-                        .get(MP4_OFFSETS_AT..)
-                        .filter(|listed| listed.len() % width == 0)
-                        .map(|listed| listed.chunks(width).map(big_endian).collect::<Vec<_>>());
-                    offsets.zip(listed).map(|(mut offsets, listed)| {
-                        offsets.extend(listed);
-                        offsets
-                    })
-                })
-            })
-    })
+// The atoms inside all of `parents`, no more of them than one level holds.
+fn children_blocking(file: &mut File, parents: &[Range<u64>]) -> io::Result<Option<Vec<Atom>>> {
+    let mut children = Vec::new();
+    for parent in parents {
+        match atoms_blocking(file, parent)? {
+            Some(atoms) if children.len().strict_add(atoms.len()) <= MP4_MAX_ATOMS_PER_LEVEL => {
+                children.extend(atoms);
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some(children))
+}
+
+fn entries_blocking(
+    file: &mut File,
+    table: &Range<u64>,
+    width: usize,
+) -> io::Result<Option<Range<u64>>> {
+    let Some(start) = table
+        .start
+        .checked_add(MP4_OFFSETS_AT)
+        .filter(|start| *start <= table.end)
+    else {
+        return Ok(None);
+    };
+    let count = read_at_blocking(
+        file,
+        table.start.strict_add(MP4_OFFSET_COUNT_AT),
+        MP4_OFFSET_COUNT_BYTES,
+    )?;
+    let stated = u64::try_from(width)
+        .ok()
+        .and_then(|width| big_endian(&count).checked_mul(width));
+    let len = table.end.strict_sub(start);
+    Ok((stated == Some(len) && len <= MP4_MAX_OFFSETS_BYTES).then_some(start..table.end))
 }
 
 // Each chunk offset must have moved with the media data, which a tag write
@@ -496,21 +587,74 @@ fn mp4_offsets_follow_blocking(
     copy: &mut File,
     shift: i128,
 ) -> io::Result<bool> {
-    let before = mp4_chunk_offsets_blocking(source)?;
-    let after = mp4_chunk_offsets_blocking(copy)?;
-    Ok(before.zip(after).is_some_and(|(before, after)| {
-        before.len() == after.len()
-            && before
-                .iter()
-                .zip(&after)
-                .all(|(before, after)| i128::from(*after) - i128::from(*before) == shift)
-    }))
+    let (Some(before), Some(after)) = (
+        mp4_chunk_offsets_blocking(source)?,
+        mp4_chunk_offsets_blocking(copy)?,
+    ) else {
+        return Ok(false);
+    };
+    if before.len() != after.len() {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(&after) {
+        let (left, right) = (
+            offsets_blocking(source, before)?,
+            offsets_blocking(copy, after)?,
+        );
+        let follow = left.len().checked_mul(after.width) == right.len().checked_mul(before.width)
+            && left
+                .chunks(before.width)
+                .zip(right.chunks(after.width))
+                .all(|(before, after)| {
+                    i128::from(big_endian(after)) - i128::from(big_endian(before)) == shift
+                });
+        if !follow {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn read_at_blocking(file: &mut File, at: u64, len: u64) -> io::Result<Vec<u8>> {
+fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<ChunkOffsets>>> {
+    let whole = 0..file.metadata()?.len();
+    let movie = atoms_blocking(file, &whole)?
+        .and_then(|atoms| atoms.into_iter().find(|atom| atom.kind == *MP4_MOVIE));
+    movie.map_or(Ok(None), |movie| chunk_offsets_blocking(file, &movie.body))
+}
+
+fn offsets_blocking(file: &mut File, table: &ChunkOffsets) -> io::Result<Vec<u8>> {
+    read_at_blocking(
+        file,
+        table.entries.start,
+        table.entries.end.strict_sub(table.entries.start),
+    )
+}
+
+// Where the zeros at the start of `within` end.
+pub(super) fn zeros_end_blocking<S>(source: &mut S, within: &Range<u64>) -> io::Result<u64>
+where
+    S: Read + Seek,
+{
+    let mut at = within.start;
+    while at < within.end {
+        let len = within.end.strict_sub(at).min(ZEROS_READ_BYTES);
+        let bytes = read_at_blocking(source, at, len)?;
+        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
+        at = at.strict_add(u64::try_from(zeros).unwrap_or(len));
+        if zeros < bytes.len() {
+            break;
+        }
+    }
+    Ok(at)
+}
+
+pub(super) fn read_at_blocking<S>(source: &mut S, at: u64, len: u64) -> io::Result<Vec<u8>>
+where
+    S: Read + Seek,
+{
     let mut bytes = Vec::new();
-    file.seek(SeekFrom::Start(at))?;
-    file.by_ref().take(len).read_to_end(&mut bytes)?;
+    source.seek(SeekFrom::Start(at))?;
+    source.by_ref().take(len).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).ok() == Some(len) {
         Ok(bytes)
     } else {
@@ -520,6 +664,7 @@ fn read_at_blocking(file: &mut File, at: u64, len: u64) -> io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod test {
+    use cider_test_support::media_files;
     use lofty::config::WriteOptions;
     use lofty::prelude::{Accessor as _, TagExt as _};
     use lofty::tag::{ItemKey, Tag, TagType};
@@ -601,6 +746,53 @@ mod test {
                 Err(RetagError::AudioChanged)
             ),
             "a metadata block longer than the file is refused",
+        );
+    }
+
+    #[test]
+    fn chunk_offsets_that_stay_behind_the_media_data_fail_the_check() {
+        let dir = TempDir::new().expect("tempdir");
+        let source = dir.path().join("01.m4a");
+        let copy = dir.path().join("copy.m4a");
+        let song = audio_fixtures::minimal_m4a(&[b"first chunk", b"second chunk"], false);
+        let media = atom(b"mdat", b"first chunksecond chunk");
+        let before = &song[..song.len() - media.len()];
+        std::fs::write(&source, &song).expect("m4a");
+        std::fs::write(&copy, [before, &atom(b"free", b""), &media].concat()).expect("copy");
+
+        assert!(
+            matches!(
+                verify_audio_blocking(&source, &copy),
+                Err(RetagError::AudioChanged)
+            ),
+            "the media data moved and the offsets did not follow",
+        );
+    }
+
+    #[test]
+    fn audio_behind_two_id3v2_tags_is_found_whatever_they_hold() {
+        let dir = TempDir::new().expect("tempdir");
+        let tag = |len: u8| {
+            [
+                b"ID3\x04\0\0\0\0\0".as_slice(),
+                &[len],
+                &vec![0; len.into()],
+            ]
+            .concat()
+        };
+        let written = |name: &str, tags: &[u8]| {
+            let path = dir.path().join(name);
+            let song = [tags, &media_files::bare_mp3()].concat();
+            std::fs::write(&path, song).expect("mp3");
+            path
+        };
+        let source = written("01.mp3", &[tag(20), tag(30)].concat());
+        let copy = written("copy.mp3", &[tag(90), tag(10)].concat());
+
+        assert_eq!(
+            Ok(()),
+            verify_audio_blocking(&source, &copy).map_err(|err| err.to_string()),
+            "the frames begin behind the last of the tags",
         );
     }
 

@@ -436,12 +436,7 @@ impl Merging<'_> {
                 .as_ref()
                 == Some(home);
             if !in_home {
-                let naming = Naming::new(
-                    file.path(),
-                    file.track(),
-                    file.track_artist(),
-                    file.title_as_written(),
-                );
+                let naming = Naming::new(file.path(), file.track(), file.tags());
                 *to = placing.target(&naming, &[], replaced).await?;
             }
         }

@@ -233,7 +233,7 @@ async fn landing<'set>(
     };
     let placed_before = placed_before(storage, at.path(), source).await?;
     let retag = placement
-        .retag(&Naming::new(source, track, track_artist, true))
+        .retag(&Naming::of_the_track(source, track, track_artist))
         .await
         .map_err(Refusal::ProbeFormat)?;
     Ok(Landing {

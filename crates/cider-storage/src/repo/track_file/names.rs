@@ -29,7 +29,8 @@ impl NamesMark {
     }
 }
 
-/// A recorded file looked at with the names of `mark`, as large as it is now.
+/// A recorded file as large as it is now, looked at with the names of `mark`;
+/// `None` keeps it due another look.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NamedFile {
     /// The `track_files` row.
@@ -37,7 +38,7 @@ pub struct NamedFile {
     /// The path the caller read in that row.
     pub path: String,
     pub size_bytes: u64,
-    pub mark: NamesMark,
+    pub mark: Option<NamesMark>,
 }
 
 impl TrackFileRepo<'_> {
@@ -75,7 +76,7 @@ impl TrackFileRepo<'_> {
         let mut tx = self.pool.begin_immediate().await?;
         for file in files {
             let size_bytes = u64_to_i64(file.size_bytes)?;
-            let mark = file.mark.0.as_slice();
+            let mark = file.mark.as_ref().map(|mark| mark.0.as_slice());
             sqlx::query!(
                 "UPDATE track_files SET size_bytes = ?1, names_mark = ?2
                  WHERE id = ?3 AND path = ?4",
