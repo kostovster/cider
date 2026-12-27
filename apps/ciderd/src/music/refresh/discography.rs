@@ -187,14 +187,14 @@ async fn add_new(
 
 // An artist's new album is monitored when its metadata profile allows
 // the album's type and the album came out no earlier than the year the artist
-// was added. MusicBrainz gives the year only; an album with none counts as new.
+// was added; an album with no date counts as new.
 fn monitored_on_arrival(
     artist: &DueDiscography,
     profile: Option<&MetadataProfile>,
     album: &AlbumMetadata,
 ) -> bool {
     profile.is_some_and(|profile| profile.allowed_release_types.contains(&album.release_type))
-        && album.year.is_none_or(|year| {
-            i32::from(artist.added_at.to_zoned(TimeZone::UTC).year()) <= i32::from(year)
+        && album.first_release.is_none_or(|released| {
+            i32::from(artist.added_at.to_zoned(TimeZone::UTC).year()) <= i32::from(released.year())
         })
 }

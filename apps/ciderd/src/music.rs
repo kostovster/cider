@@ -14,8 +14,6 @@
 //! `None` provider → the music surface stays unwired (the composition root leaves
 //! the ports `None`), so the routes / tools fail closed.
 
-use jiff::civil;
-use jiff::tz::TimeZone;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,7 +33,7 @@ use cider_api::time;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
-    QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind,
+    PartialDate, QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind,
 };
 use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
@@ -1347,18 +1345,9 @@ fn new_album(artist_id: i64, album: AlbumMetadata, monitored: bool) -> NewAlbum 
         mb_id: Some(album.mb_id),
         title: album.title,
         release_type: album.release_type,
-        released_at: album.year.and_then(year_to_datetime),
+        released_at: album.first_release.map(PartialDate::first_day),
         monitored,
     }
-}
-
-// MusicBrainz release groups carry only a year on this transfer type; the precise release date is not modelled, so the first of the year is the stable representative.
-fn year_to_datetime(year: u16) -> Option<Timestamp> {
-    i16::try_from(year)
-        .ok()
-        .and_then(|year| civil::Date::new(year, 1, 1).ok())
-        .and_then(|date| date.to_zoned(TimeZone::UTC).ok())
-        .map(|date| date.timestamp())
 }
 
 // Here, not in the API layer: only the composition root may name cider-metadata.

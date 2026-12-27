@@ -128,7 +128,6 @@ pub struct ArtistMetadata {
 /// Keyed on the release-group MBID (the stable album identity across its
 /// individual releases).
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AlbumMetadata {
     /// MusicBrainz release-group identifier.
     pub mb_id: MbId,
@@ -136,9 +135,8 @@ pub struct AlbumMetadata {
     pub title: String,
     /// The release kind mapped from the MusicBrainz primary/secondary types.
     pub release_type: ReleaseType,
-    /// First-release year, parsed from a possibly partial MusicBrainz date
-    /// (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`), when the provider knows one.
-    pub year: Option<u16>,
+    /// When it first came out or is to come out, when the provider knows.
+    pub first_release: Option<PartialDate>,
 }
 
 /// A track-level metadata record — one track of a release.
@@ -303,18 +301,12 @@ mod test {
         );
     }
 
-    // `AlbumMetadata` / `ArtistMetadata` / `ReleaseType` and the release-group
-    // mbid are exercised only by the serde round-trip tests below, so they are
-    // gated on the same feature — without it the no-features `cargo test`
-    // reports them as unused (`-D unused`).
+    // Only the serde round-trip tests below read it, so a build without the
+    // feature would report it as unused.
     #[cfg(feature = "serde")]
-    use super::{AlbumMetadata, ArtistMetadata};
-    #[cfg(feature = "serde")]
-    use crate::ReleaseType;
+    use super::ArtistMetadata;
 
     const ARTIST_MBID: &str = "a74b1b7f-71a5-4011-9441-d0b5e4122711";
-    #[cfg(feature = "serde")]
-    const RG_MBID: &str = "b1392450-e666-3926-a536-22c65f834433";
     const RECORDING_MBID: &str = "f970f1e0-0be9-4fa8-9f3d-6a8d9c3f8e2a";
     const VOLTAGE_MBID: &str = "cabad801-2306-46e0-a01d-dc1fd030f1d9";
     const SHY_FX_MBID: &str = "ee459bd7-9768-4cc2-9452-a09700c4aeaa";
@@ -423,20 +415,6 @@ mod test {
         let json = serde_json::to_string(&artist).expect("serialize");
         let back: ArtistMetadata = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(artist, back);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn album_metadata_serde_round_trips_with_release_type() {
-        let album = AlbumMetadata {
-            mb_id: mbid(RG_MBID),
-            title: "OK Computer".to_owned(),
-            release_type: ReleaseType::Album,
-            year: Some(1997),
-        };
-        let json = serde_json::to_string(&album).expect("serialize");
-        let back: AlbumMetadata = serde_json::from_str(&json).expect("deserialize");
-        assert_eq!(album, back);
     }
 
     #[cfg(feature = "serde")]

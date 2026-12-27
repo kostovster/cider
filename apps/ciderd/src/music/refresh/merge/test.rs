@@ -281,7 +281,7 @@ async fn the_removed_group_is_recorded_so_the_weekly_refresh_skips_it() {
         mb_id: mbid(rg),
         title: title.to_owned(),
         release_type: ReleaseType::Single,
-        year: None,
+        first_release: None,
     };
     let provider = FakeMusicMetadataProvider::new().with_release_groups(
         &mbid(ARTIST_MB),

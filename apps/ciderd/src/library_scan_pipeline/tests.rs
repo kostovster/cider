@@ -22,8 +22,8 @@ use cider_common::base_url::BaseUrl;
 use cider_common::error::CiderError;
 use cider_core::{
     Album, AlbumCredit, AlbumEdition, AlbumMetadata, AlbumMetadataSearchResult, Artist,
-    ArtistMetadata, CandidateRef, CreditedArtist, EpisodeDetail, MbId, MediaType, ReleaseType,
-    SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId, Track, TrackMetadata, TvdbId,
+    ArtistMetadata, CandidateRef, CreditedArtist, EpisodeDetail, MbId, MediaType, PartialDate,
+    ReleaseType, SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId, Track, TrackMetadata, TvdbId,
 };
 use cider_events::{
     BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher, NoopLibraryPublisher,
@@ -746,7 +746,7 @@ fn album_record(mb_id: &str, title: &str, year: u16) -> AlbumMetadata {
         mb_id: mbid(mb_id),
         title: title.to_owned(),
         release_type: ReleaseType::Album,
-        year: Some(year),
+        first_release: PartialDate::parse(&year.to_string()),
     }
 }
 

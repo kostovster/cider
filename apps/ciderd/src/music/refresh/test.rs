@@ -7,8 +7,8 @@ use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{
-    AlbumEdition, AlbumMetadata, ArtistMetadata, EditionExtra, MbId, MediaType, QualityTier,
-    ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID,
+    AlbumEdition, AlbumMetadata, ArtistMetadata, EditionExtra, MbId, MediaType, PartialDate,
+    QualityTier, ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID,
 };
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
@@ -210,7 +210,7 @@ fn provider_with_album_tracks(rg: &str, tracks: Vec<TrackMetadata>) -> FakeMusic
                 mb_id: mbid(rg),
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1977),
+                first_release: PartialDate::parse("1977"),
             }],
         )
         .with_tracks(&mbid(rg), tracks)
@@ -301,13 +301,13 @@ async fn an_artists_new_album_joins_the_library_monitored() {
                     mb_id: mbid(ALBUM_RG),
                     title: "Animals".to_owned(),
                     release_type: ReleaseType::Album,
-                    year: Some(1977),
+                    first_release: PartialDate::parse("1977"),
                 },
                 AlbumMetadata {
                     mb_id: mbid(NEW_RG),
                     title: "A New Album".to_owned(),
                     release_type: ReleaseType::Album,
-                    year: Some(2026),
+                    first_release: PartialDate::parse("2026"),
                 },
             ],
         );
@@ -351,19 +351,19 @@ fn discography_with_new_releases() -> FakeMusicMetadataProvider {
                 mb_id: mbid(ALBUM_RG),
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1977),
+                first_release: PartialDate::parse("1977"),
             },
             AlbumMetadata {
                 mb_id: mbid(NEW_ALBUM_RG),
                 title: "A New Album".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(2026),
+                first_release: PartialDate::parse("2026"),
             },
             AlbumMetadata {
                 mb_id: mbid(NEW_SINGLE_RG),
                 title: "A New Single".to_owned(),
                 release_type: ReleaseType::Single,
-                year: Some(2026),
+                first_release: PartialDate::parse("2026"),
             },
         ],
     )
@@ -537,7 +537,7 @@ fn discography_without_the_bootleg() -> FakeMusicMetadataProvider {
             mb_id: mbid(ALBUM_RG),
             title: "Animals".to_owned(),
             release_type: ReleaseType::Album,
-            year: Some(1977),
+            first_release: PartialDate::parse("1977"),
         }],
     )
 }
@@ -818,13 +818,13 @@ fn two_album_discography() -> FakeMusicMetadataProvider {
                 mb_id: mbid(ALBUM_RG),
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1977),
+                first_release: PartialDate::parse("1977"),
             },
             AlbumMetadata {
                 mb_id: mbid(ALBUM_RG_2),
                 title: "Wish You Were Here".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(2026),
+                first_release: PartialDate::parse("2026"),
             },
         ],
     )
@@ -881,19 +881,19 @@ async fn an_artists_old_or_unwanted_new_album_joins_the_library_unmonitored() {
                     mb_id: mbid(ALBUM_RG),
                     title: "Animals".to_owned(),
                     release_type: ReleaseType::Album,
-                    year: Some(1977),
+                    first_release: PartialDate::parse("1977"),
                 },
                 AlbumMetadata {
                     mb_id: mbid(OLD_RG),
                     title: "Before the Add".to_owned(),
                     release_type: ReleaseType::Album,
-                    year: Some(1969),
+                    first_release: PartialDate::parse("1969"),
                 },
                 AlbumMetadata {
                     mb_id: mbid(OTHER_RG),
                     title: "Not Wanted".to_owned(),
                     release_type: ReleaseType::Other,
-                    year: Some(2026),
+                    first_release: PartialDate::parse("2026"),
                 },
             ],
         );
@@ -1093,7 +1093,7 @@ async fn a_release_group_another_artist_holds_stays_with_that_artist() {
                 mb_id: mbid(ALBUM_RG_2),
                 title: "The Wall".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(2026),
+                first_release: PartialDate::parse("2026"),
             }],
         );
 
