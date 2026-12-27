@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -20,10 +20,11 @@ const RECHECK_DAYS: i32 = 7;
 
 /// Re-read the release groups of the artists whose check is a week old or
 /// never ran, whether or not any of their albums is monitored, a few per call,
-/// mark each of an artist's albums as listed or left out by what was read, and
-/// add each group the library neither holds nor had deleted as an album,
-/// telling `library` of each artist that gained one; nothing is removed.
-/// Various Artists is only stamped as checked.
+/// mark each of an artist's albums as listed or left out by what was read,
+/// store the release date it gives for one, and add each group the library
+/// neither holds nor had deleted as an album, telling `library` of each artist
+/// that gained an album or had one's date changed; nothing is removed. Various
+/// Artists is only stamped as checked.
 pub async fn recheck_due(
     storage: &Storage,
     provider: &dyn MusicMetadataProviderCore,
@@ -81,6 +82,12 @@ async fn recheck(
     }
 }
 
+struct Noted {
+    // Marked as listed or left out anew.
+    marked: u64,
+    dated: u64,
+}
+
 // Only a list the provider read whole marks the artist's albums, so a refusal never marks every album left out.
 async fn note_add_and_stamp(
     storage: &Storage,
@@ -89,20 +96,53 @@ async fn note_add_and_stamp(
     release_groups: Vec<AlbumMetadata>,
     now: Timestamp,
 ) -> TickMetrics {
+    match note(storage, artist, &release_groups).await {
+        Ok(noted) => {
+            let added = add_and_stamp(storage, library, artist, release_groups, now).await;
+            // An artist that gained an album was told of already.
+            if 0 < noted.dated && added.albums_added == 0 {
+                super::tell(library, artist.id);
+            }
+            TickMetrics {
+                albums_noted: noted.marked,
+                ..added
+            }
+        }
+        Err(err) => {
+            tracing::warn!(artist_id = artist.id, error = %err, "music discography re-check could not note what the artist's discography says of its albums; a later tick retries");
+            TickMetrics::recheck_failure()
+        }
+    }
+}
+
+async fn note(
+    storage: &Storage,
+    artist: &DueDiscography,
+    release_groups: &[AlbumMetadata],
+) -> Result<Noted, StorageError> {
     let listed: Vec<MbId> = release_groups
         .iter()
         .map(|album| album.mb_id.clone())
         .collect();
-    match storage.albums().note_discography(artist.id, &listed).await {
-        Ok(albums_noted) => TickMetrics {
-            albums_noted,
-            ..add_and_stamp(storage, library, artist, release_groups, now).await
-        },
-        Err(err) => {
-            tracing::warn!(artist_id = artist.id, error = %err, "music discography re-check could not mark which albums the artist's discography leaves out; a later tick retries");
-            TickMetrics::recheck_failure()
-        }
+    let dates: BTreeMap<MbId, Timestamp> = release_groups
+        .iter()
+        .filter_map(|album| {
+            album
+                .first_release
+                .map(|released| (album.mb_id.clone(), released.first_day()))
+        })
+        .collect();
+    let albums = storage.albums();
+    let marked = albums.note_discography(artist.id, &listed).await?;
+    let dated = albums.note_release_dates(artist.id, &dates).await?;
+    if 0 < dated {
+        tracing::info!(
+            artist_id = artist.id,
+            albums = dated,
+            "music discography re-check stored other release dates",
+        );
     }
+    Ok(Noted { marked, dated })
 }
 
 async fn add_and_stamp(

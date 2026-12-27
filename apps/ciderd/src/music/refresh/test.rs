@@ -529,6 +529,171 @@ async fn the_recheck_adds_no_release_group_the_artist_page_leaves_out() {
     );
 }
 
+const OTHER_ARTIST_MBID: &str = "83d91898-7763-47d7-b03b-b92132375c48";
+const POSTPONED_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000d1";
+const DATELESS_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000d2";
+const NO_DATE_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000d3";
+const ANOTHER_ARTISTS_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000d4";
+
+fn day(date: &str) -> Timestamp {
+    format!("{date}T00:00:00Z")
+        .parse()
+        .expect("the day's first instant")
+}
+
+// Its page lists the seeded artist's albums, and one another artist's album holds.
+async fn dated_discography() -> MockServer {
+    let groups: Vec<Value> = [
+        (ALBUM_RG, serde_json::json!("2027-01-08")),
+        (POSTPONED_RG, serde_json::json!("2027-03")),
+        (DATELESS_RG, Value::Null),
+        (NO_DATE_RG, serde_json::json!("????-05-01")),
+        (ANOTHER_ARTISTS_RG, serde_json::json!("2027-02-02")),
+    ]
+    .into_iter()
+    .map(|(id, date)| {
+        serde_json::json!({
+            "id": id,
+            "title": "An Album",
+            "primary-type": "Album",
+            "first-release-date": date,
+        })
+    })
+    .collect();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/ws/2/release-group"))
+        .and(query_param("artist", ARTIST_MBID))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "release-group-count": groups.len(), "release-groups": groups }),
+        ))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn seed_dated_album(
+    storage: &Storage,
+    artist_id: i64,
+    release_group: Option<&str>,
+    released: &str,
+) -> i64 {
+    storage
+        .albums()
+        .create(&NewAlbum {
+            artist_id,
+            mb_id: release_group.map(mbid),
+            title: "An Album".to_owned(),
+            release_type: ReleaseType::Album,
+            released_at: Some(day(released)),
+            monitored: true,
+        })
+        .await
+        .expect("album")
+        .id
+}
+
+async fn release_days(storage: &Storage, album_ids: &[i64]) -> Vec<Option<Timestamp>> {
+    let mut days = Vec::new();
+    for &id in album_ids {
+        days.push(
+            storage
+                .albums()
+                .by_id(id)
+                .await
+                .expect("read the album")
+                .expect("the album exists")
+                .released_at,
+        );
+    }
+    days
+}
+
+#[tokio::test]
+async fn the_recheck_stores_the_dates_musicbrainz_knows_and_keeps_the_others() {
+    const BEFORE: &str = "2027-01-01";
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artists = seed_candidates(&storage, &[ARTIST_MBID, OTHER_ARTIST_MBID]).await;
+    let mut albums = Vec::new();
+    for (artist_id, release_group, released) in [
+        (artists[0], Some(ALBUM_RG), BEFORE),
+        (artists[0], Some(POSTPONED_RG), "2026-12-18"),
+        (artists[0], Some(DATELESS_RG), "2019-05-01"),
+        (artists[0], Some(NO_DATE_RG), "2018-01-01"),
+        (artists[0], None, BEFORE),
+        (artists[1], Some(ANOTHER_ARTISTS_RG), BEFORE),
+    ] {
+        albums.push(seed_dated_album(&storage, artist_id, release_group, released).await);
+    }
+    // Only the first artist is due, so what happens to the other's album is its doing.
+    storage
+        .artists()
+        .mark_discography_checked(artists[1], MISSED_AT)
+        .await
+        .expect("the other artist was just checked");
+    let musicbrainz = dated_discography().await;
+
+    super::discography::recheck_due(
+        &storage,
+        &musicbrainz_at(&musicbrainz),
+        &NoopLibraryPublisher,
+        MISSED_AT,
+    )
+    .await;
+
+    assert_eq!(
+        [
+            "2027-01-08",
+            "2027-03-01",
+            "2019-05-01",
+            "2018-01-01",
+            BEFORE,
+            BEFORE
+        ]
+        .map(|date| Some(day(date)))
+        .to_vec(),
+        release_days(&storage, &albums).await,
+        "a stored year becomes the day MusicBrainz knows and a postponed album takes its new \
+             month, into the next year; an album listed with no date, one with no release group \
+             and another artist's keep theirs",
+    );
+}
+
+#[tokio::test]
+async fn a_recheck_that_moves_a_release_day_tells_open_pages_and_the_next_one_no_one() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let artist_id = seed_candidates(&storage, &[ARTIST_MBID]).await[0];
+    for release_group in [
+        ALBUM_RG,
+        POSTPONED_RG,
+        DATELESS_RG,
+        NO_DATE_RG,
+        ANOTHER_ARTISTS_RG,
+    ] {
+        seed_dated_album(&storage, artist_id, Some(release_group), "2027-01-01").await;
+    }
+    let server = dated_discography().await;
+    let musicbrainz = musicbrainz_at(&server);
+    let (moving, settled) = (RecordingLibrary::default(), RecordingLibrary::default());
+
+    super::discography::recheck_due(&storage, &musicbrainz, &moving, MISSED_AT).await;
+    super::discography::recheck_due(&storage, &musicbrainz, &settled, NEXT_WEEK).await;
+
+    assert_eq!(
+        (
+            vec![LibraryChange::new(
+                MediaType::Music,
+                LibraryChangeAction::Changed,
+                artist_id
+            )],
+            Vec::<LibraryChange>::new(),
+        ),
+        (moving.told(), settled.told()),
+        "the artist's pages read again once its albums' days moved, and not when a week later \
+             MusicBrainz says the same",
+    );
+}
+
 // The artist page lists the held album alone.
 fn discography_without_the_bootleg() -> FakeMusicMetadataProvider {
     provider_with_album_tracks(ALBUM_RG, vec![track(1, 1, "A")]).with_release_groups(
@@ -1048,7 +1213,6 @@ async fn a_provider_failure_leaves_the_artist_due() {
 
 #[tokio::test]
 async fn a_release_group_another_artist_holds_stays_with_that_artist() {
-    const OTHER_ARTIST_MBID: &str = "83d91898-7763-47d7-b03b-b92132375c48";
     let TestStorage { storage, dir: _dir } = storage().await;
     let album_ids = seed_artist(&storage, &[(ALBUM_RG, true)]).await;
     let artist = storage
