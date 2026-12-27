@@ -2,6 +2,7 @@
 //! each written back in its own version.
 
 use std::fs::File;
+use std::io::{Cursor, Read, Seek};
 use std::ops::Range;
 
 use lofty::tag::{ItemKey, TagType};
@@ -9,11 +10,11 @@ use lofty::tag::{ItemKey, TagType};
 use crate::music::parse::MusicTags;
 use crate::music::payload;
 
-use super::edit::{Edit, Splice};
+use super::edit::{self, Edit, Piece, Splice};
 use super::head::{self, Head, Spellings};
 use super::{RetagError, TitleTags};
 
-const HEADER_BYTES: usize = 10;
+const HEADER_BYTES: u64 = 10;
 const MAGIC: &[u8] = b"ID3";
 const VERSION_AT: usize = 3;
 const FLAGS_AT: usize = 5;
@@ -28,8 +29,17 @@ const SYNCHSAFE_BITS: u32 = 7;
 const SYNCHSAFE_HIGH: u8 = 0x80;
 const MAX_SYNCHSAFE: usize = 0x0FFF_FFFF;
 const SIZE_BYTES: usize = 4;
+const EXTENDED_SIZE_BYTES: u64 = 4;
 // Room for the next change of a tag that had too little left.
-const NEW_PADDING_BYTES: usize = 1024;
+const NEW_PADDING_BYTES: u64 = 1024;
+// What a stranger's song may make cider hold in memory: a name is far shorter
+// than the longest field read, a song has far fewer frames, and only a tag that
+// has to be undone is read whole.
+const MAX_FIELD_BYTES: u64 = 1024 * 1024;
+const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_UNDONE_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_FRAMES: usize = 10_000;
+const TOO_LONG: RetagError = RetagError::Layout("more than an ID3v2 tag of a song holds");
 const MUSICBRAINZ: &[u8] = b"http://musicbrainz.org";
 const UNIQUE_FILE_ID: &str = "UFID";
 const USER_TEXT: &str = "TXXX";
@@ -65,6 +75,29 @@ const V2_2_IDS: [(&str, &[u8]); 17] = [
     ("TORY", b"TOR"),
     ("UFID", b"UFI"),
 ];
+const OWN_IDS: [&str; 21] = [
+    "TALB",
+    "TPE2",
+    "TIT2",
+    "TRCK",
+    "TPOS",
+    "TDRC",
+    "TYER",
+    "TDAT",
+    "TIME",
+    "TSOA",
+    "TSO2",
+    "TSOT",
+    "TCMP",
+    "TPUB",
+    "TMED",
+    "TDOR",
+    "TORY",
+    "TDRL",
+    "TSST",
+    UNIQUE_FILE_ID,
+    USER_TEXT,
+];
 const V2_2_USER_TEXT: &[u8] = b"TXX";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +123,7 @@ impl Version {
         }
     }
 
-    const fn frame_header_bytes(self) -> usize {
+    const fn frame_header_bytes(self) -> u64 {
         match self {
             Self::V2_2 => 6,
             Self::V2_3 | Self::V2_4 => HEADER_BYTES,
@@ -107,6 +140,13 @@ impl Version {
                 .map(|(_id, short)| *short),
             Self::V2_3 | Self::V2_4 => Some(key.as_bytes()),
         }
+    }
+
+    // Whether cider reads or changes a frame of this id.
+    fn is_own(self, id: &[u8]) -> bool {
+        OWN_IDS
+            .into_iter()
+            .any(|own| self.id(own).is_some_and(|own| own == id))
     }
 
     const fn year(self) -> &'static str {
@@ -128,15 +168,35 @@ enum Sizes {
 struct Frame {
     id: Vec<u8>,
     flags: [u8; 2],
-    body: Vec<u8>,
+    body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Body {
+    // Of a frame that is none of cider's, never read.
+    At(Range<u64>),
+    Read(Vec<u8>),
+}
+
+impl Body {
+    fn len(&self) -> Option<usize> {
+        match self {
+            Self::At(at) => usize::try_from(length(at)).ok(),
+            Self::Read(bytes) => Some(bytes.len()),
+        }
+    }
 }
 
 struct Id3v2 {
     version: Version,
     flags: u8,
     frames: Vec<Frame>,
+    padding: Range<u64>,
     // What lies behind the padding.
-    tail: Vec<u8>,
+    tail: Range<u64>,
+    // The body of a tag unsynchronised as a whole, undone, which the ranges
+    // then lie in instead of the file.
+    undone: Option<Vec<u8>>,
     changed: bool,
 }
 
@@ -155,15 +215,17 @@ impl Id3v2 {
             version: Version::V2_4,
             flags: 0,
             frames: Vec::new(),
-            tail: Vec::new(),
+            padding: 0..0,
+            tail: 0..0,
+            undone: None,
             changed: false,
         }
     }
 
-    fn parse(tag: &[u8]) -> Result<Self, RetagError> {
-        let (header, body) = tag
-            .split_at_checked(HEADER_BYTES)
-            .ok_or(RetagError::Layout("an ID3v2 tag shorter than its header"))?;
+    // Reads the heads of the tag's frames and the bodies of cider's own.
+    fn parse_blocking(file: &mut File, place: &Range<u64>) -> Result<Self, RetagError> {
+        let header =
+            payload::read_at_blocking(file, place.start, HEADER_BYTES).map_err(RetagError::Read)?;
         let version = match header[VERSION_AT] {
             2 => Ok(Version::V2_2),
             3 => Ok(Version::V2_3),
@@ -171,86 +233,134 @@ impl Id3v2 {
             _ => Err(RetagError::Layout("an unknown ID3v2 version")),
         }?;
         let flags = header[FLAGS_AT];
-        let extended = flags & FLAG_EXTENDED != 0;
-        if version == Version::V2_2 && extended {
+        if version == Version::V2_2 && flags & FLAG_EXTENDED != 0 {
             return Err(RetagError::Layout("an ID3v2.2 tag that is packed"));
         }
-        let body = if flags & FLAG_FOOTER != 0 && version == Version::V2_4 {
-            &body[..body.len().saturating_sub(HEADER_BYTES)]
+        let footer = if flags & FLAG_FOOTER == 0 {
+            0
         } else {
-            body
+            HEADER_BYTES
         };
-        let unsynchronised = flags & FLAG_UNSYNCHRONISED != 0;
-        let body = if unsynchronised && version != Version::V2_4 {
-            synchronised(body)
-        } else {
-            body.to_vec()
-        };
-        let frames_at = if extended {
-            extended_header(version, &body)
-        } else {
-            Some(0)
+        let body = place.start.strict_add(HEADER_BYTES)..place.end.strict_sub(footer);
+        if flags & FLAG_UNSYNCHRONISED == 0 || version == Version::V2_4 {
+            return Self::read_blocking(file, version, flags, body);
         }
-        .filter(|at| *at <= body.len())
+        if MAX_UNDONE_BYTES < length(&body) {
+            return Err(TOO_LONG);
+        }
+        let body = payload::read_at_blocking(file, body.start, length(&body))
+            .map(|body| synchronised(&body))
+            .map_err(RetagError::Read)?;
+        let end = u64::try_from(body.len()).map_err(|_err| TOO_LONG)?;
+        let mut undone = Cursor::new(body);
+        Self::read_blocking(&mut undone, version, flags, 0..end).map(|tag| Self {
+            undone: Some(undone.into_inner()),
+            ..tag
+        })
+    }
+
+    fn read_blocking<S>(
+        source: &mut S,
+        version: Version,
+        flags: u8,
+        body: Range<u64>,
+    ) -> Result<Self, RetagError>
+    where
+        S: Read + Seek,
+    {
+        let start = if flags & FLAG_EXTENDED == 0 {
+            Some(body.start)
+        } else {
+            behind_extended_header_blocking(source, version, &body)?
+        }
         .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
-        let (mut frames, tail) = frames(version, &body[frames_at..])
+        let (mut frames, end) = frames_blocking(source, version, &(start..body.end))?
             .ok_or(RetagError::Layout("ID3v2 frames that do not end"))?;
+        read_own_blocking(source, version, &mut frames)?;
         // 2.4 says it of every frame, which stops being true with the first of
         // cider's, so each of the tag's own says it for itself.
-        if unsynchronised && version == Version::V2_4 {
+        if flags & FLAG_UNSYNCHRONISED != 0 && version == Version::V2_4 {
             for frame in &mut frames {
                 frame.flags[1] |= FRAME_UNSYNCHRONISED;
             }
         }
+        let padded =
+            payload::zeros_end_blocking(source, &(end..body.end)).map_err(RetagError::Read)?;
         Ok(Self {
             version,
             flags: flags & !(FLAG_EXTENDED | FLAG_FOOTER | FLAG_UNSYNCHRONISED),
             frames,
-            tail,
+            padding: end..padded,
+            tail: padded..body.end,
+            undone: None,
             changed: false,
         })
     }
 
     // The tag in the `held` bytes it had, or with a little padding.
-    fn to_bytes(&self, held: usize) -> Result<Vec<u8>, RetagError> {
-        const TOO_LONG: RetagError = RetagError::Layout("more than an ID3v2 tag holds");
-        let mut frames = Vec::new();
+    fn pieces(&self, held: u64) -> Result<Vec<Piece>, RetagError> {
+        let mut pieces = Vec::with_capacity(self.frames.len().strict_mul(2));
+        let mut size = length(&self.tail);
         for frame in &self.frames {
-            let size = match self.version {
-                Version::V2_2 => u32::try_from(frame.body.len())
-                    .ok()
-                    .map(u32::to_be_bytes)
-                    .filter(|size| size[0] == 0)
-                    .map(|size| size[1..].to_vec()),
-                Version::V2_3 => u32::try_from(frame.body.len())
-                    .ok()
-                    .map(|size| size.to_be_bytes().to_vec()),
-                Version::V2_4 => to_synchsafe(frame.body.len()).map(|size| size.to_vec()),
-            }
-            .ok_or(TOO_LONG)?;
-            frames.extend_from_slice(&frame.id);
-            frames.extend_from_slice(&size);
-            if self.version != Version::V2_2 {
-                frames.extend_from_slice(&frame.flags);
-            }
-            frames.extend_from_slice(&frame.body);
+            let header = self.frame_header(frame).ok_or(TOO_LONG)?;
+            let body = frame.body.len().ok_or(TOO_LONG)?;
+            size = u64::try_from(header.len().strict_add(body))
+                .ok()
+                .and_then(|frame| size.checked_add(frame))
+                .ok_or(TOO_LONG)?;
+            pieces.push(Piece::New(header));
+            pieces.push(match &frame.body {
+                Body::At(at) => self.kept(at),
+                Body::Read(bytes) => Piece::New(bytes.clone()),
+            });
         }
-        let padding = held
+        let room = held
             .checked_sub(HEADER_BYTES)
-            .and_then(|room| room.checked_sub(frames.len()))
-            .and_then(|room| room.checked_sub(self.tail.len()))
+            .and_then(|room| room.checked_sub(size))
             .unwrap_or(NEW_PADDING_BYTES);
-        let size = to_synchsafe(frames.len().strict_add(padding).strict_add(self.tail.len()))
+        let kept = room.min(length(&self.padding));
+        let added = room.strict_sub(kept).min(MAX_READ_BYTES);
+        pieces.push(Piece::New(zeros(added)?));
+        pieces.push(self.kept(&(self.padding.end.strict_sub(kept)..self.padding.end)));
+        pieces.push(self.kept(&self.tail));
+
+        let size = size
+            .checked_add(kept.strict_add(added))
+            .and_then(|size| usize::try_from(size).ok())
+            .and_then(to_synchsafe)
             .ok_or(TOO_LONG)?;
-        Ok([
-            MAGIC,
-            &[self.version.number(), 0, self.flags],
-            &size,
-            &frames,
-            &vec![0; padding],
-            &self.tail,
-        ]
-        .concat())
+        let header = [MAGIC, &[self.version.number(), 0, self.flags], &size].concat();
+        pieces.insert(0, Piece::New(header));
+        Ok(pieces)
+    }
+
+    fn kept(&self, at: &Range<u64>) -> Piece {
+        self.undone.as_ref().map_or_else(
+            || Piece::Kept(at.clone()),
+            |undone| {
+                let index = |at: u64| usize::try_from(at).unwrap_or(usize::MAX);
+                Piece::New(
+                    undone
+                        .get(index(at.start)..index(at.end))
+                        .unwrap_or_default()
+                        .to_vec(),
+                )
+            },
+        )
+    }
+
+    fn frame_header(&self, frame: &Frame) -> Option<Vec<u8>> {
+        let len = frame.body.len()?;
+        let plain = u32::try_from(len).ok().map(u32::to_be_bytes);
+        match self.version {
+            Version::V2_2 => plain
+                .filter(|size| size[0] == 0)
+                .map(|size| [&frame.id, &size[1..]].concat()),
+            Version::V2_3 => plain.map(|size| [&frame.id, &size[..], &frame.flags].concat()),
+            Version::V2_4 => {
+                to_synchsafe(len).map(|size| [&frame.id, &size[..], &frame.flags].concat())
+            }
+        }
     }
 
     fn field(&self, key: &'static str) -> Option<Field> {
@@ -268,7 +378,7 @@ impl Id3v2 {
     fn holds(&self, frame: &Frame, field: Field) -> bool {
         let is = |key: &'static str| self.version.id(key).is_some_and(|id| frame.id == id);
         match field {
-            Field::Recording => is(UNIQUE_FILE_ID) && recording(&frame.body).is_some(),
+            Field::Recording => is(UNIQUE_FILE_ID) && recording(frame).is_some(),
             Field::Date => [YEAR_OF_V2_3, DATE_OF_V2_4]
                 .into_iter()
                 .chain(BESIDE_THE_YEAR)
@@ -306,7 +416,10 @@ impl Id3v2 {
         const V2_4_STATES_LENGTH: u8 = 0x01;
         let flags = frame.flags[1];
         let has = |flag: u8| flags & flag != 0;
-        let before = |bytes: usize| frame.body.get(bytes..).map(<[u8]>::to_vec);
+        let Body::Read(body) = &frame.body else {
+            return None;
+        };
+        let before = |bytes: usize| body.get(bytes..).map(<[u8]>::to_vec);
         match self.version {
             Version::V2_2 => before(0),
             Version::V2_3 if has(V2_3_PACKED) => None,
@@ -368,7 +481,7 @@ impl Id3v2 {
                 Frame {
                     id: id.to_vec(),
                     flags: [0; 2],
-                    body,
+                    body: Body::Read(body),
                 },
             );
             self.changed = true;
@@ -456,7 +569,7 @@ impl Head for Id3v2 {
                 .iter()
                 .filter(|frame| self.holds(frame, field))
                 .flat_map(|frame| match field {
-                    Field::Recording => recording(&frame.body)
+                    Field::Recording => recording(frame)
                         .into_iter()
                         .map(|id| String::from_utf8_lossy(id).into_owned())
                         .collect(),
@@ -541,8 +654,8 @@ fn first_tag(wanted: &TitleTags, older: MusicTags) -> Result<Edit, RetagError> {
         }
     }
     head::name(wanted, std::slice::from_mut(&mut tag));
-    tag.to_bytes(0)
-        .map(|bytes| Edit::new(vec![Splice { at: 0..0, bytes }]))
+    tag.pieces(0)
+        .map(|pieces| Edit::new(edit::in_place_of(&(0..0), pieces)))
 }
 
 fn rewritten_blocking(
@@ -552,98 +665,184 @@ fn rewritten_blocking(
 ) -> Result<Edit, RetagError> {
     let mut tags = places
         .iter()
-        .map(|place| {
-            payload::read_at_blocking(file, place.start, place.end.strict_sub(place.start))
-                .map_err(RetagError::Read)
-                .and_then(|tag| Id3v2::parse(&tag))
-        })
+        .map(|place| Id3v2::parse_blocking(file, place))
         .collect::<Result<Vec<Id3v2>, RetagError>>()?;
     if head::name(wanted, &mut tags) {
         tags.iter()
             .zip(places)
             .filter(|(tag, _place)| tag.changed)
             .map(|(tag, place)| {
-                let held = usize::try_from(place.end.strict_sub(place.start)).unwrap_or(0);
-                tag.to_bytes(held).map(|bytes| Splice {
-                    at: place.clone(),
-                    bytes,
-                })
+                tag.pieces(length(place))
+                    .map(|pieces| edit::in_place_of(place, pieces))
             })
-            .collect::<Result<Vec<Splice>, RetagError>>()
-            .map(Edit::new)
+            .collect::<Result<Vec<Vec<Splice>>, RetagError>>()
+            .map(|splices| Edit::new(splices.concat()))
     } else {
         Ok(Edit::default())
     }
 }
 
-// Where the frames begin behind an extended header.
-fn extended_header(version: Version, body: &[u8]) -> Option<usize> {
-    let size = body.first_chunk::<SIZE_BYTES>()?;
-    match version {
-        // The size counts itself in 2.4 alone.
-        Version::V2_4 => from_synchsafe(*size).filter(|size| SIZE_BYTES < *size),
-        Version::V2_2 | Version::V2_3 => usize::try_from(u32::from_be_bytes(*size))
-            .ok()?
-            .checked_add(SIZE_BYTES),
+// Where the frames begin behind an extended header; `None` when that lies out
+// of the tag.
+fn behind_extended_header_blocking<S>(
+    source: &mut S,
+    version: Version,
+    body: &Range<u64>,
+) -> Result<Option<u64>, RetagError>
+where
+    S: Read + Seek,
+{
+    if length(body) < EXTENDED_SIZE_BYTES {
+        return Ok(None);
     }
+    let stated = payload::read_at_blocking(source, body.start, EXTENDED_SIZE_BYTES)
+        .map_err(RetagError::Read)?;
+    // The size counts itself in 2.4 alone.
+    let len = stated.first_chunk().and_then(|size| match version {
+        Version::V2_4 => from_synchsafe(*size).filter(|size| EXTENDED_SIZE_BYTES < *size),
+        Version::V2_2 | Version::V2_3 => {
+            u64::from(u32::from_be_bytes(*size)).checked_add(EXTENDED_SIZE_BYTES)
+        }
+    });
+    Ok(len
+        .and_then(|len| body.start.checked_add(len))
+        .filter(|start| *start <= body.end))
 }
 
-// The frames, and what lies behind their padding; `None` for a walk that does
-// not end on padding or on the end. Of a 2.4 tag's two size forms the one whose
-// walk ends counts.
-fn frames(version: Version, body: &[u8]) -> Option<(Vec<Frame>, Vec<u8>)> {
+type Walked = Option<(Vec<Frame>, u64)>;
+
+// The frames and where they end; `None` for a walk that does not end on padding
+// or on the end. Of a 2.4 tag's two size forms the one whose walk ends counts.
+fn frames_blocking<S>(
+    source: &mut S,
+    version: Version,
+    within: &Range<u64>,
+) -> Result<Walked, RetagError>
+where
+    S: Read + Seek,
+{
     match version {
         Version::V2_4 => {
-            walk(version, Sizes::Synchsafe, body).or_else(|| walk(version, Sizes::Plain, body))
+            let walked = walk_blocking(source, version, Sizes::Synchsafe, within)?;
+            if walked.is_some() {
+                Ok(walked)
+            } else {
+                walk_blocking(source, version, Sizes::Plain, within)
+            }
         }
-        Version::V2_2 | Version::V2_3 => walk(version, Sizes::Plain, body),
+        Version::V2_2 | Version::V2_3 => walk_blocking(source, version, Sizes::Plain, within),
     }
 }
 
-fn walk(version: Version, sizes: Sizes, body: &[u8]) -> Option<(Vec<Frame>, Vec<u8>)> {
+fn walk_blocking<S>(
+    source: &mut S,
+    version: Version,
+    sizes: Sizes,
+    within: &Range<u64>,
+) -> Result<Walked, RetagError>
+where
+    S: Read + Seek,
+{
     let mut frames = Vec::new();
-    let mut rest = body;
-    while rest.first().is_some_and(|byte| *byte != 0) {
-        let (header, behind) = rest.split_at_checked(version.frame_header_bytes())?;
-        let (id, header) = header.split_at_checked(version.id_bytes())?;
-        if !id
-            .iter()
-            .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit())
-        {
-            return None;
+    let mut at = within.start;
+    while at < within.end {
+        let left = within.end.strict_sub(at);
+        let header = payload::read_at_blocking(source, at, left.min(version.frame_header_bytes()))
+            .map_err(RetagError::Read)?;
+        if header[0] == 0 {
+            break;
         }
-        let (size, flags) = match (version, header) {
-            (Version::V2_2, [high, middle, low]) => (
-                usize::try_from(u32::from_be_bytes([0, *high, *middle, *low])).ok()?,
-                [0; 2],
-            ),
-            (_, [first, second, third, fourth, status, format]) => {
-                let size = [*first, *second, *third, *fourth];
-                let size = match sizes {
-                    Sizes::Plain => usize::try_from(u32::from_be_bytes(size)).ok()?,
-                    Sizes::Synchsafe => from_synchsafe(size)?,
-                };
-                (size, [*status, *format])
-            }
-            _ => return None,
+        let Some((frame, end)) = frame_at(version, sizes, &header, at)
+            .filter(|(_frame, end)| *end <= within.end && frames.len() < MAX_FRAMES)
+        else {
+            return Ok(None);
         };
-        let (frame, behind) = behind.split_at_checked(size)?;
-        frames.push(Frame {
+        frames.push(frame);
+        at = end;
+    }
+    Ok(Some((frames, at)))
+}
+
+// The frame whose header stands at `at`, and where it ends.
+fn frame_at(version: Version, sizes: Sizes, header: &[u8], at: u64) -> Option<(Frame, u64)> {
+    let (id, rest) = header.split_at_checked(version.id_bytes())?;
+    let (size, flags) = match (version, rest) {
+        (Version::V2_2, [high, middle, low]) => (
+            Some(u64::from(u32::from_be_bytes([0, *high, *middle, *low]))),
+            [0; 2],
+        ),
+        (_, [first, second, third, fourth, status, format]) => {
+            let size = [*first, *second, *third, *fourth];
+            let size = match sizes {
+                Sizes::Plain => Some(u64::from(u32::from_be_bytes(size))),
+                Sizes::Synchsafe => from_synchsafe(size),
+            };
+            (size, [*status, *format])
+        }
+        _ => (None, [0; 2]),
+    };
+    let body = at.checked_add(version.frame_header_bytes())?;
+    let end = body.checked_add(size?)?;
+    let named = id
+        .iter()
+        .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit());
+    named.then(|| {
+        let frame = Frame {
             id: id.to_vec(),
             flags,
-            body: frame.to_vec(),
-        });
-        rest = behind;
-    }
-    let tail = rest
-        .iter()
-        .position(|byte| *byte != 0)
-        .map_or_else(Vec::new, |at| rest[at..].to_vec());
-    Some((frames, tail))
+            body: Body::At(body..end),
+        };
+        (frame, end)
+    })
 }
 
-fn recording(body: &[u8]) -> Option<&[u8]> {
-    body.strip_prefix(MUSICBRAINZ)?.strip_prefix(&[0])
+// A user text too long to be a name stays unread: what it is called says that
+// it is none of cider's.
+fn read_own_blocking<S>(
+    source: &mut S,
+    version: Version,
+    frames: &mut [Frame],
+) -> Result<(), RetagError>
+where
+    S: Read + Seek,
+{
+    let mut read = 0_u64;
+    for frame in frames.iter_mut().filter(|frame| version.is_own(&frame.id)) {
+        let Body::At(at) = &frame.body else {
+            continue;
+        };
+        let len = length(at);
+        if MAX_FIELD_BYTES < len {
+            if version.id(USER_TEXT).is_some_and(|id| frame.id == id) {
+                continue;
+            }
+            return Err(TOO_LONG);
+        }
+        read = read.strict_add(len);
+        if MAX_READ_BYTES < read {
+            return Err(TOO_LONG);
+        }
+        let bytes = payload::read_at_blocking(source, at.start, len).map_err(RetagError::Read)?;
+        frame.body = Body::Read(bytes);
+    }
+    Ok(())
+}
+
+fn recording(frame: &Frame) -> Option<&[u8]> {
+    match &frame.body {
+        Body::Read(body) => body.strip_prefix(MUSICBRAINZ)?.strip_prefix(&[0]),
+        Body::At(_) => None,
+    }
+}
+
+fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
+    usize::try_from(len)
+        .map(|len| vec![0; len])
+        .map_err(|_err| TOO_LONG)
+}
+
+fn length(range: &Range<u64>) -> u64 {
+    range.end.strict_sub(range.start)
 }
 
 fn synchronised(bytes: &[u8]) -> Vec<u8> {
@@ -676,9 +875,9 @@ fn decode(encoding: u8, text: &[u8]) -> String {
     }
 }
 
-fn from_synchsafe(size: [u8; SIZE_BYTES]) -> Option<usize> {
-    size.iter().try_fold(0_usize, |sum, byte| {
-        (byte & SYNCHSAFE_HIGH == 0).then(|| (sum << SYNCHSAFE_BITS) | usize::from(*byte))
+fn from_synchsafe(size: [u8; SIZE_BYTES]) -> Option<u64> {
+    size.iter().try_fold(0_u64, |sum, byte| {
+        (byte & SYNCHSAFE_HIGH == 0).then(|| (sum << SYNCHSAFE_BITS) | u64::from(*byte))
     })
 }
 
