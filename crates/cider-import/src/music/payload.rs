@@ -85,6 +85,20 @@ pub(super) async fn carries_audio_of(copy: &Path, source: &Path) -> Result<bool,
     fs::blocking(copy, move || carries_audio_blocking(&placed, &source)).await
 }
 
+// Whether the file at the name of `source`'s landing is that song, whatever
+// names it carries; two streams that hold no sound are one only byte for byte.
+pub(super) async fn is_landed_as(landed: &Path, source: &Path) -> Result<bool, FileOpError> {
+    let (landed, source) = (landed.to_path_buf(), source.to_path_buf());
+    fs::blocking(&landed.clone(), move || {
+        if holds_audio_blocking(&source) {
+            carries_audio_blocking(&landed, &source)
+        } else {
+            fs::compare::same_bytes_blocking(&landed, &source)
+        }
+    })
+    .await
+}
+
 // Whether `copy` holds `held`'s audio under any tags; a file whose audio holds
 // no byte has no content to share, and one that does not read shares none.
 pub(super) async fn same_payload(copy: &Path, held: &Path) -> Result<bool, FileOpError> {
