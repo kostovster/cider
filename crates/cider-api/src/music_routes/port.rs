@@ -275,7 +275,8 @@ pub trait ArtistLibrary: Send + Sync {
     /// Reconcile one album's track files against its on-disk folders (prune
     /// vanished, add tag-matched, settle copies, ignore unmatched), then, while
     /// the music folders are to be tidied up, give it the folder and names of a
-    /// new download. Contacts no metadata provider.
+    /// new download. While songs are to carry cider's names, the album's get them
+    /// after the answer. Contacts no metadata provider.
     ///
     /// # Errors
     /// Returns [`ImportError::AlbumNotFound`] when absent,
