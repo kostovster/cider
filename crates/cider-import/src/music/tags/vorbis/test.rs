@@ -1,7 +1,9 @@
 use lofty::file::FileType;
 
 use crate::audio_fixtures;
-use crate::music::tags::test::{Part, RELEASE_GROUP, named, put_into_holes, song_tags, title_tags};
+use crate::music::tags::test::{
+    Part, RELEASE_GROUP, grown_with_holes, named, song_tags, title_tags,
+};
 use crate::music::tags::{SongTags, TitleTags};
 
 const OTHER_GROUP: &str = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -291,10 +293,7 @@ fn what_a_flac_makes_cider_hold_is_bounded() {
         let facts = Part::Bytes([b"fLaC\0\0\0\x22", &stream[8..42]].concat());
         let sound = Part::Bytes(stream[42..].to_vec());
         std::iter::once(facts)
-            .chain(blocks.iter().map(|part| match part {
-                Part::Bytes(bytes) => Part::Bytes(bytes.clone()),
-                Part::Hole(len) => Part::Hole(*len),
-            }))
+            .chain(blocks.iter().cloned())
             .chain([sound])
             .collect()
     };
@@ -310,31 +309,33 @@ fn what_a_flac_makes_cider_hold_is_bounded() {
         header(COMMENTS | 0x80, half),
         Part::Hole(half.into()),
     ]);
-    let countless = [&[0; 4][..], &100_001_u32.to_le_bytes(), &vec![0; 400_004]].concat();
-    let countless = opening(&[
-        header(
-            COMMENTS | 0x80,
-            u32::try_from(countless.len()).expect("length"),
-        ),
-        Part::Bytes(countless),
-    ]);
+    let many = |kind: u8, count: u32| {
+        let empty = usize::try_from(count).expect("count").strict_mul(4);
+        let body = [&[0; 4][..], &count.to_le_bytes(), &vec![0; empty]].concat();
+        [
+            header(kind, u32::try_from(body.len()).expect("length")),
+            Part::Bytes(body),
+        ]
+    };
+    let countless = opening(&many(COMMENTS | 0x80, 100_001));
+    let countless_together =
+        opening(&[many(COMMENTS, 60_000), many(COMMENTS | 0x80, 60_000)].concat());
 
-    let put = [&picture, &two_long, &countless]
-        .map(|song| put_into_holes(song, FileType::Flac, &album_only()));
+    let grown = [&picture, &two_long, &countless, &countless_together]
+        .map(|song| grown_with_holes(song, FileType::Flac, &album_only()));
 
+    let over_a_block = "the file's tag cannot be written: comments over the 16 MB a block holds";
+    let too_many = "the file's tag cannot be written: more comments than a song holds";
     assert_eq!(
         [
-            Ok(4 + 9 + 4 + 38 + 27 + 1 + 4 + 1024),
-            Err(
-                "the file's tag cannot be written: comments over the 16 MB a block holds"
-                    .to_owned()
-            ),
-            Err(
-                "the file's tag cannot be written: comments that do not fill their block"
-                    .to_owned()
-            ),
+            Ok((4 + 9 + 4 + 38 + 27) + (4 + 1024)),
+            Err(over_a_block),
+            Err(too_many),
+            Err(too_many),
         ],
-        put,
+        grown
+            .each_ref()
+            .map(|grown| grown.as_ref().copied().map_err(String::as_str)),
         "a picture is never held, and comments only so many",
     );
 }

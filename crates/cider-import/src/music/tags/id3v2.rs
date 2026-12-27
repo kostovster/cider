@@ -26,9 +26,9 @@ const SIZE_BYTES: usize = 4;
 const EXTENDED_SIZE_BYTES: u64 = 4;
 // Room for the next change of a tag that had too little left.
 const NEW_PADDING_BYTES: u64 = 1024;
-// What a stranger's song may make cider hold in memory: a name is far shorter
-// than the longest field read, a song has far fewer frames, and only a tag that
-// has to be undone is read whole.
+// What a stranger's song may make cider hold in memory, all its tags together: a
+// name is far shorter than the longest field read, a song has far fewer frames,
+// and only a tag that has to be undone is read whole.
 const MAX_FIELD_BYTES: u64 = 1024 * 1024;
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_UNDONE_BYTES: u64 = 32 * 1024 * 1024;
@@ -203,6 +203,23 @@ impl Body {
     }
 }
 
+// What one song may still make cider hold.
+struct Left {
+    undone: u64,
+    read: u64,
+    frames: usize,
+}
+
+impl Left {
+    const fn new() -> Self {
+        Self {
+            undone: MAX_UNDONE_BYTES,
+            read: MAX_READ_BYTES,
+            frames: MAX_FRAMES,
+        }
+    }
+}
+
 /// What a frame is to a write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -300,7 +317,11 @@ impl Id3v2 {
     }
 
     // Reads the heads of the tag's frames and the bodies of cider's own.
-    fn parse_blocking(file: &mut File, place: &Id3v2Place) -> Result<Self, RetagError> {
+    fn parse_blocking(
+        file: &mut File,
+        place: &Id3v2Place,
+        left: &mut Left,
+    ) -> Result<Self, RetagError> {
         let version =
             Version::of(place.version).ok_or(RetagError::Layout("an unknown ID3v2 version"))?;
         let (flags, body) = (place.flags, place.body.clone());
@@ -309,11 +330,11 @@ impl Id3v2 {
         }
         if flags & FLAG_UNSYNCHRONISED != 0
             && version != Version::V2_4
-            && let Some(tag) = Self::undone_blocking(file, version, flags, &body)?
+            && let Some(tag) = Self::undone_blocking(file, version, flags, &body, left)?
         {
             return Ok(tag);
         }
-        Self::read_blocking(file, version, flags, body)?.ok_or(DO_NOT_END)
+        Self::read_blocking(file, version, flags, body, left)?.ok_or(DO_NOT_END)
     }
 
     // The tag read from its body with the unsynchronisation undone; `None` when
@@ -323,10 +344,9 @@ impl Id3v2 {
         version: Version,
         flags: u8,
         body: &Range<u64>,
+        left: &mut Left,
     ) -> Result<Option<Self>, RetagError> {
-        if MAX_UNDONE_BYTES < length(body) {
-            return Err(TOO_LONG);
-        }
+        take(&mut left.undone, length(body))?;
         let stands = read_at_blocking(file, body.start, length(body)).map_err(RetagError::Read)?;
         if !is_unsynchronised(&stands) {
             return Ok(None);
@@ -334,7 +354,7 @@ impl Id3v2 {
         let undone = synchronised(&stands);
         let end = u64::try_from(undone.len()).map_err(|_err| TOO_LONG)?;
         let mut undone = Cursor::new(undone);
-        let tag = Self::read_blocking(&mut undone, version, flags, 0..end)?;
+        let tag = Self::read_blocking(&mut undone, version, flags, 0..end, left)?;
         Ok(tag.map(|tag| Self {
             undone: Some(undone.into_inner()),
             ..tag
@@ -347,6 +367,7 @@ impl Id3v2 {
         version: Version,
         flags: u8,
         body: Range<u64>,
+        left: &mut Left,
     ) -> Result<Option<Self>, RetagError>
     where
         S: Read + Seek,
@@ -357,11 +378,13 @@ impl Id3v2 {
             behind_extended_header_blocking(source, version, &body)?
         }
         .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
-        let Some(Walk { mut frames, end }) = frames_blocking(source, version, &(start..body.end))?
+        let Some(Walk { mut frames, end }) =
+            frames_blocking(source, version, &(start..body.end), left.frames)?
         else {
             return Ok(None);
         };
-        read_own_blocking(source, version, &mut frames)?;
+        left.frames = left.frames.strict_sub(frames.len());
+        read_own_blocking(source, version, &mut frames, &mut left.read)?;
         // 2.4 says it of every frame, which stops being true with the first of
         // cider's, so each of the tag's own says it for itself.
         if flags & FLAG_UNSYNCHRONISED != 0 && version == Version::V2_4 {
@@ -396,7 +419,7 @@ impl Id3v2 {
     }
 
     // The tag in the `held` bytes it had, or with a little padding.
-    fn pieces(&self, held: u64) -> Result<Vec<Piece>, RetagError> {
+    fn pieces(&self, held: u64) -> Result<Vec<Piece<'_>>, RetagError> {
         let mut pieces = Vec::with_capacity(self.frames.len().strict_mul(2));
         let mut size = 0_u64;
         for frame in self.names_first() {
@@ -406,10 +429,10 @@ impl Id3v2 {
                 .ok()
                 .and_then(|frame| size.checked_add(frame))
                 .ok_or(TOO_LONG)?;
-            pieces.push(Piece::New(header));
+            pieces.push(Piece::New(header.into()));
             pieces.push(match &frame.body {
-                Body::At(at) => self.kept(at),
-                Body::Read(bytes) => Piece::New(bytes.clone()),
+                Body::At(at) => self.kept(at)?,
+                Body::Read(bytes) => Piece::New(bytes.into()),
             });
         }
         let room = held
@@ -418,31 +441,29 @@ impl Id3v2 {
             .unwrap_or(NEW_PADDING_BYTES);
         let kept = room.min(length(&self.padding));
         let added = room.strict_sub(kept).min(MAX_READ_BYTES);
-        pieces.push(Piece::New(zeros(added)?));
-        pieces.push(self.kept(&(self.padding.end.strict_sub(kept)..self.padding.end)));
+        pieces.push(Piece::New(zeros(added)?.into()));
+        pieces.push(self.kept(&(self.padding.end.strict_sub(kept)..self.padding.end))?);
 
         let size = size
             .checked_add(kept.strict_add(added))
             .and_then(to_synchsafe)
             .ok_or(TOO_LONG)?;
         let header = [ID3V2_MAGIC, &[self.version.number(), 0, self.flags], &size].concat();
-        pieces.insert(0, Piece::New(header));
+        pieces.insert(0, Piece::New(header.into()));
         Ok(pieces)
     }
 
-    fn kept(&self, at: &Range<u64>) -> Piece {
-        self.undone.as_ref().map_or_else(
-            || Piece::Kept(at.clone()),
-            |undone| {
-                let index = |at: u64| usize::try_from(at).unwrap_or(usize::MAX);
-                Piece::New(
-                    undone
-                        .get(index(at.start)..index(at.end))
-                        .unwrap_or_default()
-                        .to_vec(),
-                )
-            },
-        )
+    fn kept(&self, at: &Range<u64>) -> Result<Piece<'_>, RetagError> {
+        match &self.undone {
+            None => Ok(Piece::Kept(at.clone())),
+            Some(undone) => {
+                let index = |at: u64| usize::try_from(at).map_err(|_err| TOO_LONG);
+                undone
+                    .get(index(at.start)?..index(at.end)?)
+                    .map(|bytes| Piece::New(bytes.into()))
+                    .ok_or(TOO_LONG)
+            }
+        }
     }
 
     fn frame_header(&self, frame: &Frame) -> Option<Vec<u8>> {
@@ -782,9 +803,10 @@ fn rewritten_blocking(
     places: &[Id3v2Place],
     wanted: &TitleTags,
 ) -> Result<Edit, RetagError> {
+    let mut left = Left::new();
     let mut tags = places
         .iter()
-        .map(|place| Id3v2::parse_blocking(file, place))
+        .map(|place| Id3v2::parse_blocking(file, place, &mut left))
         .collect::<Result<Vec<Id3v2>, RetagError>>()?;
     if head::name(wanted, &mut tags) {
         tags.iter()
@@ -795,10 +817,15 @@ fn rewritten_blocking(
                     .map(|pieces| edit::in_place_of(&place.whole, pieces))
             })
             .collect::<Result<Vec<Vec<Splice>>, RetagError>>()
-            .map(|splices| Edit::new(splices.concat()))
+            .map(|splices| Edit::new(splices.into_iter().flatten().collect()))
     } else {
         Ok(Edit::default())
     }
+}
+
+fn take(left: &mut u64, len: u64) -> Result<(), RetagError> {
+    *left = left.checked_sub(len).ok_or(TOO_LONG)?;
+    Ok(())
 }
 
 // Where the frames begin behind an extended header; `None` when that lies out
@@ -840,13 +867,14 @@ fn frames_blocking<S>(
     source: &mut S,
     version: Version,
     within: &Range<u64>,
+    most: usize,
 ) -> Result<Option<Walk>, RetagError>
 where
     S: Read + Seek,
 {
-    let plain = walk_blocking(source, version, Sizes::Plain, within)?;
+    let plain = walk_blocking(source, version, Sizes::Plain, within, most)?;
     let synchsafe = match version {
-        Version::V2_4 => walk_blocking(source, version, Sizes::Synchsafe, within)?,
+        Version::V2_4 => walk_blocking(source, version, Sizes::Synchsafe, within, most)?,
         Version::V2_2 | Version::V2_3 => None,
     };
     match (synchsafe, plain) {
@@ -862,12 +890,13 @@ where
 }
 
 // The frames up to the end or to where nothing but zeros follows; `None` for a
-// walk that ends nowhere.
+// walk that ends nowhere or holds more than `most`.
 fn walk_blocking<S>(
     source: &mut S,
     version: Version,
     sizes: Sizes,
     within: &Range<u64>,
+    most: usize,
 ) -> Result<Option<Walk>, RetagError>
 where
     S: Read + Seek,
@@ -882,7 +911,7 @@ where
             break;
         }
         let Some((frame, end)) = frame_at(version, sizes, &header, at)
-            .filter(|(_frame, end)| *end <= within.end && frames.len() < MAX_FRAMES)
+            .filter(|(_frame, end)| *end <= within.end && frames.len() < most)
         else {
             return Ok(None);
         };
@@ -934,11 +963,11 @@ fn read_own_blocking<S>(
     source: &mut S,
     version: Version,
     frames: &mut [Frame],
+    left: &mut u64,
 ) -> Result<(), RetagError>
 where
     S: Read + Seek,
 {
-    let mut read = 0_u64;
     for frame in frames.iter_mut().filter(|frame| version.is_own(&frame.id)) {
         let Body::At(at) = &frame.body else {
             continue;
@@ -950,10 +979,7 @@ where
             }
             return Err(TOO_LONG);
         }
-        read = read.strict_add(len);
-        if MAX_READ_BYTES < read {
-            return Err(TOO_LONG);
-        }
+        take(left, len)?;
         let bytes = read_at_blocking(source, at.start, len).map_err(RetagError::Read)?;
         frame.body = Body::Read(bytes);
     }

@@ -380,7 +380,7 @@ fn stage_retagged_blocking(
         .create_new(true)
         .open(dst_tmp)
         .map_err(|err| FileOpError::from_io(dst_tmp, err))?;
-    write_retagged_blocking(each, &mut source, copy, &edit)
+    write_retagged_blocking(each, &mut source, copy, edit)
         .map_err(|err| FileOpError::from_io(dst_tmp, err))
         .and_then(|()| {
             let checked = tags::verify_copy_blocking(src, dst_tmp, file_type, wanted);
@@ -396,7 +396,7 @@ fn write_retagged_blocking(
     each: &Move,
     source: &mut File,
     mut copy: File,
-    edit: &Edit,
+    edit: Edit,
 ) -> io::Result<()> {
     edit.copy_blocking(source, &mut copy)?;
     let meta = source.metadata()?;

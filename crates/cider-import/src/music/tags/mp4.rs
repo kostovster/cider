@@ -462,7 +462,7 @@ fn relisted_blocking(
 // The free atom that stands in the place of `behind`, the old one, once the list
 // before it changed by `change`, and by how much the song grows. The old one's
 // own bytes stay, whatever its size.
-fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece>, i64), RetagError> {
+fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece<'static>>, i64), RetagError> {
     let room = length(behind);
     let left = room
         .checked_add_signed(change.strict_neg())
@@ -474,8 +474,8 @@ fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece>, i64), Re
             let kept = inside.min(room.saturating_sub(MP4_HEADER_BYTES));
             Ok((
                 vec![
-                    Piece::New(free_header(inside)?),
-                    Piece::New(zeros(inside.strict_sub(kept))?),
+                    Piece::New(free_header(inside)?.into()),
+                    Piece::New(zeros(inside.strict_sub(kept))?.into()),
                     Piece::Kept(behind.end.strict_sub(kept)..behind.end),
                 ],
                 0,
@@ -487,7 +487,7 @@ fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece>, i64), Re
                 .checked_add(change)
                 .and_then(|grown| grown.checked_sub(i64::try_from(room).ok()?))
                 .ok_or(TOO_LONG)?;
-            Ok((vec![Piece::New(new)], grown))
+            Ok((vec![Piece::New(new.into())], grown))
         }
     }
 }

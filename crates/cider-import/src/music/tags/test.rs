@@ -491,13 +491,13 @@ pub(super) fn named(
     Ok(Some(std::fs::read(&copy).expect("the copy reads")))
 }
 
-// How many bytes `wanted` puts into a song of `parts`, the numbers holes of so
-// many bytes the disk does not store.
-pub(super) fn put_into_holes(
+// By how much a song of `parts` grows once `wanted` is in it, its holes bytes
+// the disk does not store.
+pub(super) fn grown_with_holes(
     parts: &[Part],
     file_type: FileType,
     wanted: &TitleTags,
-) -> Result<usize, String> {
+) -> Result<u64, String> {
     let dir = TempDir::new().expect("tempdir");
     let path = dir.path().join("song");
     let mut song = std::fs::File::create(&path).expect("the song opens");
@@ -512,11 +512,16 @@ pub(super) fn put_into_holes(
         }
     }
     let mut source = std::fs::File::open(&path).expect("the song opens");
-    edit_blocking(&path, &mut source, file_type, wanted)
-        .map(|edit| edit.new_bytes())
-        .map_err(|err| err.to_string())
+    let edit =
+        edit_blocking(&path, &mut source, file_type, wanted).map_err(|err| err.to_string())?;
+    let mut copy = std::fs::File::create(dir.path().join("copy")).expect("the copy opens");
+    edit.copy_blocking(&mut source, &mut copy)
+        .expect("the copy is written");
+    let len = |file: &std::fs::File| file.metadata().expect("the length").len();
+    Ok(len(&copy).strict_sub(len(&source)))
 }
 
+#[derive(Clone)]
 pub(super) enum Part {
     Bytes(Vec<u8>),
     Hole(u64),
@@ -551,7 +556,8 @@ fn retag(path: &Path, wanted: &TitleTags) -> Result<bool, RetagError> {
     let file_type = retaggable_type_blocking(path)?;
     let mut source = std::fs::File::open(path).expect("the song opens");
     let edit = edit_blocking(path, &mut source, file_type, wanted)?;
-    if !edit.is_empty() {
+    let differs = !edit.is_empty();
+    if differs {
         let copy = path.with_extension("retagged");
         edit.copy_blocking(
             &mut source,
@@ -561,7 +567,7 @@ fn retag(path: &Path, wanted: &TitleTags) -> Result<bool, RetagError> {
         std::fs::rename(&copy, path).expect("the copy takes the name");
         verify_names_blocking(path, file_type, wanted)?;
     }
-    Ok(!edit.is_empty())
+    Ok(differs)
 }
 
 pub(super) fn mbid(raw: &str) -> MbId {

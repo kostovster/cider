@@ -2,7 +2,7 @@ use cider_test_support::media_files;
 use lofty::file::FileType;
 
 use crate::music::tags::test::{
-    Part, RELEASE_GROUP, mbid, named, put_into_holes, song_tags, title_tags,
+    Part, RELEASE_GROUP, grown_with_holes, mbid, named, song_tags, title_tags,
 };
 use crate::music::tags::{SongTags, TitleTags};
 
@@ -467,7 +467,7 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
 
 #[test]
 fn what_an_mp3_makes_cider_hold_is_bounded() {
-    const LARGE: u32 = 200 * 1024 * 1024;
+    const LARGE: u32 = 40 * 1024 * 1024;
     let tag = |flags: u8, version: u8, body: &[u8], hole: u32| {
         let len = u32::try_from(body.len()).expect("length") + hole;
         let opening = [
@@ -476,45 +476,56 @@ fn what_an_mp3_makes_cider_hold_is_bounded() {
             body,
         ]
         .concat();
-        [
-            Part::Bytes(opening),
-            Part::Hole(hole.into()),
-            Part::Bytes(media_files::bare_mp3()),
-        ]
+        vec![Part::Bytes(opening), Part::Hole(hole.into())]
     };
     let frame = |id: &[u8], len: u32| [id, &synchsafe(len), &[0; 2]].concat();
     let long = 2 * 1024 * 1024;
-    let crowd: Vec<u8> = (0..10_001).flat_map(|_at| frame(b"PRIV", 0)).collect();
-    let texts: Vec<u8> = (0..9)
-        .flat_map(|_at| [frame(b"TALB", 1_000_000), vec![b'x'; 1_000_000]].concat())
-        .collect();
+    let crowd = |count: usize| frame(b"PRIV", 0).repeat(count);
+    let texts = |count: usize| {
+        [frame(b"TALB", 1_000_000), vec![b'x'; 1_000_000]]
+            .concat()
+            .repeat(count)
+    };
+    let twice = |tag: Vec<Part>| [tag.clone(), tag].concat();
 
-    let put = [
+    let grown = [
         tag(0, 4, &frame(b"APIC", LARGE), LARGE),
         tag(0, 4, &[], LARGE),
         tag(0, 4, &frame(b"TXXX", long), long),
         tag(0, 4, &frame(b"TALB", long), long),
-        tag(0, 4, &texts, 0),
-        tag(0, 4, &crowd, 0),
+        tag(0, 4, &texts(9), 0),
+        tag(0, 4, &crowd(10_001), 0),
         tag(0x80, 3, &[], 33 * 1024 * 1024),
+        twice(tag(0, 4, &texts(5), 0)),
+        twice(tag(0, 4, &crowd(6_000), 0)),
+        twice(tag(0x80, 3, &[], 20 * 1024 * 1024)),
     ]
-    .map(|song| put_into_holes(&song, FileType::Mpeg, &album_only()));
+    .map(|tags| {
+        let song = [tags, vec![Part::Bytes(media_files::bare_mp3())]].concat();
+        grown_with_holes(&song, FileType::Mpeg, &album_only())
+    });
 
-    let names = 10 + (10 + 29) + (10 + 12);
+    let names = (10 + 29) + (10 + 12);
+    let too_many = Err("the file's tag cannot be written: ID3v2 frames that do not end");
     let too_long = Err("the file's tag cannot be written: more than an ID3v2 tag of a song holds");
     assert_eq!(
         [
-            Ok(names + 10 + 1024),
-            Ok(names),
-            Ok(names + 10 + 1024),
+            Ok(names + 1024),
+            Ok(0),
+            Ok(names + 1024),
             too_long,
             too_long,
-            Err("the file's tag cannot be written: ID3v2 frames that do not end"),
+            too_many,
+            too_long,
+            too_long,
+            too_many,
             too_long,
         ],
-        put.each_ref()
-            .map(|put| put.as_ref().copied().map_err(String::as_str)),
-        "what is not cider's is copied from where it lies, whatever its size",
+        grown
+            .each_ref()
+            .map(|grown| grown.as_ref().copied().map_err(String::as_str)),
+        "what is not cider's is copied from where it lies, whatever its size, and what is held \
+         counts over all of a song's tags",
     );
 }
 
