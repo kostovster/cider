@@ -12,6 +12,10 @@ use std::iter;
 
 use crate::{MbId, ReleaseType};
 
+pub use self::partial_date::PartialDate;
+
+mod partial_date;
+
 /// A single artist search result — enough to disambiguate and pick, not the
 /// full record.
 #[derive(Debug, Clone, PartialEq, Eq)]
