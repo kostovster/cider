@@ -165,6 +165,20 @@ impl ArtworkCache {
         self.allow_private_ips()
     }
 
+    /// The image at `url` as its host serves it now, read past the cache and not
+    /// kept in it; `None` when the host has none there.
+    ///
+    /// # Errors
+    /// [`CiderError::BadRequest`] when `url` or the address it leads to is not
+    /// one artwork may come from, [`CiderError::Upstream`] when the host fails.
+    pub async fn fetch_uncached(&self, url: &str) -> Result<Option<bytes::Bytes>, CiderError> {
+        match self.fetch(&(self.admit)(url)?).await {
+            Ok(fetched) => Ok(Some(fetched.bytes)),
+            Err(CiderError::NotFound) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     // Redirects are disabled at the client — the client following a redirect itself would bypass the SSRF guard.
     async fn client(&self) -> Result<&reqwest::Client, CiderError> {
         self.client
