@@ -20,6 +20,7 @@ pub mod edit;
 mod head;
 mod id3v2;
 mod mp4;
+mod others;
 mod vorbis;
 
 /// The tags that name the title a music file is placed into. A `None` field
@@ -94,6 +95,9 @@ pub enum RetagError {
     /// The names written do not read back.
     #[error("the names written do not read back")]
     NamesUnread,
+    /// Something beside the names is not in the copy as the song has it.
+    #[error("the tag write changed more than the names")]
+    OthersChanged,
 }
 
 impl RetagError {
@@ -102,7 +106,11 @@ impl RetagError {
     #[must_use]
     pub fn is_of_the_file(&self) -> bool {
         match self {
-            Self::Unsupported | Self::Layout(_) | Self::AudioChanged | Self::NamesUnread => true,
+            Self::Unsupported
+            | Self::Layout(_)
+            | Self::AudioChanged
+            | Self::NamesUnread
+            | Self::OthersChanged => true,
             // A song that ends too soon, or states a place before its start, is
             // no failure of the disk.
             Self::Audio(err) => match err.kind() {
@@ -136,9 +144,22 @@ pub(crate) fn edit_blocking(
     }
 }
 
+// `copy`, written from `source`, holds its sound, carries the names of `wanted`
+// and has every other byte of its tags as they were.
+pub(crate) fn verify_copy_blocking(
+    source: &Path,
+    copy: &Path,
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<(), RetagError> {
+    payload::verify_audio_blocking(source, copy)?;
+    verify_names_blocking(copy, file_type, wanted)?;
+    others::verify_blocking(source, copy, file_type, wanted)
+}
+
 // The names of `wanted` in the file at `path`: read by the other reader, and
 // with nothing left to write.
-pub(crate) fn verify_names_blocking(
+fn verify_names_blocking(
     path: &Path,
     file_type: FileType,
     wanted: &TitleTags,

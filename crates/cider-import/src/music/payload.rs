@@ -388,7 +388,7 @@ fn flac_block_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<
 }
 
 // Where the frames end; `None` when an APE tag claims more than the file holds.
-fn mpeg_trailer_start_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
+pub(super) fn mpeg_trailer_start_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
     let id3v1 = end
         .checked_sub(ID3V1_BYTES)
         .map(|at| read_at_blocking(file, at, ID3V1_BYTES).map(|tag| (at, tag)))

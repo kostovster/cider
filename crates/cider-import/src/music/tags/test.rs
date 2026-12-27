@@ -19,7 +19,10 @@ use crate::audio_fixtures::{self, RECORDING, flac_with_extras, minimal_m4a};
 use crate::music::parse::read_tags;
 use crate::music::payload::{retaggable_type_blocking, verify_audio_blocking};
 
-use super::{RetagError, SongTags, SourceRelease, TitleTags, edit_blocking, verify_names_blocking};
+use super::{
+    RetagError, SongTags, SourceRelease, TitleTags, edit_blocking, verify_copy_blocking,
+    verify_names_blocking,
+};
 
 pub(super) const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
@@ -484,9 +487,7 @@ pub(super) fn named(
     let mut written = std::fs::File::create(&copy).expect("the copy opens");
     edit.copy_blocking(&mut source, &mut written)
         .expect("the copy is written");
-    verify_audio_blocking(&path, &copy)
-        .and_then(|()| verify_names_blocking(&copy, file_type, wanted))
-        .map_err(|err| err.to_string())?;
+    verify_copy_blocking(&path, &copy, file_type, wanted).map_err(|err| err.to_string())?;
     Ok(Some(std::fs::read(&copy).expect("the copy reads")))
 }
 

@@ -112,6 +112,15 @@ enum Version {
 }
 
 impl Version {
+    const fn of(number: u8) -> Option<Self> {
+        match number {
+            2 => Some(Self::V2_2),
+            3 => Some(Self::V2_3),
+            4 => Some(Self::V2_4),
+            _ => None,
+        }
+    }
+
     const fn number(self) -> u8 {
         match self {
             Self::V2_2 => 2,
@@ -191,7 +200,17 @@ impl Body {
     }
 }
 
-struct Id3v2 {
+/// What a frame is to a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    /// The write may put, change or take it away.
+    Written,
+    /// It names the song too, so it goes before the others, as it is.
+    Name,
+    Other,
+}
+
+pub struct Id3v2 {
     version: Version,
     flags: u8,
     frames: Vec<Frame>,
@@ -214,6 +233,38 @@ enum Field {
 }
 
 impl Id3v2 {
+    /// What a frame of a tag of this version is to a write of the fields `keys`.
+    pub fn role(
+        version: u8,
+        id: &[u8],
+        flags: [u8; 2],
+        body: Vec<u8>,
+        keys: &[&'static str],
+    ) -> Role {
+        let frame = Frame {
+            id: id.to_vec(),
+            flags,
+            body: Body::Read(body),
+        };
+        Version::of(version).map_or(Role::Other, |version| {
+            let tag = Self {
+                version,
+                ..Self::new()
+            };
+            let is_written = keys
+                .iter()
+                .filter_map(|key| tag.field(key))
+                .any(|field| tag.holds(&frame, field));
+            if is_written {
+                Role::Written
+            } else if tag.is_name(&frame) {
+                Role::Name
+            } else {
+                Role::Other
+            }
+        })
+    }
+
     const fn new() -> Self {
         Self {
             version: Version::V2_4,
@@ -228,12 +279,8 @@ impl Id3v2 {
 
     // Reads the heads of the tag's frames and the bodies of cider's own.
     fn parse_blocking(file: &mut File, place: &Id3v2Place) -> Result<Self, RetagError> {
-        let version = match place.version {
-            2 => Ok(Version::V2_2),
-            3 => Ok(Version::V2_3),
-            4 => Ok(Version::V2_4),
-            _ => Err(RetagError::Layout("an unknown ID3v2 version")),
-        }?;
+        let version =
+            Version::of(place.version).ok_or(RetagError::Layout("an unknown ID3v2 version"))?;
         let (flags, body) = (place.flags, place.body.clone());
         if version == Version::V2_2 && flags & FLAG_EXTENDED != 0 {
             return Err(RetagError::Layout("an ID3v2.2 tag that is packed"));
@@ -296,15 +343,17 @@ impl Id3v2 {
     // The frames that name the song, then the others, each in their order: a
     // reader that stops at a frame it cannot read has the names by then.
     fn names_first(&self) -> impl Iterator<Item = &Frame> {
-        let is_name = |frame: &&Frame| {
-            NAMES
-                .into_iter()
-                .filter_map(Self::native)
-                .filter_map(|key| self.field(key))
-                .any(|field| self.holds(frame, field))
-        };
-        let (first, others): (Vec<&Frame>, Vec<&Frame>) = self.frames.iter().partition(is_name);
+        let (first, others): (Vec<&Frame>, Vec<&Frame>) =
+            self.frames.iter().partition(|frame| self.is_name(frame));
         first.into_iter().chain(others)
+    }
+
+    fn is_name(&self, frame: &Frame) -> bool {
+        NAMES
+            .into_iter()
+            .filter_map(Self::native)
+            .filter_map(|key| self.field(key))
+            .any(|field| self.holds(frame, field))
     }
 
     // The tag in the `held` bytes it had, or with a little padding.

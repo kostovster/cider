@@ -383,8 +383,7 @@ fn stage_retagged_blocking(
     write_retagged_blocking(each, &mut source, copy, &edit)
         .map_err(|err| FileOpError::from_io(dst_tmp, err))
         .and_then(|()| {
-            let checked = payload::verify_audio_blocking(src, dst_tmp)
-                .and_then(|()| tags::verify_names_blocking(dst_tmp, file_type, wanted));
+            let checked = tags::verify_copy_blocking(src, dst_tmp, file_type, wanted);
             unchanged_blocking(src, &before, checked)
         })
         .inspect_err(|_err| staging::remove_staged_blocking(dst_tmp))

@@ -53,6 +53,26 @@ fn the_names_come_first_and_every_other_frame_stays_in_its_order() {
 }
 
 #[test]
+fn a_title_that_is_not_written_comes_first_as_well() {
+    let song = tagged(&[Tag::new(4)
+        .frame("APIC", PICTURE)
+        .frame("COMM", b"\x03eng\0a comment")
+        .frame("TIT2", b"\x03Own Title")
+        .padding(600)]);
+
+    let written = names(&song, &album_only());
+
+    let expected = Tag::new(4)
+        .frame("TIT2", b"\x03Own Title")
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .frame("APIC", PICTURE)
+        .frame("COMM", b"\x03eng\0a comment")
+        .filling(&song);
+    assert_eq!(tagged(&[expected]), written);
+}
+
+#[test]
 fn the_older_versions_stay_and_take_utf_16_where_latin_1_does_not_fit() {
     let wanted = |album: &str| TitleTags {
         album: album.to_owned(),
@@ -157,7 +177,7 @@ fn a_mark_for_every_frame_moves_to_each_and_cider_s_are_read_through_theirs() {
 }
 
 #[test]
-fn a_footer_and_what_lies_behind_the_padding_leave_the_names_room() {
+fn a_footer_leaves_the_names_room() {
     let footer = [&b"3DI\x04\0\x10"[..], &[0, 0, 0, 0]].concat();
     let mut closed = tagged(&[Tag {
         flags: 0x10,
@@ -165,27 +185,15 @@ fn a_footer_and_what_lies_behind_the_padding_leave_the_names_room() {
     }]);
     let tag_end = 10 + 10 + 10;
     closed.splice(tag_end..tag_end, footer);
-    let trailed = tagged(&[Tag {
-        body: [vec![0; 200], b"left behind".to_vec()].concat(),
-        ..Tag::new(4)
-    }]);
 
-    let written = [&closed, &trailed].map(|song| names(song, &album_only()));
+    let written = names(&closed, &album_only());
 
-    let named = |tag: Tag| {
-        tag.frame("TALB", b"\x03The Six Million Names Of God")
-            .frame("TPE2", b"\x03Blu Mar Ten")
-    };
-    let mut behind = named(Tag::new(4));
-    behind.body.resize(200, 0);
-    behind.body.extend_from_slice(b"left behind");
-    assert_eq!(
-        [
-            tagged(&[named(Tag::new(4).frame("TIT2", b"\x03Own Title")).padding(1024)]),
-            tagged(&[behind]),
-        ],
-        written,
-    );
+    let expected = Tag::new(4)
+        .frame("TIT2", b"\x03Own Title")
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .padding(1024);
+    assert_eq!(tagged(&[expected]), written);
 }
 
 #[test]
@@ -212,6 +220,45 @@ fn a_tag_of_plain_frame_sizes_is_read_as_its_walk_ends() {
         .frame("PRIV", &owned)
         .filling(&song)]);
     assert_eq!(expected, written);
+}
+
+// A picture whose plain size reads as a smaller synchsafe one, that ends before
+// a zero of its own.
+fn with_a_picture_of_a_plain_size() -> Song {
+    let picture = [PICTURE, &[b'p'; 130], &[0], &[b'q'; 127]].concat();
+    let size = u32::try_from(picture.len()).expect("length").to_be_bytes();
+    let song = tagged(&[Tag::new(4)
+        .raw(b"APIC")
+        .raw(&size)
+        .raw(&[0; 2])
+        .raw(&picture)
+        .raw(b"TCON\0\0\0\x0B\0\0\x03Tech House")
+        .padding(300)]);
+    (song, picture)
+}
+
+// A picture in a tag that says of itself that it is unsynchronised, and is not.
+fn with_a_mark_that_is_not_true() -> Song {
+    let picture = [PICTURE, b"\xFF\xE0\0\x10JFIF \xFF\0 scan \xFF\0\xFF\xD9"].concat();
+    let song = tagged(&[Tag {
+        flags: 0x80,
+        ..Tag::new(3).frame("APIC", &picture).padding(300)
+    }]);
+    (song, picture)
+}
+
+#[test]
+fn a_copy_that_lost_part_of_a_picture_is_refused() {
+    let refused = [
+        with_a_picture_of_a_plain_size(),
+        with_a_mark_that_is_not_true(),
+    ]
+    .map(|(song, _picture)| {
+        named(&song, FileType::Mpeg, &album_only()).map(|written| written.is_some())
+    });
+
+    let changed = Err("the tag write changed more than the names".to_owned());
+    assert_eq!([changed.clone(), changed], refused);
 }
 
 #[test]
@@ -324,6 +371,7 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
         Tag::new(4).raw(b"TPE2\x2A\x6A\x2A\0\0\0\x03x"),
         Tag::new(3).raw(b"TPE2\0\0\x0F\0\0\0\0x"),
         Tag::new(3).raw(b"odd1\0\0\0\x01\0\0x"),
+        Tag::new(4).padding(200).raw(b"left behind"),
         Tag {
             flags: 0x40,
             ..Tag::new(2)
@@ -343,6 +391,7 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
 
     assert_eq!(
         [
+            "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: ID3v2 frames that do not end",
@@ -421,6 +470,9 @@ fn names(song: &[u8], wanted: &TitleTags) -> Vec<u8> {
         .expect("the names are written")
         .expect("the song differed")
 }
+
+// A song and the picture in it.
+type Song = (Vec<u8>, Vec<u8>);
 
 #[derive(Clone)]
 struct Tag {
