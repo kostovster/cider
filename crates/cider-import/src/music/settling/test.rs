@@ -5,6 +5,7 @@ use std::time::Duration;
 use cider_core::{Album, Artist, MbId, ReleaseType, Track};
 use cider_storage::test_util::at;
 
+use crate::music::matching::OwnTitle;
 use crate::music::parse::MusicTags;
 use crate::music::tags::SongTags;
 
@@ -50,6 +51,30 @@ fn a_song_takes_what_its_own_title_and_length_bear_out() {
         "(title, recording id, number): the title when the song's own says the same, the \
          recording id when it is as long too, and nothing of the track for a song that names \
          another",
+    );
+}
+
+#[test]
+fn a_title_without_a_latin_letter_is_judged_letter_for_letter() {
+    let (own, other) = (track(1, "劣等歌"), track(2, "カガミ"));
+    let placeholder = track(3, "[untitled]");
+    let tracks = [own.clone(), other, placeholder];
+    let says = |title: &str| {
+        let tags = MusicTags {
+            title: Some(title.to_owned()),
+            ..MusicTags::default()
+        };
+        OwnTitle::of(&tags, &own, &tracks)
+    };
+
+    assert_eq!(
+        [
+            OwnTitle::ThisSong,
+            OwnTitle::AnotherSong,
+            OwnTitle::Unlike,
+            OwnTitle::Unlike,
+        ],
+        ["劣等歌 ", "カガミ", "君だけに愛を", "[untitled]"].map(says),
     );
 }
 

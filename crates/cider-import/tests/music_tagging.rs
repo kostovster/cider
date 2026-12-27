@@ -299,6 +299,23 @@ async fn a_song_that_names_another_takes_the_album_s_names_alone_at_every_run() 
 }
 
 #[tokio::test]
+async fn a_song_titled_without_a_latin_letter_takes_the_recording_id() {
+    let library = Library::holding(&["劣等歌", "カガミ"]).await;
+
+    library.outcomes().await;
+
+    assert_eq!(
+        (
+            "OK Computer".to_owned(),
+            "劣等歌".to_owned(),
+            1,
+            Some(RECORDING.to_owned())
+        ),
+        names(&library.path(0)),
+    );
+}
+
+#[tokio::test]
 async fn a_song_is_found_to_name_another_once_the_other_s_title_says_so() {
     let library = Library::new(&["Airbag", "Lucky"]).await;
     library.song(0, "Lucky (Live)").await;

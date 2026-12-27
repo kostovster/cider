@@ -281,22 +281,34 @@ pub enum OwnTitle {
 
 impl OwnTitle {
     pub fn of(tags: &MusicTags, track: &Track, tracks: &[Track]) -> Self {
-        let title = tags
-            .title
-            .as_deref()
-            .and_then(|title| FileTitle::new(title, Some(track.track_number)));
-        let Some(title) = title else {
+        let title = tags.title.as_deref().unwrap_or_default().trim();
+        let others: Vec<(&Track, SlotTitle)> = tracks
+            .iter()
+            .filter(|other| other.id != track.id)
+            .map(|other| (other, SlotTitle::new(&other.title)))
+            .filter(|(_other, slot)| !slot.is_placeholder())
+            .collect();
+        // Letter for letter first: folding leaves nothing of a title without a
+        // Latin letter or a digit.
+        if title.is_empty() {
+            return Self::Unlike;
+        }
+        if title == track.title.trim() {
+            return Self::ThisSong;
+        }
+        if others
+            .iter()
+            .any(|(other, _slot)| title == other.title.trim())
+        {
+            return Self::AnotherSong;
+        }
+        let Some(title) = FileTitle::new(title, Some(track.track_number)) else {
             return Self::Unlike;
         };
         let names_another = || {
-            tracks
+            others
                 .iter()
-                .filter(|other| other.id != track.id)
-                .map(|other| SlotTitle::new(&other.title))
-                .any(|other| {
-                    !other.is_placeholder()
-                        && title.decorations_to_agree(&other) == Some(AS_WRITTEN)
-                })
+                .any(|(_other, slot)| title.decorations_to_agree(slot) == Some(AS_WRITTEN))
         };
         match title.decorations_to_agree(&SlotTitle::new(&track.title)) {
             Some(AS_WRITTEN) => Self::ThisSong,
