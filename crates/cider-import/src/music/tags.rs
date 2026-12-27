@@ -24,6 +24,7 @@ use super::payload;
 pub mod edit;
 pub mod head;
 pub mod id3v2;
+pub mod mp4;
 pub mod vorbis;
 
 const COMPILATION_FLAG_SET: &str = "1";
