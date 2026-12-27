@@ -27,6 +27,7 @@ import {
 import { SCAN_REVIEW_PATH } from "@/lib/pages";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { scanChip, skippedFolders } from "@/lib/status/scan";
+import { useTidyUp } from "@/routes/admin/settings/tidy/useTidyUp";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const SCAN_PAGE = `${LIBRARY_PATH}/scan`;
@@ -40,11 +41,12 @@ function countsLine(view: ScanStatusView): string {
   const counts = scanCounts(view).map(
     ({ label, count }) => `${formatCount(count)} ${label.toLowerCase()}`,
   );
+  const tidied = view.tidied_albums > 0 ? [`${formatCount(view.tidied_albums)} tidied up`] : [];
   const took =
     view.started_at != null && view.finished_at != null
       ? [`took ${formatElapsed(view.finished_at - view.started_at)}`]
       : [];
-  return [...counts, ...took].join(" · ");
+  return [...counts, ...tidied, ...took].join(" · ");
 }
 
 function lastScanTitle(view: ScanStatusView, layout: Layout): string {
@@ -76,6 +78,7 @@ function LastScanRow({ view }: { view: ScanStatusView }) {
       title={lastScanTitle(view, layout)}
       {...(ran ? { chip: scanChip(view) } : {})}
       detail={countsLine(view)}
+      wrapDetail={layout === "phone"}
       reason={reason}
     />
   );
@@ -128,15 +131,19 @@ type StartScan = ReturnType<typeof useStartScan>;
 
 /**
  * The library scan as it stands: a running one with its folders, else the last run and the
- * review waiting, with `startButton` below them. Before the first scan that button is all.
+ * review waiting, with `startButton` below them. Before the first scan that button is all,
+ * but for a `settingRow`, which ends the last run's card and has one of its own under a
+ * running scan.
  */
 export function ScanBody({
   scan,
+  settingRow = null,
   startButton = null,
   reviewVariant = "default",
   onMissingSetting,
 }: {
   scan: StartScan;
+  settingRow?: ReactNode;
   startButton?: ReactNode;
   reviewVariant?: "default" | "outline";
   /** Runs for a setting the scan waits for, in place of the link to the settings. */
@@ -156,22 +163,29 @@ export function ScanBody({
     );
   }
   if (view.state === "running") {
-    return <ScanRunning view={view} nowMs={Date.now()} onMissingSetting={onMissingSetting} />;
+    return (
+      <div className="flex flex-col gap-4">
+        <ScanRunning view={view} nowMs={Date.now()} onMissingSetting={onMissingSetting} />
+        {settingRow === null ? null : <div className={SETTINGS_CARD}>{settingRow}</div>}
+      </div>
+    );
   }
   const startError = failed ? (
     <RowError error={start.error} fallback="Couldn't start the scan." />
   ) : null;
+  const nothingYet = startButton !== null && !hasRun(view) && pending === null;
 
   return (
     <div className="flex flex-col gap-4">
       {startButton === null ? startError : null}
-      {startButton !== null && !hasRun(view) && pending === null ? null : (
+      {nothingYet && settingRow === null ? null : (
         <div className={SETTINGS_CARD}>
-          <LastScanRow view={view} />
+          {nothingYet ? null : <LastScanRow view={view} />}
           {pending === null ? null : <ReviewRow pending={pending} variant={reviewVariant} />}
           {pending !== null && layout === "phone" ? (
             <ReviewButton pending={pending} variant={reviewVariant} />
           ) : null}
+          {settingRow}
         </div>
       )}
       {startButton === null ? null : (
@@ -188,10 +202,14 @@ export function ScanBody({
 export const SCAN_CAPTION =
   "Adds what is already in your folders. Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other for good.";
 
-/** Settings › Library's Library scan group from `lg`: the last run, and the review waiting. */
+/**
+ * Settings › Library's Library scan group from `lg`: the last run, the review waiting and the
+ * switch that tidies up the music folders.
+ */
 export function ScanCard() {
   const status = useScanStatus();
   const scan = useStartScan();
+  const tidyUp = useTidyUp(scan);
   const view = status.data;
   const running = view?.state === "running";
   return (
@@ -214,7 +232,8 @@ export function ScanCard() {
             ),
           })}
     >
-      <ScanBody scan={scan} />
+      <ScanBody scan={scan} settingRow={tidyUp.row} />
+      {tidyUp.dialog}
     </SettingsGroup>
   );
 }
@@ -263,18 +282,24 @@ export function ScanSummary() {
 
 /** The phone's Library scan page, pushed from Settings › Library; from `lg` the group is on Library. */
 export function LibraryScanPage() {
-  const layout = useLayout();
+  return useLayout() === "desktop" ? (
+    <Navigate to={settingsHref("library", "library-scan")} replace />
+  ) : (
+    <PhoneScanPage />
+  );
+}
+
+function PhoneScanPage() {
   const status = useScanStatus();
   const scan = useStartScan();
-  if (layout === "desktop") {
-    return <Navigate to={settingsHref("library", "library-scan")} replace />;
-  }
+  const tidyUp = useTidyUp(scan);
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="Library scan" back={{ label: "Library", to: LIBRARY_PATH }} />
       <p className="-mt-2 text-small text-muted-foreground">{SCAN_CAPTION}</p>
       <ScanBody
         scan={scan}
+        settingRow={tidyUp.row}
         startButton={
           <StartScanButton
             view={status.data}
@@ -285,6 +310,7 @@ export function LibraryScanPage() {
           />
         }
       />
+      {tidyUp.dialog}
     </div>
   );
 }

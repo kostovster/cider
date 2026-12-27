@@ -1,18 +1,10 @@
 //! Filesystem operations for the import pipeline.
 //!
-//! Three rules, all enforced here:
-//!
-//! 1. **Hardlink-first, copy-fallback.** The original is never touched.
-//! 2. **Atomic, never-overwrite commit.** If the final path
-//!    already exists it fails with [`FileOpError::DestinationExists`] rather than
-//!    clobbering it.
-//! 3. **Two-phase staging.** A file is placed whole under a staged name before it takes its own;
-//!    a failed operation removes what it staged.
-//!
-//! Every operation here blocks a thread — a multi-gigabyte `std::fs::copy` for
-//! minutes. `ciderd` runs on a tokio multi-thread runtime, so the whole module's
-//! outward surface is **async**: each entry point ships its `std::fs` work to the
-//! blocking pool through the `blocking` seam and awaits the result.
+//! A file is hardlinked, or copied where a caller allows it, never moved from
+//! under its source, and whole before it takes its name. It takes the name of
+//! another file only where the caller names that one as the file it replaces; a
+//! failed operation removes what it placed. Every operation is async and does
+//! its blocking work on tokio's blocking pool.
 
 use std::fs::Metadata;
 use std::io;
@@ -23,9 +15,15 @@ use crate::music::tags::RetagError;
 
 pub(crate) mod aside;
 pub(crate) mod compare;
+pub(crate) mod contents;
+#[cfg(test)]
+pub(crate) mod cut;
 pub(crate) mod delete;
 mod leftover;
+pub(crate) mod letter_case;
+pub(crate) mod links;
 pub(crate) mod moves;
+pub(crate) mod names;
 pub(crate) mod orphans;
 pub(crate) mod probe;
 pub(crate) mod prune;
@@ -199,6 +197,8 @@ where
     T: Send + 'static,
     E: From<FileOpError> + Send + 'static,
 {
+    #[cfg(test)]
+    cut::step(context).await?;
     let span = tracing::Span::current();
     let dispatch = tracing::dispatcher::get_default(tracing::Dispatch::clone);
     let joined = tokio::task::spawn_blocking(move || {

@@ -16,6 +16,7 @@ use super::convert::{
     datetime_to_unix, i64_to_u32, i64_to_u64, str_to_mb_opt, str_to_quality_opt, u64_to_i64,
     unix_to_datetime, write_error,
 };
+use super::left_name::{self, LeftName};
 use super::on_delete::OnDelete;
 use super::track_history::{self, NewTrackHistory};
 use crate::error::StorageError;
@@ -140,6 +141,13 @@ pub struct FolderOwnFile {
     pub recording: Option<MbId>,
 }
 
+/// A recorded file found under a folder, and the album its track belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedUnder {
+    pub album_id: i64,
+    pub path: String,
+}
+
 /// The half-open range `[lower, upper)` every path under a directory falls in:
 /// a path under `folder/` sorts from `folder/` up to, not including, `folder0`
 /// ('0' is the byte after '/', and SQLite compares TEXT bytewise under the
@@ -244,50 +252,30 @@ impl<'a> TrackFileRepo<'a> {
     /// [`StorageError::MalformedData`] or [`StorageError::Query`] when a write
     /// fails.
     pub async fn record_settled(&self, unit: &SettledUnit<'_>) -> Result<bool, StorageError> {
+        self.record_relocated(unit, &[]).await
+    }
+
+    /// Record a settled unit whose files left the names `left`, each still to go
+    /// from the disk; one that stands now is to go no longer, whoever left it.
+    /// `false`, writing nothing, when a row changed since read.
+    ///
+    /// # Errors
+    /// [`StorageError`] when a write fails, on a path another row holds
+    /// included; nothing is written then.
+    pub async fn record_relocated(
+        &self,
+        unit: &SettledUnit<'_>,
+        left: &[LeftName],
+    ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
-        let mut unchanged = true;
-        for replacement in unit.replacements {
-            unchanged &= delete_row_with(&mut tx, &replacement.replaced).await?;
-        }
-        for relocation in unit.relocations {
-            unchanged &= relocate_with(
-                &mut *tx,
-                &relocation.file,
-                &relocation.path,
-                relocation.size_bytes,
-                relocation.file.quality,
-            )
-            .await?;
-        }
-        for reassignment in unit.reassignments {
-            unchanged &= reassign_with(&mut tx, reassignment).await?;
-        }
-        for removed in unit.removals {
-            unchanged &= delete_row_with(&mut tx, removed).await?;
-        }
-        if !unchanged {
+        let recorded = settled_with(&mut tx, unit).await?;
+        if recorded {
+            left_name::record_with(&mut tx, unit.album_id, left).await?;
+            tx.commit().await?;
+        } else {
             tx.rollback().await?;
-            return Ok(false);
         }
-        for replacement in unit.replacements {
-            insert_with_history(&mut tx, &replacement.by, TrackHistoryKind::Upgraded).await?;
-        }
-        for file in unit.landed {
-            insert_with_history(&mut tx, file, TrackHistoryKind::Imported).await?;
-        }
-        for settled in unit.settled {
-            activity_event::record_copy_settled(
-                &mut tx,
-                ActivitySubject::Album(unit.album_id),
-                settled,
-                unit.at,
-            )
-            .await?;
-        }
-        if unit.monitors_album {
-            album::set_monitored_with(&mut *tx, unit.album_id, true).await?;
-        }
-        tx.commit().await.map(|()| true).map_err(StorageError::from)
+        Ok(recorded)
     }
 
     /// Record a re-judged set in one transaction, monitoring again an album cider
@@ -584,11 +572,33 @@ impl<'a> TrackFileRepo<'a> {
         })
     }
 
-    /// Delete the file `file_id` at `path` owned by `history.track_id` and
-    /// linked to `grab_id` (`None` for an unlinked row), record `history`,
-    /// forget how the last search of the album of a track left without a file
-    /// ended, and write what `asked` names, all of it or nothing. Another copy
-    /// monitors the track's album.
+    /// Every recorded file anywhere under the directory `folder` (given without
+    /// a trailing `/`), by path.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn recorded_under(&self, folder: &str) -> Result<Vec<RecordedUnder>, StorageError> {
+        let paths = PathsUnder::new(folder);
+        sqlx::query_as!(
+            RecordedUnder,
+            r#"SELECT t.album_id AS "album_id!: i64", f.path AS "path!: String"
+               FROM track_files f
+               JOIN tracks t ON t.id = f.track_id
+               WHERE f.path >= ?1 AND f.path < ?2
+               ORDER BY f.path"#,
+            paths.lower,
+            paths.upper,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    /// Delete the file `file_id` at `path` owned by `track_id` and linked to
+    /// `grab_id` (`None` for an unlinked row), record a `deleted` history row
+    /// that keeps `path`, forget how the last search of the album of a track
+    /// left without a file ended, and write what `asked` names, all of it or
+    /// nothing. Another copy monitors the track's album.
     ///
     /// Returns `false`, having written nothing, when no row matches all four.
     ///
@@ -600,8 +610,9 @@ impl<'a> TrackFileRepo<'a> {
         &self,
         file_id: i64,
         path: &str,
+        track_id: i64,
         grab_id: Option<i64>,
-        history: &NewTrackHistory,
+        deleted_at: Timestamp,
         asked: Option<OnDelete<'_>>,
     ) -> Result<bool, StorageError> {
         let mut tx = self.pool.begin_immediate().await?;
@@ -610,16 +621,21 @@ impl<'a> TrackFileRepo<'a> {
              WHERE id = ?1 AND path = ?2 AND track_id = ?3 AND grab_id IS ?4",
             file_id,
             path,
-            history.track_id,
+            track_id,
             grab_id,
         )
         .execute(&mut *tx)
         .await?;
         let matched = deleted.rows_affected() != 0;
         if matched {
-            track_history::insert_with(&mut *tx, history).await?;
-            activity_event::forget_search_while_held(&mut tx, LostFile::Track(history.track_id))
-                .await?;
+            let history = NewTrackHistory {
+                track_id,
+                kind: TrackHistoryKind::Deleted,
+                release_title: Some(path.to_owned()),
+                created_at: deleted_at,
+            };
+            track_history::insert_with(&mut *tx, &history).await?;
+            activity_event::forget_search_while_held(&mut tx, LostFile::Track(track_id)).await?;
             if let Some(rejection) = asked.and_then(OnDelete::rejected) {
                 rejection.write(&mut tx).await?;
             }
@@ -628,7 +644,7 @@ impl<'a> TrackFileRepo<'a> {
                     "UPDATE albums SET monitored = 1
                      WHERE monitored = 0
                        AND id = (SELECT album_id FROM tracks WHERE id = ?1)",
-                    history.track_id,
+                    track_id,
                 )
                 .execute(&mut *tx)
                 .await?;
@@ -726,6 +742,54 @@ impl<'a> TrackFileRepo<'a> {
             grab_id: row.grab_id,
         })
     }
+}
+
+async fn settled_with(
+    conn: &mut SqliteConnection,
+    unit: &SettledUnit<'_>,
+) -> Result<bool, StorageError> {
+    let mut unchanged = true;
+    for replacement in unit.replacements {
+        unchanged &= delete_row_with(&mut *conn, &replacement.replaced).await?;
+    }
+    for relocation in unit.relocations {
+        unchanged &= relocate_with(
+            &mut *conn,
+            &relocation.file,
+            &relocation.path,
+            relocation.size_bytes,
+            relocation.file.quality,
+        )
+        .await?;
+    }
+    for reassignment in unit.reassignments {
+        unchanged &= reassign_with(&mut *conn, reassignment).await?;
+    }
+    for removed in unit.removals {
+        unchanged &= delete_row_with(&mut *conn, removed).await?;
+    }
+    if !unchanged {
+        return Ok(false);
+    }
+    for replacement in unit.replacements {
+        insert_with_history(&mut *conn, &replacement.by, TrackHistoryKind::Upgraded).await?;
+    }
+    for file in unit.landed {
+        insert_with_history(&mut *conn, file, TrackHistoryKind::Imported).await?;
+    }
+    for settled in unit.settled {
+        activity_event::record_copy_settled(
+            &mut *conn,
+            ActivitySubject::Album(unit.album_id),
+            settled,
+            unit.at,
+        )
+        .await?;
+    }
+    if unit.monitors_album {
+        album::set_monitored_with(&mut *conn, unit.album_id, true).await?;
+    }
+    Ok(true)
 }
 
 async fn insert_with_history(

@@ -75,6 +75,8 @@ mod indexer_health_settings;
 mod indexer_search_outcome;
 #[cfg(feature = "crypto")]
 mod jellyfin_settings;
+mod left_name;
+mod library_settings;
 mod library_title;
 mod metadata_profile;
 #[cfg(feature = "crypto")]
@@ -185,6 +187,8 @@ pub use indexer_search_outcome::{
 };
 #[cfg(feature = "crypto")]
 pub use jellyfin_settings::{JellyfinSettings, JellyfinSettingsRepo, JellyfinSettingsUpdate};
+pub use left_name::{LeftBy, LeftName, LeftNameRepo};
+pub use library_settings::{LibrarySettings, LibrarySettingsRepo, LibrarySettingsUpdate};
 pub use library_title::{LibraryTitleKind, LibraryTitleRepo, NamedTitle};
 pub use metadata_profile::{MetadataProfileRepo, NewMetadataProfile};
 #[cfg(feature = "crypto")]
@@ -244,8 +248,8 @@ pub use track::{
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
 };
 pub use track_file::{
-    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordingFile, Refile, RejudgedSet,
-    Relocation, Replacement, SettledUnit, TrackFileRepo,
+    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordedUnder, RecordingFile, Refile,
+    RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
 pub use track_history::{
     AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,

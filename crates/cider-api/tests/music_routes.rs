@@ -4,14 +4,15 @@
 #![allow(clippy::similar_names)]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use cider_api::music_routes::port::{
-    AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ManualImportDownload,
+    AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary, ManualImportDownload,
 };
 use cider_api::music_routes::test_fake::FakeArtistLibrary;
-use cider_api::test_util::{bearer, seed_admin_key};
+use cider_api::test_util::{bearer, drop_once_gone, json_request, seed_admin_key};
 use cider_api::{ClientQueue, EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
@@ -839,14 +840,15 @@ async fn artists_list_music_disabled_names_the_setting() {
 
 #[tokio::test]
 async fn refresh_album_returns_200_with_summary() {
-    let library = Arc::new(
-        FakeArtistLibrary::default().seed_refresh_summary(AlbumRescanSummary {
+    let library = Arc::new(FakeArtistLibrary::default().seed_refresh(AlbumRefresh {
+        rescan: AlbumRescanSummary {
             pruned: 2,
             added: 1,
             ignored: 3,
             removed: 4,
-        }),
-    );
+        },
+        tidied: 12,
+    }));
     let h = harness(Arc::clone(&library)).await;
     let (status, body) = h.send("POST", "/api/albums/5/refresh", None).await;
     assert_eq!(StatusCode::OK, status);
@@ -854,6 +856,7 @@ async fn refresh_album_returns_200_with_summary() {
     assert_eq!(1, body["added"].as_u64().expect("added"));
     assert_eq!(3, body["ignored"].as_u64().expect("ignored"));
     assert_eq!(4, body["removed"].as_u64().expect("removed"));
+    assert_eq!(12, body["tidied"].as_u64().expect("tidied"));
     assert_eq!(
         Some(5),
         library.last_refresh_album(),
@@ -1598,11 +1601,12 @@ async fn an_artist_delete_tells_open_lists_of_the_artist() {
 
 #[tokio::test]
 async fn an_album_rescan_tells_open_pages_of_its_artist() {
-    let library = FakeArtistLibrary::default().seed_refresh_summary(AlbumRescanSummary {
-        pruned: 1,
-        added: 0,
-        ignored: 0,
-        removed: 0,
+    let library = FakeArtistLibrary::default().seed_refresh(AlbumRefresh {
+        rescan: AlbumRescanSummary {
+            pruned: 1,
+            ..AlbumRescanSummary::default()
+        },
+        tidied: 0,
     });
     let h = harness(Arc::new(library)).await;
     let artist = seed_music_artist(&h.storage).await;
@@ -1623,6 +1627,33 @@ async fn an_album_rescan_tells_open_pages_of_its_artist() {
         (StatusCode::OK, music_frame("changed", artist)),
         (status, next_frame(&mut frames).await),
     );
+    h.close().await;
+}
+
+#[tokio::test]
+async fn an_album_refresh_whose_request_is_dropped_goes_on_to_its_end() {
+    let gate = Arc::new(Semaphore::new(0));
+    let (steps_tx, mut steps) = unbounded_channel();
+    let h = harness(Arc::new(
+        FakeArtistLibrary::default()
+            .gate_changes(Arc::clone(&gate))
+            .report_steps(steps_tx),
+    ))
+    .await;
+
+    tokio::select! {
+        answer = h.send("POST", "/api/albums/7/refresh", None) => panic!("answered while it was held: {answer:?}"),
+        begun = steps.recv() => assert_eq!(Some("change 7".to_owned()), begun),
+    }
+    gate.add_permits(1);
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while 0 < gate.available_permits() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the refresh takes the permit though nobody waits for its answer");
     h.close().await;
 }
 
@@ -1657,6 +1688,121 @@ async fn an_album_delete_tells_open_pages_of_its_artist() {
         (status, sent),
     );
     h.close().await;
+}
+
+// The router's time limit and a browser that goes away drop a request alike.
+#[tokio::test]
+async fn a_music_change_whose_request_is_dropped_while_it_waits_ends_and_tells_open_pages() {
+    let mapping = json!({"files": [{"index": 0, "token": "token-0", "track_id": 7}]});
+    let mut told = Vec::new();
+    let mut expected = Vec::new();
+    for (method, change, body, action) in [
+        ("DELETE", "/api/artists/4", None, "removed"),
+        ("DELETE", "/api/albums/ALBUM", None, "changed"),
+        (
+            "POST",
+            "/api/albums/ALBUM/manual-import/9",
+            Some(mapping),
+            "changed",
+        ),
+    ] {
+        let gate = Arc::new(Semaphore::new(0));
+        let (steps_tx, mut steps) = unbounded_channel();
+        let h = harness(Arc::new(
+            FakeArtistLibrary::default()
+                .seed_artist(artist(4))
+                .gate_changes(Arc::clone(&gate))
+                .report_steps(steps_tx),
+        ))
+        .await;
+        let owner = seed_music_artist(&h.storage).await;
+        let album = seed_album(&h.storage, owner, MONITORED_MB, true).await;
+        let uri = change.replace("ALBUM", &album.to_string());
+        let mut frames = h.hub.subscribe();
+
+        tokio::select! {
+            answer = h.send(method, &uri, body) => panic!("{uri} answered while it was held: {answer:?}"),
+            begun = steps.recv() => assert!(begun.is_some(), "{uri} reaches the library"),
+        }
+        gate.add_permits(1);
+
+        told.push((change, next_frame(&mut frames).await));
+        let named = if action == "removed" { 4 } else { owner };
+        expected.push((change, music_frame(action, named)));
+        h.close().await;
+    }
+
+    assert_eq!(expected, told);
+}
+
+#[tokio::test]
+async fn a_song_delete_whose_request_is_dropped_once_the_file_went_deletes_its_row() {
+    let h = harness(Arc::new(FakeArtistLibrary::default())).await;
+    let owner = seed_music_artist(&h.storage).await;
+    let album = seed_album(&h.storage, owner, MONITORED_MB, true).await;
+    let music = TempDir::new().expect("a music folder");
+    let (file, path) = seed_song_on_disk(&h.storage, album, &music).await;
+    let mut frames = h.hub.subscribe();
+    let uri = format!(
+        "/api/albums/{album}/files/{file}?delete_from_disk=true&size_bytes=5&path={}",
+        path.display()
+    );
+
+    let request = json_request("DELETE", &uri, &[bearer(&h.key)], None);
+    drop_once_gone(&h.router, request, &path).await;
+
+    assert_eq!(
+        (music_frame("changed", owner), Vec::new()),
+        (
+            next_frame(&mut frames).await,
+            h.storage
+                .track_files()
+                .all_paths()
+                .await
+                .expect("the rows read"),
+        ),
+        "the row goes with its file, and open pages are told",
+    );
+    h.close().await;
+}
+
+async fn seed_song_on_disk(storage: &Storage, album_id: i64, music: &TempDir) -> (i64, PathBuf) {
+    storage
+        .root_folders()
+        .create(&cider_storage::NewRootFolder {
+            path: music.path().display().to_string(),
+            media_type: MediaType::Music,
+            created_at: at(1),
+        })
+        .await
+        .expect("a root folder");
+    let path = music.path().join("01.flac");
+    std::fs::write(&path, b"audio").expect("the song is written");
+    let track = storage
+        .tracks()
+        .create(&NewTrack {
+            album_id,
+            mb_id: None,
+            disc_number: 1,
+            track_number: 1,
+            title: "Dogs".to_owned(),
+            duration_ms: None,
+        })
+        .await
+        .expect("a track");
+    let file = storage
+        .track_files()
+        .insert(&cider_storage::test_util::track_file(
+            track.id,
+            path.display().to_string(),
+            5,
+            None,
+            None,
+            at(2),
+        ))
+        .await
+        .expect("a track file");
+    (file.id, path)
 }
 
 #[tokio::test]

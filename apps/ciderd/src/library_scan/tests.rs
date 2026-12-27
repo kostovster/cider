@@ -6,7 +6,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_core::{MediaType, QualityTier};
@@ -22,17 +23,20 @@ use tempfile::TempDir;
 use cider_api::folder::FolderJudge;
 use cider_api::{EventHub, LibraryMediaView, MissingSetting, RootWalk, ScanLive, ScanRootView};
 
+use crate::stopping::StopSignal;
+
 use super::waits::MAX_CONSECUTIVE_DEFERRALS;
 use super::walk::ScanUnit;
 use super::walk::tests::walk;
 use super::{
-    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, SCAN_MAX_UNITS_PER_TICK,
-    ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict,
+    DEFERRAL_REASON_MAX_CHARS, Deferral, LibraryScanEngine, POLL, RunEnd, SCAN_MAX_UNITS_PER_TICK,
+    ScanError, ScanPipeline, TickOutcome, Unanswered, UnitVerdict, run_library_scan_loop,
 };
 
 const RUN_START: i64 = 1_000;
 const DEFERRAL_REASON: &str = "series metadata provider: metadata provider rate limited";
 const UNCONFIGURED_REASON: &str = "the movie library is unconfigured: no TMDB API key is set";
+const DEADLOCK_GUARD: Duration = Duration::from_mins(1);
 
 struct LostFolder {
     folder: PathBuf,
@@ -54,9 +58,23 @@ struct FakePipeline {
     adopted_keys: Mutex<HashSet<String>>,
     // A folder that goes away while the tick looks at a unit, so after it walked the unit's root.
     lost_at: Mutex<Option<LostFolder>>,
+    stops_at: Mutex<Option<(usize, StopSignal)>>,
+    // From that stop until the next start.
+    stopping: AtomicBool,
+    last_step_fails: bool,
+    unit_takes: Duration,
+    last_step_takes: Duration,
 }
 
 impl FakePipeline {
+    fn stops(&self, unit: usize, stop: StopSignal) {
+        *self.stops_at.lock().expect("lock") = Some((unit, stop));
+    }
+
+    fn starts_anew(&self) {
+        self.stopping.store(false, Ordering::SeqCst);
+    }
+
     fn adopts(&self, units: impl IntoIterator<Item = PathBuf>) {
         self.adopted_keys.lock().expect("lock").extend(
             units
@@ -114,7 +132,17 @@ impl ScanPipeline for FakePipeline {
     }
 
     async fn process(&self, unit: &ScanUnit, _now: i64) -> Result<UnitVerdict, ScanError> {
-        self.processed.fetch_add(1, Ordering::SeqCst);
+        pass(self.unit_takes).await;
+        let nth = self.processed.fetch_add(1, Ordering::SeqCst) + 1;
+        let stops = self
+            .stops_at
+            .lock()
+            .expect("lock")
+            .take_if(|(unit, _)| *unit == nth);
+        if let Some((_, stop)) = stops {
+            stop.give();
+            self.stopping.store(true, Ordering::SeqCst);
+        }
         self.processed_keys
             .lock()
             .expect("lock")
@@ -151,8 +179,24 @@ impl ScanPipeline for FakePipeline {
         Ok(false)
     }
 
-    async fn finalize(&self) {
+    async fn finalize(&self) -> Result<RunEnd, ScanError> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Ok(RunEnd::Stopped);
+        }
+        if self.last_step_fails {
+            return Err(ScanError::Config("the last step failed".to_owned()));
+        }
+        pass(self.last_step_takes).await;
         self.finalized.fetch_add(1, Ordering::SeqCst);
+        Ok(RunEnd::Finished)
+    }
+}
+
+async fn pass(time: Duration) {
+    if !time.is_zero() {
+        tokio::time::pause();
+        tokio::time::advance(time).await;
+        tokio::time::resume();
     }
 }
 
@@ -175,6 +219,7 @@ fn engine_over(storage: Storage, pipeline: Arc<dyn ScanPipeline>) -> LibraryScan
         ScanLive::default(),
         FolderJudge::default(),
         pipeline,
+        StopSignal::default(),
     )
 }
 
@@ -813,6 +858,33 @@ async fn the_scan_progress_frame_carries_the_deferral() {
         Some(DEFERRAL_REASON.to_owned()),
         progress.waiting_on,
         "the frame names what the unit is waiting on",
+    );
+}
+
+#[tokio::test]
+async fn the_scan_progress_frame_carries_the_albums_the_run_tidied_up() {
+    let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
+    let engine = &staged.engine;
+    for _album in 0..2 {
+        engine
+            .storage
+            .scan_run()
+            .add_tidied_album(1_050)
+            .await
+            .expect("an album is counted");
+    }
+    let mut frames = engine.hub.subscribe();
+
+    engine.scan_tick(1_100).await.expect("tick");
+
+    let cider_api::ServerEvent::ScanProgress(progress) =
+        frames.try_recv().expect("the tick sent its frame")
+    else {
+        panic!("a tick sends a scan.progress frame alone");
+    };
+    assert_eq!(
+        2, progress.tidied_albums,
+        "the tick's own counts leave the albums' alone and the frame tells them",
     );
 }
 
@@ -2522,6 +2594,215 @@ async fn a_restart_reads_a_root_stepped_over_for_a_setting_as_waiting_past_its_r
         shown(&resumed).await,
         "the stepped-over movies root reads waiting on its key, its adopted first unit done",
     );
+}
+
+// The law of a stop: whichever unit it falls in, that unit is finished and
+// counted, no other starts, and the next start does each one left once.
+#[tokio::test]
+async fn a_scan_stopped_at_any_unit_finishes_it_and_goes_on_after_it_at_the_next_start() {
+    let units = SCAN_MAX_UNITS_PER_TICK + 1;
+    let every: Vec<String> = (0..units - 2)
+        .map(|n| format!("Film {n:02} (2020) Bluray-1080p.mkv"))
+        .chain((0..2).map(|n| format!("Show {n:02} (2019)")))
+        .collect();
+    for at in 1..=units {
+        let staged = two_root_scan(FakePipeline::default(), units - 2, 2).await;
+        let storage = staged.engine.storage.clone();
+        staged.pipeline.stops(at, staged.engine.stop.clone());
+
+        let ended = tokio::time::timeout(
+            DEADLOCK_GUARD,
+            run_library_scan_loop(Arc::new(staged.engine.clone())),
+        )
+        .await;
+
+        let stopped = storage.scan_run().get().await.expect("run row");
+        assert_eq!(
+            (
+                true,
+                every[..at].to_vec(),
+                i64::try_from(at).expect("a small count"),
+                ScanPhase::Running,
+                0,
+            ),
+            (
+                ended.is_ok(),
+                processed_units(&staged.pipeline),
+                stopped.total_seen,
+                stopped.state,
+                staged.pipeline.finalized.load(Ordering::SeqCst),
+            ),
+            "stopped at unit {at}: the loop ends with that unit counted, and the run, its last \
+             unit done or not, waits for the next start",
+        );
+
+        staged.pipeline.starts_anew();
+        let resumed = restarted(&staged.engine, staged.pipeline.clone());
+        let mut now = 1_100;
+        while run_state(&resumed).await == ScanPhase::Running {
+            now += probe_interval();
+            resumed
+                .scan_tick(now)
+                .await
+                .expect("a tick after the start");
+        }
+        assert_eq!(
+            (
+                every.clone(),
+                i64::try_from(units).expect("a small count"),
+                1,
+                vec![(RootWalk::Finished, units - 2), (RootWalk::Finished, 2)],
+            ),
+            (
+                processed_units(&staged.pipeline),
+                storage.scan_run().get().await.expect("run row").total_seen,
+                staged.pipeline.finalized.load(Ordering::SeqCst),
+                shown(&resumed)
+                    .await
+                    .into_iter()
+                    .map(|root| (root.walk, root.done))
+                    .collect::<Vec<_>>(),
+            ),
+            "stopped at unit {at}: the next start does each unit left, none twice, and the \
+             run reads as if nothing had stopped it",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_run_ends_when_its_last_step_did() {
+    let staged = two_root_scan(
+        FakePipeline {
+            unit_takes: Duration::from_secs(4),
+            last_step_takes: Duration::from_secs(50),
+            ..FakePipeline::default()
+        },
+        1,
+        1,
+    )
+    .await;
+
+    staged.engine.scan_tick(1_100).await.expect("tick");
+
+    let run = staged
+        .engine
+        .storage
+        .scan_run()
+        .get()
+        .await
+        .expect("run row");
+    assert_eq!(
+        (ScanPhase::Completed, Some(1_158)),
+        (run.state, run.finished_at),
+        "the last tick's two units of 4 s and the 50 s of the last step count into how long the run took",
+    );
+}
+
+#[tokio::test]
+async fn a_last_step_that_fails_fails_the_run_with_its_reason() {
+    let staged = two_root_scan(
+        FakePipeline {
+            last_step_fails: true,
+            ..FakePipeline::default()
+        },
+        1,
+        1,
+    )
+    .await;
+
+    staged.engine.advance().await;
+
+    let run = staged
+        .engine
+        .storage
+        .scan_run()
+        .get()
+        .await
+        .expect("run row");
+    assert_eq!(
+        (ScanPhase::Failed, Some("the last step failed"), 2),
+        (run.state, run.error.as_deref(), run.total_seen),
+        "the run ends failed, says why and keeps what it counted",
+    );
+}
+
+// A walk lists every file of its root, which can take long.
+#[tokio::test]
+async fn a_scan_stopped_at_the_last_unit_of_a_root_walks_no_other_root() {
+    let staged = two_root_scan(FakePipeline::default(), 1, 1).await;
+    staged.pipeline.stops(1, staged.engine.stop.clone());
+
+    staged.engine.scan_tick(1_100).await.expect("tick");
+
+    assert_eq!(
+        vec![RootWalk::Finished, RootWalk::Queued],
+        walks(&staged.engine).await,
+        "the root whose last unit was at hand is finished, the other one not looked at",
+    );
+}
+
+#[tokio::test]
+async fn a_scan_stopped_while_it_waits_ends_at_once() {
+    for (waits_for, pipeline, units) in [
+        (
+            "its next units",
+            FakePipeline::default(),
+            SCAN_MAX_UNITS_PER_TICK + 1,
+        ),
+        (
+            "a provider",
+            FakePipeline {
+                defer_first: AtomicUsize::new(usize::MAX),
+                ..FakePipeline::default()
+            },
+            1,
+        ),
+        ("another scan", FakePipeline::default(), 1),
+    ] {
+        let staged = two_root_scan(pipeline, units, 0).await;
+        let stop = staged.engine.stop.clone();
+        let mut frames = staged.engine.hub.subscribe();
+        let scan = tokio::spawn(run_library_scan_loop(Arc::new(staged.engine.clone())));
+        // The frame is a tick's last act, so the loop waits once it is here.
+        tokio::time::timeout(DEADLOCK_GUARD, frames.recv())
+            .await
+            .expect("the first tick ends")
+            .expect("its frame");
+        let looked_at = staged.pipeline.processed.load(Ordering::SeqCst);
+
+        tokio::time::pause();
+        let told = tokio::time::Instant::now();
+        stop.give();
+        let ended = tokio::time::timeout(DEADLOCK_GUARD, scan).await;
+        let waited = told.elapsed();
+        tokio::time::resume();
+
+        assert_eq!(
+            (true, Duration::ZERO, looked_at),
+            (
+                ended.is_ok(),
+                waited,
+                staged.pipeline.processed.load(Ordering::SeqCst),
+            ),
+            "waiting for {waits_for}, the loop ends without the rest of its wait",
+        );
+    }
+}
+
+fn processed_units(pipeline: &FakePipeline) -> Vec<String> {
+    pipeline
+        .processed_keys
+        .lock()
+        .expect("lock")
+        .iter()
+        .map(|key| {
+            Path::new(key)
+                .file_name()
+                .expect("a unit has a name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
 }
 
 async fn shown(engine: &LibraryScanEngine) -> Vec<ScanRootView> {

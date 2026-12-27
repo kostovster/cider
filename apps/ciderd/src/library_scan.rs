@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use cider_api::folder::{FolderAccess, FolderJudge};
 use cider_api::{EventHub, ScanDeferral, ScanLive, ScanProgressPayload, ScanRootView};
 use cider_core::{MediaType, RootFolder};
+use cider_import::ImportError;
 use cider_import::fs::FileOpError;
 use cider_metadata::MetadataError;
 use cider_storage::{
@@ -19,6 +20,9 @@ use cider_storage::{
     StorageError,
 };
 use jiff::Timestamp;
+use tokio::time::Instant;
+
+use crate::stopping::StopSignal;
 
 use self::position::{ClosedFolder, RootPosition, ScanPosition};
 use self::waits::Waits;
@@ -154,9 +158,24 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError`] on a persistence or blocking-pool failure.
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
-    /// Refresh every media server once per wired media type, best-effort.
-    /// Called once per run, when its walk completes.
-    async fn finalize(&self);
+    /// The run's last step, once its walk is complete: tidy up the music folders
+    /// while the switch for it is on, then refresh every media server once per
+    /// wired media type, best-effort. Once cider stops it starts no album and
+    /// refreshes nothing, and a later call goes on with it.
+    ///
+    /// # Errors
+    /// [`ScanError`] when storage fails or a music folder cannot be read any
+    /// more.
+    async fn finalize(&self) -> Result<RunEnd, ScanError>;
+}
+
+/// How a run's last step ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunEnd {
+    /// Nothing is left to do.
+    Finished,
+    /// cider stops, and the next start finishes the run.
+    Stopped,
 }
 
 // An adopted or skipped row stays terminal, whether the operator or the system resolved it.
@@ -216,6 +235,10 @@ pub enum ScanError {
     /// data.
     #[error("{0}")]
     Config(String),
+    /// A music folder found fit for the tidy-up could not be read a moment
+    /// later.
+    #[error("the music folders could not be tidied up: {0}")]
+    TidyUp(#[source] ImportError),
     /// One match unit was deferred [`waits::MAX_CONSECUTIVE_DEFERRALS`] times in
     /// a row because its metadata provider never answered. The run fails rather than
     /// staying `running` with frozen counters forever.
@@ -243,13 +266,14 @@ pub struct LibraryScanEngine {
     pipeline: Arc<dyn ScanPipeline>,
     waits: Arc<Waits>,
     waiting_probe_at: Arc<AtomicI64>,
+    stop: StopSignal,
 }
 
 impl LibraryScanEngine {
     /// Bind the engine to its storage, the event hub its progress frames go to,
-    /// the live state the API serves, the judge of the library folders and the
+    /// the live state the API serves, the judge of the library folders, the
     /// per-unit pipeline the composition root wires (real collaborators) or a
-    /// test substitutes.
+    /// test substitutes, and the word that cider stops.
     #[must_use]
     pub fn new(
         storage: Storage,
@@ -257,6 +281,7 @@ impl LibraryScanEngine {
         live: ScanLive,
         judge: FolderJudge,
         pipeline: Arc<dyn ScanPipeline>,
+        stop: StopSignal,
     ) -> Self {
         Self {
             storage,
@@ -266,21 +291,23 @@ impl LibraryScanEngine {
             judge,
             pipeline,
             waiting_probe_at: Arc::new(AtomicI64::new(i64::MIN)),
+            stop,
         }
     }
 
     /// Process one tick: from the durable cursor on, pass over the units already
-    /// decided, a bounded number of them, and parse → match → adopt-or-enqueue
-    /// at most [`SCAN_MAX_UNITS_PER_TICK`] others, fold the counters into
-    /// `scan_run`, and advance the cursor.
-    ///
-    /// The run does not reach `completed` while any root is still waiting.
+    /// decided, a bounded number of them, hand at most
+    /// [`SCAN_MAX_UNITS_PER_TICK`] others to the pipeline, and save the counters
+    /// and the cursor. Once cider stops no further unit starts. The run does not
+    /// reach `completed` while units are left, any root is still waiting or its
+    /// last step is stopped.
     ///
     /// # Errors
-    /// [`ScanError::Storage`] on a persistence failure.
+    /// [`ScanError`] when the run cannot go on.
     // allow-reason: scan_tick is the cohesive per-tick orchestration (resume-cursor resolution, the bounded walk, and the counter/cursor/completion commit) whose phases share the same accumulators; extracting a phase threads more state across the boundary than it removes.
     #[allow(clippy::too_many_lines)]
     pub async fn scan_tick(&self, now: i64) -> Result<TickOutcome, ScanError> {
+        let started = Instant::now();
         let run = self.storage.scan_run().get().await?;
         if run.state != ScanPhase::Running {
             // Idle / terminal: nothing is waiting on a provider, so the live
@@ -302,6 +329,10 @@ impl LibraryScanEngine {
         let mut current_unit: Option<String> = None;
 
         'roots: for (root, at) in roots.iter().zip(position.iter_mut()) {
+            // Before a walk, which can take long on a large root.
+            if self.stop.is_given() {
+                break;
+            }
             if at.is_uncounted()
                 && let RootRead::Walked(walked) =
                     self.read_root(root, held(root), &roots, at).await?
@@ -344,7 +375,7 @@ impl LibraryScanEngine {
                     .map_err(ScanError::Walk)?
                 {
                     // A folder emptied since the walk, or on a disk that went away: the next tick's walk tells which, and resumes here.
-                    if unit.files.is_empty() {
+                    if unit.files.is_empty() || self.stop.is_given() {
                         break 'roots;
                     }
                     let key = unit.key.as_str();
@@ -450,11 +481,18 @@ impl LibraryScanEngine {
 
         if !outcome.more_remaining {
             self.waits.clear_deferral();
-            self.pipeline.finalize().await;
-            self.storage
-                .scan_run()
-                .finish(ScanEnd::Completed, now, None)
-                .await?;
+            match self.pipeline.finalize().await? {
+                RunEnd::Finished => {
+                    // Over a large library the tick and its last step take their time, which is the run's too.
+                    let took = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
+                    self.storage
+                        .scan_run()
+                        .finish(ScanEnd::Completed, now.saturating_add(took), None)
+                        .await?;
+                }
+                // The row stays `running` with every folder done, so the next start's first tick comes straight back here.
+                RunEnd::Stopped => {}
+            }
         }
 
         // Push a live progress frame at the tick boundary, reading the
@@ -512,6 +550,44 @@ impl LibraryScanEngine {
         self.waiting_probe_at.store(now, atomic::Ordering::Release);
     }
 
+    // A tick while a run is running; answers how long to wait before the next.
+    async fn advance(&self) -> Duration {
+        match self.storage.scan_run().get().await {
+            Ok(run) if run.state == ScanPhase::Running => {}
+            Ok(_) => return POLL,
+            Err(err) => {
+                tracing::warn!(error = %err, "[scan] status read failed; retrying");
+                return POLL;
+            }
+        }
+        match self.scan_tick(Timestamp::now().as_second()).await {
+            // A tick that deferred and decided nothing is waiting on a provider:
+            // back off at the idle cadence instead of the drain cadence so the
+            // retry does not hammer a provider that is already failing. A tick
+            // that decided units keeps the drain cadence even with a root waiting
+            // — the roots that ARE configured must drain at full speed.
+            Ok(outcome) if 0 < outcome.deferred && outcome.units_processed == 0 => POLL,
+            Ok(outcome) if outcome.more_remaining => DRAIN_YIELD,
+            Ok(_) => POLL,
+            Err(err) => {
+                // Any tick failure ends the run, including one raised while a
+                // deferral streak was live — the wait is over either way.
+                self.waits.clear_deferral();
+                tracing::error!(error = %err, "[scan] tick failed; marking the run failed");
+                let _ = self
+                    .storage
+                    .scan_run()
+                    .finish(
+                        ScanEnd::Failed,
+                        Timestamp::now().as_second(),
+                        Some(&err.to_string()),
+                    )
+                    .await;
+                POLL
+            }
+        }
+    }
+
     // The live state goes with the process; a run that ended is never ticked again, so its result is read back once. A running one's next tick publishes its own.
     async fn recall(&self) -> Result<(), ScanError> {
         let run = self.storage.scan_run().get().await?;
@@ -565,6 +641,7 @@ impl LibraryScanEngine {
                 confident: run.confident,
                 needs_review: run.needs_review,
                 no_match: run.no_match,
+                tidied_albums: run.tidied_albums,
                 current_root,
                 current_unit,
                 deferred: deferral.deferred,
@@ -576,52 +653,15 @@ impl LibraryScanEngine {
 }
 
 /// Drive the scan to completion, one [`LibraryScanEngine::scan_tick`] at a time.
-/// It idles until a scan is started.
+/// It idles until a scan is started, and ends once cider stops: after the unit
+/// at hand, or at once while it waits.
 pub async fn run_library_scan_loop(engine: Arc<LibraryScanEngine>) {
     if let Err(err) = engine.recall().await {
         tracing::warn!(error = %err, "[scan] cannot read how the last run ended in each root folder");
     }
-    loop {
-        let run_state = match engine.storage.scan_run().get().await {
-            Ok(run) => run.state,
-            Err(err) => {
-                tracing::warn!(error = %err, "[scan] status read failed; retrying");
-                tokio::time::sleep(POLL).await;
-                continue;
-            }
-        };
-        if run_state != ScanPhase::Running {
-            tokio::time::sleep(POLL).await;
-            continue;
-        }
-        match engine.scan_tick(Timestamp::now().as_second()).await {
-            // A tick that deferred and decided nothing is waiting on a provider:
-            // back off at the idle cadence instead of the drain cadence so the
-            // retry does not hammer a provider that is already failing. A tick
-            // that decided units keeps the drain cadence even with a root waiting
-            // — the roots that ARE configured must drain at full speed.
-            Ok(outcome) if 0 < outcome.deferred && outcome.units_processed == 0 => {
-                tokio::time::sleep(POLL).await;
-            }
-            Ok(outcome) if outcome.more_remaining => tokio::time::sleep(DRAIN_YIELD).await,
-            Ok(_) => tokio::time::sleep(POLL).await,
-            Err(err) => {
-                // Any tick failure ends the run, including one raised while a
-                // deferral streak was live — the wait is over either way.
-                engine.waits.clear_deferral();
-                tracing::error!(error = %err, "[scan] tick failed; marking the run failed");
-                let _ = engine
-                    .storage
-                    .scan_run()
-                    .finish(
-                        ScanEnd::Failed,
-                        Timestamp::now().as_second(),
-                        Some(&err.to_string()),
-                    )
-                    .await;
-                tokio::time::sleep(POLL).await;
-            }
-        }
+    while !engine.stop.is_given() {
+        let wait = engine.advance().await;
+        tokio::time::timeout(wait, engine.stop.given()).await.ok();
     }
 }
 

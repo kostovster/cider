@@ -19,6 +19,8 @@ use self::edition::Judgement;
 use self::refill::{FillPlan, HomeFolder};
 
 mod adoption;
+mod asked;
+mod credits;
 mod discography;
 mod edition;
 mod lengths;
@@ -114,6 +116,12 @@ struct RefreshRun<'run> {
     now: Timestamp,
 }
 
+#[derive(Default)]
+struct AskedBefore {
+    lengths: lengths::UnknownLengths,
+    credits: credits::AskedCredits,
+}
+
 /// Run the music track-refresh loop forever. Each cycle re-reads its cadence from
 /// the `webhooks_settings` row (`rss_sync_secs`), so a change
 /// applies without a restart; spawned only when a music-metadata provider is
@@ -126,8 +134,8 @@ pub async fn run_track_refresh_loop(
     crate::reload::every(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
-        lengths::UnknownLengths::default(),
-        move |_settings: WebhooksSettings, mut unknown_lengths: lengths::UnknownLengths| async move {
+        AskedBefore::default(),
+        move |_settings: WebhooksSettings, mut asked: AskedBefore| async move {
             let now = Timestamp::now();
             // Load the metadata provider once per cycle and reuse it across this
             // tick's serial provider calls; a credential reload is picked up on the
@@ -136,8 +144,13 @@ pub async fn run_track_refresh_loop(
             // `refresh_once` logs its own per-tick metrics; the returned value is
             // only read by the in-crate tests.
             let _metrics = refresh_once(collaborators.storage(), &*metadata, library, now).await;
-            unknown_lengths
+            asked
+                .lengths
                 .fill_missing(collaborators.storage(), &*metadata)
+                .await;
+            asked
+                .credits
+                .fill_missing(collaborators.storage(), &*metadata, Timestamp::now())
                 .await;
             merge::merge_monitored(
                 collaborators.storage(),
@@ -145,7 +158,6 @@ pub async fn run_track_refresh_loop(
                 &collaborators.adoptions(),
                 collaborators.notifiers(),
                 library,
-                now,
             )
             .await;
             // The fill-if-null enrichment pass runs only when an enrichment source is
@@ -161,7 +173,7 @@ pub async fn run_track_refresh_loop(
                 )
                 .await;
             }
-            unknown_lengths
+            asked
         },
     )
     .await;

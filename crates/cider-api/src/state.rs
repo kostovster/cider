@@ -10,6 +10,7 @@ use cider_common::auth::pepper::MIN_PEPPER_LEN;
 use cider_common::auth::ratelimit::LoginRateLimiter;
 use cider_common::settings_validation::EgressPolicy;
 use cider_events::EventBus;
+use cider_import::AdoptionLock;
 use cider_storage::{Pool, Storage};
 use zeroize::Zeroizing;
 
@@ -201,6 +202,9 @@ pub struct ApiState {
     /// when no music-metadata provider is configured (the routes then fail
     /// closed with a `503`), mirroring the movie / series surfaces.
     pub artists: Option<Arc<dyn ArtistLibrary>>,
+    /// The library's one adoption lock, whose turn the delete of a song's file
+    /// from disk takes.
+    pub adoptions: AdoptionLock,
     /// Running webhook delivery bus the `/api/webhooks` test/recent routes read.
     pub event_bus: Arc<EventBus>,
     /// Webhook SSRF policy the create / update / test routes validate against.
@@ -264,6 +268,7 @@ impl ApiState {
             scan_review_decisions,
             series,
             artists,
+            adoptions,
             event_bus,
             egress,
             trust,
@@ -288,6 +293,7 @@ impl ApiState {
             scan_review_decisions,
             series,
             artists,
+            adoptions,
             event_bus,
             webhook_policy: WebhookPolicy::new(egress),
             artwork,

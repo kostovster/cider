@@ -23,7 +23,7 @@ const COPY_WORD: &str = " copy";
 // A copy counter's digits, so a bracketed year (`Song (2003)`) names no copy.
 const COUNTER_DIGITS: RangeInclusive<usize> = 1..=2;
 // The counter a first copy beside its original takes.
-const FIRST_COPY: &str = " (1)";
+const FIRST_COPY: usize = 1;
 const EXTENSION_SEPARATOR: &str = ".";
 
 /// A file of a library-scan unit that took its track, and the file that track
@@ -151,13 +151,17 @@ pub async fn drop_partials(
 // The name beside `partial` that `are_twins` reads as its twin: its stem with
 // a copy counter.
 pub fn twin_name(partial: &Path) -> PathBuf {
-    let mut name = partial.file_stem().unwrap_or_default().to_os_string();
-    name.push(FIRST_COPY);
-    if let Some(extension) = partial.extension() {
+    counted_name(partial, FIRST_COPY)
+}
+
+pub fn counted_name(path: &Path, count: usize) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_os_string();
+    name.push(format!(" ({count})"));
+    if let Some(extension) = path.extension() {
         name.push(EXTENSION_SEPARATOR);
         name.push(extension);
     }
-    partial.with_file_name(name)
+    path.with_file_name(name)
 }
 
 fn are_twins(partial: &Path, twin: &Path) -> bool {

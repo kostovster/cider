@@ -39,6 +39,9 @@ pub struct ScanStatusView {
     pub needs_review: i64,
     /// Units that matched nothing this run.
     pub no_match: i64,
+    /// Albums whose songs this run brought into the folder and under the names
+    /// of a new download.
+    pub tidied_albums: i64,
     /// A terminal error message when `state = 'failed'`, else `None`.
     pub error: Option<String>,
     /// Last write time, Unix seconds, or `None`.

@@ -1,17 +1,16 @@
 //! The folder an album's files lie in or land in.
 
 use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
 use std::path::{Path, PathBuf};
 
 use cider_core::{Album, Artist, MediaType, Track};
-use cider_storage::Storage;
+use cider_storage::{Storage, StorageError};
 
 use super::duplicates;
 use super::settling::TitlePlacement;
 use crate::error::ImportError;
 use crate::landing;
-use crate::naming::{self, FolderMark, album_destination_dir};
+use crate::naming::{self, FolderMark};
 use crate::place::{Destination, TitleFolder};
 
 pub struct AlbumContext {
@@ -32,7 +31,7 @@ pub enum LandingFolder {
 }
 
 impl LandingFolder {
-    async fn read(
+    pub async fn read(
         storage: &Storage,
         album: &Album,
         artist: &Artist,
@@ -88,115 +87,56 @@ impl AlbumFolder {
     }
 }
 
-// Each album's folder as a pass first read it, read once per album however
-// many files of the pass land on it.
-#[derive(Default)]
-pub struct AlbumHomes {
-    by_album: BTreeMap<i64, LandingFolder>,
-}
-
-impl AlbumHomes {
-    pub async fn of(
-        &mut self,
-        storage: &Storage,
-        album: &Album,
-        context: &AlbumContext,
-    ) -> Result<&LandingFolder, ImportError> {
-        Ok(match self.by_album.entry(album.id) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry
-                .insert(LandingFolder::read(storage, album, &context.artist, &context.root).await?),
-        })
-    }
-}
-
 pub async fn scheme_folder(
     storage: &Storage,
     album: &Album,
     artist: &Artist,
     root: &Path,
 ) -> Result<PathBuf, ImportError> {
-    let artist_albums = storage.albums().by_artist(album.artist_id).await?;
-    Ok(album_destination_dir(
-        root,
-        &artist.name,
-        &album.title,
-        album.released_at.map(naming::year_of),
-        artist.is_various_artists(),
-        FolderMark::of(album, &artist_albums).as_ref(),
-    ))
+    let albums = ArtistAlbums::read(storage, album.artist_id).await?;
+    Ok(albums.scheme_folder(album, artist, root))
 }
 
-#[cfg(test)]
-mod test {
-    use std::path::PathBuf;
+/// Every album of one artist, by the name its folder has without a mark.
+pub struct ArtistAlbums {
+    artist_id: i64,
+    by_name: BTreeMap<String, Vec<Album>>,
+}
 
-    use cider_core::ReleaseType;
-    use cider_storage::NewAlbum;
-    use cider_storage::test_util::{TestStorage, storage};
-
-    use super::{AlbumContext, AlbumHomes, LandingFolder};
-    use crate::music::album_fixture::seed_track;
-
-    fn scheme_of(folder: &LandingFolder) -> Option<PathBuf> {
-        match folder {
-            LandingFolder::Scheme(folder) => Some(folder.clone()),
-            LandingFolder::Home(_) => None,
+impl ArtistAlbums {
+    pub async fn read(storage: &Storage, artist_id: i64) -> Result<Self, StorageError> {
+        let mut by_name: BTreeMap<String, Vec<Album>> = BTreeMap::new();
+        for album in storage.albums().by_artist(artist_id).await? {
+            by_name
+                .entry(naming::album_folder_of(&album, None))
+                .or_default()
+                .push(album);
         }
+        Ok(Self { artist_id, by_name })
     }
 
-    #[tokio::test]
-    async fn a_pass_keeps_the_folder_it_first_read_for_an_album_with_no_file() {
-        let TestStorage { storage, dir: _db } = storage().await;
-        let (album_id, _track_id) = seed_track(&storage).await;
-        let album = storage
-            .albums()
-            .by_id(album_id)
-            .await
-            .expect("album reads")
-            .expect("album");
-        let context = AlbumContext {
-            artist: storage
-                .artists()
-                .by_id(album.artist_id)
-                .await
-                .expect("artist reads")
-                .expect("artist"),
-            root: PathBuf::from("/music"),
-            release_group_mbid: None,
-        };
-        let mut homes = AlbumHomes::default();
-        let first = scheme_of(homes.of(&storage, &album, &context).await.expect("first"));
-        storage
-            .albums()
-            .create(&NewAlbum {
-                artist_id: album.artist_id,
-                mb_id: None,
-                title: "OK Computer".to_owned(),
-                release_type: ReleaseType::Single,
-                released_at: None,
-                monitored: true,
-            })
-            .await
-            .expect("sibling");
+    pub const fn are_of(&self, artist_id: i64) -> bool {
+        self.artist_id == artist_id
+    }
 
-        let later = scheme_of(homes.of(&storage, &album, &context).await.expect("later"));
-        let next_pass = scheme_of(
-            AlbumHomes::default()
-                .of(&storage, &album, &context)
-                .await
-                .expect("next pass"),
+    /// The scheme's folder in `root` for `album`, one of these albums, by
+    /// `artist`.
+    pub fn scheme_folder(&self, album: &Album, artist: &Artist, root: &Path) -> PathBuf {
+        debug_assert!(
+            self.are_of(album.artist_id),
+            "precondition: the album is one of its artist's",
         );
-
-        assert_eq!(
-            (
-                Some(PathBuf::from("/music/Radiohead/OK Computer")),
-                Some(PathBuf::from("/music/Radiohead/OK Computer")),
-                Some(PathBuf::from("/music/Radiohead/OK Computer [Album]")),
-            ),
-            (first, later, next_pass),
-            "a sibling added mid-pass moves no later file of the pass; the next pass reads it",
-        );
-        storage.close().await;
+        let same_named = self
+            .by_name
+            .get(&naming::album_folder_of(album, None))
+            .map_or(&[][..], Vec::as_slice);
+        naming::album_destination_dir(
+            root,
+            &artist.name,
+            &album.title,
+            album.released_at.map(naming::year_of),
+            artist.is_various_artists(),
+            FolderMark::of(album, same_named).as_ref(),
+        )
     }
 }

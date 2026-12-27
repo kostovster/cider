@@ -731,8 +731,18 @@ async fn scan_status_reports_the_seeded_counters() {
         )
         .await
         .expect("progress");
+    for _album in 0..2 {
+        h.storage
+            .scan_run()
+            .add_tidied_album(now())
+            .await
+            .expect("an album tidied up");
+    }
     let (_status, body) = h.send("GET", "/api/library/scan", &[key], None).await;
-    assert_eq!(json!(3), body["confident"]);
+    assert_eq!(
+        (json!(3), json!(2)),
+        (body["confident"].clone(), body["tidied_albums"].clone()),
+    );
     h.storage.close().await;
 }
 

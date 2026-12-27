@@ -655,6 +655,7 @@ async fn the_scan_walk_settles_a_pending_row_whose_files_are_all_recorded() {
         ScanLive::default(),
         FolderJudge::default(),
         Arc::new(pipeline),
+        StopSignal::default(),
     );
     assert!(
         storage.scan_run().try_start(1_000).await.expect("start"),

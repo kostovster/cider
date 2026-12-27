@@ -3,6 +3,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use cider_common::log_capture::LogCapture;
@@ -10,10 +11,11 @@ use cider_core::{
     Album, MediaType, QualityProfile, QualityTier, ReleaseType, Track, TrackHistoryKind,
 };
 use cider_import::AdoptionLock;
+use cider_import::music::rejudge::{self, RejudgeSources, RejudgeSummary};
 use cider_import::music::unrecorded;
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
-use cider_storage::{NewTrack, NewTrackFile, NewTrackHistory, Storage};
-use cider_test_support::media_files;
+use cider_storage::{NewTrack, NewTrackFile, Storage};
+use cider_test_support::{FakeMusicMetadataProvider, media_files};
 use lofty::config::WriteOptions;
 use lofty::prelude::{Accessor as _, ItemKey, TagExt as _};
 use lofty::tag::{Tag, TagType};
@@ -232,13 +234,9 @@ async fn delete_by_operator(storage: &Storage, track: &Track, row: i64, file: &P
         .delete_recorded(
             row,
             &file.display().to_string(),
+            track.id,
             None,
-            &NewTrackHistory {
-                track_id: track.id,
-                kind: TrackHistoryKind::Deleted,
-                release_title: None,
-                created_at: at(200),
-            },
+            at(200),
             None,
         )
         .await
@@ -404,6 +402,69 @@ async fn a_file_the_operator_removed_from_one_track_never_returns_on_another() {
             left_for(log, &file, "the file was deleted from the library by hand"),
         ),
         "the remix, recorded on the instrumental and removed there, stays out of its own track too",
+    );
+}
+
+#[tokio::test]
+async fn a_file_moved_before_the_operator_removed_it_never_returns_at_its_new_path() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let log = LogCapture::ciderd();
+    let library = library(&storage, (MINX.0, Some(MINX.1)), true).await;
+    let other = track(&storage, library.album.id, 3, "Another song", None).await;
+    let landed = library.file("03 - Another song.flac");
+    flac(&landed, MINX.1, named(2, MINX.0));
+    let row = record(&storage, other.id, &landed).await;
+    let file = library.own_name();
+    std::fs::rename(&landed, &file).expect("move the file");
+    let files = storage.track_files();
+    let read = files.by_id(row).await.expect("by_id").expect("the row");
+    let moved = files
+        .relocate(
+            &read,
+            &file.display().to_string(),
+            read.size_bytes,
+            read.quality,
+        )
+        .await
+        .expect("move the row");
+    let removed = delete_by_operator(&storage, &other, row, &file).await;
+
+    let rejudged = rejudge::run(
+        &RejudgeSources {
+            storage: &storage,
+            listings: &FakeMusicMetadataProvider::new(),
+            fingerprints: None,
+            stopping: &AtomicBool::new(false),
+        },
+        &AdoptionLock::default(),
+        &[],
+        at(4_000),
+    )
+    .await;
+
+    assert_eq!(
+        (
+            (true, true),
+            RejudgeSummary::default(),
+            ONE_REFUSED,
+            [Vec::<String>::new(), Vec::new()],
+            (true, true),
+        ),
+        (
+            (moved, removed),
+            rejudged,
+            run(&storage).await,
+            [
+                track_files::recorded(&storage, library.missing.id).await,
+                track_files::recorded(&storage, other.id).await,
+            ],
+            (
+                file.exists(),
+                left_for(log, &file, "the file was deleted from the library by hand"),
+            ),
+        ),
+        "the file, kept on disk under the name of the track its tags name, stays out of the \
+         library at the path it was moved to",
     );
 }
 

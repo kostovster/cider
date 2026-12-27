@@ -6,7 +6,9 @@ import type {
   CleanupRunView,
   CleanupSettingsView,
   HomeView,
+  LibraryLayoutView,
   LibraryMediaView,
+  LibrarySettingsView,
   ManualCleanupRun,
   PlexSettingsView,
   RootFolderHardlinkView,
@@ -15,12 +17,15 @@ import type {
 } from "@/lib/api";
 import { EMPTY_ROOT_FOLDER, makeHomeView } from "@/test/fixtures";
 import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
+import { makeLibraryLayout } from "@/test/mockups/library-layout";
 
 // Everything Settings › Library reads, as R4-04 draws it.
 export interface LibraryMockup {
   readonly home: HomeView;
   readonly roots: RootFolderView[];
   readonly scan: ScanStatusView;
+  readonly settings: LibrarySettingsView;
+  readonly layout: LibraryLayoutView;
   readonly cleanup: CleanupSettingsView;
   readonly runs: CleanupRunView[];
   readonly manualRun: ManualCleanupRun;
@@ -102,6 +107,7 @@ export function makeLastScan(): ScanStatusView {
     confident: 0,
     needs_review: 17,
     no_match: 0,
+    tidied_albums: 0,
     deferred: 0,
     started_at: started,
     finished_at: started + 88,
@@ -121,6 +127,7 @@ export function makeLibraryScanRunning(now: Date): ScanStatusView {
     confident: 1288,
     needs_review: 19,
     no_match: 5,
+    tidied_albums: 0,
     deferred: 14,
     waiting_on:
       "movie library disabled: set a TMDB API key in Settings → Media servers; tv library disabled: set a TMDB API key in Settings → Media servers. The other root folders are still being scanned.",
@@ -198,6 +205,8 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     }),
     roots: makeLibraryRoots(),
     scan: makeLastScan(),
+    settings: { tidy_music_folders: false, updated_at: null },
+    layout: makeLibraryLayout(),
     cleanup: makeCleanupPolicy(),
     runs: makeCleanupRuns(now),
     manualRun: { state: "idle" },
@@ -215,6 +224,8 @@ export function libraryHandlers(mockup: LibraryMockup): RequestHandler[] {
     http.get("/api/home", json(mockup.home)),
     http.get("/api/root-folders", json(mockup.roots)),
     http.get("/api/library/scan", json(mockup.scan)),
+    http.get("/api/library-settings", json(mockup.settings)),
+    http.get("/api/library/layout", json(mockup.layout)),
     http.get("/api/cleanup", json(mockup.cleanup)),
     http.get("/api/cleanup/runs", json(mockup.runs)),
     http.get("/api/cleanup/run", json(mockup.manualRun)),

@@ -11,6 +11,7 @@ pub mod indexer_settings;
 pub mod indexers;
 pub mod jellyfin_settings;
 pub mod library_scan;
+pub mod library_settings;
 pub mod metadata_settings;
 pub mod plex_settings;
 pub mod quality_profiles;
@@ -40,6 +41,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
     OperatorRoutes::default()
         .merge(cleanup::operator_routes())
         .merge(library_scan::operator_routes())
+        .merge(library_settings::operator_routes())
         .merge(download_settings::operator_routes())
         .merge(setup_status::operator_routes())
         .merge(metadata_settings::operator_routes())

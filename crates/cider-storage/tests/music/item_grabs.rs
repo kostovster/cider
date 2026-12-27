@@ -10,7 +10,7 @@ use cider_storage::{
 use crate::common::{
     ALBUM_MB, DAY, MATCHER, RECORDING_A, RECORDING_B, SECOND_ALBUM_MB, UTC_DAYS, album_listing,
     album_target, judged_grab, listed_album, matcher_entry, new_track, new_track_file, seed_album,
-    swap_rewrite, track_deleted, two_artists,
+    swap_rewrite, two_artists,
 };
 
 // A grab of album `album_id` at `status`, released as `release`, covering
@@ -1024,8 +1024,9 @@ async fn a_rejected_copy_of_an_item_grab_is_barred_for_its_track_alone_and_for_g
             .delete_recorded(
                 file.id,
                 &file.path,
+                album.paranoid,
                 file.grab_id,
-                &track_deleted(album.paranoid),
+                at(4_000),
                 Some(OnDelete::Reject(&rejection)),
             )
             .await

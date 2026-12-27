@@ -1,0 +1,340 @@
+//! Giving an album's recorded files new names, all of them or none: each is
+//! linked under its new name, recorded there, and only then loses the old one.
+
+mod healing;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use cider_core::TrackFile;
+use cider_storage::{
+    CopySettled, LeftBy, LeftName, Relocation, SettledUnit, Storage, StorageError,
+};
+use jiff::Timestamp;
+
+use crate::error::ImportError;
+use crate::fs::delete::Duplicate;
+use crate::fs::links::{LinkRefusal, Linked};
+use crate::fs::prune::EmptiedFolder;
+use crate::fs::{self, FileOpError};
+use crate::{landing, place};
+
+pub use self::healing::{Library, finish};
+
+pub struct Relocating<'album> {
+    pub album_id: i64,
+    /// Every recorded file of the album, as the caller read it.
+    pub recorded: &'album [TrackFile],
+    pub songs: Vec<SongMove<'album>>,
+    pub companions: &'album [Companion],
+}
+
+/// A recorded file and the name it takes, which no other file holds.
+#[derive(Clone, Copy)]
+pub struct SongMove<'album> {
+    pub file: &'album TrackFile,
+    pub to: &'album Path,
+}
+
+/// A file no row records that goes with the album's songs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Companion {
+    /// It moves to `to`, a name no other file holds.
+    Goes { from: PathBuf, to: PathBuf },
+    /// It is deleted: the file at the kept name is itself or holds its bytes.
+    Copy(Duplicate),
+}
+
+impl Companion {
+    fn old_name(&self) -> &Path {
+        match self {
+            Self::Goes { from, .. } => from,
+            Self::Copy(Duplicate { copy, .. }) => copy,
+        }
+    }
+
+    fn kept_name(&self) -> &Path {
+        match self {
+            Self::Goes { to, .. } => to,
+            Self::Copy(Duplicate { kept, .. }) => kept,
+        }
+    }
+
+    fn left(&self) -> LeftName {
+        let name = self.old_name();
+        // A song goes along only as a second name of its own file.
+        let is_song = || fs::prune::is_media_name(&name.to_string_lossy());
+        LeftName {
+            name: name.to_path_buf(),
+            stands: self.kept_name().to_path_buf(),
+            by: match self {
+                Self::Copy(_) if !is_song() => LeftBy::Copy,
+                Self::Goes { .. } | Self::Copy(_) => LeftBy::Move,
+            },
+        }
+    }
+
+    fn settled(&self) -> CopySettled {
+        match self {
+            Self::Goes { from, to } => CopySettled::Moved {
+                from: landing::display(from),
+                to: landing::display(to),
+            },
+            Self::Copy(Duplicate { copy, kept }) => CopySettled::RemovedCopy {
+                copy: landing::display(copy),
+                kept: landing::display(kept),
+            },
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Refusal {
+    #[error("a file it moves is gone")]
+    SourceGone(PathBuf),
+    #[error("a file it moves is no regular file")]
+    SourceNotAFile(PathBuf),
+    #[error("another file holds a new name")]
+    NameHeld(PathBuf),
+    #[error("its files could not be placed")]
+    Link {
+        name: PathBuf,
+        #[source]
+        source: FileOpError,
+    },
+    #[error("a file of the album was recorded or changed since the plan")]
+    Changed,
+    #[error("its files could not be read again")]
+    ReadRows(#[source] StorageError),
+    #[error("a new name's size could not be read")]
+    ReadSize(#[source] ImportError),
+    #[error("its record failed")]
+    Record(#[source] StorageError),
+}
+
+impl Relocating<'_> {
+    // What it leaves, the songs last.
+    fn left(&self) -> Vec<LeftName> {
+        self.companions
+            .iter()
+            .map(Companion::left)
+            .chain(self.songs.iter().map(|song| LeftName {
+                name: PathBuf::from(&song.file.path),
+                stands: song.to.to_path_buf(),
+                by: LeftBy::Move,
+            }))
+            .collect()
+    }
+}
+
+/// Move the album's songs to their new names inside the open folders of
+/// `library`, take its companions along and remove the folders that leaves with
+/// nothing in them; an old name the disk does not give up is still to go. A
+/// power cut leaves each row naming a file that holds its audio.
+///
+/// # Errors
+/// [`Refusal`], with every row as it was and the new names this move made gone
+/// again; one that linked a file of the album before it stands.
+pub async fn relocate(
+    storage: &Storage,
+    library: Library<'_>,
+    moving: &Relocating<'_>,
+    at: Timestamp,
+) -> Result<(), Refusal> {
+    let mut placed = Vec::new();
+    let recorded = place_and_record(storage, library.open, moving, at, &mut placed).await;
+    if recorded.is_err() {
+        withdraw(library.open, moving.album_id, placed).await;
+    } else if let Err(err) = finish(storage, library, moving.album_id).await {
+        tracing::warn!(
+            album_id = moving.album_id,
+            error = %err,
+            "the old names of an album's files are still to go",
+        );
+    }
+    recorded
+}
+
+async fn place_and_record<'album>(
+    storage: &Storage,
+    roots: &[PathBuf],
+    moving: &Relocating<'album>,
+    at: Timestamp,
+    placed: &mut Vec<Placed<'album>>,
+) -> Result<(), Refusal> {
+    place(roots, moving, placed).await?;
+    sync_names(roots, moving).await?;
+    record(storage, moving, at).await
+}
+
+// A file and the new name it is linked under.
+#[derive(Clone, Copy)]
+struct Link<'album> {
+    from: &'album Path,
+    to: &'album Path,
+}
+
+// A link the move made, and the folders made for it.
+struct Placed<'album> {
+    link: Link<'album>,
+    made: Option<EmptiedFolder>,
+}
+
+fn links<'album>(moving: &Relocating<'album>) -> Vec<Link<'album>> {
+    let songs = moving.songs.iter().map(|song| Link {
+        from: Path::new(&song.file.path),
+        to: song.to,
+    });
+    let companions = moving
+        .companions
+        .iter()
+        .filter_map(|companion| match companion {
+            Companion::Goes { from, to } => Some(Link { from, to }),
+            Companion::Copy(_) => None,
+        });
+    songs.chain(companions).collect()
+}
+
+async fn place<'album>(
+    roots: &[PathBuf],
+    moving: &Relocating<'album>,
+    placed: &mut Vec<Placed<'album>>,
+) -> Result<(), Refusal> {
+    for link in links(moving) {
+        let Link { from, to } = link;
+        let Linked { made } = fs::links::link(roots.to_vec(), from.to_path_buf(), to.to_path_buf())
+            .await
+            .map_err(|refusal| match refusal {
+                LinkRefusal::SourceGone => Refusal::SourceGone(from.to_path_buf()),
+                LinkRefusal::SourceNotAFile => Refusal::SourceNotAFile(from.to_path_buf()),
+                LinkRefusal::NameHeld => Refusal::NameHeld(to.to_path_buf()),
+                LinkRefusal::Refused(source) => Refusal::Link {
+                    name: to.to_path_buf(),
+                    source,
+                },
+            })?;
+        // A name that stood before is not the move's to take back.
+        if let Some(made) = made {
+            placed.push(Placed {
+                link,
+                made: made
+                    .into_iter()
+                    .next()
+                    .map(|top| EmptiedFolder::new(to.parent().unwrap_or(to).to_path_buf(), top)),
+            });
+        }
+    }
+    Ok(())
+}
+
+// A name is on the disk for good once its folder is synced, and so is each
+// folder above up to the library folder, whoever made it: a stopped move may
+// have, a moment ago.
+async fn sync_names(roots: &[PathBuf], moving: &Relocating<'_>) -> Result<(), Refusal> {
+    let mut synced = BTreeSet::new();
+    let names = moving
+        .songs
+        .iter()
+        .map(|song| song.to)
+        .chain(moving.companions.iter().map(Companion::kept_name));
+    for name in names {
+        let folders = name
+            .ancestors()
+            .skip(1)
+            .take_while(|folder| place::root_of(folder, roots).is_some());
+        for folder in folders {
+            if synced.insert(folder) {
+                fs::links::sync_folder(folder.to_path_buf())
+                    .await
+                    .map_err(|source| Refusal::Link {
+                        name: name.to_path_buf(),
+                        source,
+                    })?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn record(storage: &Storage, moving: &Relocating<'_>, at: Timestamp) -> Result<(), Refusal> {
+    let now = storage
+        .track_files()
+        .by_album(moving.album_id)
+        .await
+        .map_err(Refusal::ReadRows)?;
+    if named(&now) != named(moving.recorded) {
+        return Err(Refusal::Changed);
+    }
+    let mut relocations = Vec::with_capacity(moving.songs.len());
+    let mut settled = Vec::with_capacity(moving.songs.len() + moving.companions.len());
+    for SongMove { file, to } in &moving.songs {
+        let size_bytes = landing::file_size(to).await.map_err(Refusal::ReadSize)?;
+        if size_bytes != file.size_bytes {
+            tracing::debug!(
+                file_id = file.id,
+                recorded = file.size_bytes,
+                on_disk = size_bytes,
+                "a moved file's size is recorded as it is on disk",
+            );
+        }
+        let path = landing::display(to);
+        settled.push(CopySettled::Moved {
+            from: file.path.clone(),
+            to: path.clone(),
+        });
+        relocations.push(Relocation {
+            file: (*file).clone(),
+            path,
+            size_bytes,
+        });
+    }
+    settled.extend(moving.companions.iter().map(Companion::settled));
+    let unit = SettledUnit {
+        album_id: moving.album_id,
+        landed: &[],
+        replacements: &[],
+        relocations: &relocations,
+        reassignments: &[],
+        removals: &[],
+        settled: &settled,
+        monitors_album: false,
+        at,
+    };
+    storage
+        .track_files()
+        .record_relocated(&unit, &moving.left())
+        .await
+        .map_err(Refusal::Record)?
+        .then_some(())
+        .ok_or(Refusal::Changed)
+}
+
+// Every name the move made goes while it links the file it was made for, and so
+// does each folder that leaves empty: the last made first, since it may lie in
+// an earlier one.
+async fn withdraw(roots: &[PathBuf], album_id: i64, placed: Vec<Placed<'_>>) {
+    let mut folders = Vec::new();
+    for Placed { link, made } in placed.into_iter().rev() {
+        let (name, kept) = (link.to.to_path_buf(), link.from.to_path_buf());
+        let removed = fs::delete::delete_second_name(roots.to_vec(), name, kept).await;
+        if !matches!(removed, Ok(true)) {
+            tracing::warn!(
+                album_id,
+                name = %link.to.display(),
+                error = removed.err().map(tracing::field::display),
+                "a name made for an album that stays could not be taken back",
+            );
+        }
+        folders.extend(made);
+    }
+    if let Err(err) = fs::prune::prune_empty_folders(roots.to_vec(), folders).await {
+        tracing::warn!(album_id, error = %err, "a folder made for an album that stays could not be removed");
+    }
+}
+
+fn named(files: &[TrackFile]) -> BTreeSet<(i64, &str)> {
+    files
+        .iter()
+        .map(|file| (file.id, file.path.as_str()))
+        .collect()
+}

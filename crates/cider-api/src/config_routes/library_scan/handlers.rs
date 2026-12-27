@@ -42,6 +42,7 @@ async fn current_status(
         confident: run.confident,
         needs_review: run.needs_review,
         no_match: run.no_match,
+        tidied_albums: run.tidied_albums,
         error: run.error,
         updated_at: run.updated_at,
         deferred: deferral.deferred,

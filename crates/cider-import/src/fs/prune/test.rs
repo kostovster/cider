@@ -4,7 +4,76 @@ use tempfile::TempDir;
 
 use crate::fs::test::{roots, write};
 
-use super::{EmptiedFolder, prune_emptied_folders};
+use super::{EmptiedFolder, prune_emptied_folders, remove_left_folder};
+
+#[tokio::test]
+async fn a_left_folder_goes_with_its_system_files_and_empty_folders() {
+    let root = TempDir::new().expect("root");
+    let left = root.path().join("Artist/Album");
+    for below in [".DS_Store", "CD1/thumbs.DB", "Scans/Desktop.ini"] {
+        write(&left.join(below), b"system");
+    }
+    fs::create_dir_all(left.join("CD2/Bonus")).expect("an empty folder");
+
+    let gone = remove_left_folder(roots(&[&root]), left.clone())
+        .await
+        .expect("the folder is judged");
+    let again = remove_left_folder(roots(&[&root]), left.clone())
+        .await
+        .expect("a folder that is gone is no error");
+
+    assert_eq!(
+        (true, true, false, true),
+        (
+            gone,
+            again,
+            left.exists(),
+            root.path().join("Artist").exists()
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_folder_holding_anything_else_or_a_library_folder_stays_untouched() {
+    let root = TempDir::new().expect("root");
+    let nested = root.path().join("Label/Library");
+    fs::create_dir_all(&nested).expect("a library folder below another");
+    write(&root.path().join("Label/.DS_Store"), b"system");
+    let with_file = root.path().join("Artist/Album");
+    write(&with_file.join(".DS_Store"), b"system");
+    write(&with_file.join("Scans/back.jpg"), b"art");
+    let with_link = root.path().join("Artist/Linked");
+    fs::create_dir_all(&with_link).expect("mkdir");
+    std::os::unix::fs::symlink(&nested, with_link.join("away")).expect("symlink");
+    let link = root.path().join("Artist/Away");
+    std::os::unix::fs::symlink(&nested, &link).expect("symlink");
+    let library = vec![root.path().to_path_buf(), nested.clone()];
+
+    let mut gone = Vec::new();
+    for folder in [
+        root.path().join("Label"),
+        nested.clone(),
+        with_file.clone(),
+        with_link.clone(),
+        link.clone(),
+        root.path().to_path_buf(),
+    ] {
+        gone.push(
+            remove_left_folder(library.clone(), folder)
+                .await
+                .expect("the folder is judged"),
+        );
+    }
+
+    assert_eq!(vec![false; 6], gone);
+    assert!(
+        root.path().join("Label/.DS_Store").exists()
+            && with_file.join(".DS_Store").exists()
+            && with_link.join("away").exists()
+            && link.exists(),
+        "a folder that stays keeps its system files too",
+    );
+}
 
 #[tokio::test]
 async fn a_folder_left_with_art_and_a_cue_is_removed() {

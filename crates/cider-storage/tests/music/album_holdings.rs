@@ -752,6 +752,35 @@ async fn an_album_holds_files_and_misses_a_wanted_track_whichever_tracks_hold_th
         "a file on an optional track counts and an optional track without one does not; a full \
          album and one holding nothing are left out",
     );
+    assert_eq!(
+        albums[..4],
+        storage.albums().holding_files().await.expect("albums"),
+        "every album holding a file, on any track",
+    );
+}
+
+#[tokio::test]
+async fn the_albums_holding_files_are_listed_by_artist() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let fixtures = artist_fixtures(&storage).await;
+    let earlier = add_artist(&storage, fixtures, ARTIST_MB, "Earlier").await;
+    let later = add_artist(&storage, fixtures, ALBUM_MB, "Later").await;
+    let mut listed = Vec::new();
+    for (artist, mb) in [(later, ALBUM_MB_2), (earlier, ALBUM_MB_3)] {
+        let (album, tracks) = album_with_tracks(&storage, artist, mb, 1).await;
+        storage
+            .track_files()
+            .insert(&new_track_file(tracks[0], &format!("/music/{album}.flac")))
+            .await
+            .expect("a file");
+        listed.push(album);
+    }
+    listed.reverse();
+
+    assert_eq!(
+        listed,
+        storage.albums().holding_files().await.expect("albums"),
+    );
 }
 
 // allow-reason: a test-fixture builder taking one album's shape inline; grouping the four shape fields into a struct only relocates the arity to the single call site.

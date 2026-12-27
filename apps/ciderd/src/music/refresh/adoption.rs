@@ -482,6 +482,7 @@ fn edition_tracks(tracks: &[&TrackMetadata], standard: &[TrackMetadata]) -> Vec<
             track_number: entry.track_number,
             title: entry.title.clone(),
             duration_ms: entry.duration_ms,
+            artist_credit: cider_core::known_credit(&entry.artist_credit).map(str::to_owned),
             optional,
         })
         .collect()

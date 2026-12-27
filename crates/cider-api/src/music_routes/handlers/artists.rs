@@ -11,6 +11,7 @@ use cider_core::{Artist, MbId, MediaType, ReleaseType};
 use cider_search::ReleaseSearchView;
 use cider_storage::Storage;
 
+use crate::change;
 use crate::file_delete::DeleteTitleParams;
 use crate::import_error::map_import_error;
 use crate::library_ref;
@@ -381,16 +382,21 @@ pub async fn delete_artist(
     Path(id): Path<i64>,
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
-    require(library)?
-        .delete(id, params.into_inner().delete_files)
-        .await
-        .map_err(map_import_error)?;
-    hub.publish_library(LibraryChange::new(
-        MediaType::Music,
-        LibraryAction::Removed,
-        id,
-    ));
-    Ok(StatusCode::NO_CONTENT)
+    let library = require(library)?;
+    let delete_files = params.into_inner().delete_files;
+    change::run_to_end(async move {
+        library
+            .delete(id, delete_files)
+            .await
+            .map_err(map_import_error)?;
+        hub.publish_library(LibraryChange::new(
+            MediaType::Music,
+            LibraryAction::Removed,
+            id,
+        ));
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// `POST /api/artists/{id}/search` — manual artist-scope search across the

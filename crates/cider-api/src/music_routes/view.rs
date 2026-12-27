@@ -14,7 +14,6 @@ use cider_core::{
     LibraryState, MetadataProfile, MonitoredChild, ReleaseType, Track, TrackFile, TrackHistory,
     TrackHistoryKind, TrackState, album_state, rollup, track_state,
 };
-use cider_import::AlbumRescanSummary;
 use cider_storage::{
     AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, AlbumWithArtist, FileNote, HistoryLine,
 };
@@ -22,7 +21,7 @@ use cider_storage::{
 use crate::acquisition_routes::view::LastSearchOutcomeView;
 use crate::library_ref::{AlbumStanding, LibraryRefView};
 use crate::library_state::LibraryStateView;
-use crate::music_routes::port::{AlbumDetail, ArtistDetail};
+use crate::music_routes::port::{AlbumDetail, AlbumRefresh, ArtistDetail};
 
 /// The library state of one album leaf, from its track facets, release
 /// date, and whether it has an in-flight grab.
@@ -366,7 +365,7 @@ pub struct HistoryLineView {
     /// What happened (`grabbed`, `imported`, `upgraded`, `failed`, `deleted`).
     pub event: String,
     /// The release the line's events name; null when they name a file instead
-    /// (an import, an upgrade, or a `note`) or nothing.
+    /// (an import, an upgrade, a delete, or a `note`) or nothing.
     #[schema(required = true)]
     pub release_title: Option<String>,
     /// What the line's file notes record, when its events carry one.
@@ -758,7 +757,7 @@ pub struct StudioAlbumsView {
     pub albums: u64,
 }
 
-/// Result of an album rescan: the reconcile counts.
+/// Result of an album refresh: the rescan's counts, and the songs tidied up.
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 pub struct AlbumRescanView {
     /// Track-file rows pruned because their on-disk file was gone.
@@ -773,15 +772,19 @@ pub struct AlbumRescanView {
     /// Files deleted from disk: copies of a file a track keeps, and recorded
     /// files a better copy replaced.
     pub removed: u32,
+    /// Songs of the album that got the folder and name of a new download.
+    pub tidied: usize,
 }
 
-impl From<AlbumRescanSummary> for AlbumRescanView {
-    fn from(summary: AlbumRescanSummary) -> Self {
+impl From<AlbumRefresh> for AlbumRescanView {
+    fn from(refresh: AlbumRefresh) -> Self {
+        let AlbumRefresh { rescan, tidied } = refresh;
         Self {
-            pruned: summary.pruned,
-            added: summary.added,
-            ignored: summary.ignored,
-            removed: summary.removed,
+            pruned: rescan.pruned,
+            added: rescan.added,
+            ignored: rescan.ignored,
+            removed: rescan.removed,
+            tidied,
         }
     }
 }

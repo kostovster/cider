@@ -27,8 +27,8 @@ use super::{arrival, payload, tags};
 // compilation artist and its title.
 const NAME_SEPARATOR: &str = " - ";
 
-// The artist credit of a copy named with no artist, the shape every credit of
-// a compilation's name fills.
+// The artist of a copy named with none, the shape every artist of an
+// uncredited compilation track's name fills.
 const UNCREDITED: &str = "";
 
 // An ID3v1 title field holds 30 characters, so a title tag of exactly that
@@ -94,7 +94,7 @@ impl<'album> CopyNames<'album> {
 
     /// The file holding, by the names' rule, the name the import would land
     /// a copy of `track` in `extension` at, on a Various Artists album under
-    /// any artist credit.
+    /// any artist while the track's own credit is not known.
     ///
     /// # Errors
     /// [`ImportError`] when the folder cannot be listed or named, or storage
@@ -254,7 +254,7 @@ struct ItemFile<'a> {
 }
 
 impl ItemFile<'_> {
-    async fn land_claimed(
+    async fn land(
         &self,
         read: &ItemRead,
         track: &Track,
@@ -279,7 +279,6 @@ impl ItemFile<'_> {
             grab_id: Some(self.grab_id),
             now: self.now,
         };
-        let _turn = self.pipeline.adoptions.turn().await;
         if self.pipeline.holds_a_file(track.id).await? {
             arrival::replace_with_item(
                 self.pipeline.storage,
@@ -548,8 +547,7 @@ async fn land_selected(
     listings: Listings<'_>,
     now: Timestamp,
 ) -> Result<Vec<MusicImportOutcome>, ImportError> {
-    let context = pipeline.album_context(album).await?;
-    let placement = TitlePlacement::read(pipeline.storage, album, &context.artist).await?;
+    let compilation = pipeline.album_context(album).await?.compilation();
     let mut covered = Vec::with_capacity(selected.len());
     for (track, selected) in hint.covered.iter().zip(selected) {
         covered.push(match selected {
@@ -561,21 +559,12 @@ async fn land_selected(
     }
     // Every file is judged before any lands, so a MusicBrainz that does not
     // answer lands nothing.
-    let claims = claims_of(&covered, context.compilation(), listings).await?;
+    let claims = claims_of(&covered, compilation, listings).await?;
     let mut outcomes = Vec::with_capacity(covered.len());
     for (covered, claim) in covered.iter().zip(claims) {
         outcomes.push(match (covered, claim) {
-            (Covered::Audio(read), Some(Claimed { track, claim })) => {
-                let item = ItemFile {
-                    pipeline,
-                    album,
-                    context: &context,
-                    placement: &placement,
-                    source: &read.source,
-                    grab_id: hint.grab_id,
-                    now,
-                };
-                item.land_claimed(read, track, claim).await?
+            (Covered::Audio(read), Some(claimed)) => {
+                land_claimed(pipeline, album, read, &claimed, hint.grab_id, now).await?
             }
             (Covered::Audio(read), None) => MusicImportOutcome::NoTrackMatch {
                 source: read.source.display().to_string(),
@@ -587,6 +576,32 @@ async fn land_selected(
     }
     pipeline.emit_album_events(&outcomes).await?;
     Ok(outcomes)
+}
+
+// The track, read again on the turn, may have another number and title than the
+// one the claim was judged on, or be gone; by its id the claim stands.
+async fn land_claimed(
+    pipeline: &MusicImportPipeline<'_>,
+    album: &Album,
+    read: &ItemRead,
+    claimed: &Claimed<'_>,
+    grab_id: i64,
+    now: Timestamp,
+) -> Result<MusicImportOutcome, ImportError> {
+    let _turn = pipeline.adoptions.turn().await;
+    let track = reference::track(pipeline.storage, album.id, claimed.track.id).await?;
+    let context = pipeline.album_context(album).await?;
+    let placement = TitlePlacement::read(pipeline.storage, album, &context.artist).await?;
+    let item = ItemFile {
+        pipeline,
+        album,
+        context: &context,
+        placement: &placement,
+        source: &read.source,
+        grab_id,
+        now,
+    };
+    item.land(read, &track, claimed.claim).await
 }
 
 async fn claims_of<'file>(

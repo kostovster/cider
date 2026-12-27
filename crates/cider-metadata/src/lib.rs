@@ -340,6 +340,14 @@ pub trait MusicMetadataProviderCore: TrackListings + Send + Sync {
     /// Returns [`MetadataError::NotFound`] when the recording id is unknown, or
     /// another [`MetadataError`] on auth/transport/shape failure.
     async fn recording_length(&self, recording: &MbId) -> Result<Option<i64>, MetadataError>;
+
+    /// The artists recording `recording` is credited to; `None` when the
+    /// provider lists none.
+    ///
+    /// # Errors
+    /// Returns [`MetadataError::NotFound`] when the recording id is unknown, or
+    /// another [`MetadataError`] on auth/transport/shape failure.
+    async fn recording_credit(&self, recording: &MbId) -> Result<Option<String>, MetadataError>;
 }
 
 /// The lengths a music provider lists for a track beyond the one an album

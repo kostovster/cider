@@ -444,6 +444,11 @@ where
         .collect()
 }
 
+/// The longest of `roots` holding `path`; `None` when none does.
+pub(crate) fn root_of<'roots>(path: &Path, roots: &'roots [PathBuf]) -> Option<&'roots Path> {
+    deepest_holding(roots.iter().map(PathBuf::as_path), |root| *root, path)
+}
+
 fn deepest_holding<I, T, F>(items: I, path_of: F, path: &Path) -> Option<T>
 where
     I: IntoIterator<Item = T>,

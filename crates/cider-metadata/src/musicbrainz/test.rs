@@ -937,15 +937,37 @@ async fn recording_length_of_an_unknown_recording_is_not_found() {
 }
 
 #[tokio::test]
-async fn recording_listed_lengths_reads_every_release_tracks_length_in_the_lengths_lookup() {
+async fn recording_credit_of_a_recording_crediting_nobody_is_none() {
+    let server = MockServer::start().await;
+    mount_recording(
+        &server,
+        200,
+        serde_json::json!({ "id": RECORDING_MBID, "title": "Airbag", "artist-credit": [] }),
+    )
+    .await;
+
+    let credit = provider_for(&server)
+        .recording_credit(&mbid(RECORDING_MBID))
+        .await
+        .expect("the recording lookup reads");
+
+    assert_eq!(None, credit, "an empty credit is no credit");
+}
+
+#[tokio::test]
+async fn one_recording_lookup_answers_its_length_every_release_tracks_and_its_credit() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path(format!("/ws/2/recording/{RECORDING_MBID}")))
-        .and(query_param("inc", "releases+media"))
+        .and(query_param("inc", "releases+media+artist-credits"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "id": RECORDING_MBID,
             "title": "Ghost Ship",
             "length": 241_733,
+            "artist-credit": [
+                { "name": "Aldo Vanucci", "joinphrase": " feat. " },
+                { "name": "Kylie Auldist", "joinphrase": "" }
+            ],
             "releases": [
                 { "id": RELEASE_MBID, "media": [{ "position": 1, "format": null, "track-count": 14, "tracks": [
                     { "position": 8, "number": "8", "title": "Ghost Ship", "length": 260_000 }
@@ -968,12 +990,20 @@ async fn recording_listed_lengths_reads_every_release_tracks_length_in_the_lengt
         .recording_length(&mbid(RECORDING_MBID))
         .await
         .expect("the cached lookup answers");
+    let credit = provider
+        .recording_credit(&mbid(RECORDING_MBID))
+        .await
+        .expect("the cached lookup answers");
 
     assert_eq!(
-        (vec![241_733, 260_000], Some(241_733)),
-        (listed, own),
+        (
+            vec![241_733, 260_000],
+            Some(241_733),
+            Some("Aldo Vanucci feat. Kylie Auldist".to_owned()),
+        ),
+        (listed, own, credit),
         "the recording's own length and each release track's, a null length skipped, one \
-             lookup answering the recording's length too",
+             lookup answering the recording's length and its joined credit too",
     );
 }
 

@@ -128,10 +128,7 @@ pub fn agreement(stored: &[Track], listed: &[TrackMetadata]) -> Result<(), Disag
 /// listing of a slot winning.
 pub fn plan_all(album_id: i64, listed: &[TrackMetadata]) -> Vec<PlannedTrack> {
     TrackMetadata::first_per_slot(listed)
-        .map(|entry| PlannedTrack {
-            track: new_track(album_id, entry),
-            adopt: None,
-        })
+        .map(|entry| planned(album_id, entry, None))
         .collect()
 }
 
@@ -232,10 +229,7 @@ fn plan_slots(
             }
             _ => None,
         };
-        plan.tracks.push(PlannedTrack {
-            track: new_track(album_id, entry),
-            adopt,
-        });
+        plan.tracks.push(planned(album_id, entry, adopt));
     }
     plan
 }
@@ -540,16 +534,18 @@ fn leading_digits(text: &str) -> &str {
     &text[..end]
 }
 
-// The per-track artist credit is not stored on the track row: the import reads
-// it from the file's own tag for a compilation.
-fn new_track(album_id: i64, entry: &TrackMetadata) -> NewTrack {
-    NewTrack {
-        album_id,
-        mb_id: entry.mb_id.clone(),
-        disc_number: entry.disc_number,
-        track_number: entry.track_number,
-        title: entry.title.clone(),
-        duration_ms: entry.duration_ms,
+fn planned(album_id: i64, entry: &TrackMetadata, adopt: Option<FileAdoption>) -> PlannedTrack {
+    PlannedTrack {
+        track: NewTrack {
+            album_id,
+            mb_id: entry.mb_id.clone(),
+            disc_number: entry.disc_number,
+            track_number: entry.track_number,
+            title: entry.title.clone(),
+            duration_ms: entry.duration_ms,
+        },
+        artist_credit: cider_core::known_credit(&entry.artist_credit).map(str::to_owned),
+        adopt,
     }
 }
 

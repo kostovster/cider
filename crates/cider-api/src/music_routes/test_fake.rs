@@ -14,16 +14,16 @@ use cider_core::{
     Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra, MbId,
     TrackHistory,
 };
+use cider_import::ImportError;
 use cider_import::music::{DownloadFile, FileMapping, MappedFile, MappedOutcome};
-use cider_import::{AlbumRescanSummary, ImportError};
 use cider_search::{
     GrabRelease, IndexerFailureView, ReleaseOrigin, ReleaseSearchView, ReleaseView,
 };
 use cider_storage::AlbumCounts;
 
 use crate::music_routes::port::{
-    AddArtist, AlbumAddition, AlbumDetail, ArtistDetail, ArtistLibrary, ArtistListFilter,
-    ArtistPatch, ManualImportDownload, TrackWantOutcome,
+    AddArtist, AlbumAddition, AlbumDetail, AlbumRefresh, ArtistDetail, ArtistLibrary,
+    ArtistListFilter, ArtistPatch, ManualImportDownload, TrackWantOutcome,
 };
 
 #[derive(Default)]
@@ -42,7 +42,7 @@ pub struct FakeArtistLibrary {
     last_delete_artist: Mutex<Option<(i64, bool)>>,
     last_delete_album: Mutex<Option<(i64, bool)>>,
     last_refresh_album: Mutex<Option<i64>>,
-    refresh_summary: Mutex<AlbumRescanSummary>,
+    refresh: Mutex<AlbumRefresh>,
     history: Mutex<HashMap<i64, Vec<TrackHistory>>>,
     albums: Mutex<HashMap<(i64, i64), Album>>,
     // Each seeded track's edition mark, keyed by `(artist, album, track)`.
@@ -61,8 +61,10 @@ pub struct FakeArtistLibrary {
     missing_calls: Mutex<Vec<i64>>,
     missing_failing: Mutex<HashSet<i64>>,
     missing_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
+    // Holds each delete, album refresh and manual import from the moment it is reported as a step.
+    change_gate: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     // Each tracklist fill, search start and search end, as `fill 1`, `search 1`, `done 1`,
-    // and each album's search, as `album 1`.
+    // each album's search, as `album 1`, and each gated change, as `change 1`.
     steps: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
 }
 
@@ -104,6 +106,18 @@ impl FakeArtistLibrary {
     pub fn gate_missing_searches(self, gate: Arc<tokio::sync::Semaphore>) -> Self {
         *self.missing_gate.lock().expect("lock") = Some(gate);
         self
+    }
+    #[must_use]
+    pub fn gate_changes(self, gate: Arc<tokio::sync::Semaphore>) -> Self {
+        *self.change_gate.lock().expect("lock") = Some(gate);
+        self
+    }
+    async fn pass_change_gate(&self, id: i64) {
+        let gate = self.change_gate.lock().expect("lock").clone();
+        if let Some(gate) = gate {
+            self.step(format!("change {id}"));
+            gate.acquire().await.expect("gate").forget();
+        }
     }
     pub fn missing_calls(&self) -> Vec<i64> {
         self.missing_calls.lock().expect("lock").clone()
@@ -224,8 +238,8 @@ impl FakeArtistLibrary {
         }
     }
     #[must_use]
-    pub fn seed_refresh_summary(self, summary: AlbumRescanSummary) -> Self {
-        *self.refresh_summary.lock().expect("lock") = summary;
+    pub fn seed_refresh(self, refresh: AlbumRefresh) -> Self {
+        *self.refresh.lock().expect("lock") = refresh;
         self
     }
     pub fn last_refresh_album(&self) -> Option<i64> {
@@ -392,6 +406,7 @@ impl ArtistLibrary for FakeArtistLibrary {
 
     async fn delete(&self, id: i64, delete_from_disk: bool) -> Result<(), ImportError> {
         *self.last_delete_artist.lock().expect("lock") = Some((id, delete_from_disk));
+        self.pass_change_gate(id).await;
         if self.artists.lock().expect("lock").remove(&id).is_some() {
             Ok(())
         } else {
@@ -401,18 +416,20 @@ impl ArtistLibrary for FakeArtistLibrary {
 
     async fn delete_album(&self, album_id: i64, delete_files: bool) -> Result<(), ImportError> {
         *self.last_delete_album.lock().expect("lock") = Some((album_id, delete_files));
+        self.pass_change_gate(album_id).await;
         if let Some(err) = self.take_error() {
             return Err(err);
         }
         Ok(())
     }
 
-    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRescanSummary, ImportError> {
+    async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         *self.last_refresh_album.lock().expect("lock") = Some(album_id);
+        self.pass_change_gate(album_id).await;
         if let Some(err) = self.take_error() {
             return Err(err);
         }
-        Ok(*self.refresh_summary.lock().expect("lock"))
+        Ok(*self.refresh.lock().expect("lock"))
     }
 
     async fn set_album_monitored(
@@ -559,6 +576,7 @@ impl ArtistLibrary for FakeArtistLibrary {
     ) -> Result<Vec<MappedFile>, ImportError> {
         *self.last_manual_import.lock().expect("lock") =
             Some((album_id, grab_id, mappings.to_vec()));
+        self.pass_change_gate(album_id).await;
         if let Some(err) = self.take_error() {
             return Err(err);
         }

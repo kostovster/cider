@@ -67,6 +67,11 @@ export const queries = {
       queryKey: queryKeys.scanStatus(),
       queryFn: ({ signal }) => api.scanStatus(signal),
     }),
+  librarySettings: () =>
+    queryOptions({
+      queryKey: queryKeys.librarySettings(),
+      queryFn: ({ signal }) => api.getLibrarySettings(signal),
+    }),
   plexSettings: () =>
     queryOptions({
       queryKey: queryKeys.plexSettings(),

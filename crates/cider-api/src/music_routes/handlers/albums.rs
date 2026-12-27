@@ -12,6 +12,7 @@ use cider_core::{GrabTargetKind, MediaType};
 use cider_search::ReleaseSearchView;
 use cider_storage::Storage;
 
+use crate::change;
 use crate::file_delete::DeleteTitleParams;
 use crate::grab;
 use crate::import_error::map_import_error;
@@ -147,26 +148,31 @@ pub async fn delete_album(
     params: AppQuery<DeleteTitleParams>,
 ) -> Result<StatusCode, CiderError> {
     let library = require(library)?;
-    let album = storage.albums().by_id(id).await?;
-    library
-        .delete_album(id, params.into_inner().delete_files)
-        .await
-        .map_err(map_import_error)?;
-    if let Some(album) = album {
-        hub.publish_library(LibraryChange::new(
-            MediaType::Music,
-            LibraryAction::Changed,
-            album.artist_id,
-        ));
-    }
-    Ok(StatusCode::NO_CONTENT)
+    let delete_files = params.into_inner().delete_files;
+    change::run_to_end(async move {
+        let album = storage.albums().by_id(id).await?;
+        library
+            .delete_album(id, delete_files)
+            .await
+            .map_err(map_import_error)?;
+        if let Some(album) = album {
+            hub.publish_library(LibraryChange::new(
+                MediaType::Music,
+                LibraryAction::Changed,
+                album.artist_id,
+            ));
+        }
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 /// `POST /api/albums/{id}/refresh` — reconcile the album's track files with its
-/// folders on disk. Returns the rescan counts.
+/// folders on disk. Returns the rescan counts and the songs tidied up.
 ///
 /// Duplicate copies are deleted, and files replaced or moved into the album's
-/// folder, as the library scan settles them.
+/// folder, as the library scan settles them. While `tidy_music_folders` is on,
+/// the album's songs then get the folder and names of a new download.
 #[utoipa::path(post, path = "/api/albums/{id}/refresh", tag = "albums",
     params(("id" = i64, Path, description = "Album id")),
     responses(
@@ -178,11 +184,10 @@ pub async fn refresh_album(
     State(library): State<Option<Arc<dyn ArtistLibrary>>>,
     Path(id): Path<i64>,
 ) -> Result<Json<AlbumRescanView>, CiderError> {
-    let summary = require(library)?
-        .refresh_album(id)
+    let library = require(library)?;
+    change::run_to_end(async move { library.refresh_album(id).await.map_err(map_import_error) })
         .await
-        .map_err(map_import_error)?;
-    Ok(Json(AlbumRescanView::from(summary)))
+        .map(|refresh| Json(AlbumRescanView::from(refresh)))
 }
 
 /// `GET /api/albums` — every album across the library, each with its artist,

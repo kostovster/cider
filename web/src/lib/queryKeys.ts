@@ -36,6 +36,7 @@ export const queryKeys = {
   securityStatus: () => ["security-status"] as const,
   setupStatus: () => ["setup-status"] as const,
   scanStatus: () => ["scan-status"] as const,
+  librarySettings: () => ["library-settings"] as const,
   scanReview: () => ["scan-review"] as const,
   scanReviewItem: (id: number) => ["scan-review", id, "row"] as const,
   scanReviewFiles: (id: number) => ["scan-review", id, "files"] as const,

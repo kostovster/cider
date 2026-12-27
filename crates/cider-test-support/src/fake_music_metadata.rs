@@ -31,6 +31,7 @@ pub enum MusicCall {
     Editions,
     EditionTracks,
     RecordingLength,
+    RecordingCredit,
     ReleaseGroupListings,
     RecordingListedLengths,
 }
@@ -46,6 +47,7 @@ pub struct FakeMusicMetadataProvider {
     // By artist MBID.
     left_out: HashMap<String, Vec<AlbumMetadata>>,
     recording_lengths: HashMap<String, Option<i64>>,
+    recording_credits: HashMap<String, Option<String>>,
     listings: HashMap<String, Vec<TrackMetadata>>,
     listed_lengths: HashMap<String, Vec<i64>>,
     script: Script<MusicCall>,
@@ -115,6 +117,14 @@ impl FakeMusicMetadataProvider {
     pub fn with_recording_length(mut self, recording: &MbId, length_ms: Option<i64>) -> Self {
         self.recording_lengths
             .insert(recording.as_str().to_owned(), length_ms);
+        self
+    }
+
+    /// Seed (or replace) the credit answered for recording `recording`.
+    #[must_use]
+    pub fn with_recording_credit(mut self, recording: &MbId, credit: Option<&str>) -> Self {
+        self.recording_credits
+            .insert(recording.as_str().to_owned(), credit.map(str::to_owned));
         self
     }
 
@@ -340,6 +350,14 @@ impl MusicMetadataProviderCore for FakeMusicMetadataProvider {
         self.recording_lengths
             .get(recording.as_str())
             .copied()
+            .ok_or(MetadataError::NotFound)
+    }
+
+    async fn recording_credit(&self, recording: &MbId) -> Result<Option<String>, MetadataError> {
+        self.script.enter(MusicCall::RecordingCredit).await?;
+        self.recording_credits
+            .get(recording.as_str())
+            .cloned()
             .ok_or(MetadataError::NotFound)
     }
 }

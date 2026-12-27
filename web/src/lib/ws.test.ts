@@ -29,6 +29,7 @@ const COMPLETED_SCAN: ScanStatusView = {
   confident: 412,
   needs_review: 38,
   no_match: 0,
+  tidied_albums: 0,
   started_at: 1_700_000_000,
   finished_at: 1_700_000_500,
   error: null,
@@ -44,6 +45,7 @@ const RUNNING_SCAN: ScanStatusView = {
   confident: 4,
   needs_review: 1,
   no_match: 0,
+  tidied_albums: 0,
   started_at: 1_700_001_000,
   finished_at: null,
   error: null,
@@ -259,6 +261,7 @@ describe("useQueueSocket", () => {
         confident: 374,
         needs_review: 38,
         no_match: 0,
+        tidied_albums: 7,
         current_root: "/movies",
         current_unit: "Arrival (2016)",
         deferred: 0,
@@ -271,6 +274,7 @@ describe("useQueueSocket", () => {
       state: "running",
       total_seen: 412,
       needs_review: 38,
+      tidied_albums: 7,
     });
   });
 
@@ -383,6 +387,22 @@ describe("useQueueSocket", () => {
       ).toEqual(RUNNING_SCAN),
     );
     expect(statusFn, "one status read for a burst of frames").toHaveBeenCalledOnce();
+  });
+
+  it("re-reads the status on the frame that ends a run, which does not say when it ended", async () => {
+    queryClient.setQueryData(["scan-status"], RUNNING_SCAN);
+    const statusFn = vi.fn(() => Promise.resolve(COMPLETED_SCAN));
+    renderScanStatus(statusFn);
+
+    deliver({ ...RUNNING_FRAME, payload: { ...RUNNING_FRAME.payload, state: "completed" } });
+
+    await vi.waitFor(() =>
+      expect(
+        queryClient.getQueryData(["scan-status"]),
+        "the finished run shows whole, its end time too",
+      ).toEqual(COMPLETED_SCAN),
+    );
+    expect(statusFn, "one status read").toHaveBeenCalledOnce();
   });
 
   it("keeps the completed view when the re-read status is still completed (a stale frame)", async () => {
@@ -584,6 +604,7 @@ describe("invalidateLibrary", () => {
     "fs-browse",
     "indexers",
     "jellyfin-settings",
+    "library-settings",
     "manual-cleanup-run",
     "me",
     "metadata-profiles",

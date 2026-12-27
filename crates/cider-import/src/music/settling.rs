@@ -4,7 +4,7 @@
 //! written in one transaction, then the old names and the emptied folders
 //! removed.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::error::Error as _;
 use std::path::{Path, PathBuf};
 
@@ -923,7 +923,7 @@ enum NamedClaim {
 }
 
 impl<'file> Naming<'file> {
-    /// The naming of `source` on `track`, credited to `track_artist`; its
+    /// The naming of `source` on `track`, whose tags name `track_artist`; its
     /// title is written when `title_as_written`.
     pub const fn new(
         source: &'file Path,
@@ -941,7 +941,7 @@ impl<'file> Naming<'file> {
     }
 
     /// The naming of `source`, a file of another release an item grab brought
-    /// for `track`, credited to `track_artist`: its title is written when
+    /// for `track`, whose tags name `track_artist`: its title is written when
     /// `title_as_written`, the track's recording id only when `by_recording`,
     /// and its marks of that release go.
     pub const fn of_item(
@@ -976,6 +976,7 @@ pub struct TitlePlacement<'unit> {
     album: &'unit Album,
     artist: &'unit Artist,
     tracks: Vec<Track>,
+    credits: HashMap<i64, String>,
     release: Option<MbId>,
 }
 
@@ -997,6 +998,7 @@ impl<'unit> TitlePlacement<'unit> {
             album,
             artist,
             tracks: storage.tracks().by_album(album.id).await?,
+            credits: storage.tracks().artist_credits(album.id).await?,
             release,
         })
     }
@@ -1012,23 +1014,31 @@ impl<'unit> TitlePlacement<'unit> {
             .then(|| self.tags(naming)))
     }
 
-    /// The naming scheme's file name for a copy of `track` in `extension`,
-    /// credited to `track_artist`, else to the album's artist.
+    /// The naming scheme's file name for a copy of `track` in `extension`; on a
+    /// compilation credited to the artists MusicBrainz credits the track to,
+    /// where they are not known to `track_artist`, else to the album's artist.
     pub fn track_file_name(
         &self,
         extension: &str,
         track: &Track,
         track_artist: Option<&str>,
     ) -> String {
+        let credit = self.credits.get(&track.id).map(String::as_str);
         naming::track_file_name(&TrackNameRequest {
             disc: track.disc_number,
             track: track.track_number,
             multi_disc: self.tracks.iter().any(|track| 1 < track.disc_number),
             compilation: self.artist.is_various_artists(),
-            track_artist: track_artist.or(Some(self.artist.name.as_str())),
+            track_artist: credit.or(track_artist).or(Some(self.artist.name.as_str())),
             title: &track.title,
             extension,
         })
+    }
+
+    /// Whether `track` is a compilation's and the artists MusicBrainz credits it
+    /// to are not known.
+    pub fn lacks_credit(&self, track: &Track) -> bool {
+        self.artist.is_various_artists() && !self.credits.contains_key(&track.id)
     }
 
     /// The tags `naming`'s file takes.
@@ -1100,8 +1110,8 @@ impl<'unit> Placing<'unit> {
         })
     }
 
-    /// The scheme's path for `source` on `track`, credited to `track_artist`,
-    /// in the album's folder.
+    /// The scheme's path for `source` on `track`, whose tags name
+    /// `track_artist`, in the album's folder.
     ///
     /// # Errors
     /// The path in the album's folder, when it is over the length limit.

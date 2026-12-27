@@ -114,6 +114,13 @@ describe("searchSettings", () => {
     expect(ids(searchSettings("remote path"))).toEqual(["downloading.path-mappings"]);
   });
 
+  it.each(["tidy", "rename songs", "music folders", "organise", "album folder"])(
+    "finds the tidy-up of the music folders by %j",
+    (query) => {
+      expect(ids(searchSettings(query))).toContain("library.tidy-music-folders");
+    },
+  );
+
   it("matches the words in any order, whatever the punctuation of either side", () => {
     expect(ids(searchSettings("signing secret api key"))).toEqual(["network.api-key-secret"]);
     expect(ids(searchSettings("auto approve"))).toEqual(["access.auto-approve"]);

@@ -19,6 +19,7 @@ use cider_common::settings_validation::EgressPolicy;
 #[cfg(feature = "test-util")]
 use cider_events::BusConfig;
 use cider_events::EventBus;
+use cider_import::AdoptionLock;
 use cider_search::AdapterCache;
 use cider_storage::Storage;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -143,6 +144,9 @@ pub struct RouterDeps {
     /// Port the `/api/artists` routes, the album lookup, read, delete, refresh,
     /// search-missing and manual-import routes drive; `None` answers those `503`.
     pub artists: Option<Arc<dyn ArtistLibrary>>,
+    /// The library's one adoption lock, shared with everything that lands or
+    /// moves its files; the delete of a song's file from disk takes its turn.
+    pub adoptions: AdoptionLock,
     /// Running webhook delivery bus the `/api/webhooks` routes and
     /// `PUT /api/webhooks-settings` use.
     pub event_bus: Arc<EventBus>,
@@ -196,6 +200,7 @@ impl RouterDeps {
             scan_review_decisions: ReviewDecisionLock::default(),
             series: None,
             artists: None,
+            adoptions: AdoptionLock::default(),
             event_bus: Arc::new(event_bus),
             egress: EgressPolicy::new(false),
             trust: TrustConfig::default(),

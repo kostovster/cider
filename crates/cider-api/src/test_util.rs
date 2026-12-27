@@ -5,6 +5,12 @@
 // allow-reason: a fixture that cannot be set up fails the test that asked for it.
 #![allow(clippy::expect_used)]
 
+use std::future;
+use std::path::Path;
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -110,6 +116,30 @@ pub async fn send(
     body: Option<Value>,
 ) -> (StatusCode, Value) {
     respond(router, json_request(method, uri, headers, body)).await
+}
+
+/// Drives `request` through `router` until `file` leaves the disk, then drops
+/// it as the time limit and a closed browser do.
+///
+/// # Panics
+/// When the request is answered, or 10 s pass, before the file went.
+pub async fn drop_once_gone(router: &Router, request: Request<Body>, file: &Path) {
+    let mut answer = pin!(router.clone().oneshot(request));
+    let gone = future::poll_fn(|cx| {
+        if file.exists() {
+            assert!(
+                answer.as_mut().poll(cx).is_pending(),
+                "the request was answered before the file went",
+            );
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(10), gone)
+        .await
+        .expect("the file leaves the disk");
 }
 
 pub fn cookie(session_id: &str) -> (&'static str, String) {

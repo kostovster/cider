@@ -22,7 +22,8 @@ use crate::library_scan::{ScanError, ScanPipeline as _};
 use crate::music::MusicCollaborators;
 
 use super::music_judge::{Contender, MusicJudging, MusicSearched, PROVEN_CANDIDATES_PER_UNIT};
-use super::{CiderScanPipeline, Halt, REFRESH_SITE, RecordedFiles, music_adopt, plex_merge};
+use super::plex_merge::SplitAlbumMerges;
+use super::{CiderScanPipeline, Halt, REFRESH_SITE, RecordedFiles, music_adopt};
 
 const REJUDGE_SCAN_POLL: Duration = Duration::from_secs(30);
 
@@ -36,26 +37,27 @@ const PENDING_PAGE: u16 = 200;
 
 /// Run the review pass at boot and then every [`REJUDGE_REPEAT`], logging
 /// what the boot pass did and every later pass that settled, adopted or kept
-/// a row; after each pass `plex` is asked to merge the album entries a move of
-/// an album's files split.
+/// a row; after each pass `plex` is asked to merge the entries of the moved
+/// albums that are due, as [`SplitAlbumMerges`] says.
 pub async fn run_review_rejudge(pipeline: Arc<CiderScanPipeline>, plex: Option<Arc<PlexClient>>) {
+    let mut merges = SplitAlbumMerges::new(plex, Timestamp::now());
     let mut repeat = tokio::time::interval(REJUDGE_REPEAT);
     repeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     repeat.tick().await;
     log_rejudged(pipeline.rejudge_pending_reviews().await);
-    merge_split_plex_albums(&pipeline.storage, plex.as_deref()).await;
+    merge_split_plex_albums(&pipeline.storage, &mut merges).await;
     loop {
         repeat.tick().await;
         match pipeline.rejudge_pending_reviews().await {
             Ok(tally) if tally.settled + tally.adopted + tally.kept == 0 => {}
             pass => log_rejudged(pass),
         }
-        merge_split_plex_albums(&pipeline.storage, plex.as_deref()).await;
+        merge_split_plex_albums(&pipeline.storage, &mut merges).await;
     }
 }
 
-pub(super) async fn merge_split_plex_albums(storage: &Storage, plex: Option<&PlexClient>) {
-    if let Err(err) = plex_merge::merge_moved_albums(storage, plex, Timestamp::now()).await {
+pub(super) async fn merge_split_plex_albums(storage: &Storage, merges: &mut SplitAlbumMerges) {
+    if let Err(err) = merges.pass(storage, Timestamp::now()).await {
         tracing::warn!(
             error = %err,
             "[scan] the albums moved into their folders could not be read to merge their Plex entries",

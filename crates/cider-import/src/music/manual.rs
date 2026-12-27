@@ -7,7 +7,6 @@ use cider_download::{DownloadClient, DownloadClientExt as _, QueueItem, QueueSta
 use jiff::Timestamp;
 use sha2::{Digest as _, Sha256};
 
-use super::folder::AlbumHomes;
 use super::import::{
     self, AlbumCandidates, AlbumMatchHint, HeldTrack, Landing, MusicImportPipeline,
 };
@@ -288,11 +287,10 @@ impl MusicImportPipeline<'_> {
         let mut mapped = Vec::with_capacity(mappings.len());
         let mut landed = Vec::with_capacity(mappings.len());
         let mut failure = None;
-        let mut homes = AlbumHomes::default();
         for (mapping, file) in mappings.iter().zip(sources) {
             let landing = match tracks.get(&mapping.track_id) {
                 Some(track) => {
-                    self.land_mapped(&album, track, &file.path, grab_id, now, &mut homes)
+                    self.land_mapped(&album, track, &file.path, grab_id, now)
                         .await
                 }
                 None => Ok(None),
@@ -336,9 +334,7 @@ impl MusicImportPipeline<'_> {
         source: &Path,
         grab_id: Option<i64>,
         now: Timestamp,
-        homes: &mut AlbumHomes,
     ) -> Result<Option<MusicImportOutcome>, ImportError> {
-        // The read and the landing are not one transaction, so a landing onto the same track in the instant between them can still give it a second file.
         if self.holds_a_file(track.id).await? {
             return Ok(None);
         }
@@ -352,7 +348,6 @@ impl MusicImportPipeline<'_> {
                 grab_id,
                 now,
             },
-            homes,
             HeldTrack::Keep,
         )
         .await

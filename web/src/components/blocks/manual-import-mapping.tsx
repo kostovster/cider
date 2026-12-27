@@ -19,7 +19,7 @@ import {
   KeptGroup,
   UnplacedFile,
 } from "@/components/blocks/manual-import-groups";
-import { PHONE_COLUMN } from "@/components/blocks/manual-import-steps";
+import { PHONE_COLUMN } from "@/components/blocks/phone-sheet";
 
 export function BackToDownloads({ onBack, disabled }: { onBack: () => void; disabled: boolean }) {
   return (

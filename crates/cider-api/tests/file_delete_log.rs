@@ -11,6 +11,7 @@ use cider_api::series_routes::files::delete_episode_file;
 use cider_common::api::AppQuery;
 use cider_common::log_capture::LogCapture;
 use cider_core::{GrabStatus, GrabTargetKind, MediaType, QualityTier, TmdbId};
+use cider_import::AdoptionLock;
 use cider_storage::test_util::{self, TestStorage, at, storage};
 use cider_storage::{
     GrabTarget, GrabbedBy, NewEpisode, NewEpisodeFile, NewGrab, NewMovie, NewMovieFile,
@@ -231,6 +232,7 @@ async fn a_track_file_delete_logs_what_was_asked_and_its_release() {
         State(None),
         State(storage.clone()),
         State(EventHub::new()),
+        State(AdoptionLock::default()),
         Path((album.id, file_id)),
         opted_in(path),
     )

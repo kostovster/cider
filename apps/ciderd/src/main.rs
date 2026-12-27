@@ -31,6 +31,7 @@ mod requests;
 mod search_budget;
 mod shared_parts;
 mod soulseek_reconnect;
+mod stopping;
 mod tv;
 
 use std::net::{IpAddr, SocketAddr};
@@ -60,12 +61,12 @@ use cider_storage::Storage;
 
 use crate::acquire::SearchWakes;
 use crate::apikey::ApiKeyCommand;
-use crate::boot_passes::BootPasses;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
 use crate::media_length::Request as MediaLengthRequest;
 use crate::movies::MovieCollaborators;
 use crate::shared_parts::SharedParts;
+use crate::stopping::{AwaitedTasks, StopSignal};
 use crate::tv::TvCollaborators;
 
 const SERVICE_NAME: &str = "ciderd";
@@ -317,8 +318,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // sides, since with two of one the pages would show nothing.
     let hardlinks = Hardlinks::default();
     let scan_live = ScanLive::default();
-    // One for the process too: it logs a closed folder once, whoever asks.
-    let folder_judge = FolderJudge::default();
     let restart = cider_api::RestartTrigger::new();
     // The `library.update` publish port the loops tell open pages through, over
     // the `/ws` hub: a broadcast sender, of which the router keeps its own clone.
@@ -383,6 +382,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         plex,
         jellyfin,
         adoptions: AdoptionLock::default(),
+        folder_judge: FolderJudge::default(),
         program,
     };
 
@@ -479,14 +479,15 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // `load_config` and threaded in.
     warn_on_insecure_cookie_exposure(&cfg, &trust);
 
+    let mut awaited = AwaitedTasks::default();
+
     // First-run library-scan pipeline: built before the router so
     // its confident-adopt collaborators back BOTH the review-adopt executor the
     // router wires and the background scan engine spawned below (one pipeline, two
     // trait objects).
     let scan_review_decisions = ReviewDecisionLock::default();
     let scan_pipeline = Arc::new(library_scan_pipeline::CiderScanPipeline::new(
-        shared.storage.clone(),
-        Arc::clone(&shared.events),
+        &shared,
         Arc::clone(&loop_publisher),
         library_scan_pipeline::ScanCollaborators {
             movie: collaborators.clone(),
@@ -494,8 +495,8 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
             music: music_collaborators.clone(),
             fingerprints: shared.program.clone(),
         },
-        shared.adoptions.clone(),
         scan_review_decisions.clone(),
+        awaited.stop_signal(),
     ));
     let scan_executor: Arc<dyn cider_api::ScanReviewExecutor> = scan_pipeline.clone();
 
@@ -507,7 +508,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         events: events.clone(),
         hardlinks: hardlinks.clone(),
         scan_live: scan_live.clone(),
-        folder_judge: folder_judge.clone(),
+        folder_judge: shared.folder_judge.clone(),
         adapter_cache: shared.adapter_cache.clone(),
         movies: movie_library,
         cleanup: cleanup_port,
@@ -515,6 +516,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         scan_review_decisions,
         series: series_library,
         artists: artist_library,
+        adoptions: shared.adoptions.clone(),
         event_bus: Arc::clone(&shared.events),
         egress,
         trust,
@@ -555,8 +557,9 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_collaborators,
         cleanup_engine,
     );
-    loops::start_scan(&shared, &events, scan_live, folder_judge, scan_pipeline);
-    let boot_passes = BootPasses::start(
+    loops::start_scan(&mut awaited, &shared, &events, scan_live, scan_pipeline);
+    boot_passes::start(
+        &mut awaited,
         tv_collaborators.as_ref(),
         music_collaborators.as_ref(),
         shared.program.as_ref(),
@@ -587,11 +590,11 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         router,
         restart,
         cfg.server.shutdown_timeout(),
-        &boot_passes,
+        &awaited.stop_signal(),
     )
     .await?;
 
-    boot_passes.finish(stop.deadline).await;
+    awaited.finish(stop.deadline).await;
     shared.storage.close().await;
     tracing::info!("ciderd stopped");
     Ok(stop)
@@ -602,7 +605,7 @@ async fn serve_until_stopped(
     router: axum::Router,
     restart: cider_api::RestartTrigger,
     bound: Duration,
-    boot_passes: &BootPasses,
+    stop: &StopSignal,
 ) -> Result<Stop> {
     let stopped = Arc::new(AtomicBool::new(false));
     let drain = Arc::new(tokio::sync::Notify::new());
@@ -619,7 +622,7 @@ async fn serve_until_stopped(
         .into_future(),
     );
     shutdown_or_restart(restart, Arc::clone(&stopped)).await;
-    boot_passes.stop();
+    stop.give();
     let deadline = Instant::now() + bound;
     drain.notify_one();
     match tokio::time::timeout_at(deadline.into(), &mut server).await {

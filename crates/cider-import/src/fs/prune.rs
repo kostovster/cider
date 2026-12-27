@@ -9,13 +9,15 @@ use cider_core::AudioFormat;
 
 use super::leftover::{self, Leftover};
 use super::roots::ReachableRoots;
-use super::{self as fs, FileOpError};
+use super::{self as fs, FileOpError, delete};
 
 // Plex reads it beside the media it names, so a prune never deletes or moves it.
 const PLEXMATCH: &str = ".plexmatch";
 
 // Audio cider does not import still keeps its folder from a prune.
 const UNIMPORTED_AUDIO_EXTENSIONS: [&str; 6] = ["ape", "wv", "aif", "aiff", "dsf", "dff"];
+
+const SYSTEM_FILES: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
 
 /// A folder cider emptied, and the topmost folder holding it that a prune may
 /// remove.
@@ -192,7 +194,91 @@ where
         .flatten()
 }
 
-fn is_media_name(name: &str) -> bool {
+/// Remove `folder` inside `roots`, never a root itself, when nothing is left
+/// below it but folders and the files a desktop system leaves behind; `true`
+/// when it is gone afterwards. A symbolic link stays, whatever it leads to.
+///
+/// # Errors
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when a read or a
+/// removal fails, [`FileOpError::Task`] when the blocking task did not complete.
+pub async fn remove_left_folder(roots: Vec<PathBuf>, folder: PathBuf) -> Result<bool, FileOpError> {
+    fs::blocking(&folder.clone(), move || {
+        remove_left_folder_blocking(&ReachableRoots::resolve_blocking(roots), &folder)
+    })
+    .await
+}
+
+fn remove_left_folder_blocking(roots: &ReachableRoots, folder: &Path) -> Result<bool, FileOpError> {
+    let unread = |err| FileOpError::from_io(folder, err);
+    match std::fs::symlink_metadata(folder) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(err) => return Err(unread(err)),
+        Ok(meta) if !meta.is_dir() => return Ok(false),
+        Ok(_folder) => {}
+    }
+    let mut left = Left::default();
+    let hollow = left.fill_blocking(roots, &std::fs::canonicalize(folder).map_err(unread)?)?;
+    if hollow {
+        tracing::info!(folder = %folder.display(), "removing an emptied library folder");
+        left.remove_blocking()?;
+    }
+    Ok(hollow)
+}
+
+#[derive(Default)]
+struct Left {
+    system_files: Vec<PathBuf>,
+    // Each before the folders below it.
+    folders: Vec<PathBuf>,
+}
+
+impl Left {
+    // `false` once anything else is found, a library folder included.
+    fn fill_blocking(
+        &mut self,
+        roots: &ReachableRoots,
+        resolved: &Path,
+    ) -> Result<bool, FileOpError> {
+        if !roots.may_prune(resolved) {
+            return Ok(false);
+        }
+        self.folders.push(resolved.to_path_buf());
+        let unread = |err| FileOpError::from_io(resolved, err);
+        for entry in std::fs::read_dir(resolved).map_err(unread)? {
+            let entry = entry.map_err(unread)?;
+            let kind = entry.file_type().map_err(unread)?;
+            if kind.is_file() && is_system_file(&entry.file_name()) {
+                self.system_files.push(entry.path());
+            } else if !(kind.is_dir() && self.fill_blocking(roots, &entry.path())?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn remove_blocking(self) -> Result<(), FileOpError> {
+        for file in self.system_files {
+            tracing::info!(path = %file.display(), "removing a system file of an emptied library folder");
+            delete::delete_blocking(&file)?;
+        }
+        self.folders.iter().rev().try_for_each(|folder| {
+            std::fs::remove_dir(folder).map_err(|err| FileOpError::from_io(folder, err))
+        })
+    }
+}
+
+/// Whether `name` is a file a desktop system leaves in every folder it shows.
+#[must_use]
+pub fn is_system_file(name: &OsStr) -> bool {
+    SYSTEM_FILES
+        .iter()
+        .any(|system| name.eq_ignore_ascii_case(system))
+}
+
+/// Whether `name` ends as an audio or video file does, one of a format cider
+/// does not import included.
+#[must_use]
+pub fn is_media_name(name: &str) -> bool {
     let extension = Path::new(name)
         .extension()
         .and_then(OsStr::to_str)

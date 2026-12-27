@@ -1,11 +1,12 @@
-use cider_core::Track;
+use cider_core::{Track, VARIOUS_ARTISTS_MBID};
 use cider_storage::test_util::{TestStorage, at, storage};
 use cider_storage::{NewAlbum, NewTrack, Storage, TrackUpdate};
 use std::collections::HashMap;
 
 use crate::common::{
-    ALBUM_MB, ALBUM_MB_2, ARTIST_MB, RECORDING_2, SECOND_ALBUM_MB, TRACK_MB, listed_album, mbid,
-    new_album, new_track, seed_album, seed_album_for_tracks, seed_artist,
+    ALBUM_MB, ALBUM_MB_2, ALBUM_MB_3, ALBUM_MB_4, ARTIST_MB, RECORDING_2, SECOND_ALBUM_MB,
+    TRACK_MB, add_artist, album_with_tracks, artist_fixtures, listed_album, mbid, new_album,
+    new_track, seed_album, seed_album_for_tracks, seed_artist, seed_two_albums, store_file,
 };
 
 #[tokio::test]
@@ -267,6 +268,151 @@ async fn a_recording_length_fills_only_the_tracks_storing_none() {
         ),
         (filled, lengths(monitored).await, lengths(unmonitored).await),
         "the recording's track with no length takes it; its track with a length keeps its own",
+    );
+}
+
+#[tokio::test]
+async fn the_uncredited_compilation_tracks_are_the_ones_holding_a_file() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let fixtures = artist_fixtures(&storage).await;
+    let various = add_artist(&storage, fixtures, VARIOUS_ARTISTS_MBID, "Various Artists").await;
+    let radiohead = add_artist(&storage, fixtures, ARTIST_MB, "Radiohead").await;
+    let uncredited = album_with_tracks(&storage, various, ALBUM_MB, 2).await;
+    let credited = album_with_tracks(&storage, various, ALBUM_MB_2, 2).await;
+    album_with_tracks(&storage, various, ALBUM_MB_3, 1).await;
+    let single_artist = album_with_tracks(&storage, radiohead, ALBUM_MB_4, 1).await;
+    for (track, path) in [
+        (uncredited.1[0], "/data/music/a/01.flac"),
+        (uncredited.1[1], "/data/music/a/02.flac"),
+        (credited.1[0], "/data/music/b/01.flac"),
+        (single_artist.1[0], "/data/music/c/01.flac"),
+    ] {
+        store_file(&storage, track, path).await;
+    }
+    let repo = storage.tracks();
+    repo.fill_artist_credits(
+        credited.0,
+        &HashMap::from([(credited.1[0], "Thom Yorke".to_owned())]),
+    )
+    .await
+    .expect("the credit is stored");
+
+    assert_eq!(
+        uncredited.1,
+        repo.uncredited_compilation_tracks()
+            .await
+            .expect("the tracks read")
+            .into_iter()
+            .map(|track| track.id)
+            .collect::<Vec<_>>(),
+        "neither a credited track, nor a compilation's track holding no file, nor one of an \
+         artist's own album",
+    );
+}
+
+#[tokio::test]
+async fn a_recording_s_credit_fills_only_the_tracks_storing_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_two_albums(&storage).await;
+    let repo = storage.tracks();
+    let mut ids = Vec::new();
+    for (album_id, number, recording) in [
+        (albums.first, 1, TRACK_MB),
+        (albums.first, 2, RECORDING_2),
+        (albums.second, 1, TRACK_MB),
+    ] {
+        ids.push(
+            repo.create(&new_track(album_id, Some(recording), 1, number, "Airbag"))
+                .await
+                .expect("the track is created")
+                .id,
+        );
+    }
+    let first = HashMap::from([(ids[0], "Thom Yorke".to_owned())]);
+    repo.fill_artist_credits(albums.first, &first)
+        .await
+        .expect("the first credit is stored");
+
+    let filled = repo
+        .fill_recording_credit(&mbid(TRACK_MB), "Radiohead")
+        .await
+        .expect("the recording's credit is stored");
+
+    assert_eq!(
+        (
+            1,
+            first,
+            HashMap::from([(ids[2], "Radiohead".to_owned())]),
+            true,
+        ),
+        (
+            filled,
+            repo.artist_credits(albums.first)
+                .await
+                .expect("the credits read"),
+            repo.artist_credits(albums.second)
+                .await
+                .expect("the credits read"),
+            repo.fill_recording_credit(&mbid(RECORDING_2), "")
+                .await
+                .is_err(),
+        ),
+        "the recording's track with no credit takes it, one with a credit and another \
+         recording's keep theirs, and an empty credit is refused",
+    );
+}
+
+#[tokio::test]
+async fn an_artist_credit_fills_only_a_track_of_the_album_storing_none() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let albums = seed_two_albums(&storage).await;
+    let repo = storage.tracks();
+    let mut ids = Vec::new();
+    for (album_id, number) in [(albums.first, 1), (albums.first, 2), (albums.second, 1)] {
+        ids.push(
+            repo.create(&new_track(album_id, None, 1, number, "Airbag"))
+                .await
+                .expect("the track is created")
+                .id,
+        );
+    }
+    let credits = |credit: &str| ids.iter().map(|id| (*id, credit.to_owned())).collect();
+    let first = HashMap::from([(ids[0], "Thom Yorke".to_owned())]);
+    repo.fill_artist_credits(albums.first, &first)
+        .await
+        .expect("the first credit is stored");
+
+    let filled = repo
+        .fill_artist_credits(albums.first, &credits("Björk feat. Thom Yorke"))
+        .await
+        .expect("the credits are stored");
+    let refused = repo
+        .fill_artist_credits(albums.second, &credits(""))
+        .await
+        .is_err();
+
+    assert_eq!(
+        (
+            1,
+            true,
+            HashMap::from([
+                (ids[0], "Thom Yorke".to_owned()),
+                (ids[1], "Björk feat. Thom Yorke".to_owned()),
+            ]),
+            HashMap::new(),
+        ),
+        (
+            filled,
+            refused,
+            repo.artist_credits(albums.first)
+                .await
+                .expect("the credits read"),
+            repo.artist_credits(albums.second)
+                .await
+                .expect("the credits read"),
+        ),
+        "a stored credit stays, another album's track is not touched, and an empty credit is \
+         refused",
     );
 }
 

@@ -13,6 +13,42 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.75.0
+
+This version runs migrations 0137, 0138 and 0139: take the snapshot above first. They add a column to the tracks, a column to the library scan, a table for the new switch and an empty one the tidy-up works with. They change no data and take less than a second. Nothing else to do: the new switch is off.
+
+**If you use scripts,** the API gains three calls and two fields, and a program that reads cider's log finds new lines and some with other words (the last two changes below).
+
+**To go back to v0.74.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced, moved or deleted a file since, keep your database instead and take the migrations out of it. **Once "Tidy up music folders" has moved songs, never put the snapshot back without the music folder of the same moment:** it names the old places of your songs, and cider would take them for deleted.
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-rollback'"
+sqlite3 -bail ./data/cider.db "BEGIN; DROP TABLE left_names; DELETE FROM _sqlx_migrations WHERE version = 139; DROP TABLE library_settings; ALTER TABLE scan_run DROP COLUMN tidied_albums; DELETE FROM _sqlx_migrations WHERE version = 138; ALTER TABLE tracks DROP COLUMN artist_credit; DELETE FROM _sqlx_migrations WHERE version = 137; COMMIT;"
+```
+
+Then start the v0.74.0 image. The songs keep their new folders and names. In the History of an album or an artist, v0.74.0 shows each song you deleted under v0.75.0 on a line of its own, named by its file's path.
+
+- **New: "Tidy up music folders" in Settings, Library, under Library scan.** While it is on, the last step of every library scan puts each song in your library into the folder and under the name a new download gets, such as `Artist/Album (Year)/01 - Title.flac`. It is off until you turn it on. Before it goes on, cider lists the albums that would get another folder, the albums whose songs would only get other names, each with one song as an example, and the albums that stay as they are, with the reason. "Turn on and scan" then starts a scan, whose result says how many albums it tidied up. When no album would change, the switch goes on at once, without a list or a scan. Turned off while a tidy-up runs, it holds from the next scan on.
+  - The tidy-up only renames songs: none is copied, deleted or written to. Covers, booklets and other files in an old folder go along with the last album that leaves it, and the emptied folder goes.
+  - An album moves whole or not at all. It stays, for example, when its old folder holds songs that are not in your library, or when two of its songs seem to have changed places.
+  - cider cannot undo it. If you want a way back, first take a copy or a snapshot of your music folder and of cider's database at the same moment, and put both back together.
+  - A compilation follows once cider knows the artists of all its songs (the next change).
+  - Programs that remember where a song lies lose it: playlist files, another manager on the same folders. In our own library Plex kept nearly every entry of the songs cider had moved before; Jellyfin makes a new entry for each moved song. A backup that compares names copies the moved songs again.
+  - The disk must allow hard links and tell upper from lower case. A library folder on a disk that takes both for one name is left alone, and cider says so when you turn the switch on.
+  - A music folder that stops answering in the middle does not end the scan: its albums stay, the log says so, and the next scan goes on with them. When cider cannot store what it did, the scan ends as failed and says why; what it moved until then stays moved.
+  - While the switch is on, "Refresh & scan" on an album does the same for that album, and says how many of its songs it tidied up.
+- **Songs on compilations are named after the artists MusicBrainz credits them to**, no longer after the artist in the file's own tag, which often says only "Various Artists". That holds for the tidy-up and for new downloads; where cider does not know the artists yet, a download still takes the tag. After the update cider reads them from MusicBrainz for the compilations you have songs of, with the switch off too: up to 25 albums every 15 minutes, until all are read.
+- **A delete, an import and a move of the same album no longer meet half way.** Before, a song could stay behind in an old folder with nothing in cider pointing to it, or a delete could miss the song's new place. A music delete, a manual import or an album's "Refresh & scan" that has begun is now also finished when the page is closed or the answer takes longer than 30 seconds.
+- A song you remove from the library but keep on disk no longer comes back at a restart when cider had moved it and its tags name another song of the album. A library scan or "Refresh & scan" can still take it in again.
+- When cider restarts, which saving a Plex, Jellyfin or metadata setting does, a running library scan finishes the folder, or the album it tidies up, at hand and goes on after it at the next start.
+- After cider moved an album, it asks Plex five times within a week whether the album shows twice, no longer every 15 minutes.
+- At its start cider separates two albums of one artist with the same title and year that share a folder. It no longer copies songs to another disk for that: where the disk refuses a hard link, the album stays. Each step reaches the disk before the next one, so that a power cut leaves no song in the library whose file cider cannot find, and what a stopped run left is finished at the next start.
+- A page left open while a library scan ends says how long the scan took; until now that was missing until the page was loaded again. The time now counts the whole scan, to the end of its last step. The message that a scan could not be started goes away once one runs.
+- On the phone, the title of a manual import and the counts of the last scan wrap where large text needs it.
+- **If you use scripts:** `GET` and `PUT /api/library-settings` read and set the switch, and `GET /api/library/layout` lists what a tidy-up would change and changes nothing. The scan's status and its `scan.progress` frame carry `tidied_albums`, and `POST /api/albums/{id}/refresh` answers `tidied`, the number of songs it tidied up.
+- **If a program reads cider's log:** it names each album a tidy-up moved, each that stays, with the reason, and each music folder that is left out. If you set `RUST_LOG` yourself, add `cider_import::music::tidy=info` to see the moved ones. The lines about what a shutdown waits for now say "the shutdown waits for a task to finish", "a task was still running at the shutdown deadline" and "a task the shutdown waited for failed", and name it in the field `task`, no longer `pass`. Some lines about separating two albums that share a folder have other words too.
+
 ## v0.74.0
 
 **Nothing to do** before or after the update, and no migration runs. Look once into your downloads folders and your download clients for downloads of titles you have deleted, finished or still running: earlier versions left them there (the second change below).

@@ -19,6 +19,7 @@ use cider_storage::Storage;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::change;
 use crate::import_error::map_import_error;
 use crate::music_routes::handlers::require;
 use crate::music_routes::port::{ArtistLibrary, ManualImportDownload};
@@ -367,18 +368,22 @@ pub async fn manual_import(
 ) -> Result<Json<Vec<ManualImportResultView>>, CiderError> {
     let library = require(library)?;
     let mappings = body.into_inner().into_mappings()?;
-    let mapped = library
-        .manual_import(id, grab_id, &mappings, time::now_whole_second())
-        .await
-        .map_err(map_import_error)?;
-    if mapped.iter().any(|file| {
-        matches!(
-            file.outcome,
-            MappedOutcome::Imported | MappedOutcome::AlreadyLanded
-        )
-    }) {
-        publish_artist_changed(&storage, &hub, id).await;
-    }
+    let mapped = change::run_to_end(async move {
+        let mapped = library
+            .manual_import(id, grab_id, &mappings, time::now_whole_second())
+            .await
+            .map_err(map_import_error)?;
+        if mapped.iter().any(|file| {
+            matches!(
+                file.outcome,
+                MappedOutcome::Imported | MappedOutcome::AlreadyLanded
+            )
+        }) {
+            publish_artist_changed(&storage, &hub, id).await;
+        }
+        Ok(mapped)
+    })
+    .await?;
     mapped
         .into_iter()
         .map(|file| ManualImportResultView::from_mapped(&file))

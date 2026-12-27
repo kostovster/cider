@@ -9,6 +9,7 @@ pub mod auth;
 pub mod auth_routes;
 pub mod blocklist_routes;
 pub mod calendar_routes;
+mod change;
 mod client_queues;
 pub mod config_routes;
 pub mod cookies;
@@ -26,6 +27,7 @@ mod library_search_routes;
 pub mod library_state;
 pub mod me_routes;
 pub mod movie_routes;
+mod music_folders;
 pub mod music_routes;
 pub mod openapi;
 mod operator_routes;
@@ -67,6 +69,7 @@ pub use config_routes::library_scan::view::{
     ReviewItemView, ReviewPage, ReviewPageParams, ReviewRefusalView, ScanStatusView,
     UnrecordedCause, UnrecordedFile, YearAgreement,
 };
+pub use config_routes::library_settings::{LibrarySettingsView, UpdateLibrarySettingsRequest};
 pub use config_routes::metadata_settings::{MetadataSettingsView, UpdateMetadataSettingsRequest};
 pub use config_routes::plex_settings::{PlexSettingsView, UpdatePlexSettingsRequest};
 pub use config_routes::reconcile_settings::{
@@ -80,6 +83,7 @@ pub use hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
 pub use library_media::{LibraryMediaView, MissingSetting};
 pub use library_state::LibraryStateView;
 pub use movie_routes::MovieLibrary;
+pub use music_folders::{LeftOutFolder, LeftOutReason, MusicFolders};
 pub use music_routes::ArtistLibrary;
 pub use music_routes::port::{AddArtist, AlbumDetail, ArtistDetail, ArtistListFilter, ArtistPatch};
 pub use openapi::ApiDoc;

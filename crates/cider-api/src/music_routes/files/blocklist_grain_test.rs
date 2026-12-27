@@ -5,8 +5,8 @@ use cider_storage::test_util::{TestStorage, storage};
 use cider_storage::{GrabTarget, GrabbedBy, NewAlbum, NewGrab, NewGrabTrack, NewTrack, Storage};
 use cider_test_support::file_grab_link::FileTable;
 
-use super::list_album_files;
 use super::test::{delete_album_file, library_root, searching_library, seeded_album, seeded_file};
+use super::{AdoptionLock, list_album_files};
 use crate::file_delete::{DeleteFileOutcome, DeleteFileParams};
 use crate::ws::EventHub;
 
@@ -235,6 +235,7 @@ async fn a_track_file_that_names_no_grab_never_blames_the_release_of_another_tra
         State(Some(library)),
         State(storage.clone()),
         State(EventHub::new()),
+        State(AdoptionLock::default()),
         Path((album, second)),
         DeleteFileParams::getting_another(&second_path.to_string_lossy(), 5),
     )
