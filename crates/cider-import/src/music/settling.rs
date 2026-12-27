@@ -1037,6 +1037,10 @@ impl<'unit> TitlePlacement<'unit> {
         })
     }
 
+    pub fn track(&self, id: i64) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
     /// Whether `track` is a compilation's and the artists MusicBrainz credits it
     /// to are not known.
     pub fn lacks_credit(&self, track: &Track) -> bool {

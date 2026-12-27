@@ -263,7 +263,7 @@ fn named(file: &TrackFile, mark: NamesMark) -> NamedFile {
         file_id: file.id,
         path: file.path.clone(),
         size_bytes: NEW_SIZE,
-        mark,
+        mark: Some(mark),
     }
 }
 

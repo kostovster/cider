@@ -16,7 +16,7 @@ const LENGTH: Duration = Duration::from_secs(200);
 #[test]
 fn a_song_takes_what_its_own_title_and_length_bear_out() {
     let of_track = |title: Option<&str>, length| {
-        song_tags(MusicTags {
+        song_tags(&MusicTags {
             title: title.map(str::to_owned),
             duration: length,
             ..MusicTags::default()
@@ -75,11 +75,11 @@ fn a_file_judged_to_be_the_track_takes_all_of_its_names() {
     );
 }
 
-fn song_tags(tags: MusicTags) -> Option<SongTags> {
+fn song_tags(tags: &MusicTags) -> Option<SongTags> {
     let track = track(1, "Living The Dream");
     let (album, artist) = (album(), artist());
     placement(&album, &artist)
-        .tags(&Naming::new(Path::new("01.flac"), &track, &tags))
+        .tags(&Naming::new(Path::new("01.flac"), &track, tags))
         .song
 }
 

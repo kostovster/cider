@@ -28,6 +28,8 @@ pub mod rejudge;
 mod relocation;
 mod rescan;
 mod settling;
+// A module for the same reason as `folder_split`.
+pub mod tagging;
 pub mod tags;
 // A module for the same reason as `folder_split`.
 pub mod tidy;
