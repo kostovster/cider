@@ -1,11 +1,16 @@
+use std::sync::Mutex;
+
 use cider_api::NamingView;
 use cider_storage::test_util::Placement;
 use cider_test_support::{as_plain_user, fault};
 use lofty::file::TaggedFileExt as _;
+use wiremock::Request;
 
-use super::shelf::{NAMES, OFF, Shelf};
+use super::shelf::{BOTH, NAMES, OFF, Shelf};
 use super::*;
 
+// The music section of `boot_config`.
+const MUSIC_REFRESH: &str = "/library/sections/3/refresh";
 const LENGTH: Duration = Duration::from_secs(200);
 const OLD: &str = "an old rip";
 
@@ -50,10 +55,10 @@ async fn a_scan_that_ends_names_what_it_can_counts_that_alone_and_the_next_one_f
     shelf.record(moon, 3, "Talisman", &sound).await;
     let before = fs::read(&sound).expect("the song");
 
-    let first = shelf.finalize().await.expect("the step runs to its end");
-    let (told, naming) = (shelf.told.told(), shelf.live.naming());
+    let (first, naming) = finalize_watched(&shelf).await;
+    let told = shelf.told.told();
     let counted = shelf.run().await.named_songs;
-    let second = shelf.finalize().await.expect("the step runs to its end");
+    let (second, naming_again) = finalize_watched(&shelf).await;
 
     assert_eq!(
         (
@@ -62,7 +67,10 @@ async fn a_scan_that_ends_names_what_it_can_counts_that_alone_and_the_next_one_f
             2,
             ("Moon Safari".to_owned(), "La femme".to_owned()),
             before,
-            Some(NamingView { done: 5, total: 5 }),
+            // Two albums of one song and one of three, each a turn.
+            [0, 1, 2, 5]
+                .map(|done| NamingView { done, total: 5 })
+                .to_vec(),
             [caribou, air].map(changed).to_vec(),
         ),
         (
@@ -78,8 +86,18 @@ async fn a_scan_that_ends_names_what_it_can_counts_that_alone_and_the_next_one_f
          gone and one of a format without a writer stay",
     );
     assert_eq!(
-        (RunEnd::Finished, 3, Some(NamingView { done: 2, total: 2 })),
-        (second, shelf.run().await.named_songs, shelf.live.naming()),
+        (
+            RunEnd::Finished,
+            3,
+            [0, 2].map(|done| NamingView { done, total: 2 }).to_vec(),
+            None,
+        ),
+        (
+            second,
+            shelf.run().await.named_songs,
+            naming_again,
+            shelf.live.naming(),
+        ),
         "the next scan looks again at the gone song and the one that names another, no more",
     );
     assert!(
@@ -180,6 +198,118 @@ async fn a_named_song_that_cannot_be_counted_ends_the_step_and_its_artist_is_tol
         ]),
         "the log says how far the step got",
     );
+}
+
+#[tokio::test]
+async fn the_naming_is_over_once_the_media_servers_are_asked() {
+    let plex = MockServer::builder().start().await;
+    let mut shelf = Shelf::new(NAMES).await;
+    old_names(&shelf, 1).await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (sees, live) = (Arc::clone(&seen), shelf.live.clone());
+    Mock::given(method("GET"))
+        .and(path(MUSIC_REFRESH))
+        .respond_with(move |_request: &Request| {
+            sees.lock().expect("lock").push(live.naming());
+            ResponseTemplate::new(200)
+        })
+        .mount(&plex)
+        .await;
+
+    let end = shelf.pipeline_refreshing(&plex).finalize(&shelf.live).await;
+
+    assert_eq!(
+        (RunEnd::Finished, 1, vec![None]),
+        (
+            end.expect("the step runs to its end"),
+            named(&shelf, 1),
+            seen.lock().expect("lock").clone(),
+        ),
+    );
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Before {
+    // The one album lies in the folder a new download gets, its song looked at last.
+    Nothing,
+    AnAlbumMoves,
+    // Counted by a cider that was stopped in this run.
+    AnAlbumMovedBeforeARestart,
+    // Whose count then fails.
+    ASongIsWritten,
+}
+
+#[tokio::test]
+async fn a_naming_that_fails_leaves_no_media_server_without_word_of_what_changed_before_it() {
+    for (before, asked) in [
+        (Before::Nothing, 0),
+        (Before::AnAlbumMoves, 1),
+        (Before::AnAlbumMovedBeforeARestart, 1),
+        (Before::ASongIsWritten, 1),
+    ] {
+        let plex = cider_test_support::mocks::plex_mock().await;
+        let mut shelf = Shelf::new(BOTH).await;
+        let storage = shelf.shared.storage.clone();
+        match before {
+            Before::Nothing | Before::AnAlbumMovedBeforeARestart => {
+                let artist = shelf.artist("Air", shelf.placement).await;
+                let tidy = shelf.root.join("Air/First (2010)/01 - Tune.flac");
+                shelf.album(artist, "First", &tidy).await;
+            }
+            Before::AnAlbumMoves => {
+                shelf.old_albums(1).await;
+            }
+            Before::ASongIsWritten => {
+                shelf.switch(NAMES).await;
+                old_names(&shelf, 1).await;
+            }
+        }
+        if matches!(before, Before::AnAlbumMovedBeforeARestart) {
+            storage
+                .scan_run()
+                .add_tidied_album(1)
+                .await
+                .expect("an album is counted");
+        }
+        if matches!(before, Before::ASongIsWritten) {
+            fault::fail_updates(&storage, "scan_run").await;
+        } else {
+            // Which only the writing of names reads.
+            fault::rename_column(&storage, "track_files", "names_mark", "gone").await;
+        }
+
+        let end = shelf.pipeline_refreshing(&plex).finalize(&shelf.live).await;
+
+        assert!(
+            matches!(end, Err(ScanError::Storage(_))),
+            "{before:?}: the run fails all the same: {end:?}",
+        );
+        assert_eq!(
+            vec![MUSIC_REFRESH.to_owned(); asked],
+            cider_test_support::mocks::plex_refreshed_section_paths(&plex).await,
+            "{before:?}",
+        );
+    }
+}
+
+// How the step ended and each word it gave on the way of how far it is.
+async fn finalize_watched(shelf: &Shelf) -> (RunEnd, Vec<NamingView>) {
+    let mut told: Vec<NamingView> = Vec::new();
+    let listening = async {
+        loop {
+            if let Some(naming) = shelf.live.naming()
+                && told.last() != Some(&naming)
+            {
+                told.push(naming);
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let end = tokio::select! {
+        end = shelf.finalize() => end,
+        never = listening => never,
+    };
+    (end.expect("the step runs to its end"), told)
 }
 
 #[test]

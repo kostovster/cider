@@ -16,7 +16,12 @@ use super::CiderScanPipeline;
 
 const NO_PLAIN_FILE: &str = "it is no plain file";
 
-// What the step did so far.
+pub struct Naming {
+    pub end: Result<RunEnd, ScanError>,
+    /// Whether a song was written, also by a step that then failed.
+    pub wrote: bool,
+}
+
 #[derive(Default)]
 struct Tally {
     due: usize,
@@ -32,8 +37,7 @@ struct Tally {
 }
 
 impl Tally {
-    // Answers how many songs were written.
-    fn count(&mut self, Turn { album, songs }: &Turn) -> u32 {
+    fn count_written(&mut self, Turn { album, songs }: &Turn) -> u32 {
         let mut written = 0_u32;
         for song in songs {
             if let Some(bytes) = song.outcome.written() {
@@ -93,14 +97,27 @@ impl Tally {
 
 impl CiderScanPipeline {
     // cider's names into every song not looked at since they changed, while the switch for it is on.
-    pub(super) async fn name_songs(&self, live: &ScanLive) -> Result<RunEnd, ScanError> {
-        if !self.storage.library_settings().get().await?.tag_music_files {
-            return Ok(RunEnd::Finished);
+    pub(super) async fn name_songs(&self, live: &ScanLive) -> Naming {
+        match self.storage.library_settings().get().await {
+            Ok(settings) if settings.tag_music_files => self.name_all(live).await,
+            Ok(_off) => Naming {
+                end: Ok(RunEnd::Finished),
+                wrote: false,
+            },
+            Err(err) => Naming {
+                end: Err(ScanError::Storage(err)),
+                wrote: false,
+            },
         }
+    }
+
+    async fn name_all(&self, live: &ScanLive) -> Naming {
         let started = Instant::now();
         tracing::info!("[scan] the writing of names into songs starts");
         let mut tally = Tally::default();
-        let end = match self.name_due_songs(live, &mut tally).await {
+        let named = self.name_due_songs(live, &mut tally).await;
+        live.set_naming(None);
+        let end = match named {
             Ok(Ended::DiskFull) => Err(self.disk_full().await),
             Ok(Ended::Finished | Ended::SwitchedOff | Ended::Stopped) => {
                 // A stop that comes as the run opens ends it as one with nothing due.
@@ -115,7 +132,10 @@ impl CiderScanPipeline {
         // Whatever ended the step, these songs have another size.
         library_publisher::publish_changed(self.library.as_ref(), MediaType::Music, &tally.artists);
         tally.log(&end, started.elapsed());
-        end
+        Naming {
+            end,
+            wrote: 0 < tally.written,
+        }
     }
 
     async fn name_due_songs(&self, live: &ScanLive, tally: &mut Tally) -> Result<Ended, ScanError> {
@@ -150,7 +170,7 @@ impl CiderScanPipeline {
             }));
             match run.next_step().await.map_err(ended_by)? {
                 Step::Turn(turn) => {
-                    let written = tally.count(&turn);
+                    let written = tally.count_written(&turn);
                     if 0 < written {
                         self.storage
                             .scan_run()

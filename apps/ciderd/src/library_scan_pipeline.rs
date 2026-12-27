@@ -46,6 +46,8 @@ use crate::shared_parts::SharedParts;
 use crate::stopping::StopSignal;
 use crate::tv::TvCollaborators;
 
+use self::song_names::Naming;
+
 mod answers;
 mod music_adopt;
 mod music_judge;
@@ -403,18 +405,37 @@ impl ScanPipeline for CiderScanPipeline {
         } else {
             self.tidy_music_folders().await?
         };
-        let end = match tidied {
-            RunEnd::Finished => self.name_songs(live).await?,
-            RunEnd::Stopped => RunEnd::Stopped,
-        };
-        if matches!(end, RunEnd::Finished) {
-            self.refresh_media_servers().await;
+        match tidied {
+            RunEnd::Finished => {
+                let Naming { end, wrote } = self.name_songs(live).await;
+                let asks = match &end {
+                    Ok(RunEnd::Finished) => true,
+                    Ok(RunEnd::Stopped) => false,
+                    // The next scan may fail at the same place, and finds in place what this run moved.
+                    Err(_reason) => {
+                        !self.stop.is_given() && (wrote || self.run_changed_songs().await)
+                    }
+                };
+                if asks {
+                    self.refresh_media_servers().await;
+                }
+                end
+            }
+            RunEnd::Stopped => Ok(RunEnd::Stopped),
         }
-        Ok(end)
     }
 }
 
 impl CiderScanPipeline {
+    // Before a restart too; a run that does not read may have.
+    async fn run_changed_songs(&self) -> bool {
+        self.storage
+            .scan_run()
+            .get()
+            .await
+            .map_or(true, |run| 0 < run.tidied_albums || 0 < run.named_songs)
+    }
+
     // One scan-grain refresh per wired media type (never per file), asking every media server at once, non-fatal and time-boxed.
     async fn refresh_media_servers(&self) {
         if let Some(bundle) = self.movie.clone() {

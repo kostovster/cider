@@ -14,6 +14,10 @@ pub const NAMES: LibrarySettingsUpdate = LibrarySettingsUpdate {
     tidy_music_folders: false,
     tag_music_files: true,
 };
+pub const BOTH: LibrarySettingsUpdate = LibrarySettingsUpdate {
+    tidy_music_folders: true,
+    tag_music_files: true,
+};
 pub const OFF: LibrarySettingsUpdate = LibrarySettingsUpdate {
     tidy_music_folders: false,
     tag_music_files: false,
@@ -167,6 +171,26 @@ impl Shelf {
             &self.shared,
             self.told.clone(),
             scan_collaborators(None, None, None),
+            ReviewDecisionLock::default(),
+        )
+    }
+
+    // One that asks `plex` to refresh its music.
+    pub fn pipeline_refreshing(&mut self, plex: &MockServer) -> CiderScanPipeline {
+        let config = boot_config(plex);
+        self.shared.plex = crate::adapters::build_plex(
+            &config.plex,
+            cider_common::settings_validation::EgressPolicy::new(true),
+        )
+        .expect("the Plex block builds")
+        .map(Arc::new);
+        let music = crate::music::build_collaborators(&self.shared, &config)
+            .expect("the music bundle builds")
+            .map(Arc::new);
+        CiderScanPipeline::new(
+            &self.shared,
+            self.told.clone(),
+            scan_collaborators(None, None, music),
             ReviewDecisionLock::default(),
         )
     }
