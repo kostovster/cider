@@ -4,15 +4,17 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use cider_core::{
     Album, MediaType, QualityProfile, QualityTier, ReleaseType, TrackHistoryKind, TrackMetadata,
 };
+use cider_import::music::tagging::{Run, Step};
 use cider_import::music::{AlbumMatchHint, Listings, MusicImportOutcome, MusicImportPipeline};
 use cider_import::{AdoptionLock, AlbumRescanSummary, ImportError};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
-use cider_storage::{NewAlbum, NewTrack, Storage};
+use cider_storage::{LibrarySettingsUpdate, NewAlbum, NewTrack, Storage};
 use cider_test_support::media_files::{self, AudioTags};
 use cider_test_support::{FakeDownloadClient, FakeMusicMetadataProvider};
 use lofty::config::WriteOptions;
@@ -2137,4 +2139,71 @@ fn held_mp3_at(path: &Path) -> PathBuf {
         },
     );
     path.to_path_buf()
+}
+
+#[tokio::test]
+async fn the_right_copy_survives_a_scan_after_a_wrong_song_took_cider_s_names() {
+    for recording in [Some(MONO), None] {
+        assert_eq!(
+            (recording.map(str::to_owned), true),
+            named_then_adopted(recording).await,
+            "the wrong song never says that it is the track's recording, so the right one is no \
+             copy",
+        );
+    }
+}
+
+// A song of the track's title as an instrumental, naming `recording`, takes cider's names, and
+// then the scan finds the track's own: the recording the first names now, and whether the second
+// is still there.
+async fn named_then_adopted(recording: Option<&'static str>) -> (Option<String>, bool) {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage, &["Living The Dream"]).await;
+    let held = library.home("01 - Living The Dream.flac");
+    flac(
+        &held,
+        Fixture {
+            recording,
+            ..fixture(1, "Living The Dream (Instrumental)")
+        },
+    );
+    track_files::record(&storage, library.tracks[0], &held, QualityTier::Flac).await;
+    storage
+        .library_settings()
+        .put(
+            &LibrarySettingsUpdate {
+                tidy_music_folders: false,
+                tag_music_files: true,
+            },
+            4_000,
+        )
+        .await
+        .expect("names in songs go on");
+    let (folders, adoptions) = ([library.root.path().to_path_buf()], AdoptionLock::default());
+    let stopping = AtomicBool::new(false);
+    let mut run = Run::open(&storage, &folders, &adoptions, &stopping)
+        .await
+        .expect("the run opens");
+    while let Step::Turn(_) = run.next_step().await.expect("a turn") {}
+    let genuine = library.path("Radiohead/Living The Dream/01 Living The Dream.flac");
+    flac(
+        &genuine,
+        Fixture {
+            recording: Some(STEREO),
+            length_ms: Some(LENGTH_MS + 130),
+            ..fixture(1, "Living The Dream")
+        },
+    );
+
+    adopt(&storage, &library.album, std::slice::from_ref(&genuine)).await;
+
+    (recording_of(&held), genuine.exists())
+}
+
+fn recording_of(path: &Path) -> Option<String> {
+    lofty::read_from_path(path)
+        .expect("the song reads")
+        .primary_tag()
+        .and_then(|tag| tag.get_string(ItemKey::MusicBrainzRecordingId))
+        .map(str::to_owned)
 }
