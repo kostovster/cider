@@ -3,6 +3,7 @@
 //! Runs as a single-flight, resumable, rate-limit-aware background job driven by the singleton `scan_run`
 //! row.
 
+use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{self, AtomicI64};
@@ -20,7 +21,7 @@ use cider_storage::{
     StorageError,
 };
 use jiff::Timestamp;
-use tokio::time::Instant;
+use tokio::time::{Instant, MissedTickBehavior};
 
 use crate::stopping::StopSignal;
 
@@ -46,6 +47,9 @@ const POLL: Duration = Duration::from_secs(2);
 
 // Yield between ticks that still have units to drain — short enough that the walk is not the bottleneck, long enough to leave the runtime to others.
 const DRAIN_YIELD: Duration = Duration::from_millis(50);
+
+// How often open pages hear how far the writing of names into songs has got.
+const NAMING_FRAME_EVERY: Duration = Duration::from_secs(3);
 
 // Long enough for any provider error worth reading, short enough that the value is safe everywhere it lands: a status-view field the UI renders inline, a log field, and the persisted `scan_run.error`.
 const DEFERRAL_REASON_MAX_CHARS: usize = 200;
@@ -159,14 +163,16 @@ pub trait ScanPipeline: Send + Sync {
     async fn settle_review(&self, id: i64) -> Result<bool, ScanError>;
 
     /// The run's last step, once its walk is complete: tidy up the music folders
-    /// while the switch for it is on, then refresh every media server once per
-    /// wired media type, best-effort. Once cider stops it starts no album and
-    /// refreshes nothing, and a later call goes on with it.
+    /// and then write cider's names into the songs, each while the switch for it
+    /// is on, then refresh every media server once per wired media type,
+    /// best-effort. `live` hears how far the writing of names has got, and the
+    /// caller clears that. Once cider stops no further album or song starts and
+    /// no server is asked, and a later call goes on with the rest.
     ///
     /// # Errors
-    /// [`ScanError`] when storage fails or a music folder cannot be read any
-    /// more.
-    async fn finalize(&self) -> Result<RunEnd, ScanError>;
+    /// [`ScanError`] when storage fails, a music folder cannot be read any more
+    /// or the disk has no space left for a song's names.
+    async fn finalize(&self, live: &ScanLive) -> Result<RunEnd, ScanError>;
 }
 
 /// How a run's last step ended.
@@ -239,6 +245,17 @@ pub enum ScanError {
     /// later.
     #[error("the music folders could not be tidied up: {0}")]
     TidyUp(#[source] ImportError),
+    /// The music folders could not be read before names were written into their
+    /// songs.
+    #[error("the names could not be written into the songs: {0}")]
+    NameSongs(#[source] ImportError),
+    /// The disk with the music has no space left; the run wrote names into
+    /// `named` songs before.
+    #[error(
+        "the disk with your music is full: this scan wrote names into {}, and the next scan goes on",
+        song_count(*.named)
+    )]
+    MusicDiskFull { named: i64 },
     /// One match unit was deferred [`waits::MAX_CONSECUTIVE_DEFERRALS`] times in
     /// a row because its metadata provider never answered. The run fails rather than
     /// staying `running` with frozen counters forever.
@@ -253,6 +270,20 @@ pub enum ScanError {
         /// What it was waiting on, from the last deferral.
         reason: String,
     },
+}
+
+// `1,204 songs`
+fn song_count(songs: i64) -> String {
+    let digits = songs.to_string();
+    let grouped: String = digits
+        .char_indices()
+        .flat_map(|(at, digit)| {
+            let opens_a_group = 0 < at && (digits.len() - at).is_multiple_of(3);
+            opens_a_group.then_some(',').into_iter().chain([digit])
+        })
+        .collect();
+    let noun = if songs == 1 { "song" } else { "songs" };
+    format!("{grouped} {noun}")
 }
 
 /// The library-scan engine — holds the long-lived handles the walk → parse →
@@ -479,9 +510,14 @@ impl LibraryScanEngine {
             return Err(err);
         }
 
+        let shown: Vec<ScanRootView> = position
+            .progress(&roots)
+            .into_iter()
+            .map(|root| root.view)
+            .collect();
         if !outcome.more_remaining {
             self.waits.clear_deferral();
-            match self.pipeline.finalize().await? {
+            match self.finalize(&shown).await? {
                 RunEnd::Finished => {
                     // Over a large library the tick and its last step take their time, which is the run's too.
                     let took = i64::try_from(started.elapsed().as_secs()).unwrap_or(i64::MAX);
@@ -497,14 +533,33 @@ impl LibraryScanEngine {
 
         // Push a live progress frame at the tick boundary, reading the
         // just-updated row so the frame mirrors the REST status exactly.
-        let shown = position
-            .progress(&roots)
-            .into_iter()
-            .map(|root| root.view)
-            .collect();
         self.publish_tick_frame(shown, current_root, current_unit)
             .await;
         Ok(outcome)
+    }
+
+    async fn finalize(&self, roots: &[ScanRootView]) -> Result<RunEnd, ScanError> {
+        let end = tokio::select! {
+            end = self.pipeline.finalize(&self.live) => end,
+            never = self.publish_naming(roots) => match never {},
+        };
+        self.live.set_naming(None);
+        end
+    }
+
+    // The tick's own frame comes only once its last step ended, up to an hour later.
+    async fn publish_naming(&self, roots: &[ScanRootView]) -> Infallible {
+        let mut pace = tokio::time::interval(NAMING_FRAME_EVERY);
+        pace.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut published = None;
+        loop {
+            pace.tick().await;
+            let naming = self.live.naming();
+            if naming.is_some() && naming != published {
+                self.publish_tick_frame(roots.to_vec(), None, None).await;
+                published = naming;
+            }
+        }
     }
 
     // What the scan does for one unit; `None` for one it passes over: the library holds it, or its review row is no longer pending, whoever resolved it, the operator or the system.

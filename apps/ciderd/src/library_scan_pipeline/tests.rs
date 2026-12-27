@@ -76,6 +76,7 @@ mod review_pass;
 mod review_screen;
 mod series;
 mod shelf;
+mod song_names;
 mod tidy_up;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
@@ -1273,7 +1274,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         scan_collaborators(movie.clone(), tv.clone(), music.clone()),
         ReviewDecisionLock::default(),
     )
-    .finalize()
+    .finalize(&ScanLive::default())
     .await
     .expect("a stopped scan reads nothing that can fail");
     let asked_while_stopping = cider_test_support::mocks::plex_refreshed_section_paths(&plex)
@@ -1286,7 +1287,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         scan_collaborators(movie, tv, music),
         ReviewDecisionLock::default(),
     )
-    .finalize()
+    .finalize(&ScanLive::default())
     .await
     .expect("the switch reads");
 

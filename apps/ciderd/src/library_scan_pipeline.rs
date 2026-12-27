@@ -22,7 +22,7 @@ use jiff::Timestamp;
 
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
 use cider_api::folder::FolderJudge;
-use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanReviewError, YearAgreement};
+use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanLive, ScanReviewError, YearAgreement};
 use cider_core::{Album, CandidateRef, MediaType, RootFolder};
 use cider_events::{EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_import::fs::FileOpError;
@@ -53,6 +53,7 @@ mod plex_merge;
 mod reading;
 pub mod rejudge;
 mod review;
+mod song_names;
 mod tidy_up;
 mod video;
 
@@ -396,11 +397,15 @@ impl ScanPipeline for CiderScanPipeline {
         Ok(resolved)
     }
 
-    async fn finalize(&self) -> Result<RunEnd, ScanError> {
-        let end = if self.stop.is_given() {
+    async fn finalize(&self, live: &ScanLive) -> Result<RunEnd, ScanError> {
+        let tidied = if self.stop.is_given() {
             RunEnd::Stopped
         } else {
             self.tidy_music_folders().await?
+        };
+        let end = match tidied {
+            RunEnd::Finished => self.name_songs(live).await?,
+            RunEnd::Stopped => RunEnd::Stopped,
         };
         if matches!(end, RunEnd::Finished) {
             self.refresh_media_servers().await;

@@ -10,6 +10,10 @@ pub const TIDY: LibrarySettingsUpdate = LibrarySettingsUpdate {
     tidy_music_folders: true,
     tag_music_files: false,
 };
+pub const NAMES: LibrarySettingsUpdate = LibrarySettingsUpdate {
+    tidy_music_folders: false,
+    tag_music_files: true,
+};
 pub const OFF: LibrarySettingsUpdate = LibrarySettingsUpdate {
     tidy_music_folders: false,
     tag_music_files: false,
@@ -22,6 +26,7 @@ pub struct Shelf {
     pub root: PathBuf,
     pub placement: Placement,
     pub told: Arc<RecordingLibrary>,
+    pub live: ScanLive,
     metadata_profile: i64,
     _database: TempDir,
     _music: TempDir,
@@ -50,6 +55,7 @@ impl Shelf {
             root,
             placement,
             told: Arc::default(),
+            live: ScanLive::default(),
             metadata_profile,
             _database: database,
             _music: music,
@@ -166,7 +172,7 @@ impl Shelf {
     }
 
     pub async fn finalize(&self) -> Result<RunEnd, ScanError> {
-        self.pipeline().finalize().await
+        self.pipeline().finalize(&self.live).await
     }
 
     pub async fn run(&self) -> ScanRun {

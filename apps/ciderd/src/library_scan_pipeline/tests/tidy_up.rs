@@ -101,9 +101,9 @@ async fn a_tidy_up_stopped_after_any_album_goes_on_at_the_next_start_and_counts_
         let mut shelf = Shelf::new(TIDY).await;
         shelf.old_albums(ALBUMS).await;
         let stop = shelf.shared.stop.clone();
-        let pipeline = shelf.pipeline();
+        let (pipeline, live) = (shelf.pipeline(), shelf.live.clone());
 
-        let running = tokio::spawn(async move { pipeline.finalize().await });
+        let running = tokio::spawn(async move { pipeline.finalize(&live).await });
         tokio::time::timeout(ADOPTION_DEADLOCK_GUARD, async {
             loop {
                 // The step moves an album only on its own turn, so what this one sees stays so.
