@@ -71,16 +71,8 @@ impl AlbumRepo<'_> {
     /// [`StorageError::Json`] or [`StorageError::MalformedData`] on a decode
     /// failure, or [`StorageError::Query`] on a query failure.
     pub async fn genres_due(&self, past: i64, limit: u32) -> Result<Vec<DueGenres>, StorageError> {
-        // A new or replaced file is a row of its own, imported when it came, so
-        // the rows' number, ids and newest import tell one set of files from
-        // another; a file that only moved keeps its row.
-        sqlx::query!(
-            r#"WITH held AS (
-                   SELECT t.album_id AS album_id,
-                          count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files
-                     FROM track_files f JOIN tracks t ON t.id = f.track_id
-                    GROUP BY t.album_id
-               )
+        crate::repo::with_sql!(sqlx::query {
+            r#"WITH held AS ("# + FILES_OF_ALBUMS + r#")
                SELECT a.id AS "album_id!: i64", a.artist_id AS "artist_id!: i64",
                       a.genre_votes, a.genres, a.genres_source,
                       r.mb_id AS artist_mb_id, r.genres AS "artist_genres!: String",
@@ -93,7 +85,7 @@ impl AlbumRepo<'_> {
                 LIMIT ?2"#,
             past,
             limit,
-        )
+        })
         .fetch_all(self.pool.read())
         .await?
         .into_iter()
@@ -176,7 +168,11 @@ fn picked(genres: Option<&str>, source: Option<&str>) -> Result<Option<AlbumGenr
         .transpose()
 }
 
-fn names(stored: &str) -> Result<Vec<Genre>, StorageError> {
+/// The genres in `stored`, a JSON array of names.
+///
+/// # Errors
+/// [`StorageError::Json`] or [`StorageError::MalformedData`] on a decode failure.
+pub(in crate::repo) fn names(stored: &str) -> Result<Vec<Genre>, StorageError> {
     let names: Vec<String> = serde_json::from_str(stored)?;
     names.iter().map(|name| genre(name)).collect()
 }

@@ -25,7 +25,7 @@ pub use self::holdings::{
 };
 pub use self::release_group::{AlbumMerge, HoldingAlbum, OneWorkPair};
 
-mod genres;
+pub(super) mod genres;
 mod holdings;
 mod release_group;
 

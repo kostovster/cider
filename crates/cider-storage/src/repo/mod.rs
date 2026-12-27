@@ -6,7 +6,9 @@
 // A `query!` source is string literals joined by `+`, never a const, so each
 // rule several queries share is written once here and spliced in as a literal:
 // the derived monitored rules, and the track `t` that counts toward its album
-// being wanted. A `name!()` in the source splices the literal its row module's
+// being wanted, and the albums that hold files with `files`, which tells one set
+// of an album's files from another: a new or replaced file is a row of its own,
+// imported when it came, while a file that only moved keeps its row. A `name!()` in the source splices the literal its row module's
 // macro `name` holds, a row type's column list, so the list lives beside its
 // row and compiles under the row's own features.
 macro_rules! with_sql {
@@ -31,6 +33,14 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] WANTED_TRACK $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "t.edition_extra IS NOT 'optional'"
+        ] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] FILES_OF_ALBUMS $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "SELECT t.album_id AS album_id, max(f.imported_at) AS newest, \
+                    count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files \
+               FROM track_files f JOIN tracks t ON t.id = f.track_id \
+              GROUP BY t.album_id"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] $next:tt $($rest:tt)*) => {

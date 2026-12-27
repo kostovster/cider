@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "WITH held AS (\n                   SELECT t.album_id AS album_id,\n                          count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files\n                     FROM track_files f JOIN tracks t ON t.id = f.track_id\n                    GROUP BY t.album_id\n               )\n               SELECT a.id AS \"album_id!: i64\", a.artist_id AS \"artist_id!: i64\",\n                      a.genre_votes, a.genres, a.genres_source,\n                      r.mb_id AS artist_mb_id, r.genres AS \"artist_genres!: String\",\n                      held.files || ' ' || COALESCE(a.genre_votes, '') AS \"picked_over!: String\"\n                 FROM held\n                 JOIN albums a ON a.id = held.album_id\n                 JOIN artists r ON r.id = a.artist_id\n                WHERE a.genres_picked_over IS NOT held.files || ' ' || COALESCE(a.genre_votes, '')\n                ORDER BY a.id <= ?1, a.id\n                LIMIT ?2",
+  "query": "WITH held AS (SELECT t.album_id AS album_id, max(f.imported_at) AS newest, count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files FROM track_files f JOIN tracks t ON t.id = f.track_id GROUP BY t.album_id)\n               SELECT a.id AS \"album_id!: i64\", a.artist_id AS \"artist_id!: i64\",\n                      a.genre_votes, a.genres, a.genres_source,\n                      r.mb_id AS artist_mb_id, r.genres AS \"artist_genres!: String\",\n                      held.files || ' ' || COALESCE(a.genre_votes, '') AS \"picked_over!: String\"\n                 FROM held\n                 JOIN albums a ON a.id = held.album_id\n                 JOIN artists r ON r.id = a.artist_id\n                WHERE a.genres_picked_over IS NOT held.files || ' ' || COALESCE(a.genre_votes, '')\n                ORDER BY a.id <= ?1, a.id\n                LIMIT ?2",
   "describe": {
     "columns": [
       {
@@ -101,5 +101,5 @@
       false
     ]
   },
-  "hash": "19a5982d042d6192b8c6dde3b043b063ea50fe7cdd0187dc65293fdb48b54a09"
+  "hash": "6fb6f1a5e8551fe5ce2bc765f9d7e5cf3798f0d33bbe7c2c15286395a366d209"
 }

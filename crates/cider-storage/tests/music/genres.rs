@@ -13,11 +13,11 @@ use crate::common::{
 
 const SOME_AT_MOST: u32 = 100;
 
-fn genre(name: &str) -> Genre {
+pub fn genre(name: &str) -> Genre {
     Genre::named_by_musicbrainz(name).expect("a genre")
 }
 
-fn voted(genres: &[(&str, u32)]) -> Vec<VotedGenre> {
+pub fn voted(genres: &[(&str, u32)]) -> Vec<VotedGenre> {
     genres
         .iter()
         .map(|&(name, votes)| VotedGenre {
@@ -31,7 +31,12 @@ fn votes<const N: usize>(albums: [(&str, &[(&str, u32)]); N]) -> BTreeMap<MbId, 
     BTreeMap::from(albums.map(|(mb, genres)| (mbid(mb), voted(genres))))
 }
 
-async fn hold_song(storage: &Storage, album_id: i64, number: u16, imported_secs: i64) -> TrackFile {
+pub async fn hold_song(
+    storage: &Storage,
+    album_id: i64,
+    number: u16,
+    imported_secs: i64,
+) -> TrackFile {
     let track = storage
         .tracks()
         .create(&new_track(album_id, None, 1, number, "A Song"))
