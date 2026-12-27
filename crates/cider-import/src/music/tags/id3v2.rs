@@ -18,6 +18,8 @@ use super::{RetagError, TitleTags};
 const FLAG_UNSYNCHRONISED: u8 = 0x80;
 // Compression of the whole tag in 2.2, an extended header since.
 const FLAG_EXTENDED: u8 = 0x40;
+// The least a byte behind one of all ones is where sound begins.
+const SOUND_OPENS: u8 = 0xE0;
 // Of a 2.4 frame's second flag byte.
 const FRAME_UNSYNCHRONISED: u8 = 0x02;
 const SIZE_BYTES: usize = 4;
@@ -31,6 +33,7 @@ const MAX_FIELD_BYTES: u64 = 1024 * 1024;
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_UNDONE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_FRAMES: usize = 10_000;
+const DO_NOT_END: RetagError = RetagError::Layout("ID3v2 frames that do not end");
 const TOO_LONG: RetagError = RetagError::Layout("more than an ID3v2 tag of a song holds");
 const MUSICBRAINZ: &[u8] = b"http://musicbrainz.org";
 const UNIQUE_FILE_ID: &str = "UFID";
@@ -215,8 +218,6 @@ pub struct Id3v2 {
     flags: u8,
     frames: Vec<Frame>,
     padding: Range<u64>,
-    // What lies behind the padding.
-    tail: Range<u64>,
     // The body of a tag unsynchronised as a whole, undone, which the ranges
     // then lie in instead of the file.
     undone: Option<Vec<u8>>,
@@ -293,7 +294,6 @@ impl Id3v2 {
             flags: 0,
             frames: Vec::new(),
             padding: 0..0,
-            tail: 0..0,
             undone: None,
             changed: false,
         }
@@ -307,29 +307,47 @@ impl Id3v2 {
         if version == Version::V2_2 && flags & FLAG_EXTENDED != 0 {
             return Err(RetagError::Layout("an ID3v2.2 tag that is packed"));
         }
-        if flags & FLAG_UNSYNCHRONISED == 0 || version == Version::V2_4 {
-            return Self::read_blocking(file, version, flags, body);
+        if flags & FLAG_UNSYNCHRONISED != 0
+            && version != Version::V2_4
+            && let Some(tag) = Self::undone_blocking(file, version, flags, &body)?
+        {
+            return Ok(tag);
         }
-        if MAX_UNDONE_BYTES < length(&body) {
-            return Err(TOO_LONG);
-        }
-        let body = read_at_blocking(file, body.start, length(&body))
-            .map(|body| synchronised(&body))
-            .map_err(RetagError::Read)?;
-        let end = u64::try_from(body.len()).map_err(|_err| TOO_LONG)?;
-        let mut undone = Cursor::new(body);
-        Self::read_blocking(&mut undone, version, flags, 0..end).map(|tag| Self {
-            undone: Some(undone.into_inner()),
-            ..tag
-        })
+        Self::read_blocking(file, version, flags, body)?.ok_or(DO_NOT_END)
     }
 
+    // The tag read from its body with the unsynchronisation undone; `None` when
+    // it was marked as unsynchronised and is not.
+    fn undone_blocking(
+        file: &mut File,
+        version: Version,
+        flags: u8,
+        body: &Range<u64>,
+    ) -> Result<Option<Self>, RetagError> {
+        if MAX_UNDONE_BYTES < length(body) {
+            return Err(TOO_LONG);
+        }
+        let stands = read_at_blocking(file, body.start, length(body)).map_err(RetagError::Read)?;
+        if !is_unsynchronised(&stands) {
+            return Ok(None);
+        }
+        let undone = synchronised(&stands);
+        let end = u64::try_from(undone.len()).map_err(|_err| TOO_LONG)?;
+        let mut undone = Cursor::new(undone);
+        let tag = Self::read_blocking(&mut undone, version, flags, 0..end)?;
+        Ok(tag.map(|tag| Self {
+            undone: Some(undone.into_inner()),
+            ..tag
+        }))
+    }
+
+    // `None` when its frames do not end where nothing but zeros follows.
     fn read_blocking<S>(
         source: &mut S,
         version: Version,
         flags: u8,
         body: Range<u64>,
-    ) -> Result<Self, RetagError>
+    ) -> Result<Option<Self>, RetagError>
     where
         S: Read + Seek,
     {
@@ -339,8 +357,10 @@ impl Id3v2 {
             behind_extended_header_blocking(source, version, &body)?
         }
         .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
-        let (mut frames, end) = frames_blocking(source, version, &(start..body.end))?
-            .ok_or(RetagError::Layout("ID3v2 frames that do not end"))?;
+        let Some(Walk { mut frames, end }) = frames_blocking(source, version, &(start..body.end))?
+        else {
+            return Ok(None);
+        };
         read_own_blocking(source, version, &mut frames)?;
         // 2.4 says it of every frame, which stops being true with the first of
         // cider's, so each of the tag's own says it for itself.
@@ -349,17 +369,14 @@ impl Id3v2 {
                 frame.flags[1] |= FRAME_UNSYNCHRONISED;
             }
         }
-        let padded =
-            octets::zeros_end_blocking(source, &(end..body.end)).map_err(RetagError::Read)?;
-        Ok(Self {
+        Ok(Some(Self {
             version,
             flags: flags & !(FLAG_EXTENDED | ID3V2_FOOTER_FLAG | FLAG_UNSYNCHRONISED),
             frames,
-            padding: end..padded,
-            tail: padded..body.end,
+            padding: end..body.end,
             undone: None,
             changed: false,
-        })
+        }))
     }
 
     // The frames that name the song, then the others, each in their order: a
@@ -381,7 +398,7 @@ impl Id3v2 {
     // The tag in the `held` bytes it had, or with a little padding.
     fn pieces(&self, held: u64) -> Result<Vec<Piece>, RetagError> {
         let mut pieces = Vec::with_capacity(self.frames.len().strict_mul(2));
-        let mut size = length(&self.tail);
+        let mut size = 0_u64;
         for frame in self.names_first() {
             let header = self.frame_header(frame).ok_or(TOO_LONG)?;
             let body = frame.body.len().ok_or(TOO_LONG)?;
@@ -403,7 +420,6 @@ impl Id3v2 {
         let added = room.strict_sub(kept).min(MAX_READ_BYTES);
         pieces.push(Piece::New(zeros(added)?));
         pieces.push(self.kept(&(self.padding.end.strict_sub(kept)..self.padding.end)));
-        pieces.push(self.kept(&self.tail));
 
         let size = size
             .checked_add(kept.strict_add(added))
@@ -788,37 +804,47 @@ where
         .filter(|start| *start <= body.end))
 }
 
-type Walked = Option<(Vec<Frame>, u64)>;
+#[derive(Debug, PartialEq, Eq)]
+struct Walk {
+    frames: Vec<Frame>,
+    end: u64,
+}
 
-// The frames and where they end; `None` for a walk that does not end on padding
-// or on the end. Of a 2.4 tag's two size forms the one whose walk ends counts.
+// `None` when they do not end. 2.4 states its sizes synchsafe, yet old writers
+// left them plain, and one tag can read to an end both ways.
 fn frames_blocking<S>(
     source: &mut S,
     version: Version,
     within: &Range<u64>,
-) -> Result<Walked, RetagError>
+) -> Result<Option<Walk>, RetagError>
 where
     S: Read + Seek,
 {
-    match version {
-        Version::V2_4 => {
-            let walked = walk_blocking(source, version, Sizes::Synchsafe, within)?;
-            if walked.is_some() {
-                Ok(walked)
-            } else {
-                walk_blocking(source, version, Sizes::Plain, within)
-            }
+    let plain = walk_blocking(source, version, Sizes::Plain, within)?;
+    let synchsafe = match version {
+        Version::V2_4 => walk_blocking(source, version, Sizes::Synchsafe, within)?,
+        Version::V2_2 | Version::V2_3 => None,
+    };
+    match (synchsafe, plain) {
+        // A plain size that reaches further took the padding for its frame's.
+        (Some(synchsafe), Some(plain)) if synchsafe.end < plain.end || synchsafe == plain => {
+            Ok(Some(synchsafe))
         }
-        Version::V2_2 | Version::V2_3 => walk_blocking(source, version, Sizes::Plain, within),
+        (Some(_synchsafe), Some(_plain)) => {
+            Err(RetagError::Layout("ID3v2 frames that read two ways"))
+        }
+        (synchsafe, plain) => Ok(synchsafe.or(plain)),
     }
 }
 
+// The frames up to the end or to where nothing but zeros follows; `None` for a
+// walk that ends nowhere.
 fn walk_blocking<S>(
     source: &mut S,
     version: Version,
     sizes: Sizes,
     within: &Range<u64>,
-) -> Result<Walked, RetagError>
+) -> Result<Option<Walk>, RetagError>
 where
     S: Read + Seek,
 {
@@ -839,7 +865,10 @@ where
         frames.push(frame);
         at = end;
     }
-    Ok(Some((frames, at)))
+    let is_ended = octets::zeros_end_blocking(source, &(at..within.end))
+        .map_err(RetagError::Read)?
+        == within.end;
+    Ok(is_ended.then_some(Walk { frames, end: at }))
 }
 
 // The frame whose header stands at `at`, and where it ends.
@@ -918,6 +947,13 @@ fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
     usize::try_from(len)
         .map(|len| vec![0; len])
         .map_err(|_err| TOO_LONG)
+}
+
+// A body that was made so holds no byte that could open a frame of sound.
+fn is_unsynchronised(body: &[u8]) -> bool {
+    !body
+        .windows(2)
+        .any(|pair| pair[0] == u8::MAX && SOUND_OPENS <= pair[1])
 }
 
 fn synchronised(bytes: &[u8]) -> Vec<u8> {

@@ -248,17 +248,42 @@ fn with_a_mark_that_is_not_true() -> Song {
 }
 
 #[test]
-fn a_copy_that_lost_part_of_a_picture_is_refused() {
-    let refused = [
-        with_a_picture_of_a_plain_size(),
-        with_a_mark_that_is_not_true(),
-    ]
-    .map(|(song, _picture)| {
-        named(&song, FileType::Mpeg, &album_only()).map(|written| written.is_some())
-    });
+fn a_picture_stays_whole_in_a_tag_that_reads_two_ways() {
+    let (plain, picture_of_plain) = with_a_picture_of_a_plain_size();
+    let (marked, picture_of_marked) = with_a_mark_that_is_not_true();
 
-    let changed = Err("the tag write changed more than the names".to_owned());
-    assert_eq!([changed.clone(), changed], refused);
+    let written = [&plain, &marked].map(|song| names(song, &album_only()));
+
+    let expected = [
+        tagged(&[Tag::new(4)
+            .frame("TALB", b"\x03The Six Million Names Of God")
+            .frame("TPE2", b"\x03Blu Mar Ten")
+            .frame("APIC", &picture_of_plain)
+            .frame("TCON", b"\x03Tech House")
+            .filling(&plain)]),
+        tagged(&[Tag::new(3)
+            .frame("TALB", b"\0The Six Million Names Of God")
+            .frame("TPE2", b"\0Blu Mar Ten")
+            .frame("APIC", &picture_of_marked)
+            .filling(&marked)]),
+    ];
+    assert_eq!(expected, written);
+}
+
+// Read by plain sizes the last frame would take the padding for its own.
+#[test]
+fn a_size_that_reaches_into_the_padding_is_the_smaller_one() {
+    let long = [b"\x03eng\0", [b'x'; 200].as_slice()].concat();
+    let song = tagged(&[Tag::new(4).frame("USLT", &long).padding(600)]);
+
+    let written = names(&song, &album_only());
+
+    let expected = Tag::new(4)
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TPE2", b"\x03Blu Mar Ten")
+        .frame("USLT", &long)
+        .filling(&song);
+    assert_eq!(tagged(&[expected]), written);
 }
 
 #[test]
@@ -372,6 +397,12 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
         Tag::new(3).raw(b"TPE2\0\0\x0F\0\0\0\0x"),
         Tag::new(3).raw(b"odd1\0\0\0\x01\0\0x"),
         Tag::new(4).padding(200).raw(b"left behind"),
+        // One frame of 300 bytes, or one of 172 and another behind it.
+        Tag::new(4)
+            .raw(b"PRIV\0\0\x01\x2C\0\0")
+            .raw(&[b'x'; 172])
+            .raw(b"PRIV\0\0\0\x76\0\0")
+            .raw(&[b'y'; 118]),
         Tag {
             flags: 0x40,
             ..Tag::new(2)
@@ -395,6 +426,7 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
             "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: ID3v2 frames that do not end",
+            "the file's tag cannot be written: ID3v2 frames that read two ways",
             "the file's tag cannot be written: an ID3v2.2 tag that is packed",
             "the file's tag cannot be written: an unknown ID3v2 version",
             "the file's tag cannot be written: an ID3v2 tag that does not end",
