@@ -296,6 +296,40 @@ describe("ScanCard from lg", () => {
     expect(screen.queryByRole("link", { name: /^Add / })).not.toBeInTheDocument();
   });
 
+  it("shows below the folders how far the writing of names into songs has got", async () => {
+    serve({ scan: { ...makeLibraryScanRunning(NOW), naming: { done: 4210, total: 30_052 } } });
+    renderWithProviders(<ScanCard />);
+
+    const line = await screen.findByText("Writing names into songs");
+    expect(
+      screen.getByText("1,312 of 3,101").compareDocumentPosition(line) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getByText("4,210 of 30,052")).toBeInTheDocument();
+    expect(screen.getByText("14%")).toBeInTheDocument();
+    expect(
+      screen.getByRole("progressbar", { name: "Writing names into songs, 4,210 of 30,052" }),
+    ).toHaveAttribute("aria-valuenow", "14");
+  });
+
+  it("draws no bar and no figure for the names while no song is due", async () => {
+    const running = makeLibraryScanRunning(NOW);
+    serve({ scan: { ...running, roots: [], naming: { done: 0, total: 0 } } });
+    renderWithProviders(<ScanCard />);
+
+    expect(await screen.findByText("Writing names into songs")).toBeInTheDocument();
+    expect(within(group()).queryByRole("progressbar")).toBeNull();
+    expect(within(group()).queryByText(/%|0 of 0/)).toBeNull();
+  });
+
+  it("says nothing of the names while the running scan does not write them", async () => {
+    serve({ scan: makeLibraryScanRunning(NOW) });
+    renderWithProviders(<ScanCard />);
+
+    await screen.findByText("Scanning since 17:54");
+    expect(screen.queryByText("Writing names into songs")).toBeNull();
+  });
+
   it("says a failed scan failed, with its reason", async () => {
     serve({ scan: { ...makeLastScan(), state: "failed", error: "a root folder went offline" } });
     renderWithProviders(<ScanCard />);
@@ -369,6 +403,15 @@ describe("LibraryScanPage below lg", () => {
     expect(screen.queryByText(/decided since/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review 5 folders" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Scan again" })).toBeInTheDocument();
+  });
+
+  it("shows how far a running scan's writing of names into songs has got", async () => {
+    serve({ scan: { ...makeLibraryScanRunning(NOW), naming: { done: 4210, total: 30_052 } } });
+    renderPage();
+
+    expect(await screen.findByText("Writing names into songs")).toBeInTheDocument();
+    expect(screen.getByText("4,210 of 30,052")).toBeInTheDocument();
+    expect(screen.getByText("14%")).toBeInTheDocument();
   });
 
   it("starts a scan from its full-width button", async () => {

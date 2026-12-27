@@ -1,5 +1,6 @@
+import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Tag, type LucideIcon } from "lucide-react";
 
 import { ScanBar } from "@/components/blocks/attention-list";
 import { RowTile, SETTINGS_CARD } from "@/components/blocks/settings-row";
@@ -7,7 +8,13 @@ import { PHONE_WIDE_ACTION } from "@/components/primitives/row-action";
 import { StatusChip } from "@/components/primitives/status-chip";
 import { Button } from "@/components/ui/button";
 import { hasRun, scanCounts } from "@/hooks/useLibraryScan";
-import type { LibraryMediaView, MissingSetting, ScanRootView, ScanStatusView } from "@/lib/api";
+import type {
+  LibraryMediaView,
+  MissingSetting,
+  NamingView,
+  ScanRootView,
+  ScanStatusView,
+} from "@/lib/api";
 import { SETTING_NAMES, SETTING_ROUTE } from "@/lib/attention";
 import {
   formatClock,
@@ -98,6 +105,57 @@ function walkWord({ walk, done, media_type }: ScanRootView): string {
   }
 }
 
+interface Progress {
+  fraction: number;
+  figure: string;
+}
+
+function ProgressRow({
+  icon,
+  title,
+  mono = false,
+  progress,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  mono?: boolean;
+  progress: Progress | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-16 items-center gap-3 py-3 pr-7 pl-4">
+      <RowTile icon={icon} />
+      <div className="@container min-w-0 flex-1">
+        <div className="flex items-baseline justify-between gap-3 @max-[14rem]:flex-wrap">
+          <span
+            className={cn(
+              "text-body font-medium",
+              mono &&
+                "truncate font-mono @max-[14rem]:wrap-anywhere @max-[14rem]:whitespace-normal",
+            )}
+          >
+            {title}
+          </span>
+          {progress === null ? null : (
+            <span className="shrink-0 text-small text-muted-foreground">{progress.figure}</span>
+          )}
+        </div>
+        {progress === null ? null : (
+          <ScanBar
+            progress={progress.fraction}
+            label={`${title}, ${progress.figure}`}
+            className="max-w-none"
+          />
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const ROW_WORD = "mt-1.5 text-small text-muted-foreground";
+
 function RootProgress({ root }: { root: ScanRootView }) {
   const { total, done, walk } = root;
   const fraction = total === null || total === 0 ? 0 : done / total;
@@ -109,31 +167,37 @@ function RootProgress({ root }: { root: ScanRootView }) {
   const skipped = isSkipped(walk);
   const unseen = skipped && done === 0;
   return (
-    <div className="flex min-h-16 items-center gap-3 py-3 pr-7 pl-4">
-      <RowTile icon={MEDIA[root.media_type].icon} />
-      <div className="@container min-w-0 flex-1">
-        <div className="flex items-baseline justify-between gap-3 @max-[14rem]:flex-wrap">
-          <span className="truncate font-mono text-body font-medium @max-[14rem]:wrap-anywhere @max-[14rem]:whitespace-normal">
-            {root.path}
-          </span>
-          {unseen ? null : (
-            <span className="shrink-0 text-small text-muted-foreground">{figure}</span>
-          )}
-        </div>
-        {unseen ? null : (
-          <ScanBar progress={fraction} label={`${root.path}, ${figure}`} className="max-w-none" />
+    <ProgressRow
+      icon={MEDIA[root.media_type].icon}
+      title={root.path}
+      mono
+      progress={unseen ? null : { fraction, figure }}
+    >
+      <p className={ROW_WORD}>
+        {skipped || walk.phase === "waiting" ? (
+          <StatusChip status={factChip(skipped ? "failed" : "missing", word)} variant="line" />
+        ) : walk.phase === "scanning" && total !== null && total > 0 ? (
+          `${word} · ${wholePercent(fraction)}%`
+        ) : (
+          word
         )}
-        <p className="mt-1.5 text-small text-muted-foreground">
-          {skipped || walk.phase === "waiting" ? (
-            <StatusChip status={factChip(skipped ? "failed" : "missing", word)} variant="line" />
-          ) : walk.phase === "scanning" && total !== null && total > 0 ? (
-            `${word} · ${wholePercent(fraction)}%`
-          ) : (
-            word
-          )}
-        </p>
-      </div>
-    </div>
+      </p>
+    </ProgressRow>
+  );
+}
+
+function NamingProgress({ naming: { done, total } }: { naming: NamingView }) {
+  const due = total > 0;
+  const fraction = due ? done / total : 0;
+  const figure = `${formatCount(done)} of ${formatCount(total)}`;
+  return (
+    <ProgressRow
+      icon={Tag}
+      title="Writing names into songs"
+      progress={due ? { fraction, figure } : null}
+    >
+      {due ? <p className={ROW_WORD}>{wholePercent(fraction)}%</p> : null}
+    </ProgressRow>
   );
 }
 
@@ -192,8 +256,9 @@ function MissingSettings({
 
 /**
  * A running scan: since when and for how long, a button per setting it waits
- * for, each root folder's walk with its bar, and the counts so far. The buttons
- * run `onMissingSetting`, else lead to the settings.
+ * for, each root folder's walk with its bar, how far the writing of names into
+ * the songs has got while it runs, and the counts so far. The buttons run
+ * `onMissingSetting`, else lead to the settings.
  */
 export function ScanRunning({
   view,
@@ -230,6 +295,7 @@ export function ScanRunning({
       {view.roots.map((root) => (
         <RootProgress key={root.path} root={root} />
       ))}
+      {view.naming === null ? null : <NamingProgress naming={view.naming} />}
       <ScanOutcome view={view} />
     </div>
   );

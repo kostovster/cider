@@ -342,11 +342,23 @@ describe("the wizard's scan", () => {
     );
   });
 
-  // A read of the switch's setting would fail the test too: no handler answers it here.
+  it("shows the writing of names into songs in Settings' own words", async () => {
+    serveWizard({
+      setup: { has_root_folder: true },
+      scan: { ...makeLibraryScanRunning(new Date()), naming: { done: 4210, total: 30_052 } },
+    });
+    renderWizard();
+
+    const scan = await step("What you already have");
+    expect(await within(scan).findByText("Writing names into songs")).toBeInTheDocument();
+    expect(within(scan).getByText("4,210 of 30,052")).toBeInTheDocument();
+  });
+
+  // A read of the switches' setting would fail the test too: no handler answers it here.
   it.each([
     ["the last scan", SCANNED],
     ["a running scan", { ...SCANNED, state: "running", finished_at: null } as const],
-  ])("never offers to tidy up the music folders beside %s", async (_, shown) => {
+  ])("never offers a switch for the music folders or the songs beside %s", async (_, shown) => {
     serveWizard({ setup: { has_root_folder: true }, scan: shown });
     renderWizard();
 

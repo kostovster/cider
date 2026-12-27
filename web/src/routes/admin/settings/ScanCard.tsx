@@ -42,11 +42,15 @@ function countsLine(view: ScanStatusView): string {
     ({ label, count }) => `${formatCount(count)} ${label.toLowerCase()}`,
   );
   const tidied = view.tidied_albums > 0 ? [`${formatCount(view.tidied_albums)} tidied up`] : [];
+  const named =
+    view.named_songs > 0
+      ? [formatCountOf(view.named_songs, { one: "song named", many: "songs named" })]
+      : [];
   const took =
     view.started_at != null && view.finished_at != null
       ? [`took ${formatElapsed(view.finished_at - view.started_at)}`]
       : [];
-  return [...counts, ...tidied, ...took].join(" · ");
+  return [...counts, ...tidied, ...named, ...took].join(" · ");
 }
 
 function lastScanTitle(view: ScanStatusView, layout: Layout): string {
