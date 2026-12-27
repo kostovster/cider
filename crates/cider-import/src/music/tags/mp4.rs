@@ -671,3 +671,6 @@ fn to_big_endian<const WIDTH: usize>(value: u64) -> Option<[u8; WIDTH]> {
     let (high, low) = bytes.split_last_chunk::<WIDTH>()?;
     high.iter().all(|byte| *byte == 0).then_some(*low)
 }
+
+#[cfg(test)]
+mod test;
