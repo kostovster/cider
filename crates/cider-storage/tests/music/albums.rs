@@ -620,21 +620,21 @@ async fn noted_release_dates_change_only_the_artists_own_albums_that_hold_anothe
     let artist = add_artist(&storage, fixtures, ARTIST_MB, "Hot Chip").await;
     let other = add_artist(&storage, fixtures, SECOND_ARTIST_MB, "Modeselektor").await;
     let albums = storage.albums();
-    let dated = |artist_id, mb, released: Option<i64>| NewAlbum {
+    let released_on = |artist_id, mb, released: Option<i64>| NewAlbum {
         released_at: released.map(at),
         ..new_album(artist_id, mb, "An Album")
     };
     let mut ids = Vec::new();
     for album in [
-        dated(artist, ALBUM_MB, Some(1_000)),
-        dated(artist, ALBUM_MB_2, Some(2_000)),
-        dated(artist, ALBUM_MB_3, None),
-        dated(artist, TRACK_MB, Some(1_000)),
+        released_on(artist, ALBUM_MB, Some(1_000)),
+        released_on(artist, ALBUM_MB_2, Some(2_000)),
+        released_on(artist, ALBUM_MB_3, None),
+        released_on(artist, TRACK_MB, Some(1_000)),
         NewAlbum {
             mb_id: None,
-            ..dated(artist, ALBUM_MB, Some(1_000))
+            ..released_on(artist, ALBUM_MB, Some(1_000))
         },
-        dated(other, THIRD_ALBUM_MB, Some(1_000)),
+        released_on(other, THIRD_ALBUM_MB, Some(1_000)),
     ] {
         ids.push(albums.create(&album).await.expect("album").id);
     }
