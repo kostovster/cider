@@ -7,8 +7,8 @@ use wiremock::matchers::{method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use cider_core::{
-    AlbumEdition, AlbumMetadata, ArtistMetadata, EditionExtra, MbId, MediaType, PartialDate,
-    QualityTier, ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID,
+    AlbumEdition, AlbumMetadata, ArtistMetadata, EditionExtra, Genre, MbId, MediaType, PartialDate,
+    QualityTier, ReleaseType, TrackMetadata, VARIOUS_ARTISTS_MBID, VotedGenre,
 };
 use cider_events::{LibraryChange, LibraryChangeAction, NoopLibraryPublisher};
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
@@ -373,6 +373,46 @@ fn discography_with_new_releases() -> FakeMusicMetadataProvider {
             },
         ],
     )
+}
+
+#[tokio::test]
+async fn the_recheck_stores_the_genre_votes_of_the_albums_held_and_of_the_new_ones() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let album = seed_artist(&storage, &[(ALBUM_RG, true)]).await[0];
+    let artist_id = seeded_artist_id(&storage, album).await;
+    let listed = [(ALBUM_RG, "progressive rock"), (NEW_ALBUM_RG, "art rock")].map(|(id, genre)| {
+        AlbumMetadata {
+            mb_id: mbid(id),
+            title: "An Album".to_owned(),
+            release_type: ReleaseType::Album,
+            first_release: None,
+            genres: vec![VotedGenre {
+                genre: Genre::listed(genre).expect("a genre"),
+                votes: 3,
+            }],
+        }
+    });
+    let votes = listed
+        .iter()
+        .map(|album| (album.mb_id.clone(), album.genres.clone()))
+        .collect();
+    let provider =
+        FakeMusicMetadataProvider::new().with_release_groups(&mbid(ARTIST_MBID), listed.to_vec());
+
+    super::discography::recheck_due(&storage, &provider, &NoopLibraryPublisher, MISSED_AT).await;
+
+    let albums = storage.albums();
+    assert_eq!(
+        (2, 0),
+        (
+            albums.by_artist(artist_id).await.expect("albums").len(),
+            albums
+                .note_genre_votes(artist_id, &votes)
+                .await
+                .expect("note the same votes"),
+        ),
+        "both albums hold the votes the list gave them",
+    );
 }
 
 async fn put_on_profile(storage: &Storage, artist_id: i64, name: &str) {
@@ -1017,7 +1057,7 @@ async fn release_groups_of(storage: &Storage, artist_id: i64) -> Vec<Option<MbId
     groups
 }
 
-async fn seeded_artist_id(storage: &Storage, album_id: i64) -> i64 {
+pub async fn seeded_artist_id(storage: &Storage, album_id: i64) -> i64 {
     storage
         .albums()
         .by_id(album_id)

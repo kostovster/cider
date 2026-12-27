@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use jiff::Timestamp;
 use wiremock::MockServer;
 
 use cider_api::music_routes::port::{AlbumAddition, ArtistLibrary as _};
-use cider_core::{Album, AlbumMetadata, LibraryState, MbId, PartialDate, ReleaseType, TrackerKind};
+use cider_core::{
+    Album, AlbumMetadata, Genre, LibraryState, MbId, PartialDate, ReleaseType, TrackerKind,
+    VotedGenre,
+};
 use cider_import::ImportError;
 use cider_storage::test_util::{self, Placement, at};
 use cider_storage::{NewAlbum, NewArtist, Storage};
@@ -46,6 +51,41 @@ async fn an_album_added_to_a_held_artist_is_stored_monitored() {
                 .collect::<Vec<_>>(),
         ),
         "the album is stored once under the artist, monitored, and answered as added",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_added_album_keeps_the_genre_votes_its_lookup_gives() {
+    let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+    let artist_id = the_providers_artist(&storage, root_id, quality_id).await;
+    let animals = AlbumMetadata {
+        genres: vec![VotedGenre {
+            genre: Genre::listed("progressive rock").expect("a genre"),
+            votes: 3,
+        }],
+        ..album_meta("01", "Animals", ReleaseType::Album)
+    };
+    let votes = BTreeMap::from([(animals.mb_id.clone(), animals.genres.clone())]);
+
+    adding(
+        &storage,
+        fake_provider().with_release_group(&animals.mb_id, animals.clone()),
+    )
+    .add_to_artist(artist_id, &animals.mb_id)
+    .await
+    .expect("an album MusicBrainz credits the artist with is added");
+
+    let albums = storage.albums();
+    assert_eq!(
+        (1, 0),
+        (
+            albums.by_artist(artist_id).await.expect("albums").len(),
+            albums
+                .note_genre_votes(artist_id, &votes)
+                .await
+                .expect("note the same votes"),
+        ),
     );
     storage.close().await;
 }
