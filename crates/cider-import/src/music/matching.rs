@@ -268,6 +268,47 @@ pub fn title_as_written(
             })
 }
 
+/// What a file's own title says of the track it lies on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnTitle {
+    Missing,
+    /// It is the track's as written.
+    ThisSong,
+    /// It is another track's of the album as written, and not this one's.
+    AnotherSong,
+    Unlike,
+}
+
+impl OwnTitle {
+    pub fn of(tags: &MusicTags, track: &Track, tracks: &[Track]) -> Self {
+        let Some(title) = tags
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+        else {
+            return Self::Missing;
+        };
+        let Some(title) = FileTitle::new(title, Some(track.track_number)) else {
+            return Self::Unlike;
+        };
+        let names_another = || {
+            tracks
+                .iter()
+                .filter(|other| other.id != track.id)
+                .map(|other| SlotTitle::new(&other.title))
+                .any(|other| {
+                    !other.is_placeholder()
+                        && title.decorations_to_agree(&other) == Some(AS_WRITTEN)
+                })
+        };
+        match title.decorations_to_agree(&SlotTitle::new(&track.title)) {
+            Some(AS_WRITTEN) => Self::ThisSong,
+            None if names_another() => Self::AnotherSong,
+            _ => Self::Unlike,
+        }
+    }
+}
+
 pub fn track_refusal<'c>(
     candidates: &'c [CandidateTrack],
     album_present: bool,
