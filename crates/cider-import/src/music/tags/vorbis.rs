@@ -1,11 +1,11 @@
 //! A FLAC file's Vorbis comments, entry by entry as they are written.
 
 use std::fs::File;
-use std::ops::Range;
 
 use lofty::tag::TagType;
 
-use crate::music::payload::{self, FlacBlock};
+use crate::music::octets::{length, read_at_blocking};
+use crate::music::payload::{self, FLAC_LAST_BLOCK_FLAG, FlacBlock};
 
 use super::edit::{Edit, Splice};
 use super::head::{self, Head, Spellings};
@@ -14,7 +14,6 @@ use super::{RetagError, TitleTags};
 const STREAMINFO: u8 = 0;
 const PADDING: u8 = 1;
 const COMMENTS: u8 = 4;
-const LAST_BLOCK_FLAG: u8 = 0x80;
 const BLOCK_HEADER_BYTES: usize = 4;
 // A block states its length in three bytes.
 const MAX_BLOCK_BYTES: usize = 0x00FF_FFFF;
@@ -43,7 +42,7 @@ impl Comments {
     // `None` unless the lengths it states fill `block` exactly.
     fn parse(block: &[u8]) -> Option<Self> {
         let (vendor, rest) = sized(block)?;
-        let (count, mut rest) = length(rest)?;
+        let (count, mut rest) = counted(rest)?;
         if MAX_ENTRIES < count {
             return None;
         }
@@ -141,9 +140,9 @@ pub fn edit_blocking(
 ) -> Result<Edit, RetagError> {
     let start = payload::id3v2_tags_blocking(file, path_end)
         .map_err(RetagError::Read)?
-        .ok_or(RetagError::Layout("an ID3v2 tag that runs past the file"))?
+        .ok_or(RetagError::Layout("an ID3v2 tag that does not end"))?
         .last()
-        .map_or(0, |tag| tag.end);
+        .map_or(0, |tag| tag.whole.end);
     let blocks = payload::flac_blocks_blocking(file, start, path_end)
         .map_err(RetagError::Read)?
         .filter(|blocks| blocks.first().is_some_and(|block| block.kind == STREAMINFO))
@@ -154,14 +153,14 @@ pub fn edit_blocking(
         .collect();
     let stated = held
         .iter()
-        .fold(0, |sum: u64, block| sum.saturating_add(len(&block.body)));
+        .fold(0, |sum: u64, block| sum.saturating_add(length(&block.body)));
     if usize::try_from(stated).map_or(true, |stated| MAX_BLOCK_BYTES < stated) {
         return Err(TOO_LONG);
     }
     let mut comments = held
         .iter()
         .try_fold(None, |joined: Option<Comments>, block| {
-            let read = payload::read_at_blocking(file, block.body.start, len(&block.body))
+            let read = read_at_blocking(file, block.body.start, length(&block.body))
                 .map_err(RetagError::Read)?;
             let read = Comments::parse(&read)
                 .ok_or(RetagError::Layout("comments that do not fill their block"))?;
@@ -202,7 +201,7 @@ fn lay(blocks: &[FlacBlock], comments: &[u8]) -> Edit {
         .map_or((0, 0), |(first, last)| (first.start, last.body.end));
     let kept = laid.iter().fold(0, |sum: u64, laid| {
         sum.saturating_add(match laid {
-            Laid::Kept(block) => block.body.end.strict_sub(block.start),
+            Laid::Kept(block) => length(&(block.start..block.body.end)),
             Laid::Comments => u64::try_from(comments.len()).unwrap_or(u64::MAX),
         })
     });
@@ -212,7 +211,7 @@ fn lay(blocks: &[FlacBlock], comments: &[u8]) -> Edit {
         .len()
         .strict_sub(1)
         .strict_add(usize::from(padding.is_some()));
-    let flagged = |at: usize, kind: u8| kind | if at == last { LAST_BLOCK_FLAG } else { 0 };
+    let flagged = |at: usize, kind: u8| kind | if at == last { FLAC_LAST_BLOCK_FLAG } else { 0 };
     let gone = blocks
         .iter()
         .filter(|block| matches!(block.kind, COMMENTS | PADDING))
@@ -277,17 +276,13 @@ fn header(kind: u8, len: usize) -> [u8; BLOCK_HEADER_BYTES] {
     [kind, high, middle, low]
 }
 
-fn len(range: &Range<u64>) -> u64 {
-    range.end.strict_sub(range.start)
-}
-
-fn length(bytes: &[u8]) -> Option<(usize, &[u8])> {
+fn counted(bytes: &[u8]) -> Option<(usize, &[u8])> {
     let (length, rest) = bytes.split_first_chunk::<LENGTH_BYTES>()?;
     Some((usize::try_from(u32::from_le_bytes(*length)).ok()?, rest))
 }
 
 fn sized(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (len, rest) = length(bytes)?;
+    let (len, rest) = counted(bytes)?;
     rest.split_at_checked(len)
 }
 

@@ -6,20 +6,18 @@ use std::ops::Range;
 
 use lofty::tag::TagType;
 
-use crate::music::payload::{self, Atom};
+use crate::music::octets::{big_endian, length, read_at_blocking};
+use crate::music::payload::{
+    self, Atom, MP4_HEADER_BYTES, MP4_LARGE_SIZE, MP4_LARGE_SIZE_BYTES, MP4_MOVIE, MP4_TO_END,
+};
 
 use super::edit::{self, Edit, Piece, Splice};
 use super::head::{self, Head, Numbered, Spellings};
 use super::{RetagError, TitleTags};
 
-const HEADER_BYTES: u64 = 8;
 const HEADER_LEN: usize = 8;
 const SIZE_BYTES: u64 = 4;
 const LARGE_SIZE_AT: u64 = 8;
-const LARGE_SIZE_BYTES: u64 = 8;
-// A size of 1 announces a 64-bit one after the kind; 0 runs to the end.
-const LARGE_SIZE: u64 = 1;
-const TO_END: u64 = 0;
 // The version and flags that open a full atom.
 const FULL_ATOM_BYTES: u64 = 4;
 const NOTHING_SET: [u8; 4] = [0; 4];
@@ -31,7 +29,6 @@ const NEW_FREE_BYTES: u64 = 1024;
 const MAX_FIELD_BYTES: u64 = 1024 * 1024;
 const MAX_READ_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_OFFSETS_BYTES: u64 = 32 * 1024 * 1024;
-const MOVIE: [u8; 4] = *b"moov";
 const USER_DATA: [u8; 4] = *b"udta";
 const METADATA: [u8; 4] = *b"meta";
 const LIST: [u8; 4] = *b"ilst";
@@ -282,7 +279,7 @@ struct Place {
 impl Place {
     fn find_blocking(file: &mut File, path_end: u64) -> Result<Self, RetagError> {
         let song = children_blocking(file, &(0..path_end))?;
-        let movie = only(&song, MOVIE)?.ok_or(RetagError::Layout("an MP4 without a movie"))?;
+        let movie = only(&song, *MP4_MOVIE)?.ok_or(RetagError::Layout("an MP4 without a movie"))?;
         let in_movie = children_blocking(file, &movie.body)?;
         if song
             .iter()
@@ -431,7 +428,7 @@ fn relisted_blocking(
 ) -> Result<Edit, RetagError> {
     let mut splices = fields.splices(list.body.end);
     let change = splices.iter().try_fold(0_i64, |change, splice| {
-        let taken = i64::try_from(splice.at.end.strict_sub(splice.at.start)).ok()?;
+        let taken = i64::try_from(length(&splice.at)).ok()?;
         let given = i64::try_from(splice.bytes.len()).ok()?;
         change.checked_add(given)?.checked_sub(taken)
     });
@@ -453,15 +450,15 @@ fn relisted_blocking(
 // before it changed by `change`, and by how much the song grows. The old one's
 // own bytes stay, whatever its size.
 fn room_behind(behind: &Range<u64>, change: i64) -> Result<(Vec<Piece>, i64), RetagError> {
-    let room = behind.end.strict_sub(behind.start);
+    let room = length(behind);
     let left = room
         .checked_add_signed(change.strict_neg())
-        .filter(|left| *left == 0 || HEADER_BYTES <= *left);
+        .filter(|left| *left == 0 || MP4_HEADER_BYTES <= *left);
     match left {
         Some(0) => Ok((Vec::new(), 0)),
         Some(left) => {
-            let inside = left.strict_sub(HEADER_BYTES);
-            let kept = inside.min(room.saturating_sub(HEADER_BYTES));
+            let inside = left.strict_sub(MP4_HEADER_BYTES);
+            let kept = inside.min(room.saturating_sub(MP4_HEADER_BYTES));
             Ok((
                 vec![
                     Piece::New(free_header(inside)?),
@@ -501,7 +498,7 @@ fn moved_blocking(
         .map_err(RetagError::Read)?
         .ok_or(RUNS_PAST)?;
     let held = tables.iter().fold(0, |sum: u64, table| {
-        sum.saturating_add(table.entries.end.strict_sub(table.entries.start))
+        sum.saturating_add(length(&table.entries))
     });
     if MAX_OFFSETS_BYTES < held {
         return Err(TOO_LONG);
@@ -546,11 +543,11 @@ fn resized_blocking(
         .ok_or(TOO_LONG)?;
     match big_endian(&stated) {
         _ if change == 0 => Ok(None),
-        TO_END => Ok(None),
-        LARGE_SIZE => {
+        MP4_TO_END => Ok(None),
+        MP4_LARGE_SIZE => {
             let at = atom.start.strict_add(LARGE_SIZE_AT);
             Ok(Some(Splice {
-                at: at..at.strict_add(LARGE_SIZE_BYTES),
+                at: at..at.strict_add(MP4_LARGE_SIZE_BYTES),
                 bytes: size.to_be_bytes().to_vec(),
             }))
         }
@@ -589,7 +586,7 @@ fn fields_blocking(file: &mut File, list: &Atom) -> Result<Fields, RetagError> {
     let mut read = 0_u64;
     let mut fields = Vec::new();
     for field in children_blocking(file, &list.body)? {
-        let len = field.body.end.strict_sub(field.body.start);
+        let len = length(&field.body);
         let body = match (OWN_KINDS.contains(&field.kind), len <= MAX_FIELD_BYTES) {
             (true, true) => {
                 read = read.strict_add(len);
@@ -621,8 +618,7 @@ fn children_blocking(file: &mut File, within: &Range<u64>) -> Result<Vec<Atom>, 
 }
 
 fn read_blocking(file: &mut File, range: Range<u64>) -> Result<Vec<u8>, RetagError> {
-    payload::read_at_blocking(file, range.start, range.end.strict_sub(range.start))
-        .map_err(RetagError::Read)
+    read_at_blocking(file, range.start, length(&range)).map_err(RetagError::Read)
 }
 
 fn only(atoms: &[Atom], kind: [u8; 4]) -> Result<Option<Atom>, RetagError> {
@@ -664,7 +660,7 @@ fn field_atom(key: &str, kind: u32, value: &[u8]) -> Option<Vec<u8>> {
 
 fn free_header(inside: u64) -> Result<Vec<u8>, RetagError> {
     inside
-        .checked_add(HEADER_BYTES)
+        .checked_add(MP4_HEADER_BYTES)
         .and_then(to_big_endian::<4>)
         .map(|size| [size, FREE].concat())
         .ok_or(TOO_LONG)
@@ -692,12 +688,6 @@ fn four_letters(key: &str) -> [u8; 4] {
 
 fn len_of(bytes: &[u8]) -> Result<i64, RetagError> {
     i64::try_from(bytes.len()).map_err(|_err| TOO_LONG)
-}
-
-fn big_endian(bytes: &[u8]) -> u64 {
-    bytes
-        .iter()
-        .fold(0, |value, byte| (value << u8::BITS) | u64::from(*byte))
 }
 
 fn to_big_endian<const WIDTH: usize>(value: u64) -> Option<[u8; WIDTH]> {

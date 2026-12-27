@@ -329,10 +329,16 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
             ..Tag::new(2)
         },
         Tag::new(5),
+        Tag {
+            flags: 0x10,
+            ..Tag::new(3).frame("TALB", b"\0Old")
+        },
     ];
 
     let refused = songs.map(|tag| {
-        named(&tagged(&[tag]), FileType::Mpeg, &title_tags()).expect_err("cider does not write it")
+        named(&tagged(&[tag]), FileType::Mpeg, &title_tags())
+            .map(|written| written.is_some())
+            .expect_err("cider does not write it")
     });
 
     assert_eq!(
@@ -342,6 +348,7 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
             "the file's tag cannot be written: ID3v2 frames that do not end",
             "the file's tag cannot be written: an ID3v2.2 tag that is packed",
             "the file's tag cannot be written: an unknown ID3v2 version",
+            "the file's tag cannot be written: an ID3v2 tag that does not end",
         ],
         refused.each_ref().map(String::as_str),
     );

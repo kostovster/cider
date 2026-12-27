@@ -7,27 +7,19 @@ use std::ops::Range;
 
 use lofty::tag::{ItemKey, TagType};
 
+use crate::music::octets::{self, from_synchsafe, length, read_at_blocking, to_synchsafe};
 use crate::music::parse::MusicTags;
-use crate::music::payload;
+use crate::music::payload::{self, ID3V2_FOOTER_FLAG, ID3V2_HEADER_BYTES, ID3V2_MAGIC, Id3v2Place};
 
 use super::edit::{self, Edit, Piece, Splice};
 use super::head::{self, Head, Spellings};
 use super::{RetagError, TitleTags};
 
-const HEADER_BYTES: u64 = 10;
-const MAGIC: &[u8] = b"ID3";
-const VERSION_AT: usize = 3;
-const FLAGS_AT: usize = 5;
 const FLAG_UNSYNCHRONISED: u8 = 0x80;
 // Compression of the whole tag in 2.2, an extended header since.
 const FLAG_EXTENDED: u8 = 0x40;
-const FLAG_FOOTER: u8 = 0x10;
 // Of a 2.4 frame's second flag byte.
 const FRAME_UNSYNCHRONISED: u8 = 0x02;
-// Seven bits of each byte of a synchsafe size count.
-const SYNCHSAFE_BITS: u32 = 7;
-const SYNCHSAFE_HIGH: u8 = 0x80;
-const MAX_SYNCHSAFE: usize = 0x0FFF_FFFF;
 const SIZE_BYTES: usize = 4;
 const EXTENDED_SIZE_BYTES: u64 = 4;
 // Room for the next change of a tag that had too little left.
@@ -138,7 +130,7 @@ impl Version {
     const fn frame_header_bytes(self) -> u64 {
         match self {
             Self::V2_2 => 6,
-            Self::V2_3 | Self::V2_4 => HEADER_BYTES,
+            Self::V2_3 | Self::V2_4 => ID3V2_HEADER_BYTES,
         }
     }
 
@@ -235,32 +227,24 @@ impl Id3v2 {
     }
 
     // Reads the heads of the tag's frames and the bodies of cider's own.
-    fn parse_blocking(file: &mut File, place: &Range<u64>) -> Result<Self, RetagError> {
-        let header =
-            payload::read_at_blocking(file, place.start, HEADER_BYTES).map_err(RetagError::Read)?;
-        let version = match header[VERSION_AT] {
+    fn parse_blocking(file: &mut File, place: &Id3v2Place) -> Result<Self, RetagError> {
+        let version = match place.version {
             2 => Ok(Version::V2_2),
             3 => Ok(Version::V2_3),
             4 => Ok(Version::V2_4),
             _ => Err(RetagError::Layout("an unknown ID3v2 version")),
         }?;
-        let flags = header[FLAGS_AT];
+        let (flags, body) = (place.flags, place.body.clone());
         if version == Version::V2_2 && flags & FLAG_EXTENDED != 0 {
             return Err(RetagError::Layout("an ID3v2.2 tag that is packed"));
         }
-        let footer = if flags & FLAG_FOOTER == 0 {
-            0
-        } else {
-            HEADER_BYTES
-        };
-        let body = place.start.strict_add(HEADER_BYTES)..place.end.strict_sub(footer);
         if flags & FLAG_UNSYNCHRONISED == 0 || version == Version::V2_4 {
             return Self::read_blocking(file, version, flags, body);
         }
         if MAX_UNDONE_BYTES < length(&body) {
             return Err(TOO_LONG);
         }
-        let body = payload::read_at_blocking(file, body.start, length(&body))
+        let body = read_at_blocking(file, body.start, length(&body))
             .map(|body| synchronised(&body))
             .map_err(RetagError::Read)?;
         let end = u64::try_from(body.len()).map_err(|_err| TOO_LONG)?;
@@ -297,10 +281,10 @@ impl Id3v2 {
             }
         }
         let padded =
-            payload::zeros_end_blocking(source, &(end..body.end)).map_err(RetagError::Read)?;
+            octets::zeros_end_blocking(source, &(end..body.end)).map_err(RetagError::Read)?;
         Ok(Self {
             version,
-            flags: flags & !(FLAG_EXTENDED | FLAG_FOOTER | FLAG_UNSYNCHRONISED),
+            flags: flags & !(FLAG_EXTENDED | ID3V2_FOOTER_FLAG | FLAG_UNSYNCHRONISED),
             frames,
             padding: end..padded,
             tail: padded..body.end,
@@ -341,7 +325,7 @@ impl Id3v2 {
             });
         }
         let room = held
-            .checked_sub(HEADER_BYTES)
+            .checked_sub(ID3V2_HEADER_BYTES)
             .and_then(|room| room.checked_sub(size))
             .unwrap_or(NEW_PADDING_BYTES);
         let kept = room.min(length(&self.padding));
@@ -352,10 +336,9 @@ impl Id3v2 {
 
         let size = size
             .checked_add(kept.strict_add(added))
-            .and_then(|size| usize::try_from(size).ok())
             .and_then(to_synchsafe)
             .ok_or(TOO_LONG)?;
-        let header = [MAGIC, &[self.version.number(), 0, self.flags], &size].concat();
+        let header = [ID3V2_MAGIC, &[self.version.number(), 0, self.flags], &size].concat();
         pieces.insert(0, Piece::New(header));
         Ok(pieces)
     }
@@ -383,9 +366,8 @@ impl Id3v2 {
                 .filter(|size| size[0] == 0)
                 .map(|size| [&frame.id, &size[1..]].concat()),
             Version::V2_3 => plain.map(|size| [&frame.id, &size[..], &frame.flags].concat()),
-            Version::V2_4 => {
-                to_synchsafe(len).map(|size| [&frame.id, &size[..], &frame.flags].concat())
-            }
+            Version::V2_4 => to_synchsafe(u64::try_from(len).ok()?)
+                .map(|size| [&frame.id, &size[..], &frame.flags].concat()),
         }
     }
 
@@ -657,7 +639,7 @@ where
 {
     let places = payload::id3v2_tags_blocking(file, path_end)
         .map_err(RetagError::Read)?
-        .ok_or(RetagError::Layout("an ID3v2 tag that runs past the file"))?;
+        .ok_or(RetagError::Layout("an ID3v2 tag that does not end"))?;
     if places.is_empty() {
         first_tag(wanted, older()?)
     } else {
@@ -686,7 +668,7 @@ fn first_tag(wanted: &TitleTags, older: MusicTags) -> Result<Edit, RetagError> {
 
 fn rewritten_blocking(
     file: &mut File,
-    places: &[Range<u64>],
+    places: &[Id3v2Place],
     wanted: &TitleTags,
 ) -> Result<Edit, RetagError> {
     let mut tags = places
@@ -698,8 +680,8 @@ fn rewritten_blocking(
             .zip(places)
             .filter(|(tag, _place)| tag.changed)
             .map(|(tag, place)| {
-                tag.pieces(length(place))
-                    .map(|pieces| edit::in_place_of(place, pieces))
+                tag.pieces(length(&place.whole))
+                    .map(|pieces| edit::in_place_of(&place.whole, pieces))
             })
             .collect::<Result<Vec<Vec<Splice>>, RetagError>>()
             .map(|splices| Edit::new(splices.concat()))
@@ -721,8 +703,8 @@ where
     if length(body) < EXTENDED_SIZE_BYTES {
         return Ok(None);
     }
-    let stated = payload::read_at_blocking(source, body.start, EXTENDED_SIZE_BYTES)
-        .map_err(RetagError::Read)?;
+    let stated =
+        read_at_blocking(source, body.start, EXTENDED_SIZE_BYTES).map_err(RetagError::Read)?;
     // The size counts itself in 2.4 alone.
     let len = stated.first_chunk().and_then(|size| match version {
         Version::V2_4 => from_synchsafe(*size).filter(|size| EXTENDED_SIZE_BYTES < *size),
@@ -773,7 +755,7 @@ where
     let mut at = within.start;
     while at < within.end {
         let left = within.end.strict_sub(at);
-        let header = payload::read_at_blocking(source, at, left.min(version.frame_header_bytes()))
+        let header = read_at_blocking(source, at, left.min(version.frame_header_bytes()))
             .map_err(RetagError::Read)?;
         if header[0] == 0 {
             break;
@@ -848,7 +830,7 @@ where
         if MAX_READ_BYTES < read {
             return Err(TOO_LONG);
         }
-        let bytes = payload::read_at_blocking(source, at.start, len).map_err(RetagError::Read)?;
+        let bytes = read_at_blocking(source, at.start, len).map_err(RetagError::Read)?;
         frame.body = Body::Read(bytes);
     }
     Ok(())
@@ -865,10 +847,6 @@ fn zeros(len: u64) -> Result<Vec<u8>, RetagError> {
     usize::try_from(len)
         .map(|len| vec![0; len])
         .map_err(|_err| TOO_LONG)
-}
-
-fn length(range: &Range<u64>) -> u64 {
-    range.end.strict_sub(range.start)
 }
 
 fn synchronised(bytes: &[u8]) -> Vec<u8> {
@@ -898,21 +876,6 @@ fn decode(encoding: u8, text: &[u8]) -> String {
         UTF_16_BE => wide(text, u16::from_be_bytes),
         UTF_8 => String::from_utf8_lossy(text).into_owned(),
         _ => UNREADABLE.to_owned(),
-    }
-}
-
-fn from_synchsafe(size: [u8; SIZE_BYTES]) -> Option<u64> {
-    size.iter().try_fold(0_u64, |sum, byte| {
-        (byte & SYNCHSAFE_HIGH == 0).then(|| (sum << SYNCHSAFE_BITS) | u64::from(*byte))
-    })
-}
-
-fn to_synchsafe(size: usize) -> Option<[u8; SIZE_BYTES]> {
-    let seven = |shift: u32| u8::try_from((size >> (shift * SYNCHSAFE_BITS)) & 0x7F).ok();
-    if size <= MAX_SYNCHSAFE {
-        Some([seven(3)?, seven(2)?, seven(1)?, seven(0)?])
-    } else {
-        None
     }
 }
 

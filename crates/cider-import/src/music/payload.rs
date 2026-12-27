@@ -3,7 +3,7 @@
 
 use std::error::Error as _;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Take};
+use std::io::{self, Read as _, Seek as _, SeekFrom, Take};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
 
@@ -14,18 +14,19 @@ use lofty::probe::Probe;
 
 use crate::fs::{self, FileOpError};
 
+use super::octets::{self, big_endian, length, read_at_blocking};
 use super::tags::RetagError;
 
-const ID3V2_MAGIC: &[u8] = b"ID3";
-const ID3V2_HEADER_BYTES: u64 = 10;
+pub(super) const ID3V2_MAGIC: &[u8] = b"ID3";
+pub(super) const ID3V2_HEADER_BYTES: u64 = 10;
+const ID3V2_VERSION_AT: usize = 3;
 const ID3V2_FLAGS_AT: usize = 5;
-const ID3V2_SIZE_AT: Range<usize> = 6..10;
-const ID3V2_FOOTER_FLAG: u8 = 0x10;
+const ID3V2_SIZE_AT: usize = 6;
+// A footer repeats the header behind a tag, which 2.4 alone knows.
+pub(super) const ID3V2_FOOTER_FLAG: u8 = 0x10;
+const ID3V2_FOOTER_VERSION: u8 = 4;
 // A real file carries one or two, so a longer row is refused.
 const ID3V2_MAX_TAGS: usize = 16;
-// Seven bits of each byte of an ID3v2 size count.
-const SYNCHSAFE_BITS: u32 = 7;
-const SYNCHSAFE_MASK: u8 = 0x7F;
 const ID3V1_MAGIC: &[u8] = b"TAG";
 const ID3V1_BYTES: u64 = 128;
 const APE_MAGIC: &[u8] = b"APETAGEX";
@@ -33,17 +34,16 @@ const APE_FOOTER_BYTES: u64 = 32;
 const APE_SIZE_AT: Range<usize> = 12..16;
 const APE_FLAGS_AT: Range<usize> = 20..24;
 const APE_HAS_HEADER_FLAG: u32 = 0x8000_0000;
-const ZEROS_READ_BYTES: u64 = 64 * 1024;
 const FLAC_MAGIC: &[u8] = b"fLaC";
 const FLAC_MAGIC_BYTES: u64 = 4;
 const FLAC_BLOCK_HEADER_BYTES: u64 = 4;
 const FLAC_BLOCK_FLAGS_AT: usize = 0;
 const FLAC_BLOCK_LENGTH_AT: Range<usize> = 1..4;
-const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
+pub(super) const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
 // A real file carries a handful of metadata blocks, so a longer chain is refused.
 const FLAC_MAX_METADATA_BLOCKS: usize = 1024;
 const MP4_MEDIA_DATA: &[u8; 4] = b"mdat";
-const MP4_MOVIE: &[u8; 4] = b"moov";
+pub(super) const MP4_MOVIE: &[u8; 4] = b"moov";
 const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 4] = [b"trak", b"mdia", b"minf", b"stbl"];
 const MP4_CHUNK_OFFSETS: &[u8; 4] = b"stco";
 const MP4_LARGE_CHUNK_OFFSETS: &[u8; 4] = b"co64";
@@ -55,13 +55,13 @@ const MP4_OFFSET_COUNT_AT: u64 = 4;
 const MP4_OFFSET_COUNT_BYTES: u64 = 4;
 // Days of sound stay far below it.
 const MP4_MAX_OFFSETS_BYTES: u64 = 16 * 1024 * 1024;
-const MP4_HEADER_BYTES: u64 = 8;
+pub(super) const MP4_HEADER_BYTES: u64 = 8;
 const MP4_SIZE_AT: Range<usize> = 0..4;
 const MP4_KIND_AT: Range<usize> = 4..8;
-const MP4_LARGE_SIZE_BYTES: u64 = 8;
+pub(super) const MP4_LARGE_SIZE_BYTES: u64 = 8;
 // An atom size of 1 announces a 64-bit size after the type; 0 runs to the end.
-const MP4_LARGE_SIZE: u64 = 1;
-const MP4_TO_END: u64 = 0;
+pub(super) const MP4_LARGE_SIZE: u64 = 1;
+pub(super) const MP4_TO_END: u64 = 0;
 // A real atom holds a handful of children, so a longer list is refused.
 const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 
@@ -69,6 +69,16 @@ const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 pub(super) struct Atom {
     pub(super) kind: [u8; 4],
     pub(super) start: u64,
+    pub(super) body: Range<u64>,
+}
+
+/// An ID3v2 tag at the start of a file: its frames and their padding lie in
+/// `body`, and `whole` holds its header and footer too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Id3v2Place {
+    pub(super) version: u8,
+    pub(super) flags: u8,
+    pub(super) whole: Range<u64>,
     pub(super) body: Range<u64>,
 }
 
@@ -161,14 +171,14 @@ pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagErro
             .options(ParseOptions::new().read_tags(tags))
             .read()
     };
-    let length = |path: &Path| {
+    let duration = |path: &Path| {
         read(path, true)
             .or_else(|_err| read(path, false))
             .map(|tagged| tagged.properties().duration())
             .map_err(RetagError::Audio)
     };
     let same = same_audio_blocking(file_type, source, copy).map_err(RetagError::Check)?
-        && length(source)? == length(copy)?;
+        && duration(source)? == duration(copy)?;
     if same {
         Ok(())
     } else {
@@ -187,12 +197,7 @@ fn same_audio_blocking(
         .map_err(|err| FileOpError::from_io(source, err))?;
     let copy_spans = audio_spans_blocking(&mut copy_file, file_type)
         .map_err(|err| FileOpError::from_io(copy, err))?;
-    let lengths = |spans: &[Range<u64>]| {
-        spans
-            .iter()
-            .map(|span| span.end.strict_sub(span.start))
-            .collect::<Vec<_>>()
-    };
+    let lengths = |spans: &[Range<u64>]| spans.iter().map(length).collect::<Vec<_>>();
     let comparable = source_spans
         .zip(copy_spans)
         .filter(|(source_spans, copy_spans)| {
@@ -238,7 +243,7 @@ fn span_reader_blocking<'file>(
     span: &Range<u64>,
 ) -> io::Result<Take<&'file mut File>> {
     file.seek(SeekFrom::Start(span.start))
-        .map(|_at| file.take(span.end.strict_sub(span.start)))
+        .map(|_at| file.take(length(span)))
 }
 
 // Where the audio lies: FLAC frames after the metadata blocks, the MP4 `mdat`
@@ -249,7 +254,8 @@ fn audio_spans_blocking(
     file_type: FileType,
 ) -> io::Result<Option<Vec<Range<u64>>>> {
     let end = file.metadata()?.len();
-    let tags_end = id3v2_tags_blocking(file, end)?.map(|tags| tags.last().map_or(0, |tag| tag.end));
+    let tags_end =
+        id3v2_tags_blocking(file, end)?.map(|tags| tags.last().map_or(0, |tag| tag.whole.end));
     match (file_type, tags_end) {
         (_, None) => Ok(None),
         (FileType::Flac, Some(from)) => flac_blocks_blocking(file, from, end).map(|blocks| {
@@ -271,27 +277,28 @@ fn audio_spans_blocking(
 }
 
 // The ID3v2 tags standing one behind the other at the start; `None` when one
-// runs past `end` or they are too many.
+// runs past `end` or closes on a footer its version does not know, or they are
+// too many.
 pub(super) fn id3v2_tags_blocking(
     file: &mut File,
     end: u64,
-) -> io::Result<Option<Vec<Range<u64>>>> {
-    let mut tags: Vec<Range<u64>> = Vec::new();
+) -> io::Result<Option<Vec<Id3v2Place>>> {
+    let mut tags: Vec<Id3v2Place> = Vec::new();
     while tags.len() < ID3V2_MAX_TAGS {
-        let start = tags.last().map_or(0, |tag| tag.end);
+        let start = tags.last().map_or(0, |tag| tag.whole.end);
         match id3v2_tag_blocking(file, start, end)? {
             Id3v2At::Tag(tag) => tags.push(tag),
             Id3v2At::Nothing => return Ok(Some(tags)),
-            Id3v2At::PastTheEnd => return Ok(None),
+            Id3v2At::OutOfPlace => return Ok(None),
         }
     }
     Ok(None)
 }
 
 enum Id3v2At {
-    Tag(Range<u64>),
+    Tag(Id3v2Place),
     Nothing,
-    PastTheEnd,
+    OutOfPlace,
 }
 
 fn id3v2_tag_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Id3v2At> {
@@ -302,20 +309,28 @@ fn id3v2_tag_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Id3v2At>
         .transpose()?
         .filter(|header| header.starts_with(ID3V2_MAGIC));
     Ok(header.map_or(Id3v2At::Nothing, |header| {
-        let size = header[ID3V2_SIZE_AT].iter().fold(0_u64, |size, byte| {
-            (size << SYNCHSAFE_BITS) | u64::from(byte & SYNCHSAFE_MASK)
-        });
-        let footer = if header[ID3V2_FLAGS_AT] & ID3V2_FOOTER_FLAG == 0 {
-            0
-        } else {
-            ID3V2_HEADER_BYTES
-        };
-        at.checked_add(ID3V2_HEADER_BYTES)
-            .and_then(|body| body.checked_add(size))
-            .and_then(|body_end| body_end.checked_add(footer))
-            .filter(|tag_end| *tag_end <= end)
-            .map_or(Id3v2At::PastTheEnd, |tag_end| Id3v2At::Tag(at..tag_end))
+        id3v2_place(&header, at)
+            .filter(|tag| tag.whole.end <= end)
+            .map_or(Id3v2At::OutOfPlace, Id3v2At::Tag)
     }))
+}
+
+fn id3v2_place(header: &[u8], at: u64) -> Option<Id3v2Place> {
+    let (version, flags) = (header[ID3V2_VERSION_AT], header[ID3V2_FLAGS_AT]);
+    let size = octets::from_synchsafe_masked(*header[ID3V2_SIZE_AT..].first_chunk()?);
+    let footer = match (flags & ID3V2_FOOTER_FLAG, version) {
+        (0, _) => Some(0),
+        (_, ID3V2_FOOTER_VERSION) => Some(ID3V2_HEADER_BYTES),
+        _ => None,
+    }?;
+    let start = at.checked_add(ID3V2_HEADER_BYTES)?;
+    let end = start.checked_add(size)?;
+    Some(Id3v2Place {
+        version,
+        flags,
+        whole: at..end.checked_add(footer)?,
+        body: start..end,
+    })
 }
 
 // Every metadata block of the FLAC stream at `start`, at least one; `None` when
@@ -478,12 +493,6 @@ fn atom_size_blocking(
     }
 }
 
-fn big_endian(bytes: &[u8]) -> u64 {
-    bytes
-        .iter()
-        .fold(0_u64, |value, byte| (value << u8::BITS) | u64::from(*byte))
-}
-
 fn mp4_media_spans_blocking(file: &mut File, end: u64) -> io::Result<Option<Vec<Range<u64>>>> {
     let whole = 0..end;
     atoms_blocking(file, &whole).map(|atoms| {
@@ -623,43 +632,7 @@ fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<ChunkOff
 }
 
 fn offsets_blocking(file: &mut File, table: &ChunkOffsets) -> io::Result<Vec<u8>> {
-    read_at_blocking(
-        file,
-        table.entries.start,
-        table.entries.end.strict_sub(table.entries.start),
-    )
-}
-
-// Where the zeros at the start of `within` end.
-pub(super) fn zeros_end_blocking<S>(source: &mut S, within: &Range<u64>) -> io::Result<u64>
-where
-    S: Read + Seek,
-{
-    let mut at = within.start;
-    while at < within.end {
-        let len = within.end.strict_sub(at).min(ZEROS_READ_BYTES);
-        let bytes = read_at_blocking(source, at, len)?;
-        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
-        at = at.strict_add(u64::try_from(zeros).unwrap_or(len));
-        if zeros < bytes.len() {
-            break;
-        }
-    }
-    Ok(at)
-}
-
-pub(super) fn read_at_blocking<S>(source: &mut S, at: u64, len: u64) -> io::Result<Vec<u8>>
-where
-    S: Read + Seek,
-{
-    let mut bytes = Vec::new();
-    source.seek(SeekFrom::Start(at))?;
-    source.by_ref().take(len).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).ok() == Some(len) {
-        Ok(bytes)
-    } else {
-        Err(io::Error::from(io::ErrorKind::UnexpectedEof))
-    }
+    read_at_blocking(file, table.entries.start, length(&table.entries))
 }
 
 #[cfg(test)]
