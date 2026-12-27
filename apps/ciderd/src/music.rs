@@ -62,6 +62,7 @@ use crate::library_publisher;
 use crate::library_scan::Unanswered;
 use crate::search_budget::{BUDGET_GRACE, SEARCH_MONITORED_BUDGET, gather_until_deadline};
 use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 
 const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
@@ -162,6 +163,7 @@ pub struct MusicCollaborators {
     adoptions: AdoptionLock,
     folder_judge: FolderJudge,
     held_names: fill::HeldNames,
+    stop: StopSignal,
 }
 
 /// Build the music-library collaborators over the `shared` parts from config,
@@ -215,6 +217,7 @@ impl MusicCollaborators {
             adoptions: shared.adoptions.clone(),
             folder_judge: shared.folder_judge.clone(),
             held_names: fill::HeldNames::default(),
+            stop: shared.stop.clone(),
         }
     }
 
@@ -1083,10 +1086,11 @@ impl ArtistLibrary for MusicCollaborators {
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         album_refresh::Refresh {
-            storage: &self.storage,
-            adoptions: &self.adoptions,
-            folder_judge: &self.folder_judge,
-            notifiers: &self.notifiers,
+            storage: self.storage.clone(),
+            adoptions: self.adoptions.clone(),
+            folder_judge: self.folder_judge.clone(),
+            notifiers: self.notifiers.clone(),
+            stop: self.stop.clone(),
         }
         .run(album_id)
         .await

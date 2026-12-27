@@ -17,6 +17,8 @@ use cider_storage::{
 };
 use cider_test_support::media_files::{self, AudioTags};
 use futures_util::FutureExt as _;
+use lofty::file::TaggedFileExt as _;
+use lofty::tag::Accessor;
 use tempfile::TempDir;
 use tokio::sync::mpsc::{self, UnboundedReceiver};
 use wiremock::matchers::{method, path};
@@ -24,9 +26,11 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::adapters;
 use crate::config::PlexBlock;
+use crate::stopping::StopSignal;
 
 use super::Refresh;
 
+const OLD_RIP: &str = "an old rip";
 const GUARD: Duration = Duration::from_secs(30);
 // Far past the guard, as a server that hangs.
 const SILENCE: Duration = Duration::from_mins(10);
@@ -41,6 +45,7 @@ struct Library {
     second: i64,
     adoptions: AdoptionLock,
     folder_judge: FolderJudge,
+    stop: StopSignal,
     _database: TempDir,
 }
 
@@ -71,16 +76,17 @@ impl Library {
             second,
             adoptions: AdoptionLock::default(),
             folder_judge: FolderJudge::default(),
+            stop: StopSignal::default(),
             _database: dir,
         };
-        library.switch(tidy).await;
+        library.switch(tidy, false).await;
         library
     }
 
-    async fn switch(&self, tidy_music_folders: bool) {
+    async fn switch(&self, tidy_music_folders: bool, tag_music_files: bool) {
         let update = LibrarySettingsUpdate {
             tidy_music_folders,
-            tag_music_files: false,
+            tag_music_files,
         };
         self.storage
             .library_settings()
@@ -94,14 +100,41 @@ impl Library {
         album_id: i64,
         notifiers: &[Arc<dyn LibraryNotifier>],
     ) -> Result<AlbumRefresh, ImportError> {
+        self.refreshing(notifiers).run(album_id).await
+    }
+
+    fn refreshing(&self, notifiers: &[Arc<dyn LibraryNotifier>]) -> Refresh {
         Refresh {
-            storage: &self.storage,
-            adoptions: &self.adoptions,
-            folder_judge: &self.folder_judge,
-            notifiers,
+            storage: self.storage.clone(),
+            adoptions: self.adoptions.clone(),
+            folder_judge: self.folder_judge.clone(),
+            notifiers: notifiers.to_vec(),
+            stop: self.stop.clone(),
         }
-        .run(album_id)
-        .await
+    }
+
+    // The first album's song with tags of its own, which name another album.
+    fn old_rip(&self) {
+        media_files::write_tagged_flac(
+            &self.music.path().join("Air/old First/01 - Tune.flac"),
+            Some(Duration::from_secs(200)),
+            &AudioTags {
+                album: Some(OLD_RIP),
+                title: Some("Tune"),
+                track: Some(1),
+                ..AudioTags::default()
+            },
+        );
+    }
+
+    // The album the first album's song, at `path`, says it is of.
+    fn album_said(&self, path: &str) -> String {
+        lofty::read_from_path(self.music.path().join(path))
+            .expect("a song")
+            .primary_tag()
+            .and_then(Accessor::album)
+            .expect("an album")
+            .into_owned()
     }
 
     // The first album's song under its new name on the disk and on record, the old name still there; answers both.
@@ -276,7 +309,7 @@ async fn a_refresh_tidies_up_its_own_album_and_only_while_the_switch_is_on() {
 
     let off = library.refresh(library.first, &[]).await;
     let untouched = library.songs().await;
-    library.switch(true).await;
+    library.switch(true, false).await;
     let on = library.refresh(library.first, &[]).await;
 
     assert_eq!(
@@ -339,6 +372,88 @@ async fn the_media_servers_are_asked_after_the_turn_and_only_when_a_song_moved()
         (told, turn_was_free.is_empty()),
         "each album that moved asks once, on a free turn, and one in place asks nothing",
     );
+}
+
+#[tokio::test]
+async fn the_songs_get_their_names_after_the_answer_and_the_media_servers_are_asked_once() {
+    for tidies in [false, true] {
+        let library = Library::new(false).await;
+        library.switch(tidies, true).await;
+        library.old_rip();
+        let song = if tidies {
+            "Air/First/01 - Tune.flac"
+        } else {
+            "Air/old First/01 - Tune.flac"
+        };
+        let (_server, servers, mut turn_was_free) = silent_server(&library.adoptions).await;
+
+        let refreshed = library
+            .refresh(library.first, &servers)
+            .await
+            .expect("the refresh runs");
+        // The task it started has not run yet, since this one did not wait since.
+        let at_the_answer = library.album_said(song);
+        let asked = tokio::time::timeout(GUARD, turn_was_free.recv())
+            .await
+            .expect("the server is asked");
+        let then = library.album_said(song);
+        library
+            .refreshing(&servers)
+            .after_the_answer(library.first, false)
+            .await;
+
+        assert_eq!(
+            (
+                usize::from(tidies),
+                OLD_RIP.to_owned(),
+                Some(true),
+                "First".to_owned(),
+                true,
+            ),
+            (
+                refreshed.tidied,
+                at_the_answer,
+                asked,
+                then,
+                turn_was_free.is_empty(),
+            ),
+            "one that finds the names written asks nobody; tidied up too: {tidies}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_album_deleted_a_switch_turned_off_or_a_stop_after_the_answer_ends_it_quietly() {
+    for (what, renamed) in [("deleted", false), ("off", false), ("stopped", true)] {
+        let library = Library::new(false).await;
+        library.switch(false, true).await;
+        library.old_rip();
+        let (_server, servers, turn_was_free) = silent_server(&library.adoptions).await;
+        let refreshing = library.refreshing(&servers);
+
+        match what {
+            "deleted" => {
+                let _no_downloads = library
+                    .storage
+                    .albums()
+                    .delete_by_operator(library.first)
+                    .await
+                    .expect("the album goes");
+            }
+            "off" => library.switch(false, false).await,
+            _ => library.stop.give(),
+        }
+        refreshing.after_the_answer(library.first, renamed).await;
+
+        assert_eq!(
+            (OLD_RIP.to_owned(), true),
+            (
+                library.album_said("Air/old First/01 - Tune.flac"),
+                turn_was_free.is_empty(),
+            ),
+            "{what}: no song is written and no server asked",
+        );
+    }
 }
 
 // With tags the rescan would know the old name as a copy of the song.
