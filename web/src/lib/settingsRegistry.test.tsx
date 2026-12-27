@@ -121,6 +121,13 @@ describe("searchSettings", () => {
     },
   );
 
+  it.each(["tags", "metadata", "artist", "musicbrainz", "plex", "names", "id3"])(
+    "finds the names in songs by %j among the six the palette lists",
+    (query) => {
+      expect(ids(searchSettings(query, 6))).toContain("library.names-in-songs");
+    },
+  );
+
   it("matches the words in any order, whatever the punctuation of either side", () => {
     expect(ids(searchSettings("signing secret api key"))).toEqual(["network.api-key-secret"]);
     expect(ids(searchSettings("auto approve"))).toEqual(["access.auto-approve"]);

@@ -126,14 +126,13 @@ function rows(dialog: HTMLElement): string[] {
 }
 
 describe.each(["desktop", "phone"] as const)("the switch on the %s", (layout) => {
-  it("is the last row of the last scan's card, off, and says what a scan then does", async () => {
+  it("is a row of the last scan's card, off, and says what a scan then does", async () => {
     serveTidy();
     renderScan(layout);
 
     const toggle = await theSwitch(false);
     const lastScan = await screen.findByText(/^Last scan /);
     expect(cardOf(toggle)).toBe(cardOf(lastScan));
-    expect(cardOf(toggle)?.lastElementChild).toContainElement(toggle);
     expect(toggle).toHaveAccessibleDescription(
       "Each scan puts your songs into Artist/Album (Year) folders and names them like new downloads.",
     );
@@ -167,11 +166,14 @@ describe.each(["desktop", "phone"] as const)("the switch on the %s", (layout) =>
     );
     renderScan(layout);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't load the setting for the music folders.",
-    );
+    const failure = await screen.findByText("Couldn't load the setting for the music folders.");
+    expect(failure).toHaveAttribute("role", "alert");
     expect(screen.getByText(SWITCH)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const [retry] = screen.getAllByRole("button", { name: "Retry" });
+    if (retry === undefined) {
+      throw new Error("each unread switch has its Retry");
+    }
+    await user.click(retry);
 
     await theSwitch(true);
   });

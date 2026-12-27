@@ -3,7 +3,13 @@ import { Link, Navigate } from "react-router";
 import { FolderSearch } from "lucide-react";
 
 import { ScanRunning, StartScanButton } from "@/components/blocks/scan-panel";
-import { hasRun, scanCounts, useScanStatus, useStartScan } from "@/hooks/useLibraryScan";
+import {
+  hasRun,
+  scanCounts,
+  useScanStatus,
+  useStartScan,
+  type StartScan,
+} from "@/hooks/useLibraryScan";
 import { SettingsGroup } from "@/components/blocks/settings-group";
 import { RowTile, SETTINGS_CARD, SettingsRow } from "@/components/blocks/settings-row";
 import { PageHeader } from "@/components/primitives/page-header";
@@ -28,6 +34,7 @@ import { SCAN_REVIEW_PATH } from "@/lib/pages";
 import { settingsHref, settingsSection } from "@/lib/settingsSections";
 import { scanChip, skippedFolders } from "@/lib/status/scan";
 import { useTidyUp } from "@/routes/admin/settings/tidy/useTidyUp";
+import { useSongNames } from "@/routes/admin/settings/useSongNames";
 
 const LIBRARY_PATH = settingsSection("library").path;
 const SCAN_PAGE = `${LIBRARY_PATH}/scan`;
@@ -131,23 +138,21 @@ function usePending(): Pending | null {
   return pending !== null && pending.count > 0 ? pending : null;
 }
 
-type StartScan = ReturnType<typeof useStartScan>;
-
 /**
  * The library scan as it stands: a running one with its folders, else the last run and the
  * review waiting, with `startButton` below them. Before the first scan that button is all,
- * but for a `settingRow`, which ends the last run's card and has one of its own under a
+ * but for the `settingRows`, which end the last run's card and have one of their own under a
  * running scan.
  */
 export function ScanBody({
   scan,
-  settingRow = null,
+  settingRows = null,
   startButton = null,
   reviewVariant = "default",
   onMissingSetting,
 }: {
   scan: StartScan;
-  settingRow?: ReactNode;
+  settingRows?: ReactNode;
   startButton?: ReactNode;
   reviewVariant?: "default" | "outline";
   /** Runs for a setting the scan waits for, in place of the link to the settings. */
@@ -170,7 +175,7 @@ export function ScanBody({
     return (
       <div className="flex flex-col gap-4">
         <ScanRunning view={view} nowMs={Date.now()} onMissingSetting={onMissingSetting} />
-        {settingRow === null ? null : <div className={SETTINGS_CARD}>{settingRow}</div>}
+        {settingRows === null ? null : <div className={SETTINGS_CARD}>{settingRows}</div>}
       </div>
     );
   }
@@ -182,14 +187,14 @@ export function ScanBody({
   return (
     <div className="flex flex-col gap-4">
       {startButton === null ? startError : null}
-      {nothingYet && settingRow === null ? null : (
+      {nothingYet && settingRows === null ? null : (
         <div className={SETTINGS_CARD}>
           {nothingYet ? null : <LastScanRow view={view} />}
           {pending === null ? null : <ReviewRow pending={pending} variant={reviewVariant} />}
           {pending !== null && layout === "phone" ? (
             <ReviewButton pending={pending} variant={reviewVariant} />
           ) : null}
-          {settingRow}
+          {settingRows}
         </div>
       )}
       {startButton === null ? null : (
@@ -208,12 +213,13 @@ export const SCAN_CAPTION =
 
 /**
  * Settings › Library's Library scan group from `lg`: the last run, the review waiting and the
- * switch that tidies up the music folders.
+ * switches for the music folders and the names in the songs.
  */
 export function ScanCard() {
   const status = useScanStatus();
   const scan = useStartScan();
   const tidyUp = useTidyUp(scan);
+  const songNames = useSongNames(scan);
   const view = status.data;
   const running = view?.state === "running";
   return (
@@ -236,8 +242,17 @@ export function ScanCard() {
             ),
           })}
     >
-      <ScanBody scan={scan} settingRow={tidyUp.row} />
+      <ScanBody
+        scan={scan}
+        settingRows={
+          <>
+            {tidyUp.row}
+            {songNames.row}
+          </>
+        }
+      />
       {tidyUp.dialog}
+      {songNames.dialog}
     </SettingsGroup>
   );
 }
@@ -297,13 +312,19 @@ function PhoneScanPage() {
   const status = useScanStatus();
   const scan = useStartScan();
   const tidyUp = useTidyUp(scan);
+  const songNames = useSongNames(scan);
   return (
     <div className="flex flex-col gap-4">
       <PageHeader title="Library scan" back={{ label: "Library", to: LIBRARY_PATH }} />
       <p className="-mt-2 text-small text-muted-foreground">{SCAN_CAPTION}</p>
       <ScanBody
         scan={scan}
-        settingRow={tidyUp.row}
+        settingRows={
+          <>
+            {tidyUp.row}
+            {songNames.row}
+          </>
+        }
         startButton={
           <StartScanButton
             view={status.data}
@@ -315,6 +336,7 @@ function PhoneScanPage() {
         }
       />
       {tidyUp.dialog}
+      {songNames.dialog}
     </div>
   );
 }
