@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use cider_core::{Album, MediaType, QualityTier, ReleaseType, VARIOUS_ARTISTS_MBID};
 use cider_import::AdoptionLock;
-use cider_import::music::{AlbumMatchHint, Listings, MusicImportOutcome, MusicImportPipeline};
+use cider_import::music::{
+    AlbumMatchHint, FileMapping, Listings, MappedOutcome, MusicImportOutcome, MusicImportPipeline,
+};
 use cider_storage::test_util::{TestStorage, at, quality_profile, storage};
 use cider_storage::{LibrarySettingsUpdate, Storage};
 use cider_test_support::FakeDownloadClient;
@@ -329,6 +331,48 @@ async fn a_song_that_cannot_take_the_names_lands_as_it_came() {
         (
             words(&outcomes),
             is_hard_link_of(&odd, &library.landed(0).await)
+        ),
+    );
+}
+
+#[tokio::test]
+async fn a_song_imported_by_hand_lands_with_the_names_too() {
+    let library = Library::radiohead(true).await;
+    let release = library.brought("release");
+    std::fs::create_dir(&release).expect("the release's folder");
+    let flac = library.brings_flac("release/01 Airbag.flac", 1);
+    let client = FakeDownloadClient::completed(HANDLE, "OK Computer", release);
+    client.set_default_save_path(library.download.path().to_path_buf());
+    let (bus, _dispatch) = common::quiet_bus();
+    let pipeline = MusicImportPipeline::new(&library.storage, &bus, &[], AdoptionLock::default());
+    let listed = pipeline
+        .download_files(&client, HANDLE, library.album.id)
+        .await
+        .expect("the download lists its file");
+
+    let imported = pipeline
+        .import_mapped(
+            &client,
+            HANDLE,
+            library.album.id,
+            None,
+            &[FileMapping {
+                index: listed[0].index,
+                token: listed[0].token.clone(),
+                track_id: library.tracks[0],
+            }],
+            at(5_000),
+        )
+        .await
+        .expect("the import runs");
+
+    let landed = library.landed(0).await;
+    assert_eq!(
+        (vec![MappedOutcome::Imported], cider_s("Radiohead"), false),
+        (
+            imported.files.iter().map(|file| file.outcome).collect(),
+            names(&landed),
+            is_hard_link_of(&flac, &landed),
         ),
     );
 }
