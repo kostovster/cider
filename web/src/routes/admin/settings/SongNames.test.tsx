@@ -197,7 +197,7 @@ describe.each(["desktop", "phone"] as const)("the switch on the %s", (layout) =>
 
     const dialog = await openQuestion(user);
     expect(dialog).toHaveAccessibleDescription(
-      "What a song says about itself today is replaced by what cider knows, and cider can't undo it. The first scan reads every song and can take an hour or more.",
+      "What a song says about itself today is replaced by what cider knows, and cider can't undo it. The first scan reads every song and can take an hour or more. Songs that share their file with a download become files of their own and take that space again.",
     );
     expect(backend.log).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: TURN_ON }));

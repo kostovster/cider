@@ -27,7 +27,7 @@ export function useSongNames(scan: StartScan): { row: ReactNode; dialog: ReactNo
       await confirm({
         title: "Write names into your songs?",
         description:
-          "What a song says about itself today is replaced by what cider knows, and cider can't undo it. The first scan reads every song and can take an hour or more.",
+          "What a song says about itself today is replaced by what cider knows, and cider can't undo it. The first scan reads every song and can take an hour or more. Songs that share their file with a download become files of their own and take that space again.",
         confirmLabel: "Turn on and scan",
         tone: "primary",
         drawn: true,
