@@ -267,6 +267,27 @@ describe("turning it on", () => {
     expect(screen.queryByText(NOT_STARTED)).toBeNull();
   });
 
+  it("takes a scan that ran as it went on for its own once that one ended", async () => {
+    const user = userEvent.setup();
+    const backend = serve({ scan: RUNNING });
+    server.use(
+      http.post("/api/library/scan", () => apiError(409, "conflict", "a scan is already running")),
+    );
+    renderScan("desktop");
+    const dialog = await openQuestion(user);
+    await user.click(within(dialog).getByRole("button", { name: TURN_ON }));
+    await closed();
+    await theSwitch(true);
+
+    backend.scan = { ...makeLastScan(), started_at: RUNNING.started_at ?? null };
+    await screen.findByText(/^Last scan /, undefined, { timeout: 5000 });
+    server.use(http.post("/api/library/scan", () => apiError(500, "internal", "the disk is full")));
+    await user.click(screen.getByRole("button", { name: "Scan again" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("the disk is full");
+    expect(screen.queryByText(NOT_STARTED)).toBeNull();
+  });
+
   it("keeps the question open with the reason when the switch could not be stored", async () => {
     const user = userEvent.setup();
     const backend = serve();
@@ -315,7 +336,6 @@ describe("turning it on", () => {
   });
 });
 
-// The switch while a dialog still covers the page.
 async function theSwitchBehind(on: boolean): Promise<void> {
   const toggle = await screen.findByRole("switch", { name: SWITCH, hidden: true });
   await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", String(on)));

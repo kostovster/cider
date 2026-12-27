@@ -23,11 +23,15 @@ export interface LibrarySwitch {
  * starts a scan through `scan`, and `state` says so when that scan did not start. `onStoredOn`
  * runs whenever it was stored as on, either way.
  */
-export function useLibrarySwitch(
-  scan: StartScan,
-  { id, field, label }: LibrarySwitch,
-  onStoredOn?: () => void,
-) {
+export function useLibrarySwitch({
+  scan,
+  of: { id, field, label },
+  onStoredOn,
+}: {
+  scan: StartScan;
+  of: LibrarySwitch;
+  onStoredOn?: () => void;
+}) {
   const queryClient = useQueryClient();
   const setting = useQuery(queries.librarySettings());
   const now = useScanStatus().data;

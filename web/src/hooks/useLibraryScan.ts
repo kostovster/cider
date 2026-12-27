@@ -14,13 +14,18 @@ export function useScanStatus() {
   });
 }
 
-/** Whether a scan runs in `now`, or has run since the status `before`, whoever started it. */
+/**
+ * Whether a scan runs in `now`, or has run since the status `before`, whoever started it. One
+ * already running then has.
+ */
 export function ranSince(
   now: ScanStatusView | undefined,
   before: ScanStatusView | undefined,
 ): boolean {
   return (
-    now?.state === "running" || (before !== undefined && now?.started_at !== before.started_at)
+    now?.state === "running" ||
+    before?.state === "running" ||
+    (before !== undefined && now?.started_at !== before.started_at)
   );
 }
 
