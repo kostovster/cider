@@ -143,6 +143,21 @@ pub struct TidiedAlbum {
     pub outcome: Tidied,
 }
 
+/// Take the old names a stopped run left of album `album_id` off the disk;
+/// answers how many went.
+///
+/// The caller holds the adoption lock's turn.
+///
+/// # Errors
+/// [`ImportError`] when storage fails.
+pub async fn finish(
+    storage: &Storage,
+    folders: &LibraryFolders,
+    album_id: i64,
+) -> Result<usize, ImportError> {
+    relocation::finish(storage, folders.library(), album_id).await
+}
+
 /// Finish what a stopped run left of `album`, then bring its songs into the
 /// folder and under the names of a new download, all or none.
 ///
@@ -157,7 +172,7 @@ pub async fn album(
     album: &Album,
     at: Timestamp,
 ) -> Result<TidiedAlbum, ImportError> {
-    let leftovers = relocation::finish(storage, folders.library(), album.id).await?;
+    let leftovers = finish(storage, folders, album.id).await?;
     let planned = Planned::read(storage, folders, album).await?;
     let outcome = tidied(storage, folders, planned.plan, at).await?;
     Ok(TidiedAlbum { leftovers, outcome })
@@ -261,7 +276,7 @@ impl<'run> Run<'run> {
                 break;
             }
             let _turn = adoptions.turn().await;
-            let finished = relocation::finish(storage, folders.library(), album).await?;
+            let finished = finish(storage, folders, album).await?;
             if 0 < finished {
                 leftovers.insert(album, finished);
             }
