@@ -21,6 +21,10 @@ use crate::fs::{self, FileOpError};
 
 use super::payload;
 
+pub mod edit;
+pub mod head;
+pub mod vorbis;
+
 const COMPILATION_FLAG_SET: &str = "1";
 const SOURCE_RELEASE_KEYS: [ItemKey; 11] = [
     ItemKey::Barcode,
@@ -186,6 +190,12 @@ pub enum RetagError {
     /// Its format has no retag whose audio cider can check afterwards.
     #[error("cider does not retag this format")]
     Unsupported,
+    /// Its head is not laid out as cider writes one.
+    #[error("the file's tag cannot be written: {0}")]
+    Layout(&'static str),
+    /// The file's head could not be read.
+    #[error("the file's tag could not be read")]
+    Read(#[source] io::Error),
     /// The file could not be read or written as audio.
     #[error("the file could not be read or written as audio")]
     Audio(#[source] LoftyError),

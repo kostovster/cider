@@ -62,11 +62,14 @@ const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Atom {
     pub(super) kind: [u8; 4],
+    pub(super) start: u64,
     pub(super) body: Range<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FlacBlock {
+    pub(super) kind: u8,
+    pub(super) start: u64,
     pub(super) body: Range<u64>,
     pub(super) last: bool,
 }
@@ -341,6 +344,8 @@ fn flac_block_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<
             .checked_add(big_endian(&header[FLAC_BLOCK_LENGTH_AT]))
             .filter(|next| *next <= end)
             .map(|next| FlacBlock {
+                kind: header[FLAC_BLOCK_FLAGS_AT] & !FLAC_LAST_BLOCK_FLAG,
+                start: at,
                 body: header_end..next,
                 last: header[FLAC_BLOCK_FLAGS_AT] & FLAC_LAST_BLOCK_FLAG != 0,
             })
@@ -425,6 +430,7 @@ fn atom_at_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<Ato
             .filter(|_atom_end| header_len <= atom_len)
             .map(|atom_end| Atom {
                 kind,
+                start: at,
                 body: at.strict_add(header_len)..atom_end,
             })
     }))
