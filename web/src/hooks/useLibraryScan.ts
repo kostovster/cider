@@ -14,6 +14,16 @@ export function useScanStatus() {
   });
 }
 
+/** Whether a scan runs in `now`, or has run since the status `before`, whoever started it. */
+export function ranSince(
+  now: ScanStatusView | undefined,
+  before: ScanStatusView | undefined,
+): boolean {
+  return (
+    now?.state === "running" || (before !== undefined && now?.started_at !== before.started_at)
+  );
+}
+
 /**
  * Starts a scan. A start the single-flight answers 409 is no failure: it re-reads the status,
  * so a scan started elsewhere shows its progress. A failed start is one until a scan runs or
@@ -33,11 +43,13 @@ export function useStartScan() {
       }
     },
   });
-  const before = start.context;
-  const ranSince =
-    now?.state === "running" || (before !== undefined && now?.started_at !== before.started_at);
-  return { start, failed: start.isError && !isConflict(start.error) && !ranSince };
+  return {
+    start,
+    failed: start.isError && !isConflict(start.error) && !ranSince(now, start.context),
+  };
 }
+
+export type StartScan = ReturnType<typeof useStartScan>;
 
 export function hasRun(view: ScanStatusView): boolean {
   return view.started_at != null;

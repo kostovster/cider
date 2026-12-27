@@ -2,7 +2,7 @@ import { useRef } from "react";
 import type { UseMutationResult } from "@tanstack/react-query";
 import { X } from "lucide-react";
 
-import { errorMessage, type LibraryLayoutView, type LibrarySettingsView } from "@/lib/api";
+import { errorMessage, type LibraryLayoutView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
 import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
@@ -99,16 +99,25 @@ interface TidyDialogProps {
   title: string;
   open: boolean;
   planRead: PlanRead;
-  turnOn: UseMutationResult<LibrarySettingsView, Error, void>;
+  turnOn: Pick<UseMutationResult, "isPending" | "isSuccess" | "isError" | "error">;
   onClose: () => void;
   onRetry: () => void;
+  onTurnOn: () => void;
 }
 
 /**
  * What a tidy-up of the music folders would do, before its switch goes on: a full screen on the
  * phone, a wide dialog from `lg`. It cannot be closed while the switch is being stored.
  */
-export function TidyDialog({ title, open, planRead, turnOn, onClose, onRetry }: TidyDialogProps) {
+export function TidyDialog({
+  title,
+  open,
+  planRead,
+  turnOn,
+  onClose,
+  onRetry,
+  onTurnOn,
+}: TidyDialogProps) {
   const phone = useLayout() === "phone";
   const content = useRef<HTMLDivElement>(null);
   const read = planOf(planRead);
@@ -124,7 +133,7 @@ export function TidyDialog({ title, open, planRead, turnOn, onClose, onRetry }: 
       <Button
         className={phone ? PHONE_WIDE_ACTION : DESKTOP_ROW_ACTION}
         disabled={read.state === "reading" || accepted}
-        onClick={() => turnOn.mutate()}
+        onClick={onTurnOn}
       >
         {accepted ? "Turning on…" : "Turn on and scan"}
       </Button>
