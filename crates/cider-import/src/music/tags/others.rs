@@ -13,9 +13,14 @@ use crate::fs::compare;
 use crate::music::octets::length;
 
 use super::head;
+use super::mp4::Fields;
+use super::vorbis::Comments;
 use super::{RetagError, TitleTags};
 
 mod id3v2;
+mod lofty_view;
+mod mp4;
+mod vorbis;
 
 // One thing a song holds beside cider's names: what it is, and its bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,7 +59,8 @@ impl Bytes {
 }
 
 // Everything of `source` that is none of cider's names is in `copy` as it was,
-// byte for byte and in its order.
+// byte for byte and in its order, and what the other reader saw in the one it
+// sees in the other.
 pub(super) fn verify_blocking(
     source: &Path,
     copy: &Path,
@@ -64,6 +70,13 @@ pub(super) fn verify_blocking(
     let open = |path: &Path| File::open(path).map_err(RetagError::Read);
     let (mut song, mut written) = (open(source)?, open(copy)?);
     let seen = match file_type {
+        FileType::Flac => {
+            let keys = head::own_keys::<Comments>(wanted);
+            let held = vorbis::parts_blocking(&mut song, &keys)?;
+            let kept = vorbis::parts_blocking(&mut written, &keys).map_err(of_the_copy)?;
+            same_blocking(&held, (&mut song, source), &kept, (&mut written, copy))?
+                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Comments(&keys))
+        }
         FileType::Mpeg => {
             let keys = head::own_keys::<super::id3v2::Id3v2>(wanted);
             let held = id3v2::parts_blocking(&mut song, &keys)?;
@@ -78,9 +91,17 @@ pub(super) fn verify_blocking(
                 (&mut song, source),
                 &kept.parts,
                 (&mut written, copy),
-            )?
+            )? && (held.is_read_otherwise
+                || lofty_view::keeps_blocking(source, copy, lofty_view::Of::Id3v2(&keys)))
         }
-        _ => true,
+        FileType::Mp4 => {
+            let keys = head::own_keys::<Fields>(wanted);
+            let held = mp4::parts_blocking(&mut song, &keys)?;
+            let kept = mp4::parts_blocking(&mut written, &keys).map_err(of_the_copy)?;
+            same_blocking(&held, (&mut song, source), &kept, (&mut written, copy))?
+                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Ilst(&keys))
+        }
+        _ => return Err(RetagError::Unsupported),
     };
     if seen {
         Ok(())
@@ -126,3 +147,6 @@ fn same_blocking(
         }
     })
 }
+
+#[cfg(test)]
+mod test;

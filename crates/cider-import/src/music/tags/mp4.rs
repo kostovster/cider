@@ -67,11 +67,14 @@ const BINARY: u32 = 0;
 const NUMBER_AT: usize = 2;
 const TOTAL_AT: usize = 4;
 
+/// The body of the atom that says whose metadata a list is, as players write it.
+pub const HANDLER: &[u8] = b"\0\0\0\0\0\0\0\0mdirappl\0\0\0\0\0\0\0\0\0";
+
 const RUNS_PAST: RetagError = RetagError::Layout("MP4 atoms that do not fill their place");
 const PAST_FOUR_GIGABYTES: RetagError = RetagError::Layout("an MP4 whose chunks would pass 4 GB");
 const TOO_LONG: RetagError = RetagError::Layout("more than the metadata of a song holds");
 
-struct Field {
+pub struct Field {
     // Where the song holds it; `None` for one put behind the others.
     at: Option<Range<u64>>,
     kind: [u8; 4],
@@ -93,6 +96,17 @@ struct Value<'field> {
 }
 
 impl Field {
+    /// Whether an entry of this kind and body is the field of one of `keys`.
+    pub fn is_one_of(kind: [u8; 4], body: &[u8], keys: &[&'static str]) -> bool {
+        let field = Self {
+            at: None,
+            kind,
+            body: body.to_vec(),
+            fate: Fate::Kept,
+        };
+        keys.iter().any(|key| field.is(key))
+    }
+
     fn is(&self, key: &str) -> bool {
         key.strip_prefix(FREE_FORM_PREFIX).map_or_else(
             || self.kind == four_letters(key),
@@ -161,7 +175,7 @@ impl Value<'_> {
     }
 }
 
-struct Fields {
+pub struct Fields {
     fields: Vec<Field>,
     // A field was put that no atom can hold.
     overlong: bool,
@@ -332,7 +346,6 @@ impl Place {
 
     // `list` with the atoms the song lacks around it, in the usual layout.
     fn wrap(&self, list: Vec<u8>) -> Option<Vec<u8>> {
-        const HANDLER: &[u8] = b"\0\0\0\0\0\0\0\0mdirappl\0\0\0\0\0\0\0\0\0";
         let metadata = |list: Vec<u8>| {
             atom(
                 METADATA,

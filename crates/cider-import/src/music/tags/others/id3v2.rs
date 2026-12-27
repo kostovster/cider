@@ -29,6 +29,8 @@ const FROM_AN_OLDER_TAG: [&[u8]; 3] = [b"TPE1", b"TIT2", b"UFID"];
 pub(super) struct TagsRead {
     pub(super) parts: Vec<Part>,
     pub(super) has_tag: bool,
+    // The other reader takes its frames for something they are not.
+    pub(super) is_read_otherwise: bool,
 }
 
 struct FrameAt {
@@ -42,6 +44,12 @@ struct Walk {
     end: u64,
 }
 
+struct Reading {
+    frames: Vec<FrameAt>,
+    // Its sizes are plain where 2.4 states them synchsafe.
+    is_plain: bool,
+}
+
 pub(super) fn parts_blocking(
     file: &mut File,
     keys: &[&'static str],
@@ -53,6 +61,7 @@ pub(super) fn parts_blocking(
     let mut read = TagsRead {
         parts: Vec::new(),
         has_tag: !tags.is_empty(),
+        is_read_otherwise: false,
     };
     let mut undone = MAX_UNDONE_BYTES;
     for tag in &tags {
@@ -60,7 +69,7 @@ pub(super) fn parts_blocking(
             what: vec![b't', b'a', b'g', tag.version],
             bytes: Bytes::Held(Vec::new()),
         });
-        tag_blocking(file, tag, keys, &mut undone, &mut read.parts)?;
+        read.is_read_otherwise |= tag_blocking(file, tag, keys, &mut undone, &mut read.parts)?;
     }
     if tags.is_empty() {
         read.parts.push(Part {
@@ -90,13 +99,14 @@ pub(super) fn first_parts_blocking(
     })
 }
 
+// `true` when the other reader reads the tag otherwise.
 fn tag_blocking(
     file: &mut File,
     tag: &Id3v2Place,
     keys: &[&'static str],
     undone: &mut u64,
     parts: &mut Vec<Part>,
-) -> Result<(), RetagError> {
+) -> Result<bool, RetagError> {
     let whole = tag.flags & UNSYNCHRONISED != 0;
     if whole && tag.version < 4 {
         *undone = undone.checked_sub(length(&tag.body)).ok_or(UNREAD)?;
@@ -108,18 +118,26 @@ fn tag_blocking(
             if let Some(reading) =
                 reading_blocking(&mut plain, tag, &(0..end)).map_err(RetagError::Read)?
             {
-                return foreign_blocking(&mut plain, tag, reading, keys, parts, |source, at| {
-                    read_at_blocking(source, at.start, length(at)).map(Bytes::Held)
-                });
+                foreign_blocking(
+                    &mut plain,
+                    tag,
+                    reading.frames,
+                    keys,
+                    parts,
+                    |source, at| read_at_blocking(source, at.start, length(at)).map(Bytes::Held),
+                )?;
+                return Ok(false);
             }
         }
     }
     let reading = reading_blocking(file, tag, &tag.body)
         .map_err(RetagError::Read)?
         .ok_or(UNREAD)?;
-    foreign_blocking(file, tag, reading, keys, parts, |_file, at| {
+    let is_plain = reading.is_plain;
+    foreign_blocking(file, tag, reading.frames, keys, parts, |_file, at| {
         Ok(Bytes::At(at.clone()))
-    })
+    })?;
+    Ok(whole || is_plain)
 }
 
 fn foreign_blocking<S, F>(
@@ -170,7 +188,7 @@ fn reading_blocking<S>(
     source: &mut S,
     tag: &Id3v2Place,
     body: &Range<u64>,
-) -> io::Result<Option<Vec<FrameAt>>>
+) -> io::Result<Option<Reading>>
 where
     S: Read + Seek,
 {
@@ -194,10 +212,20 @@ where
     Ok(match (synchsafe, plain) {
         // A plain walk that ends behind the other took padding for its last
         // frame's.
-        (Some(synchsafe), Some(plain)) => {
-            (synchsafe.end < plain.end || synchsafe.is(&plain)).then_some(synchsafe.frames)
-        }
-        (synchsafe, plain) => synchsafe.or(plain).map(|walk| walk.frames),
+        (Some(synchsafe), Some(plain)) => (synchsafe.end < plain.end || synchsafe.is(&plain))
+            .then_some(Reading {
+                frames: synchsafe.frames,
+                is_plain: false,
+            }),
+        (Some(walk), None) => Some(Reading {
+            frames: walk.frames,
+            is_plain: false,
+        }),
+        (None, Some(walk)) => Some(Reading {
+            frames: walk.frames,
+            is_plain: tag.version == 4,
+        }),
+        (None, None) => None,
     })
 }
 

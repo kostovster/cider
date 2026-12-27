@@ -265,6 +265,28 @@ impl Id3v2 {
         })
     }
 
+    /// Whether a frame, as the reader the import uses holds it, is the field of
+    /// one of `keys`.
+    pub fn is_one_of_lofty_s(frame: &lofty::id3::v2::Frame<'_>, keys: &[&'static str]) -> bool {
+        use lofty::id3::v2::Frame;
+        let is = |name: &str| keys.iter().any(|key| key.eq_ignore_ascii_case(name));
+        match frame {
+            Frame::UserText(frame) => is(&frame.description),
+            Frame::UniqueFileIdentifier(frame) => {
+                is(UNIQUE_FILE_ID) && frame.owner.as_bytes() == MUSICBRAINZ
+            }
+            _ => {
+                let id = frame.id_str();
+                // It leaves an id of 2.2 as it stands when it knows no longer one.
+                let id = V2_2_IDS
+                    .iter()
+                    .find(|(_id, short)| *short == id.as_bytes())
+                    .map_or(id, |(id, _short)| id);
+                is(id) || (BESIDE_THE_YEAR.contains(&id) && is(DATE_OF_V2_4))
+            }
+        }
+    }
+
     const fn new() -> Self {
         Self {
             version: Version::V2_4,

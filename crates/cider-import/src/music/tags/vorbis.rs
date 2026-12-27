@@ -12,21 +12,21 @@ use super::head::{self, Head, Spellings};
 use super::{RetagError, TitleTags};
 
 const STREAMINFO: u8 = 0;
-const PADDING: u8 = 1;
-const COMMENTS: u8 = 4;
+pub const PADDING: u8 = 1;
+pub const COMMENTS: u8 = 4;
 const BLOCK_HEADER_BYTES: usize = 4;
 // A block states its length in three bytes.
-const MAX_BLOCK_BYTES: usize = 0x00FF_FFFF;
+pub const MAX_BLOCK_BYTES: usize = 0x00FF_FFFF;
 // Room for the next change of a song that had none left.
 const NEW_PADDING_BYTES: usize = 1024;
 const LENGTH_BYTES: usize = 4;
 // Far more than any song holds; each costs memory of its own.
 const MAX_ENTRIES: usize = 100_000;
-const VENDOR: &[u8] = b"cider";
+pub const VENDOR: &[u8] = b"cider";
 const KEY_END: u8 = b'=';
 const TOO_LONG: RetagError = RetagError::Layout("comments over the 16 MB a block holds");
 
-struct Comments {
+pub struct Comments {
     vendor: Vec<u8>,
     entries: Vec<Vec<u8>>,
 }
@@ -78,7 +78,8 @@ impl Comments {
         block(COMMENTS, &body)
     }
 
-    fn keeps(entry: &[u8], key: &str) -> bool {
+    /// Whether `entry` is another field than `key`.
+    pub fn keeps(entry: &[u8], key: &str) -> bool {
         !entry
             .iter()
             .position(|byte| *byte == KEY_END)
