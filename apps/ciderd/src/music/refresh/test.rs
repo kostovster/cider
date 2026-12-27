@@ -211,6 +211,7 @@ fn provider_with_album_tracks(rg: &str, tracks: Vec<TrackMetadata>) -> FakeMusic
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("1977"),
+                genres: Vec::new(),
             }],
         )
         .with_tracks(&mbid(rg), tracks)
@@ -302,12 +303,14 @@ async fn an_artists_new_album_joins_the_library_monitored() {
                     title: "Animals".to_owned(),
                     release_type: ReleaseType::Album,
                     first_release: PartialDate::parse("1977"),
+                    genres: Vec::new(),
                 },
                 AlbumMetadata {
                     mb_id: mbid(NEW_RG),
                     title: "A New Album".to_owned(),
                     release_type: ReleaseType::Album,
                     first_release: PartialDate::parse("2026"),
+                    genres: Vec::new(),
                 },
             ],
         );
@@ -352,18 +355,21 @@ fn discography_with_new_releases() -> FakeMusicMetadataProvider {
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("1977"),
+                genres: Vec::new(),
             },
             AlbumMetadata {
                 mb_id: mbid(NEW_ALBUM_RG),
                 title: "A New Album".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("2026"),
+                genres: Vec::new(),
             },
             AlbumMetadata {
                 mb_id: mbid(NEW_SINGLE_RG),
                 title: "A New Single".to_owned(),
                 release_type: ReleaseType::Single,
                 first_release: PartialDate::parse("2026"),
+                genres: Vec::new(),
             },
         ],
     )
@@ -703,6 +709,7 @@ fn discography_without_the_bootleg() -> FakeMusicMetadataProvider {
             title: "Animals".to_owned(),
             release_type: ReleaseType::Album,
             first_release: PartialDate::parse("1977"),
+            genres: Vec::new(),
         }],
     )
 }
@@ -984,12 +991,14 @@ fn two_album_discography() -> FakeMusicMetadataProvider {
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("1977"),
+                genres: Vec::new(),
             },
             AlbumMetadata {
                 mb_id: mbid(ALBUM_RG_2),
                 title: "Wish You Were Here".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("2026"),
+                genres: Vec::new(),
             },
         ],
     )
@@ -1047,18 +1056,21 @@ async fn an_artists_old_or_unwanted_new_album_joins_the_library_unmonitored() {
                     title: "Animals".to_owned(),
                     release_type: ReleaseType::Album,
                     first_release: PartialDate::parse("1977"),
+                    genres: Vec::new(),
                 },
                 AlbumMetadata {
                     mb_id: mbid(OLD_RG),
                     title: "Before the Add".to_owned(),
                     release_type: ReleaseType::Album,
                     first_release: PartialDate::parse("1969"),
+                    genres: Vec::new(),
                 },
                 AlbumMetadata {
                     mb_id: mbid(OTHER_RG),
                     title: "Not Wanted".to_owned(),
                     release_type: ReleaseType::Other,
                     first_release: PartialDate::parse("2026"),
+                    genres: Vec::new(),
                 },
             ],
         );
@@ -1115,6 +1127,7 @@ async fn an_album_from_earlier_in_the_year_its_artist_was_added_joins_monitored(
         title: "An Album".to_owned(),
         release_type: ReleaseType::Album,
         first_release: PartialDate::parse(date),
+        genres: Vec::new(),
     };
     let provider = FakeMusicMetadataProvider::new().with_release_groups(
         &mbid(ARTIST_MBID),
@@ -1307,6 +1320,7 @@ async fn a_release_group_another_artist_holds_stays_with_that_artist() {
                 title: "The Wall".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("2026"),
+                genres: Vec::new(),
             }],
         );
 

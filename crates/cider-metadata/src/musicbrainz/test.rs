@@ -107,7 +107,15 @@ fn release_group_browse_body() -> serde_json::Value {
                 "id": RG_MBID,
                 "title": "OK Computer",
                 "primary-type": "Album",
-                "first-release-date": "1997-05-21"
+                "first-release-date": "1997-05-21",
+                "genres": [
+                    { "name": "art rock", "count": 4, "disambiguation": "" },
+                    { "name": "rock", "count": 12, "disambiguation": "" },
+                    { "name": "alternative rock", "count": 4, "disambiguation": "" },
+                    { "name": "Paranoid Rock", "count": 1, "disambiguation": "" },
+                    { "name": "polka", "count": 0, "disambiguation": "" },
+                    { "name": "opera", "count": -1, "disambiguation": "" }
+                ]
             },
             {
                 "id": "1b022e01-4da6-387b-8658-8678046e4cef",
@@ -214,6 +222,7 @@ async fn artist_release_groups_lists_albums() {
         .and(path("/ws/2/release-group"))
         .and(query_param("artist", ARTIST_MBID))
         .and(query_param("release-group-status", "website-default"))
+        .and(query_param("inc", "genres"))
         .respond_with(ResponseTemplate::new(200).set_body_json(release_group_browse_body()))
         .expect(1)
         .mount(&server)
@@ -231,6 +240,29 @@ async fn artist_release_groups_lists_albums() {
     // Secondary "Live" overrides the "Album" primary.
     assert_eq!(ReleaseType::Live, albums[1].release_type);
     assert_eq!(PartialDate::parse("2001"), albums[1].first_release);
+    let genres: Vec<Vec<(&str, u32)>> = albums
+        .iter()
+        .map(|album| {
+            album
+                .genres
+                .iter()
+                .map(|voted| (voted.genre.name(), voted.votes))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        vec![
+            vec![
+                ("rock", 12),
+                ("alternative rock", 4),
+                ("art rock", 4),
+                ("Paranoid Rock", 1),
+            ],
+            vec![],
+        ],
+        genres,
+        "each genre with its votes, the most first; one voted down counts for nothing",
+    );
 }
 
 #[tokio::test]
@@ -287,6 +319,7 @@ fn browsed_album(id: &str) -> AlbumMetadata {
         title: "OK Computer".to_owned(),
         release_type: ReleaseType::Album,
         first_release: PartialDate::parse("1997-05-21"),
+        genres: Vec::new(),
     }
 }
 
@@ -505,6 +538,7 @@ fn fanmade_hybrid_theory() -> ReleaseGroupLookup {
             title: "Hybrid Theory".to_owned(),
             release_type: ReleaseType::Album,
             first_release: PartialDate::parse("2023-07-21"),
+            genres: Vec::new(),
         },
         listed_for: Vec::new(),
     }

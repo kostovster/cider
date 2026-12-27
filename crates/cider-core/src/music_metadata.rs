@@ -10,7 +10,7 @@
 use std::collections::HashSet;
 use std::iter;
 
-use crate::{MbId, ReleaseType};
+use crate::{MbId, ReleaseType, VotedGenre};
 
 pub use self::partial_date::PartialDate;
 
@@ -137,6 +137,8 @@ pub struct AlbumMetadata {
     pub release_type: ReleaseType,
     /// When it first came out or is to come out, when the provider knows.
     pub first_release: Option<PartialDate>,
+    /// The genres its listeners voted for, the most votes first.
+    pub genres: Vec<VotedGenre>,
 }
 
 /// A track-level metadata record — one track of a release.

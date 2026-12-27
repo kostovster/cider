@@ -320,6 +320,7 @@ async fn an_album_that_comes_out_next_week_is_not_out_and_not_searched_until_the
             AlbumMetadata {
                 mb_id: release_group.clone(),
                 first_release: PartialDate::parse("2027-01-08"),
+                genres: Vec::new(),
                 ..album_meta("01", "Animals", ReleaseType::Album)
             },
         ),

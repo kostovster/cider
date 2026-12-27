@@ -1,5 +1,6 @@
 use cider_core::{
-    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, PartialDate, ReleaseType,
+    AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, CreditedArtist, Genre, PartialDate,
+    ReleaseType, VotedGenre,
 };
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -113,12 +114,14 @@ async fn release_group_lookup_maps_the_album() {
     Mock::given(method("GET"))
         .and(path(format!("/ws/2/release-group/{RG_MBID}")))
         .and(query_param("fmt", "json"))
+        .and(query_param("inc", "artist-credits+releases+genres"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "id": RG_MBID,
             "title": "OK Computer",
             "primary-type": "Album",
             "secondary-types": [],
             "first-release-date": "1997-05-21",
+            "genres": [{ "name": "art rock", "count": 4 }],
             "artist-credit": [{ "name": "Radiohead", "artist": { "id": ARTIST_MBID } }],
             "releases": [{ "id": RELEASE_MBID, "status": "Official" }]
         })))
@@ -136,11 +139,15 @@ async fn release_group_lookup_maps_the_album() {
                 title: "OK Computer".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("1997-05-21"),
+                genres: vec![VotedGenre {
+                    genre: Genre::listed("art rock").expect("a genre"),
+                    votes: 4,
+                }],
             },
             listed_for: vec![mbid(ARTIST_MBID)],
         },
         lookup,
-        "the lookup maps the release group's id, title, type and first release, and names the \
+        "the lookup maps the release group's id, title, type, first release and genres, and names the \
              artist whose page lists it",
     );
 }

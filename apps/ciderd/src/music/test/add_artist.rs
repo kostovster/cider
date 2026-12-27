@@ -739,7 +739,7 @@ async fn add_on_albums_only_monitors_no_release_group_the_artist_page_leaves_out
     storage.close().await;
 }
 
-// Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits+releases`.
+// Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits+releases+genres`.
 fn credited_lookup_answer(answered: &str, credited_artist: &str) -> wiremock::ResponseTemplate {
     wiremock::ResponseTemplate::new(200).set_body_json(json!({
         "id": answered,
@@ -765,7 +765,7 @@ async fn mount_credited_lookup(
     use wiremock::matchers::{method, path, query_param};
     Mock::given(method("GET"))
         .and(path(format!("/ws/2/release-group/{requested}")))
-        .and(query_param("inc", "artist-credits+releases"))
+        .and(query_param("inc", "artist-credits+releases+genres"))
         .respond_with(response)
         .expect(1)
         .mount(server)

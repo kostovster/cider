@@ -748,6 +748,7 @@ fn album_record(mb_id: &str, title: &str, year: u16) -> AlbumMetadata {
         title: title.to_owned(),
         release_type: ReleaseType::Album,
         first_release: PartialDate::parse(&year.to_string()),
+        genres: Vec::new(),
     }
 }
 
