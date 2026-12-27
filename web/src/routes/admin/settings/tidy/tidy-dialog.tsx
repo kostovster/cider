@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 
 import { errorMessage, type LibraryLayoutView, type LibrarySettingsView } from "@/lib/api";
 import { formatCountOf } from "@/lib/format";
-import { cn } from "@/lib/utils";
+import { cn, unreachable } from "@/lib/utils";
 import { useLayout } from "@/hooks/useLayout";
 import { PHONE_COLUMN, PHONE_SHEET, SheetBar, SheetLead } from "@/components/blocks/phone-sheet";
 import { ErrorState } from "@/components/primitives/error-state";
@@ -66,6 +66,8 @@ function lead(read: Plan): { title: string | null; phone: string; desktop: strin
         phone: promise(read.plan, false),
         desktop: promise(read.plan, true),
       };
+    default:
+      return unreachable(read, `unknown plan: ${JSON.stringify(read)}`);
   }
 }
 
@@ -88,6 +90,8 @@ function PlanBody({ read, onRetry }: { read: Plan; onRetry: () => void }) {
       );
     case "read":
       return <TidyLists plan={read.plan} />;
+    default:
+      return unreachable(read, `unknown plan: ${JSON.stringify(read)}`);
   }
 }
 

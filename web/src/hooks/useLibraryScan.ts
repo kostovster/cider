@@ -16,12 +16,15 @@ export function useScanStatus() {
 
 /**
  * Starts a scan. A start the single-flight answers 409 is no failure: it re-reads the status,
- * so a scan started elsewhere shows its progress.
+ * so a scan started elsewhere shows its progress. A failed start is one until a scan runs or
+ * has run since, whoever started it.
  */
 export function useStartScan() {
   const queryClient = useQueryClient();
+  const now = useScanStatus().data;
   const start = useMutation({
     mutationFn: () => api.startScan(),
+    onMutate: () => queryClient.getQueryData<ScanStatusView>(queryKeys.scanStatus()),
     onSuccess: (next) => queryClient.setQueryData(queryKeys.scanStatus(), next),
     onError: (err: unknown) => {
       if (isConflict(err)) {
@@ -30,7 +33,10 @@ export function useStartScan() {
       }
     },
   });
-  return { start, failed: start.isError && !isConflict(start.error) };
+  const before = start.context;
+  const ranSince =
+    now?.state === "running" || (before !== undefined && now?.started_at !== before.started_at);
+  return { start, failed: start.isError && !isConflict(start.error) && !ranSince };
 }
 
 export function hasRun(view: ScanStatusView): boolean {

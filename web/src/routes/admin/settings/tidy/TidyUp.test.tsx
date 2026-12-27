@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { Route, Routes } from "react-router";
@@ -419,6 +419,33 @@ describe("turning it on", () => {
     await user.click(screen.getByRole("button", { name: "Scan again" }));
     expect(await screen.findByText(/^Scanning since /)).toBeInTheDocument();
     expect(screen.queryByText("On, but the scan did not start.")).toBeNull();
+  });
+
+  it("no longer says that its scan did not start once one runs, whoever started it", async () => {
+    const user = userEvent.setup();
+    const backend = serveTidy();
+    server.use(
+      http.post("/api/library/scan", () => apiError(500, "internal", "database is locked")),
+    );
+    const queryClient = testQueryClient();
+    const reread = () =>
+      act(() => queryClient.invalidateQueries({ queryKey: queryKeys.scanStatus() }));
+    renderScan("desktop", queryClient);
+
+    const dialog = await openList(user);
+    await user.click(within(dialog).getByRole("button", { name: TURN_ON }));
+    await screen.findByText("On, but the scan did not start.");
+
+    backend.scan = RUNNING;
+    await reread();
+    expect(await screen.findByText(/^Scanning since /)).toBeInTheDocument();
+    expect(screen.queryByText("On, but the scan did not start.")).toBeNull();
+
+    backend.scan = { ...makeLastScan(), started_at: RUNNING.started_at ?? null };
+    await reread();
+    expect(await screen.findByText(/^Last scan /)).toBeInTheDocument();
+    expect(screen.queryByText("On, but the scan did not start.")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps the list open with the reason when the switch could not be stored", async () => {
