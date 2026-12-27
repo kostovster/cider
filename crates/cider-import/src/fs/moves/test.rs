@@ -13,7 +13,9 @@ use crate::fs::test::{outside_path, roots, write};
 use crate::fs::{FileOpError, identity};
 use crate::music::tags::{SongTags, SourceRelease, TitleTags};
 
-use super::{Move, StagedMoves, Standing, commit_replacements, discard_replacements, stage_moves};
+use super::{
+    Move, StagedMoves, Standing, commit_replacements, discard_replacements, seen, stage_moves,
+};
 
 #[tokio::test]
 async fn a_move_lands_a_hardlink_of_its_source_inside_the_root() {
@@ -224,21 +226,15 @@ async fn a_song_renamed_in_place_takes_its_tags_owner_and_mode_with_it() {
     audio_fixtures::write_flac_blocking(&song, "Old Folder Name");
     fs::set_permissions(&song, fs::Permissions::from_mode(0o640)).expect("mode");
     let before = fs::metadata(&song).expect("stat");
-    let retag = |held| {
-        vec![
-            Move::new(song.clone(), song.clone())
-                .retagged(title_tags("Album"))
-                .replacing(held),
-        ]
-    };
-    let held = identity(&song).await.expect("stat").expect("the song");
+    let retag = |held| vec![Move::in_place(song.clone(), held).retagged(title_tags("Album"))];
+    let held = seen(&song).await.expect("stat").expect("the song");
 
     let pending = stage_moves(roots(&[&root]), retag(held))
         .await
         .expect("the song stages");
     let written = pending.len();
     commit_replacements(pending).await.expect("the song lands");
-    let held = identity(&song).await.expect("stat").expect("the song");
+    let held = seen(&song).await.expect("stat").expect("the song");
     let second = stage_moves(roots(&[&root]), retag(held))
         .await
         .expect("nothing differs");

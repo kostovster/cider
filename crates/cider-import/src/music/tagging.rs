@@ -14,11 +14,10 @@ use cider_storage::{NamedFile, NamesMark, Storage};
 use sha2::{Digest as _, Sha256};
 
 use crate::error::ImportError;
-use crate::fs::moves::{self, Move};
+use crate::fs::moves::{self, Move, Seen};
 use crate::fs::{self, FileOpError};
 use crate::{AdoptionLock, place};
 
-use super::parse;
 use super::settling::{Naming, TitlePlacement};
 use super::tags::{RetagError, SourceRelease, TitleTags};
 
@@ -62,7 +61,8 @@ pub enum Ended {
     DiskFull,
 }
 
-/// What one turn did with songs of one album, recorded by now.
+/// What one turn did with songs of one album. Their sizes and marks are on
+/// record by now, but for songs whose folder the disk did not keep for good.
 #[derive(Debug)]
 pub struct Turn {
     pub album: Album,
@@ -75,8 +75,8 @@ pub struct Song {
     pub outcome: Outcome,
 }
 
-/// What became of one song; it is as it was unless `Written`, or `written` in
-/// `NamesAnother`.
+/// What became of one song. It is as it was, but when it was `Written`, or
+/// `written` in `NamesAnother`.
 #[derive(Debug)]
 pub enum Outcome {
     /// It carries the names now and is `bytes` long.
@@ -294,7 +294,7 @@ impl<'run> Run<'run> {
                 continue;
             };
             let names = placement.tags(&Naming::of_the_track(Path::new(&file.path), track, None));
-            let mark = mark(&names, track);
+            let mark = mark(&names, track, placement.tracks());
             if marks.get(&file.id) == Some(&mark) {
                 continue;
             }
@@ -322,83 +322,70 @@ impl<'run> Run<'run> {
             outcome,
             bytes,
         };
-        let (names, bytes) = match self.names_of(song, placement).await {
-            Ok(Some(read)) => read,
+        let seen = match moves::seen(path).await {
+            Ok(Some(seen)) => seen,
             Ok(None) => return look(Outcome::NoPlainFile, Some(song.file.size_bytes)),
             Err(err) => return look(Outcome::Failed(err), None),
         };
-        let written = self.write(path, &names.wanted).await;
-        match (written, names.of_another) {
+        let held = seen.size_bytes();
+        let refused = |err: FileOpError| match err {
+            FileOpError::Retag { source, .. } if source.is_of_the_file() => {
+                look(Outcome::Unwritable(source), Some(held))
+            }
+            err => look(Outcome::Failed(err), None),
+        };
+        let tags = match moves::tags_of(path, &seen).await {
+            Ok(tags) => tags,
+            Err(err) => return refused(err),
+        };
+        let wanted = placement.tags(&Naming::new(path, &song.track, &tags));
+        let of_another = tags.title.filter(|_title| wanted.song.is_none());
+        match (self.write(path, seen, wanted).await, of_another) {
             (Ok(written), Some(title)) => look(
                 Outcome::NamesAnother { title, written },
-                written.or(Some(bytes)),
+                written.or(Some(held)),
             ),
             (Ok(Some(written)), None) => look(Outcome::Written { bytes: written }, Some(written)),
-            (Ok(None), None) => look(Outcome::AlreadyRight, Some(bytes)),
-            (Err(FileOpError::Retag { source, .. }), _) if source.is_of_the_file() => {
-                look(Outcome::Unwritable(source), Some(bytes))
-            }
-            (Err(err), _) => look(Outcome::Failed(err), None),
+            (Ok(None), None) => look(Outcome::AlreadyRight, Some(held)),
+            (Err(err), _) => refused(err),
         }
-    }
-
-    // What the song takes and how long it is; `None` when it is no plain file.
-    async fn names_of(
-        &self,
-        song: &DueSong,
-        placement: &TitlePlacement<'_>,
-    ) -> Result<Option<(Names, u64)>, FileOpError> {
-        let path = Path::new(&song.file.path);
-        if fs::identity(path)
-            .await?
-            .is_some_and(|standing| !standing.is_regular_file())
-        {
-            return Ok(None);
-        }
-        let facts = parse::read_tags_and_size(path).await?;
-        let bytes = facts.size_bytes.ok_or_else(|| {
-            FileOpError::from_io(path, std::io::Error::from(std::io::ErrorKind::NotFound))
-        })?;
-        let wanted = placement.tags(&Naming::new(path, &song.track, &facts.tags));
-        let of_another = facts.tags.title.filter(|_title| wanted.song.is_none());
-        Ok(Some((Names { wanted, of_another }, bytes)))
     }
 
     // How long the song is once it took `wanted`; `None` when it carried them.
-    async fn write(&self, path: &Path, wanted: &TitleTags) -> Result<Option<u64>, FileOpError> {
-        let Some(standing) = fs::identity(path).await? else {
-            return Ok(None);
-        };
-        let renamed = Move::new(path.to_path_buf(), path.to_path_buf())
-            .retagged(wanted.clone())
-            .replacing(standing);
-        let staged = moves::stage_moves(self.folders.usable.to_vec(), vec![renamed]).await?;
+    async fn write(
+        &self,
+        path: &Path,
+        seen: Seen,
+        wanted: TitleTags,
+    ) -> Result<Option<u64>, FileOpError> {
+        let named = Move::in_place(path.to_path_buf(), seen).retagged(wanted);
+        let staged = moves::stage_moves(self.folders.usable.to_vec(), vec![named]).await?;
         let written = staged.first().map(moves::PendingReplacement::size_bytes);
         moves::commit_replacements(staged).await.map(|()| written)
     }
 
-    // A song whose folder did not reach the disk for good is looked at again;
-    // `true` when the disk had no space for that.
+    // The row of a song whose folder did not reach the disk for good stays, so
+    // it is looked at again; `true` when the disk had no space for that.
     async fn record(&self, looks: &mut [Look<'_>]) -> Result<bool, ImportError> {
         let mut full = false;
         let folders: BTreeSet<PathBuf> = looks
             .iter()
             .filter(|look| look.outcome.written().is_some())
-            .filter_map(|look| Path::new(&look.song.file.path).parent())
+            .filter_map(|look| look.folder())
             .map(Path::to_path_buf)
             .collect();
         for folder in folders {
             if let Err(err) = fs::links::sync_folder(folder.clone()).await {
+                tracing::warn!(
+                    folder = %folder.display(),
+                    error = %err,
+                    cause = err.source(),
+                    "the disk did not keep a folder's named songs for good; the next run looks at them again",
+                );
                 full |= matches!(err, FileOpError::NoSpace { .. });
-                let reason = err.to_string();
                 for look in looks.iter_mut().filter(|look| {
-                    look.outcome.written().is_some()
-                        && Path::new(&look.song.file.path).parent() == Some(&folder)
+                    look.outcome.written().is_some() && look.folder() == Some(&folder)
                 }) {
-                    look.outcome = Outcome::Failed(FileOpError::Io {
-                        path: folder.display().to_string(),
-                        source: std::io::Error::other(reason.clone()),
-                    });
                     look.bytes = None;
                 }
             }
@@ -420,12 +407,6 @@ impl<'run> Run<'run> {
     }
 }
 
-struct Names {
-    wanted: TitleTags,
-    // The title that names another song of the album.
-    of_another: Option<String>,
-}
-
 #[derive(Default)]
 struct Due {
     songs: Vec<DueSong>,
@@ -441,11 +422,15 @@ struct DueSong {
 struct Look<'song> {
     song: &'song DueSong,
     outcome: Outcome,
-    // How long the song is now; `None` for one whose record stays as it is.
+    // How long the song is now; `None` for one whose row stays as it is.
     bytes: Option<u64>,
 }
 
 impl Look<'_> {
+    fn folder(&self) -> Option<&Path> {
+        Path::new(&self.song.file.path).parent()
+    }
+
     fn log(&self, album_id: i64) {
         let path = &self.song.file.path;
         match &self.outcome {
@@ -489,7 +474,7 @@ fn first_songs(songs: &[DueSong]) -> &[DueSong] {
         .iter()
         .take(SONGS_A_TURN)
         .take_while(|song| {
-            bytes = bytes.saturating_add(song.file.size_bytes);
+            bytes = bytes.strict_add(song.file.size_bytes);
             bytes <= BYTES_A_TURN
         })
         .count();
@@ -497,8 +482,9 @@ fn first_songs(songs: &[DueSong]) -> &[DueSong] {
 }
 
 // Everything on record that a song's names, or what of them it takes, depend
-// on; a total is none of it, since it is no reason to write.
-fn mark(names: &TitleTags, track: &Track) -> NamesMark {
+// on, the titles of its album's other tracks with it, one of which it can name;
+// a total is none of it, since it is no reason to write.
+fn mark(names: &TitleTags, track: &Track, tracks: &[Track]) -> NamesMark {
     let TitleTags {
         album,
         album_artist,
@@ -531,6 +517,15 @@ fn mark(names: &TitleTags, track: &Track) -> NamesMark {
         .map(i64::to_le_bytes)
         .as_ref()
         .map(|length| &length[..]));
+    let mut others: Vec<&str> = tracks
+        .iter()
+        .filter(|other| other.id != track.id)
+        .map(|other| other.title.as_str())
+        .collect();
+    others.sort_unstable();
+    for title in others {
+        add(Some(title.as_bytes()));
+    }
     NamesMark::new(digest.finalize().into())
 }
 

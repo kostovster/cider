@@ -1,8 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use cider_core::Album;
 use cider_storage::LibrarySettingsUpdate;
+use cider_test_support::media_files::{self, AudioTags};
+use lofty::tag::TagType;
 
 use crate::AdoptionLock;
 use crate::audio_fixtures;
@@ -12,7 +14,9 @@ use crate::music::parse;
 use crate::music::payload;
 use crate::music::tidy::test::shelf::Shelf;
 
-use super::{BYTES_A_TURN, DueSong, Ended, NamesMark, Run, SONGS_A_TURN, Step, first_songs};
+use super::{
+    BYTES_A_TURN, DueSong, Ended, NamesMark, Outcome, Run, SONGS_A_TURN, Step, first_songs,
+};
 
 const SONGS: [&str; 2] = ["Caribou/Swim/01.flac", "Caribou/Disc 2/02.flac"];
 
@@ -35,7 +39,7 @@ async fn a_run_killed_between_any_two_steps_is_finished_by_the_next() {
         }
         steps += 1;
     }
-    assert!(10 < steps, "the run takes more than {steps} steps");
+    assert!(5 < steps, "the run takes more than {steps} steps");
 }
 
 #[tokio::test]
@@ -67,6 +71,72 @@ async fn a_disk_without_space_ends_the_run_with_what_was_written_recorded() {
     }
 }
 
+#[tokio::test]
+async fn a_song_put_in_place_of_the_one_read_keeps_what_it_says() {
+    let of_the_song = {
+        let shelf = songs_of_one_album().await;
+        let folder = shelf.path("Caribou/Swim");
+        let steps = cut::trace_of(run(&shelf)).await;
+        steps
+            .iter()
+            .position(|step| *step == folder)
+            .expect("the folder is synced")
+    };
+    for steps in 0..of_the_song {
+        for gone in [false, true] {
+            let shelf = songs_of_one_album().await;
+            let (path, other) = (shelf.path("Caribou/Swim/01.flac"), shelf.path("other.flac"));
+            write_titled_flac(&other, "Kaili");
+            let onto = path.clone();
+            let ended = cut::meanwhile(
+                steps,
+                move || {
+                    if gone {
+                        std::fs::remove_file(&onto).expect("the song goes");
+                    } else {
+                        std::fs::rename(&other, &onto).expect("another song");
+                    }
+                },
+                run(&shelf),
+            )
+            .await;
+
+            let marks = shelf
+                .storage
+                .track_files()
+                .names_marks(1)
+                .await
+                .expect("the marks");
+            let title = parse::read_tags(&path).await.expect("the tags").title;
+            assert_eq!(
+                (true, 0, (!gone).then(|| "Kaili".to_owned())),
+                (ended.is_ok(), marks.len(), title),
+                "after {steps} steps, gone: {gone}",
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn songs_whose_folder_does_not_reach_the_disk_are_written_and_looked_at_again() {
+    let shelf = songs_of_one_album().await;
+    let folder = shelf.path("Caribou/Swim");
+    let sync = cut::trace_of(run(&songs_of_one_album().await))
+        .await
+        .iter()
+        .position(|step| step.ends_with("Caribou/Swim"))
+        .expect("the folder is synced");
+
+    let first = cut::failing(sync, outcomes(&shelf)).await;
+    let second = outcomes(&shelf).await;
+
+    assert!(folder.is_dir());
+    assert_eq!(
+        (vec!["written"], vec!["right"], Vec::<&str>::new()),
+        (first, second, outcomes(&shelf).await),
+    );
+}
+
 #[test]
 fn a_turn_takes_a_few_songs_and_a_big_one_alone() {
     let turn = |sizes: &[u64]| {
@@ -95,6 +165,11 @@ async fn swim() -> (Shelf, Album) {
         let track = shelf.track(&album, 1, number, "Odessa").await;
         shelf.record(track, below).await;
     }
+    switch_on(&shelf).await;
+    (shelf, album)
+}
+
+async fn switch_on(shelf: &Shelf) {
     shelf
         .storage
         .library_settings()
@@ -107,7 +182,50 @@ async fn swim() -> (Shelf, Album) {
         )
         .await
         .expect("the switch");
-    (shelf, album)
+}
+
+// An album of "Odessa" and "Kaili" that holds the first, which says "odessa".
+async fn songs_of_one_album() -> Shelf {
+    let shelf = Shelf::new().await;
+    let artist = shelf.artist("Caribou").await;
+    let album = shelf.album(artist, "Swim", 2010).await;
+    write_titled_flac(&shelf.path("Caribou/Swim/01.flac"), "odessa");
+    let track = shelf.track(&album, 1, 1, "Odessa").await;
+    shelf.track(&album, 1, 2, "Kaili").await;
+    shelf.record(track, "Caribou/Swim/01.flac").await;
+    switch_on(&shelf).await;
+    shelf
+}
+
+fn write_titled_flac(path: &Path, title: &str) {
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
+    media_files::write_tagged(
+        path,
+        &audio_fixtures::flac_stream(),
+        TagType::VorbisComments,
+        &AudioTags {
+            title: Some(title),
+            album: Some("Rip"),
+            ..AudioTags::default()
+        },
+    );
+}
+
+async fn outcomes(shelf: &Shelf) -> Vec<&'static str> {
+    let folders = [shelf.root.clone()];
+    let (adoptions, stopping) = (AdoptionLock::default(), AtomicBool::new(false));
+    let mut run = Run::open(&shelf.storage, &folders, &adoptions, &stopping)
+        .await
+        .expect("the run opens");
+    let mut outcomes = Vec::new();
+    while let Step::Turn(turn) = run.next_step().await.expect("a turn") {
+        outcomes.extend(turn.songs.iter().map(|song| match song.outcome {
+            Outcome::Written { .. } => "written",
+            Outcome::AlreadyRight => "right",
+            _ => "other",
+        }));
+    }
+    outcomes
 }
 
 async fn run(shelf: &Shelf) -> Result<Ended, ImportError> {

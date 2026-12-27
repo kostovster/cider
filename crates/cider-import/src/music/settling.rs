@@ -898,6 +898,7 @@ impl HeldMove {
 }
 
 /// What names a file in its album's folder and the tags it takes there.
+#[derive(Debug, Clone, Copy)]
 pub struct Naming<'file> {
     source: &'file Path,
     track: &'file Track,
@@ -1006,14 +1007,24 @@ impl<'unit> TitlePlacement<'unit> {
     }
 
     /// The tags `naming`'s file takes, when the content probe reads it as a
-    /// format the retag can write; `None` otherwise.
+    /// format the retag can write; `None` otherwise. What its own tags bear out
+    /// is judged by its content, whatever its name.
     ///
     /// # Errors
     /// [`ImportError`] when the file's format cannot be probed.
     pub async fn retag(&self, naming: &Naming<'_>) -> Result<Option<TitleTags>, ImportError> {
-        Ok(tags::retaggable(naming.source)
-            .await?
-            .then(|| self.tags(naming)))
+        if !tags::retaggable(naming.source).await? {
+            return Ok(None);
+        }
+        let read = match naming.earned {
+            Earned::ByItsTags(_) => tags::of_song(naming.source).await?,
+            Earned::All | Earned::Item { .. } => None,
+        };
+        let naming = Naming {
+            earned: read.as_ref().map_or(naming.earned, Earned::ByItsTags),
+            ..*naming
+        };
+        Ok(Some(self.tags(&naming)))
     }
 
     /// The naming scheme's file name for a copy of `track` in `extension`; on a
@@ -1039,6 +1050,10 @@ impl<'unit> TitlePlacement<'unit> {
 
     pub fn track(&self, id: i64) -> Option<&Track> {
         self.tracks.iter().find(|track| track.id == id)
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
     }
 
     /// Whether `track` is a compilation's and the artists MusicBrainz credits it
@@ -1075,14 +1090,14 @@ impl<'unit> TitlePlacement<'unit> {
                 title_as_written,
                 by_recording,
             } => (title_as_written, by_recording),
-            Earned::ByItsTags(tags) => {
-                let as_long = matching::length_matches(tags.duration, track) == Some(true);
-                match OwnTitle::of(tags, track, &self.tracks) {
-                    OwnTitle::AnotherSong => return None,
-                    OwnTitle::ThisSong => (true, as_long),
-                    OwnTitle::Unlike => (false, false),
-                }
-            }
+            Earned::ByItsTags(tags) => match OwnTitle::of(tags, track, &self.tracks) {
+                OwnTitle::AnotherSong => return None,
+                OwnTitle::ThisSong => (
+                    true,
+                    matching::length_matches(tags.duration, track) == Some(true),
+                ),
+                OwnTitle::Unlike => (false, false),
+            },
         };
         let highest = |numbers: &mut dyn Iterator<Item = u16>, fallback: u16| {
             numbers.max().unwrap_or(fallback)

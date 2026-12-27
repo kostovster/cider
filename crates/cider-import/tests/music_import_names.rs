@@ -332,3 +332,32 @@ async fn a_song_that_cannot_take_the_names_lands_as_it_came() {
         ),
     );
 }
+
+#[tokio::test]
+async fn a_song_under_another_format_s_name_is_judged_by_what_it_is_as_it_lands() {
+    let library = Library::radiohead(true).await;
+    let flac = library.brings_flac("Airbag.flac", 2);
+    std::fs::rename(&flac, library.brought("01.mp3")).expect("the wrong ending");
+
+    let outcomes = library.import(5_000).await;
+
+    let tagged = lofty::probe::Probe::open(library.landed(0).await)
+        .expect("the song opens")
+        .guess_file_type()
+        .expect("its type")
+        .read()
+        .expect("the song reads");
+    assert_eq!(
+        (vec!["imported"], Some("OK Computer"), Some("2")),
+        (
+            words(&outcomes),
+            tagged
+                .primary_tag()
+                .and_then(|tag| tag.get_string(ItemKey::AlbumTitle)),
+            tagged
+                .primary_tag()
+                .and_then(|tag| tag.get_string(ItemKey::TrackNumber)),
+        ),
+        "a song that names another one keeps its own number",
+    );
+}

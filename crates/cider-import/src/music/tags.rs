@@ -13,7 +13,8 @@ use lofty::file::FileType;
 use crate::fs::{self, FileOpError};
 
 use self::edit::Edit;
-use super::{parse, payload};
+use super::parse::{self, MusicTags};
+use super::payload;
 
 pub mod edit;
 mod head;
@@ -102,7 +103,15 @@ impl RetagError {
     pub fn is_of_the_file(&self) -> bool {
         match self {
             Self::Unsupported | Self::Layout(_) | Self::AudioChanged | Self::NamesUnread => true,
-            Self::Audio(err) => !matches!(err.kind(), ErrorKind::Io(_)),
+            // A song that ends too soon, or states a place before its start, is
+            // no failure of the disk.
+            Self::Audio(err) => match err.kind() {
+                ErrorKind::Io(err) => matches!(
+                    err.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput
+                ),
+                _ => true,
+            },
             Self::Read(_) | Self::Check(_) => false,
         }
     }
@@ -161,6 +170,27 @@ pub(crate) fn verify_names_blocking(
     } else {
         Err(RetagError::NamesUnread)
     }
+}
+
+// The tags of the song at `path`, of a format the retag can check, read as
+// `verify_names_blocking` reads them.
+pub(crate) fn song_tags_blocking(path: &Path) -> Result<MusicTags, RetagError> {
+    let file_type = payload::retaggable_type_blocking(path)?;
+    parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio)
+}
+
+// The tags of the song at `path`, told by its content; `None`, the cause
+// logged, for one whose format or tag does not read.
+pub(crate) async fn of_song(path: &Path) -> Result<Option<MusicTags>, FileOpError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        Ok(song_tags_blocking(&target)
+            .inspect_err(|err| {
+                tracing::debug!(path = %target.display(), error = %err, cause = ?err.source().map(ToString::to_string), "a song's tags could not be read by its content");
+            })
+            .ok())
+    })
+    .await
 }
 
 // Whether the content probe reads the file as a format the retag can check;

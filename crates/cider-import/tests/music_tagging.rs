@@ -270,12 +270,12 @@ async fn a_changed_name_makes_its_songs_due_again() {
 
     assert_eq!(
         (
-            vec!["02.flac right".to_owned()],
+            vec!["01.flac right".to_owned(), "02.flac right".to_owned()],
             vec!["01.flac written".to_owned(), "02.flac written".to_owned()],
         ),
         (one, both),
-        "a track's own name is looked at in its song alone, and a title the song does not say \
-         stays as it is",
+        "a track's title is looked at in every song of its album, since one can name it, and a \
+         title the song does not say stays as it is",
     );
 }
 
@@ -299,8 +299,51 @@ async fn a_song_that_names_another_takes_the_album_s_names_alone_at_every_run() 
 }
 
 #[tokio::test]
+async fn a_song_is_found_to_name_another_once_the_other_s_title_says_so() {
+    let library = Library::new(&["Airbag", "Lucky"]).await;
+    library.song(0, "Lucky (Live)").await;
+
+    let before = library.outcomes().await;
+    sqlx::query("UPDATE tracks SET title = 'Lucky (Live)' WHERE id = ?1")
+        .bind(library.tracks[1].id)
+        .execute(library.storage.pool().write())
+        .await
+        .expect("the other track's title changes");
+
+    assert_eq!(
+        (
+            vec!["01.flac written".to_owned()],
+            vec!["01.flac names Lucky (Live), written false".to_owned()],
+        ),
+        (before, library.outcomes().await),
+    );
+}
+
+#[tokio::test]
+async fn a_song_under_another_format_s_name_is_judged_by_what_it_is() {
+    let library = Library::new(&["Airbag", "Lucky"]).await;
+    let song = library.path(0).with_extension("mp3");
+    media_files::write_tagged_flac(
+        &library.path(0),
+        Some(LENGTH),
+        &AudioTags {
+            title: Some("Lucky"),
+            album: Some("Rip"),
+            ..AudioTags::default()
+        },
+    );
+    std::fs::rename(library.path(0), &song).expect("the wrong ending");
+    library.record(0, &song).await;
+
+    assert_eq!(
+        vec!["01.mp3 names Lucky, written true".to_owned()],
+        library.outcomes().await,
+    );
+}
+
+#[tokio::test]
 async fn a_song_that_cannot_take_the_names_is_looked_at_once_and_one_that_failed_again() {
-    let library = Library::new(&["Opus", "Broken", "Link", "Gone", "Lucky"]).await;
+    let library = Library::new(&["Opus", "Broken", "Link", "Gone", "Lucky", "Cut"]).await;
     let folder = library.path(0).parent().expect("a folder").to_path_buf();
     std::fs::create_dir_all(&folder).expect("mkdir");
     let songs = ["01.wav", "02.mp3", "03.flac", "04.flac"].map(|name| folder.join(name));
@@ -319,6 +362,9 @@ async fn a_song_that_cannot_take_the_names_is_looked_at_once_and_one_that_failed
         library.record(index, song).await;
     }
     library.song(4, "Lucky").await;
+    library.song(5, "Cut").await;
+    let whole = std::fs::read(library.path(5)).expect("bytes");
+    std::fs::write(library.path(5), &whole[..60]).expect("a song cut short");
     let before = [0, 1].map(|index: usize| std::fs::read(&songs[index]).expect("bytes"));
 
     let runs = [library.outcomes().await, library.outcomes().await];
@@ -333,6 +379,7 @@ async fn a_song_that_cannot_take_the_names_is_looked_at_once_and_one_that_failed
                     "03.flac no plain file".to_owned(),
                     "04.flac failed".to_owned(),
                     "05.flac written".to_owned(),
+                    "06.flac the file could not be read as audio".to_owned(),
                 ],
                 vec!["04.flac failed".to_owned()],
             ],
