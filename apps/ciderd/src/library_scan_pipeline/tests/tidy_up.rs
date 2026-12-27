@@ -1,4 +1,3 @@
-use cider_common::log_capture::LogCapture;
 use cider_core::QualityTier;
 use cider_storage::test_util::{self, Placement, at};
 use cider_storage::{LibrarySettingsUpdate, NewTrackFile};
@@ -362,7 +361,7 @@ async fn an_album_that_cannot_be_recorded_stays_and_the_others_are_tidied_up() {
 
 #[tokio::test]
 async fn a_count_that_cannot_be_stored_ends_the_step_and_the_moved_album_s_artist_is_told() {
-    let log = LogCapture::ciderd();
+    let log = crate::acquire::shared::test::capture();
     let shelf = Shelf::new(true).await;
     let artist = shelf.old_albums(2).await;
     fault::fail_updates(&shelf.shared.storage, "scan_run").await;
