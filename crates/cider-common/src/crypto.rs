@@ -202,10 +202,12 @@ mod tests {
     use std::fs;
     use std::io::ErrorKind;
     use std::path::Path;
+    use std::sync::Barrier;
+    use std::thread;
 
     use tempfile::TempDir;
 
-    use super::{CryptoError, Encryptor, KEY_FILE_NAME, KEY_LEN, NONCE_LEN, generate_key};
+    use super::{CryptoError, Encryptor, KEY_FILE_NAME, KEY_LEN, NONCE_LEN};
 
     const PLAINTEXT: &[u8] = b"qbittorrent-password: hunter2";
 
@@ -294,16 +296,52 @@ mod tests {
     }
 
     #[test]
-    fn a_key_another_start_wrote_meanwhile_is_the_one_in_use() {
+    fn starts_at_the_same_time_share_one_key() {
+        for _ in 0..20 {
+            let dir = TempDir::new().expect("tempdir");
+            let together = Barrier::new(4);
+            let start = || {
+                together.wait();
+                encryptor_in(dir.path())
+                    .encrypt(PLAINTEXT)
+                    .expect("encrypt")
+            };
+            let blobs = thread::scope(|scope| {
+                [(); 4]
+                    .map(|()| scope.spawn(start))
+                    .map(|started| started.join().expect("a start"))
+            });
+
+            let next = Encryptor::load_existing(dir.path()).expect("the key they left");
+            for blob in &blobs {
+                assert_eq!(
+                    PLAINTEXT,
+                    next.decrypt(blob)
+                        .expect("the next start reads what each of them stored")
+                        .as_slice(),
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_linked_to_a_place_that_is_gone_is_an_error_and_keeps_its_link() {
         let dir = TempDir::new().expect("tempdir");
         let key_path = dir.path().join(KEY_FILE_NAME);
-        let theirs = [7_u8; KEY_LEN];
-        fs::write(&key_path, theirs).expect("another start's key");
+        let place = dir.path().join("not-mounted/key");
+        std::os::unix::fs::symlink(&place, &key_path).expect("a link");
 
-        let key = generate_key(&key_path).expect("their key reads");
+        let loaded = Encryptor::load(dir.path()).err();
 
-        assert_eq!(theirs, *key);
-        assert_eq!(theirs.to_vec(), fs::read(&key_path).expect("the key file"));
+        assert!(
+            matches!(
+                &loaded,
+                Some(CryptoError::KeyIo { source, .. }) if source.kind() == ErrorKind::NotFound
+            ),
+            "the key's place is not there: {loaded:?}",
+        );
+        assert_eq!(place, fs::read_link(&key_path).expect("the link stays"));
     }
 
     #[test]
