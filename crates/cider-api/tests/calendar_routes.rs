@@ -12,7 +12,9 @@ use cider_api::series_routes::test_fake::FakeSeriesLibrary;
 use cider_api::test_util::{bearer, seed_admin_key};
 use cider_api::{ClientQueue, EventHub, RouterDeps, build_router};
 use cider_common::rfc3339;
-use cider_core::{Episode, EpisodeHistoryKind, GrabTargetKind, Series, SeriesStatus, TvdbId};
+use cider_core::{
+    Episode, EpisodeHistoryKind, GrabTargetKind, PartialDate, Series, SeriesStatus, TvdbId,
+};
 use cider_search::{QueueItemView, QueueStateView};
 use cider_storage::test_util::{self, Placement, TestStorage, storage};
 use cider_storage::{GrabTarget, NewEpisode, NewEpisodeHistory, NewGrab, NewTrack, Storage};
@@ -852,6 +854,55 @@ async fn the_calendar_lists_an_albums_release() {
         })),
         body.as_array().expect("items").get(1),
         "the album's release follows the episode: {body}",
+    );
+    harness.close().await;
+}
+
+#[tokio::test]
+async fn an_album_stands_on_the_day_it_comes_out_and_not_on_new_years_day() {
+    let harness = harness(Vec::new()).await;
+    let its_day = PartialDate::parse("2027-01-08")
+        .expect("a date")
+        .first_day();
+    seed_album_releasing_on(&harness.storage, its_day).await;
+    let (_status, minted) = harness
+        .send("POST", "/api/calendar/tokens", Some(serde_json::json!({})))
+        .await;
+    let token = minted["token"].as_str().expect("token").to_owned();
+
+    let mut days = Vec::new();
+    for window in [
+        "start=2027-01-01T00:00:00Z&end=2027-01-02T00:00:00Z",
+        "start=2027-01-08T00:00:00Z&end=2027-01-09T00:00:00Z",
+    ] {
+        let (_status, body) = harness
+            .send("GET", &format!("/api/calendar?{window}"), None)
+            .await;
+        let (_status, _ct, doc) = harness.fetch_ics(&format!("?token={token}&{window}")).await;
+        let served: Vec<Value> = body
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["date"].clone())
+            .collect();
+        let fed: Vec<String> = events(&doc)
+            .into_iter()
+            .flatten()
+            .filter(|line| line.starts_with("DTSTART"))
+            .collect();
+        days.push((served, fed));
+    }
+
+    assert_eq!(
+        vec![
+            (Vec::new(), Vec::new()),
+            (
+                vec![serde_json::json!("2027-01-08T00:00:00+00:00")],
+                vec!["DTSTART;VALUE=DATE:20270108".to_owned()],
+            ),
+        ],
+        days,
+        "New Year's Day lists nothing, and its own day lists the album, in the page and the feed",
     );
     harness.close().await;
 }

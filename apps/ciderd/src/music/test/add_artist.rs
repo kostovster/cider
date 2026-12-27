@@ -592,6 +592,68 @@ async fn add_brings_every_release_group_of_a_paged_browse() {
     storage.close().await;
 }
 
+#[tokio::test]
+async fn an_added_artists_albums_are_dated_the_first_day_they_can_have_come_out() {
+    let listed = [
+        ("2027-01-08", Some("2027-01-08")),
+        ("2009-07", Some("2009-07-01")),
+        ("2001", Some("2001-01-01")),
+        ("????", None),
+        ("2001-13-40", None),
+        ("0000", None),
+        ("", None),
+    ];
+    let groups: Vec<serde_json::Value> = listed
+        .iter()
+        .zip(0..)
+        .map(|((date, _), number)| {
+            json!({
+                "id": format!("00000000-0000-0000-0000-0000000000d{number}"),
+                "title": date,
+                "first-release-date": date,
+            })
+        })
+        .collect();
+    let musicbrainz = musicbrainz_artist().await;
+    mount_first_release_group_page(
+        &musicbrainz,
+        wiremock::ResponseTemplate::new(200).set_body_json(
+            json!({ "release-group-count": groups.len(), "release-groups": groups }),
+        ),
+    )
+    .await;
+    let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+    let profile_id = standard_profile(&storage).await;
+    let (collaborators, request) =
+        musicbrainz_add_request(&storage, &musicbrainz, root_id, quality_id, profile_id);
+
+    let artist = collaborators
+        .add(&request, at(5_000))
+        .await
+        .expect("the artist is added");
+
+    let stored: BTreeMap<String, Option<Timestamp>> = albums_of(&storage, artist.id)
+        .await
+        .into_iter()
+        .map(|album| (album.title, album.released_at))
+        .collect();
+    let first_days = listed.map(|(date, first_day)| {
+        let first_day = first_day.map(|day| {
+            format!("{day}T00:00:00Z")
+                .parse()
+                .expect("the day's first instant")
+        });
+        (date.to_owned(), first_day)
+    });
+    assert_eq!(
+        BTreeMap::from(first_days),
+        stored,
+        "the day where MusicBrainz knows it, the first of the month or of the year where it \
+             knows no more, and none for what is no date",
+    );
+    storage.close().await;
+}
+
 // An artist listing more release groups than cider adds is refused whole:
 // the add fails with the listed count and the bound, and leaves no artist
 // (and so no album) behind.
