@@ -3,10 +3,11 @@
 -- A move of an album's files links each under its new name, records it there and
 -- only then removes the old name. `left_names` holds each old name from that
 -- record on until it is gone, so what a stopped move left is read here and
--- never guessed: `name` is the old name, `stands` the one that keeps the file,
--- and `equal_copy` is 1 where the two are two files of the same bytes and 0
--- where they are two names of one file. Both are the bytes of a path, since a
--- file name need not be text.
+-- never guessed: `name` is the old name, `stands` the one that keeps the file.
+-- `equal_copy` is 0 where the file moved, so the two must be names of one file,
+-- and 1 where a file of the same bytes had the new name already, so the two may
+-- be two files or, where that one was a link of it, names of one. Both names
+-- are the bytes of a path, since a file name need not be text.
 --
 -- No row changes, and the table starts empty: a move an earlier version was
 -- stopped in left old names nothing tells from files put there since, and they

@@ -14,7 +14,8 @@ use crate::pool::Pool;
 pub enum LeftBy {
     /// Its file moved: the two are names of one file.
     Move,
-    /// Its file was a copy: the two are files holding the same bytes.
+    /// Its file's equal stood already: the two hold the same bytes, as two files
+    /// or as names of one.
     Copy,
 }
 
