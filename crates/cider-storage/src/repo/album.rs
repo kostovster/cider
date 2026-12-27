@@ -19,11 +19,13 @@ use super::title_delete::{self, DeletedTitle, LeftDownloads};
 use crate::error::StorageError;
 use crate::pool::Pool;
 
+pub use self::genres::DueGenres;
 pub use self::holdings::{
     AlbumCounts, AlbumFileAggregate, AlbumTrackFacets, ShelfTotals, StudioMonitoring,
 };
 pub use self::release_group::{AlbumMerge, HoldingAlbum, OneWorkPair};
 
+mod genres;
 mod holdings;
 mod release_group;
 

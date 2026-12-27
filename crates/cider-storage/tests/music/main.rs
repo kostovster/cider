@@ -5,6 +5,7 @@ mod albums;
 mod artists;
 mod common;
 mod deletes;
+mod genres;
 mod item_grabs;
 mod left_names;
 mod merges;

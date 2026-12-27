@@ -129,7 +129,7 @@ pub use activity_event::{
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
-    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair,
+    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, DueGenres, HoldingAlbum, NewAlbum, OneWorkPair,
     ShelfTotals, StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
