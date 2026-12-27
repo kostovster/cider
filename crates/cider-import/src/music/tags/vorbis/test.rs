@@ -165,6 +165,26 @@ fn a_total_that_differs_alone_is_no_reason_to_write() {
 }
 
 #[test]
+fn of_two_dates_of_the_year_the_longer_one_stays() {
+    let song = flac(&[comments(
+        b"a vendor",
+        &[b"DATE=2003", b"DATE=2003-05-06", b"DATE=2011-01-02-03"],
+    )]);
+
+    let written = named(&song, FileType::Flac, &title_tags())
+        .expect("the names are written")
+        .expect("the song differed");
+
+    assert_eq!(
+        vec!["DATE=2003-05-06".to_owned()],
+        entries(&written)
+            .into_iter()
+            .filter(|entry| entry.starts_with("DATE="))
+            .collect::<Vec<String>>(),
+    );
+}
+
+#[test]
 fn a_recording_id_is_filled_in_and_never_replaced() {
     let wanted = TitleTags {
         song: Some(SongTags {

@@ -237,9 +237,12 @@ impl<'tags> Write<'tags> {
         year.zip(H::native(ItemKey::RecordingDate))
             .is_some_and(|(year, key)| {
                 let dates = head.values(key);
+                // The longer of two says more; of two alike the first stays.
                 let date = dates
                     .iter()
-                    .find(|date| date.starts_with(&year))
+                    .rev()
+                    .filter(|date| date.starts_with(&year))
+                    .max_by_key(|date| date.len())
                     .unwrap_or(&year);
                 let differs = dates != [date.as_str()];
                 if differs {
