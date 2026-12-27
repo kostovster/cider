@@ -65,12 +65,12 @@ impl AlbumRepo<'_> {
 
     /// The albums holding files whose genres were never picked, or were picked
     /// over other files or other votes than they have now: at most `limit`, by
-    /// id, those after `after` alone.
+    /// id from the one after `past` on, then from the first.
     ///
     /// # Errors
     /// [`StorageError::Json`] or [`StorageError::MalformedData`] on a decode
     /// failure, or [`StorageError::Query`] on a query failure.
-    pub async fn genres_due(&self, after: i64, limit: u32) -> Result<Vec<DueGenres>, StorageError> {
+    pub async fn genres_due(&self, past: i64, limit: u32) -> Result<Vec<DueGenres>, StorageError> {
         // A new or replaced file is a row of its own, imported when it came, so
         // the rows' number, ids and newest import tell one set of files from
         // another; a file that only moved keeps its row.
@@ -79,7 +79,6 @@ impl AlbumRepo<'_> {
                    SELECT t.album_id AS album_id,
                           count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files
                      FROM track_files f JOIN tracks t ON t.id = f.track_id
-                    WHERE t.album_id > ?1
                     GROUP BY t.album_id
                )
                SELECT a.id AS "album_id!: i64", a.artist_id AS "artist_id!: i64",
@@ -90,9 +89,9 @@ impl AlbumRepo<'_> {
                  JOIN albums a ON a.id = held.album_id
                  JOIN artists r ON r.id = a.artist_id
                 WHERE a.genres_picked_over IS NOT held.files || ' ' || COALESCE(a.genre_votes, '')
-                ORDER BY a.id
+                ORDER BY a.id <= ?1, a.id
                 LIMIT ?2"#,
-            after,
+            past,
             limit,
         )
         .fetch_all(self.pool.read())

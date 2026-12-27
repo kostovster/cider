@@ -176,7 +176,7 @@ async fn an_albums_genres_are_due_until_picked_and_again_once_its_files_or_votes
 }
 
 #[tokio::test]
-async fn the_albums_due_go_on_after_an_album_and_stop_at_the_limit() {
+async fn the_albums_due_go_on_past_an_album_and_come_round_to_the_first() {
     let TestStorage { storage, dir: _dir } = storage().await;
     let fixtures = artist_fixtures(&storage).await;
     let artist = add_artist(&storage, fixtures, ARTIST_MB, "Hot Chip").await;
@@ -188,12 +188,19 @@ async fn the_albums_due_go_on_after_an_album_and_stop_at_the_limit() {
     }
 
     let mut read = Vec::new();
-    for after in [0, ids[0], ids[2]] {
-        let due = storage.albums().genres_due(after, 1).await.expect("due");
+    for past in [0, ids[0], ids[2]] {
+        let due = storage.albums().genres_due(past, 2).await.expect("due");
         read.push(due.iter().map(|album| album.album_id).collect::<Vec<_>>());
     }
 
-    assert_eq!(vec![vec![ids[0]], vec![ids[1]], vec![]], read);
+    assert_eq!(
+        vec![
+            vec![ids[0], ids[1]],
+            vec![ids[1], ids[2]],
+            vec![ids[0], ids[1]],
+        ],
+        read
+    );
 }
 
 #[tokio::test]
