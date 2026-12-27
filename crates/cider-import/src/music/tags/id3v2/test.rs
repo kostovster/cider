@@ -11,7 +11,7 @@ const OTHER: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const PICTURE: &[u8] = b"\0image/jpeg\0\x03front\0\xFF\xD8 a cover \xFF\0\xE0";
 
 #[test]
-fn a_frame_takes_the_place_of_its_first_and_every_other_frame_stays() {
+fn the_names_come_first_and_every_other_frame_stays_in_its_order() {
     let song = tagged(&[Tag::new(4)
         .frame("TIT2", b"\x03Own Title")
         .frame("TPE2", b"\x01\xFF\xFEO\0l\0d\0")
@@ -37,17 +37,17 @@ fn a_frame_takes_the_place_of_its_first_and_every_other_frame_stays() {
     let expected = tagged(&[Tag::new(4)
         .frame("TIT2", b"\x03Own Title")
         .frame("TPE2", b"\x03Blu Mar Ten")
+        .frame("TRCK", b"\x032/12")
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TXXX", &group)
+        .frame("TDRC", b"\x032003")
+        .frame("TPOS", b"\x031/1")
         .frame("APIC", PICTURE)
         .frame("COMM", b"\x03\0\0\0d\0a comment without a language")
         .frame("TXXX", b"\x03REPLAYGAIN_TRACK_GAIN\0-7.5 dB")
         .frame("TXXX", b"\x03replaygain_track_gain\0-7.6 dB")
         .frame("TXXX", b"\x03TOTALTRACKS\x00012")
-        .frame("TRCK", b"\x032/12")
         .frame("UFID", b"http://other.example\0abc")
-        .frame("TALB", b"\x03The Six Million Names Of God")
-        .frame("TXXX", &group)
-        .frame("TDRC", b"\x032003")
-        .frame("TPOS", b"\x031/1")
         .filling(&song)]);
     assert_eq!(expected, written);
 }
@@ -85,11 +85,11 @@ fn the_older_versions_stay_and_take_utf_16_where_latin_1_does_not_fit() {
             .filling(&v2_3)]),
         tagged(&[Tag::new(2)
             .frame("TYE", b"\x002003")
-            .frame("PIC", b"\0JPG\x03\0a cover")
             .frame("TAL", b"\x01\xFF\xFE\x16\x04")
             .frame("TP2", b"\0Blu Mar Ten")
             .frame("TPA", b"\x001/1")
             .frame("TRK", b"\x002/12")
+            .frame("PIC", b"\0JPG\x03\0a cover")
             .filling(&v2_2)]),
     ];
     assert_eq!(expected, written);
@@ -119,9 +119,9 @@ fn a_tag_unsynchronised_as_a_whole_is_undone_and_its_extended_header_goes() {
     let written = names(&song, &album_only());
 
     let expected = tagged(&[Tag::new(3)
-        .frame("APIC", PICTURE)
         .frame("TALB", b"\0The Six Million Names Of God")
         .frame("TPE2", b"\0Blu Mar Ten")
+        .frame("APIC", PICTURE)
         .filling(&song)]);
     assert_eq!(expected, written);
 }
@@ -150,8 +150,8 @@ fn a_mark_for_every_frame_moves_to_each_and_cider_s_are_read_through_theirs() {
             grouped_and_unsynchronised,
             b"\x07\0\0\0\x1D\x03The Six Million Names Of God",
         )
-        .flagged("PRIV", [0, 0x02], b"x\0\xFF\0\xE0\xFF\0\0")
         .frame("TPE2", b"\x03Blu Mar Ten")
+        .flagged("PRIV", [0, 0x02], b"x\0\xFF\0\xE0\xFF\0\0")
         .filling(&song)]);
     assert_eq!(expected, written);
 }
@@ -208,10 +208,29 @@ fn a_tag_of_plain_frame_sizes_is_read_as_its_walk_ends() {
 
     let expected = tagged(&[Tag::new(4)
         .frame("TALB", b"\x03The Six Million Names Of God")
-        .frame("PRIV", &owned)
         .frame("TPE2", b"\x03Blu Mar Ten")
+        .frame("PRIV", &owned)
         .filling(&song)]);
     assert_eq!(expected, written);
+}
+
+#[test]
+fn a_reader_that_stops_at_a_frame_it_cannot_read_has_the_names_by_then() {
+    let group = [
+        b"\x03MusicBrainz Release Group Id\0",
+        RELEASE_GROUP.as_bytes(),
+    ]
+    .concat();
+    let comment_of_no_language = b"\0\0\0\0\0a comment";
+    let song = tagged(&[Tag::new(4)
+        .frame("COMM", comment_of_no_language)
+        .frame("TXXX", &group)
+        .padding(400)]);
+
+    assert!(
+        named(&song, FileType::Mpeg, &title_tags()).is_ok_and(|written| written.is_some()),
+        "the names read back through the other reader too",
+    );
 }
 
 #[test]
@@ -258,9 +277,9 @@ fn a_song_with_an_older_tag_alone_takes_its_own_title_and_artist_along() {
     let expected = [
         Tag::new(4)
             .frame("TIT2", b"\x03Own Title")
-            .frame("TPE1", b"\x03Camo & Krooked")
             .frame("TALB", b"\x03The Six Million Names Of God")
             .frame("TPE2", b"\x03Blu Mar Ten")
+            .frame("TPE1", b"\x03Camo & Krooked")
             .padding(1024)
             .bytes(),
         media_files::bare_mp3(),

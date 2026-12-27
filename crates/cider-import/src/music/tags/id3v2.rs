@@ -98,6 +98,18 @@ const OWN_IDS: [&str; 21] = [
     UNIQUE_FILE_ID,
     USER_TEXT,
 ];
+const NAMES: [ItemKey; 10] = [
+    ItemKey::TrackTitle,
+    ItemKey::AlbumTitle,
+    ItemKey::AlbumArtist,
+    ItemKey::DiscNumber,
+    ItemKey::TrackNumber,
+    ItemKey::RecordingDate,
+    ItemKey::MusicBrainzRecordingId,
+    ItemKey::MusicBrainzReleaseGroupId,
+    ItemKey::MusicBrainzReleaseId,
+    ItemKey::MusicBrainzReleaseArtistId,
+];
 const V2_2_USER_TEXT: &[u8] = b"TXX";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,11 +309,25 @@ impl Id3v2 {
         })
     }
 
+    // The frames that name the song, then the others, each in their order: a
+    // reader that stops at a frame it cannot read has the names by then.
+    fn names_first(&self) -> impl Iterator<Item = &Frame> {
+        let names = |frame: &&Frame| {
+            NAMES
+                .into_iter()
+                .filter_map(Self::native)
+                .filter_map(|key| self.field(key))
+                .any(|field| self.holds(frame, field))
+        };
+        let (named, others): (Vec<&Frame>, Vec<&Frame>) = self.frames.iter().partition(names);
+        named.into_iter().chain(others)
+    }
+
     // The tag in the `held` bytes it had, or with a little padding.
     fn pieces(&self, held: u64) -> Result<Vec<Piece>, RetagError> {
         let mut pieces = Vec::with_capacity(self.frames.len().strict_mul(2));
         let mut size = length(&self.tail);
-        for frame in &self.frames {
+        for frame in self.names_first() {
             let header = self.frame_header(frame).ok_or(TOO_LONG)?;
             let body = frame.body.len().ok_or(TOO_LONG)?;
             size = u64::try_from(header.len().strict_add(body))
