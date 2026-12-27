@@ -112,7 +112,9 @@ fn a_joined_tag_names_the_genres_its_parts_spell() {
         ("Electronic - Downtempo", vec!["electronic", "downtempo"]),
         (r"Funk\\Soul|Jazz", vec!["funk", "soul", "jazz"]),
         ("Techno, Rap & Banter, techno", vec!["techno"]),
+        ("Dance;Pop", vec!["dance", "pop"]),
         ("Drum & Bass", vec!["drum and bass"]),
+        ("Hip - Hop", vec!["hip hop"]),
         ("Lo-Fi", vec!["lo-fi"]),
         ("Other", vec![]),
     ] {

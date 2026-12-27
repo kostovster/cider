@@ -107,20 +107,17 @@ impl Genre {
         })
     }
 
-    /// The genres of cider's list a song's genre tag names, each once: the one
-    /// the whole text spells, else those its parts between separators spell.
+    /// The genres of cider's list a song's genre tag names, each once: `text`
+    /// is taken apart at `;`, `,`, `|` and slashes, and a part the list lacks at
+    /// its spaced dashes too.
     #[must_use]
     pub fn in_tag(text: &str) -> Vec<Self> {
-        Self::listed(text).map_or_else(
-            || {
-                distinct(
-                    text.split(SPACED_DASH)
-                        .flat_map(|part| part.split(TAG_SEPARATORS))
-                        .filter_map(Self::listed),
-                )
-            },
-            |whole| vec![whole],
-        )
+        distinct(text.split(TAG_SEPARATORS).flat_map(|part| {
+            Self::listed(part).map_or_else(
+                || part.split(SPACED_DASH).filter_map(Self::listed).collect(),
+                |whole| vec![whole],
+            )
+        }))
     }
 
     /// The name as MusicBrainz writes it, e.g. `uk garage`.
