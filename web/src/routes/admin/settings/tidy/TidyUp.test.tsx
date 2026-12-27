@@ -294,6 +294,29 @@ describe("turning it on", () => {
     expect(backend.log).toEqual(["read", 'PUT {"tidy_music_folders":true}']);
   });
 
+  it("then says on its row which library folders are left out, while it is on", async () => {
+    const user = userEvent.setup();
+    serveTidy({ layout: NOTHING_TO_CHANGE });
+    renderScan("phone");
+    await user.click(await theSwitch(false));
+
+    const notice = "On, but /music2 is left out, cider can't find it.";
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    await user.click(await theSwitch(true));
+    await theSwitch(false);
+    expect(screen.queryByText(notice)).toBeNull();
+  });
+
+  it("says nothing more when every folder is in place", async () => {
+    const user = userEvent.setup();
+    serveTidy({ layout: makeLibraryLayout({ folders: 0, songNames: 0, staying: 0 }) });
+    renderScan("phone");
+    await user.click(await theSwitch(false));
+
+    await theSwitch(true);
+    expect(screen.queryByText(/^On, but/)).toBeNull();
+  });
+
   it("keeps the words of the reading as it closes with nothing to change", async () => {
     holdClosing();
     const user = userEvent.setup();

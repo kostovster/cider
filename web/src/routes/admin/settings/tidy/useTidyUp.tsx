@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type LibrarySettingsView } from "@/lib/api";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
+import { leftOutWords } from "@/lib/tidy";
 import { invalidateLibrary } from "@/lib/ws";
 import { useAutosaveSwitch, type AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
 import type { useStartScan } from "@/hooks/useLibraryScan";
@@ -84,15 +85,29 @@ export function useTidyUp(scan: ReturnType<typeof useStartScan>): {
     }
   };
 
-  const saved: Pick<AutosaveSwitchState, "status" | "statusText"> = !turnOn.isSuccess
-    ? autosave
-    : scan.failed
-      ? { status: "error", statusText: "On, but the scan did not start." }
-      : { status: "idle", statusText: "" };
+  // With no album to change there was no list to say which library folders are left out.
+  const leftOut =
+    read.data?.albums === 0
+      ? read.data.left_out.folders
+          .map(({ path, reason }) => `${path} ${leftOutWords(reason)}`)
+          .join(", and ")
+      : "";
+  const settled = autosave.status === "idle" || autosave.status === "saved";
+  const saved = (): Pick<AutosaveSwitchState, "status" | "statusText"> => {
+    if (turnOn.isSuccess) {
+      return scan.failed
+        ? { status: "error", statusText: "On, but the scan did not start." }
+        : { status: "idle", statusText: "" };
+    }
+    return autosave.checked === true && settled && leftOut !== ""
+      ? { status: "error", statusText: `On, but ${leftOut}.` }
+      : autosave;
+  };
+  const { status, statusText } = saved();
   const state: AutosaveSwitchState = {
     ...autosave,
-    status: saved.status,
-    statusText: saved.statusText,
+    status,
+    statusText,
     onCheckedChange: handleChange,
   };
   const row = (

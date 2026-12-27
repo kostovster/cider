@@ -96,7 +96,7 @@ export function SettingsSwitchRow({ state, label, description, id }: SettingsSwi
               {description}
             </span>
           ) : null}
-          <SwitchSaveStatus state={state} className="min-h-4 text-xs" />
+          <SwitchSaveStatus state={state} className="min-h-4 text-xs wrap-anywhere" />
         </span>
         <span className="flex min-h-11 shrink-0 items-center sm:min-h-6">
           <Switch
