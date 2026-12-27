@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, HashSet};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use cider_core::{AlbumMetadata, DAY, MbId, MediaType, MetadataProfile, VARIOUS_ARTISTS_MBID};
+use cider_core::{
+    Album, AlbumMetadata, DAY, MbId, MediaType, MetadataProfile, PartialDate, VARIOUS_ARTISTS_MBID,
+};
 use cider_events::{LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_metadata::{MetadataError, MusicMetadataProviderCore};
 use cider_storage::{DueDiscography, Storage, StorageError};
@@ -18,13 +20,11 @@ const CHECKS_PER_TICK: u32 = 4;
 
 const RECHECK_DAYS: i32 = 7;
 
-/// Re-read the release groups of the artists whose check is a week old or
-/// never ran, whether or not any of their albums is monitored, a few per call,
-/// mark each of an artist's albums as listed or left out by what was read,
-/// store the release date it gives for one, and add each group the library
-/// neither holds nor had deleted as an album, telling `library` of each artist
-/// that gained an album or had one's date changed; nothing is removed. Various
-/// Artists is only stamped as checked.
+/// Re-read the release groups of a few artists whose check is a week old or
+/// never ran: each stored album is marked as listed or left out and takes the
+/// date the list gives, each group the library neither holds nor had deleted
+/// becomes an album, and `library` is told of each artist this changed. Nothing
+/// is removed; Various Artists is only stamped as checked.
 pub async fn recheck_due(
     storage: &Storage,
     provider: &dyn MusicMetadataProviderCore,
@@ -124,25 +124,66 @@ async fn note(
         .iter()
         .map(|album| album.mb_id.clone())
         .collect();
-    let dates: BTreeMap<MbId, Timestamp> = release_groups
+    let released: BTreeMap<MbId, PartialDate> = release_groups
         .iter()
-        .filter_map(|album| {
-            album
-                .first_release
-                .map(|released| (album.mb_id.clone(), released.first_day()))
-        })
+        .filter_map(|album| album.first_release.map(|date| (album.mb_id.clone(), date)))
+        .collect();
+    let first_days = released
+        .iter()
+        .map(|(mb_id, date)| (mb_id.clone(), date.first_day()))
         .collect();
     let albums = storage.albums();
+    let before = albums.by_artist(artist.id).await?;
     let marked = albums.note_discography(artist.id, &listed).await?;
-    let dated = albums.note_release_dates(artist.id, &dates).await?;
+    let dated = albums.note_release_dates(artist.id, &first_days).await?;
     if 0 < dated {
         tracing::info!(
             artist_id = artist.id,
             albums = dated,
             "music discography re-check stored other release dates",
         );
+        for change in year_changes(&before, &released) {
+            tracing::info!(
+                artist_id = artist.id,
+                album = change.title,
+                old_year = change.old,
+                new_year = change.new,
+                "music discography re-check changed an album's year",
+            );
+        }
     }
     Ok(Noted { marked, dated })
+}
+
+// An album's folder and tags carry its year, so each of these is named in the log.
+#[derive(Debug, PartialEq, Eq)]
+struct YearChange<'album> {
+    title: &'album str,
+    // `None` for an album that had no date.
+    old: Option<i32>,
+    new: i32,
+}
+
+fn year_changes<'album>(
+    stored: &'album [Album],
+    released: &BTreeMap<MbId, PartialDate>,
+) -> Vec<YearChange<'album>> {
+    stored
+        .iter()
+        .filter_map(|album| {
+            let new = released.get(album.mb_id.as_ref()?)?.year();
+            Some(YearChange {
+                title: &album.title,
+                old: album.released_at.map(year_of),
+                new: i32::from(new),
+            })
+        })
+        .filter(|change| change.old != Some(change.new))
+        .collect()
+}
+
+fn year_of(at: Timestamp) -> i32 {
+    i32::from(at.to_zoned(TimeZone::UTC).year())
 }
 
 async fn add_and_stamp(
@@ -234,7 +275,75 @@ fn monitored_on_arrival(
     album: &AlbumMetadata,
 ) -> bool {
     profile.is_some_and(|profile| profile.allowed_release_types.contains(&album.release_type))
-        && album.first_release.is_none_or(|released| {
-            i32::from(artist.added_at.to_zoned(TimeZone::UTC).year()) <= i32::from(released.year())
-        })
+        && album
+            .first_release
+            .is_none_or(|released| year_of(artist.added_at) <= i32::from(released.year()))
+}
+
+#[cfg(test)]
+mod test {
+    use std::collections::BTreeMap;
+
+    use cider_core::{Album, MbId, PartialDate, ReleaseType};
+
+    use super::{YearChange, year_changes};
+
+    const POSTPONED: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+    const REFINED: &str = "a1b2c3d4-0000-4000-8000-000000000002";
+    const UNDATED: &str = "a1b2c3d4-0000-4000-8000-000000000003";
+    const DATELESS: &str = "a1b2c3d4-0000-4000-8000-000000000004";
+
+    fn album(title: &str, mb_id: Option<&str>, released: Option<&str>) -> Album {
+        Album {
+            id: 1,
+            artist_id: 1,
+            mb_id: mb_id.map(mbid),
+            title: title.to_owned(),
+            release_type: ReleaseType::Album,
+            released_at: released
+                .and_then(PartialDate::parse)
+                .map(PartialDate::first_day),
+            monitored: true,
+            cover_art_url: None,
+        }
+    }
+
+    fn mbid(raw: &str) -> MbId {
+        MbId::try_from(raw).expect("mbid")
+    }
+
+    #[test]
+    fn a_year_changes_when_the_date_moves_to_another_or_is_the_first_known() {
+        let stored = [
+            album("postponed", Some(POSTPONED), Some("2026-12-18")),
+            album("its day known now", Some(REFINED), Some("2027")),
+            album("undated until now", Some(UNDATED), None),
+            album("listed with no date", Some(DATELESS), Some("2019")),
+            album("no release group", None, Some("2019")),
+        ];
+        let released = BTreeMap::from(
+            [
+                (POSTPONED, "2027-01-22"),
+                (REFINED, "2027-01-08"),
+                (UNDATED, "2009-07"),
+            ]
+            .map(|(mb_id, date)| (mbid(mb_id), PartialDate::parse(date).expect("a date"))),
+        );
+
+        assert_eq!(
+            vec![
+                YearChange {
+                    title: "postponed",
+                    old: Some(2026),
+                    new: 2027,
+                },
+                YearChange {
+                    title: "undated until now",
+                    old: None,
+                    new: 2009,
+                },
+            ],
+            year_changes(&stored, &released),
+        );
+    }
 }

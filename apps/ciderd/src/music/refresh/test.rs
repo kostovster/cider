@@ -1088,6 +1088,55 @@ async fn an_artists_old_or_unwanted_new_album_joins_the_library_unmonitored() {
     );
 }
 
+#[tokio::test]
+async fn an_album_from_earlier_in_the_year_its_artist_was_added_joins_monitored() {
+    const EARLIER_THAT_YEAR_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000e1";
+    const THE_YEAR_BEFORE_RG: &str = "a1b2c3d4-0000-4000-8000-0000000000e2";
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let placement = Placement::seed(&storage, "/music", music_quality_profile()).await;
+    let profile = storage
+        .metadata_profiles()
+        .default_profile()
+        .await
+        .expect("the default profile")
+        .id;
+    let artist_id = storage
+        .artists()
+        .create(&NewArtist {
+            mb_id: Some(mbid(ARTIST_MBID)),
+            added_at: day("2026-09-10"),
+            ..test_util::new_artist("Pink Floyd", placement, profile)
+        })
+        .await
+        .expect("artist")
+        .id;
+    let listed = |rg: &str, date: &str| AlbumMetadata {
+        mb_id: mbid(rg),
+        title: "An Album".to_owned(),
+        release_type: ReleaseType::Album,
+        first_release: PartialDate::parse(date),
+    };
+    let provider = FakeMusicMetadataProvider::new().with_release_groups(
+        &mbid(ARTIST_MBID),
+        vec![
+            listed(EARLIER_THAT_YEAR_RG, "2026-02-06"),
+            listed(THE_YEAR_BEFORE_RG, "2025-12-31"),
+        ],
+    );
+
+    super::discography::recheck_due(&storage, &provider, &NoopLibraryPublisher, MISSED_AT).await;
+
+    assert_eq!(
+        vec![
+            (Some(mbid(EARLIER_THAT_YEAR_RG)), true),
+            (Some(mbid(THE_YEAR_BEFORE_RG)), false),
+        ],
+        new_releases(&storage, artist_id).await,
+        "the year alone decides: an album seven months older than the artist's add is monitored, \
+             one of the year before is not",
+    );
+}
+
 // An artist MusicBrainz no longer knows is stamped checked with nothing
 // added, so it is not due again for a week.
 #[tokio::test]
