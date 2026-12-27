@@ -6131,6 +6131,16 @@ export interface components {
          * @enum {string}
          */
         NameMatchView: "exact" | "starts" | "words";
+        /** @description How far the scan's step that writes cider's names into the songs has got. */
+        NamingView: {
+            /**
+             * @description Songs the step is done with, those it had nothing to write into
+             *     included.
+             */
+            done: number;
+            /** @description Songs the step looks at in all. */
+            total: number;
+        };
         /** @description What happens to a series' seasons that have not started. */
         NewSeasonsView: {
             /** @description Whether they download when they air. */
@@ -7147,6 +7157,12 @@ export interface components {
              * @description When the current/last run finished, Unix seconds, or `None`.
              */
             finished_at?: number | null;
+            /**
+             * Format: int64
+             * @description Songs this run wrote cider's own names into.
+             */
+            named_songs: number;
+            naming: null | components["schemas"]["NamingView"];
             /**
              * Format: int64
              * @description Units this run could not match confidently (`NeedsReview` verdicts);

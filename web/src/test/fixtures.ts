@@ -700,6 +700,8 @@ export function makeScanIdle(): Schemas["ScanStatusView"] {
     needs_review: 5,
     no_match: 0,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 0,
     roots: [],
   };

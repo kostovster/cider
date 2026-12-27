@@ -108,6 +108,8 @@ export function makeLastScan(): ScanStatusView {
     needs_review: 17,
     no_match: 0,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 0,
     started_at: started,
     finished_at: started + 88,
@@ -128,6 +130,8 @@ export function makeLibraryScanRunning(now: Date): ScanStatusView {
     needs_review: 19,
     no_match: 5,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 14,
     waiting_on:
       "movie library disabled: set a TMDB API key in Settings → Media servers; tv library disabled: set a TMDB API key in Settings → Media servers. The other root folders are still being scanned.",
