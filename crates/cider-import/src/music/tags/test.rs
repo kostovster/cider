@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use cider_core::MbId;
 use cider_test_support::media_files;
 use lofty::config::{ParseOptions, WriteOptions};
-use lofty::file::{AudioFile as _, TaggedFileExt as _};
+use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::mpeg::MpegFile;
@@ -20,7 +20,7 @@ use crate::music::payload::{retaggable_type_blocking, verify_audio_blocking};
 
 use super::{RetagError, SongTags, SourceRelease, TitleTags, edit_blocking, verify_names_blocking};
 
-const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
+pub(super) const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
     ("BARCODE", "5056391741133"),
     ("CATALOGNUMBER", "LEAF 012"),
@@ -464,7 +464,32 @@ fn a_retag_dropping_a_disc_count_keeps_every_other_comment_s_value_order() {
     );
 }
 
-fn title_tags() -> TitleTags {
+// The bytes of `song` once a move wrote `wanted` into it and checked it; `None`
+// when it carried every name before.
+pub(super) fn named(
+    song: &[u8],
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<Option<Vec<u8>>, String> {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, copy) = (dir.path().join("song"), dir.path().join("copy"));
+    std::fs::write(&path, song).expect("the song is written");
+    let mut source = std::fs::File::open(&path).expect("the song opens");
+    let edit =
+        edit_blocking(&path, &mut source, file_type, wanted).map_err(|err| err.to_string())?;
+    if edit.is_empty() {
+        return Ok(None);
+    }
+    let mut written = std::fs::File::create(&copy).expect("the copy opens");
+    edit.copy_blocking(&mut source, &mut written)
+        .expect("the copy is written");
+    verify_audio_blocking(&path, &copy)
+        .and_then(|()| verify_names_blocking(&copy, file_type, wanted))
+        .map_err(|err| err.to_string())?;
+    Ok(Some(std::fs::read(&copy).expect("the copy reads")))
+}
+
+pub(super) fn title_tags() -> TitleTags {
     TitleTags {
         album: "The Six Million Names Of God".to_owned(),
         album_artist: "Blu Mar Ten".to_owned(),
@@ -477,7 +502,7 @@ fn title_tags() -> TitleTags {
     }
 }
 
-const fn song_tags() -> SongTags {
+pub(super) const fn song_tags() -> SongTags {
     SongTags {
         title: None,
         disc: 1,
@@ -506,7 +531,7 @@ fn retag(path: &Path, wanted: &TitleTags) -> Result<bool, RetagError> {
     Ok(!edit.is_empty())
 }
 
-fn mbid(raw: &str) -> MbId {
+pub(super) fn mbid(raw: &str) -> MbId {
     MbId::try_from(raw).expect("a valid mbid")
 }
 

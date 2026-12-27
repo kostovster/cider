@@ -291,3 +291,6 @@ fn prefixed(bytes: &[u8]) -> Option<Vec<u8>> {
     let len = u32::try_from(bytes.len()).ok()?;
     Some([&len.to_le_bytes()[..], bytes].concat())
 }
+
+#[cfg(test)]
+mod test;
