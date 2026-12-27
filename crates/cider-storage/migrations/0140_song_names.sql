@@ -4,9 +4,11 @@
 --
 -- `library_settings.tag_music_files` is off on every install, those this
 -- migration upgrades included: while it is off cider writes names only into a
--- song it places for one missing track, for a better copy or as it settles
--- duplicate copies. `track_files.names_mark` is a mark of the names (album,
--- artist, numbers, year and ids) the file was last looked at with, so one whose
+-- file it moves into its title's folder or puts in the place of another there: a
+-- song fetched for one missing track, a better copy, the kept one of duplicate
+-- copies, a merged album's song or one the start-up check moves to another
+-- track. `track_files.names_mark` is a mark of the names (album, artist,
+-- numbers, year and ids) the file was last looked at with, so one whose
 -- names did not change since is not opened again; NULL where the file was not
 -- looked at since the row holds it. `scan_run.named_songs` counts the songs the
 -- current or last scan wrote names into; the stored run starts at 0.
