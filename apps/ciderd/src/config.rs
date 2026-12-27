@@ -1,9 +1,10 @@
 //! Top-level binary config — a `ServerConfig` (host, port) flattened
 //! with a `StorageConfig` (DB path).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use cider_common::config::{SecretString, ServerConfig};
+use cider_common::path;
 use cider_storage::{
     JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate, StorageConfig,
 };
@@ -39,13 +40,10 @@ pub struct CiderdConfig {
 }
 
 impl CiderdConfig {
-    /// The folder the database file lies in; `.` when its path has no parent.
+    /// The folder the database file lies in; `.` for a bare file name.
     #[must_use]
     pub fn data_dir(&self) -> PathBuf {
-        self.storage
-            .path
-            .parent()
-            .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        path::folder_of(&self.storage.path).to_path_buf()
     }
 }
 

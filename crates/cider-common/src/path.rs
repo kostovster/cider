@@ -1,8 +1,10 @@
-//! Shared path primitives: per-component filename sanitisation and URL
-//! path-segment percent-encoding.
+//! Shared path primitives: the folder a file lies in, per-component filename
+//! sanitisation and URL path-segment percent-encoding.
 //!
-//! Two independent concerns live here because both are security-sensitive path
-//! plumbing shared across adapter crates that cannot depend on each other.
+//! The last two live here because both are security-sensitive path plumbing
+//! shared across adapter crates that cannot depend on each other.
+
+use std::path::Path;
 
 // Most filesystems cap a component at 255 bytes.
 const MAX_COMPONENT_BYTES: usize = 255;
@@ -15,6 +17,14 @@ const TRUNCATION_HASH_HEX_LEN: usize = 8;
 // The non-alphanumeric bytes each encoder leaves literal.
 const PATH_SEGMENT_MARKS: &[u8] = b"-_~";
 const UNRESERVED_MARKS: &[u8] = b"-._~";
+
+/// The folder `path` lies in; `.` for a bare file name.
+#[must_use]
+pub fn folder_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
 
 /// Sanitise one path component for safe use as a directory or file name.
 ///
@@ -154,8 +164,10 @@ pub fn percent_decode(segment: &str) -> Option<String> {
 
 #[cfg(test)]
 mod test {
+    use std::path::Path;
+
     use super::{
-        MAX_COMPONENT_BYTES, encode_path_segment, encode_unreserved, percent_decode,
+        MAX_COMPONENT_BYTES, encode_path_segment, encode_unreserved, folder_of, percent_decode,
         sanitise_component, sanitise_component_reserving,
     };
 
@@ -172,6 +184,21 @@ mod test {
         (r"Music\..", "Music%5C..", "Music%5C%2E%2E"),
         ("ev/il?x#y", "ev%2Fil%3Fx%23y", "ev%2Fil%3Fx%23y"),
     ];
+
+    #[test]
+    fn a_bare_file_name_lies_in_the_working_directory() {
+        assert_eq!(
+            ["/data", "data", ".", ".", "."].map(Path::new),
+            [
+                "/data/cider.db",
+                "data/cider.db",
+                "./cider.db",
+                "cider.db",
+                "/"
+            ]
+            .map(|path| folder_of(Path::new(path))),
+        );
+    }
 
     #[test]
     fn both_encoders_keep_their_pinned_bytes() {

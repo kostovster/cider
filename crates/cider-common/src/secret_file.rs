@@ -5,8 +5,11 @@ use std::io;
 use std::io::Write as _;
 use std::path::Path;
 
+use crate::path;
+
 #[cfg(unix)]
 const MODE: u32 = 0o600;
+const ASIDE_EXTENSION: &str = "new";
 
 /// What became of a secret that was to get its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,19 +27,23 @@ pub enum Created {
 /// # Errors
 /// The failure of the disk.
 pub fn create(path: &Path, secret: &[u8]) -> io::Result<Created> {
-    let folder = fs::File::open(path.parent().unwrap_or(path))?;
+    let folder = fs::File::open(path::folder_of(path))?;
     // On the folder, since starts in two containers share nothing else; held until its last sync.
     folder.lock()?;
     if is_taken(path)? {
-        return Ok(Created::TargetAppeared);
+        Ok(Created::TargetAppeared)
+    } else {
+        write_new(&folder, path, secret).map(|()| Created::Written)
     }
-    let aside = path.with_added_extension("new");
+}
+
+fn write_new(folder: &fs::File, path: &Path, secret: &[u8]) -> io::Result<()> {
+    let aside = path.with_added_extension(ASIDE_EXTENSION);
     // A stopped start's: no live one has it while the folder is locked.
     let _ = fs::remove_file(&aside);
     write(&aside, secret)
         .and_then(|()| fs::rename(&aside, path))
         .and_then(|()| folder.sync_all())
-        .map(|()| Created::Written)
 }
 
 // A link that leads nowhere counts: its place may be a disk that is not mounted yet.

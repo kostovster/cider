@@ -65,7 +65,7 @@ mod test {
         assert_eq!(
             [
                 PathBuf::from("/var/lib/cider/api_key_pepper"),
-                PathBuf::from("api_key_pepper"),
+                PathBuf::from("./api_key_pepper"),
                 PathBuf::from("./api_key_pepper"),
             ],
             [
