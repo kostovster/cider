@@ -62,6 +62,7 @@ use crate::tv::TvCollaborators;
 
 mod albums;
 mod edition_choice;
+mod edition_today;
 mod editions;
 mod fingerprints;
 mod left_out;
