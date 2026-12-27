@@ -18,6 +18,8 @@ use argon2::password_hash::rand_core::{OsRng, RngCore};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::secret_file::{self, Created};
+
 /// Bytes drawn for a freshly generated pepper — 256 bits, matching the
 /// `instance_key` width.
 const GENERATED_LEN: usize = 32;
@@ -26,9 +28,6 @@ const GENERATED_LEN: usize = 32;
 pub const MIN_PEPPER_LEN: usize = 16;
 /// File name of the pepper, sited next to `cider.db` in the data dir.
 pub const PEPPER_FILE_NAME: &str = "api_key_pepper";
-/// Unix permission bits for the pepper file: owner read/write only (`0600`).
-#[cfg(unix)]
-const PEPPER_FILE_MODE: u32 = 0o600;
 
 /// Errors raised while resolving the api-key pepper. Crypto-domain failures the
 /// binary maps to a non-zero exit — never a panic, mirroring the crypto module's
@@ -150,12 +149,12 @@ fn create(path: &Path, keys_exist: bool) -> Result<LoadedPepper, PepperError> {
     }
     let mut bytes = Zeroizing::new(vec![0_u8; GENERATED_LEN]);
     OsRng.fill_bytes(&mut bytes);
-    match write_pepper_file(path, &bytes).map_err(|source| pepper_io(path, source))? {
-        WriteOutcome::Written => Ok(LoadedPepper {
+    match secret_file::create(path, &bytes).map_err(|source| pepper_io(path, source))? {
+        Created::Written => Ok(LoadedPepper {
             bytes,
             source: PepperSource::Generated,
         }),
-        WriteOutcome::TargetAppeared => reread(path),
+        Created::TargetAppeared => reread(path),
     }
 }
 
@@ -167,73 +166,6 @@ fn reread(path: &Path) -> Result<LoadedPepper, PepperError> {
         .map(Zeroizing::new)
         .map_err(|source| pepper_io(path, source))?;
     loaded(path, bytes)
-}
-
-/// Outcome of an atomic pepper write.
-enum WriteOutcome {
-    /// The temp file was renamed onto the target — this writer owns the pepper.
-    Written,
-    /// The target appeared before the rename (another writer won the race). The
-    /// temp was discarded; the caller must re-read the existing file.
-    TargetAppeared,
-}
-
-/// Atomically write `pepper` to `path`: full bytes to a `0600` sibling temp
-/// file, fsynced, then renamed onto the target only if the target is still
-/// absent. A lost race discards the temp and reports
-/// [`WriteOutcome::TargetAppeared`]. The temp file is removed on every failure
-/// path.
-fn write_pepper_file(path: &Path, pepper: &[u8]) -> io::Result<WriteOutcome> {
-    let dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp = dir.join(format!(".{PEPPER_FILE_NAME}.tmp-{}", std::process::id()));
-
-    // A leftover temp from a crashed same-pid run would fail `create_new`; it is
-    // ours by name and no live process shares our pid, so clear it first.
-    let _ = fs::remove_file(&tmp);
-
-    let mut file = open_temp(&tmp)?;
-    if let Err(source) = io::Write::write_all(&mut file, pepper).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(&tmp);
-        return Err(source);
-    }
-    drop(file);
-
-    // Best-effort existence check immediately before the rename: a pepper that
-    // appeared since we started means another writer produced a complete, valid
-    // file — keep theirs, discard ours, never last-write-wins over a live read.
-    if path.exists() {
-        let _ = fs::remove_file(&tmp);
-        return Ok(WriteOutcome::TargetAppeared);
-    }
-    if let Err(source) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(source);
-    }
-    Ok(WriteOutcome::Written)
-}
-
-/// Open the temp file owner-only (`0600` on Unix) with `create_new`.
-#[cfg(unix)]
-fn open_temp(tmp: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(PEPPER_FILE_MODE)
-        .open(tmp)
-}
-
-/// Open the temp file with `create_new`. Non-Unix targets get no permission
-/// hardening; cider ships on Linux, this branch keeps the crate compiling
-/// elsewhere.
-#[cfg(not(unix))]
-fn open_temp(tmp: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(tmp)
 }
 
 /// Build a [`PepperError::Io`] for `path` from an underlying I/O error.

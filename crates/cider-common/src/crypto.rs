@@ -27,11 +27,11 @@ use chacha20poly1305::aead::OsRng;
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::secret_file::{self, Created};
+
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 24;
 const KEY_FILE_NAME: &str = "instance_key";
-#[cfg(unix)]
-const KEY_FILE_MODE: u32 = 0o600;
 
 /// Errors raised by [`Encryptor`] construction and use.
 #[derive(Debug, Error)]
@@ -104,12 +104,7 @@ impl Encryptor {
     /// [`CryptoError::KeyIo`] if the key file is absent or cannot be read;
     /// [`CryptoError::MalformedKey`] if it has the wrong length.
     pub fn load_existing(data_dir: &Path) -> Result<Self, CryptoError> {
-        let path = data_dir.join(KEY_FILE_NAME);
-        read_key(&path)
-            .and_then(|key| {
-                key.ok_or_else(|| key_io(&path, io::Error::from(io::ErrorKind::NotFound)))
-            })
-            .map(|key| Self::over(&key))
+        read_existing_key(&data_dir.join(KEY_FILE_NAME)).map(|key| Self::over(&key))
     }
 
     fn over(key: &[u8; KEY_LEN]) -> Self {
@@ -164,6 +159,11 @@ fn read_or_create_key(path: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoErr
     read_key(path).and_then(|key| key.map_or_else(|| generate_key(path), Ok))
 }
 
+fn read_existing_key(path: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
+    read_key(path)
+        .and_then(|key| key.ok_or_else(|| key_io(path, io::Error::from(io::ErrorKind::NotFound))))
+}
+
 // `None` while no key file exists.
 fn read_key(path: &Path) -> Result<Option<Zeroizing<[u8; KEY_LEN]>>, CryptoError> {
     match fs::read(path).map(Zeroizing::new) {
@@ -184,31 +184,10 @@ fn generate_key(path: &Path) -> Result<Zeroizing<[u8; KEY_LEN]>, CryptoError> {
 
     let mut key = Zeroizing::new([0_u8; KEY_LEN]);
     OsRng.fill_bytes(&mut *key);
-    write_key_file(path, &*key)
-        .map_err(|source| key_io(path, source))
-        .map(|()| key)
-}
-
-#[cfg(unix)]
-fn write_key_file(path: &Path, key: &[u8]) -> io::Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(KEY_FILE_MODE)
-        .open(path)
-        .and_then(|mut file| io::Write::write_all(&mut file, key))
-}
-
-// Non-Unix targets get no permission hardening; cider ships on Linux, this branch keeps the crate compiling elsewhere.
-#[cfg(not(unix))]
-fn write_key_file(path: &Path, key: &[u8]) -> io::Result<()> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .and_then(|mut file| io::Write::write_all(&mut file, key))
+    match secret_file::create(path, &*key).map_err(|source| key_io(path, source))? {
+        Created::Written => Ok(key),
+        Created::TargetAppeared => read_existing_key(path),
+    }
 }
 
 fn key_io(path: &Path, source: io::Error) -> CryptoError {
@@ -223,6 +202,8 @@ mod tests {
     use std::fs;
     use std::io::ErrorKind;
     use std::path::Path;
+    use std::sync::Barrier;
+    use std::thread;
 
     use tempfile::TempDir;
 
@@ -312,6 +293,55 @@ mod tests {
             bound.decrypt(&blob).expect("decrypt").as_slice(),
             "the key the first run made decrypts its secrets",
         );
+    }
+
+    #[test]
+    fn starts_at_the_same_time_share_one_key() {
+        for _ in 0..20 {
+            let dir = TempDir::new().expect("tempdir");
+            let together = Barrier::new(4);
+            let start = || {
+                together.wait();
+                encryptor_in(dir.path())
+                    .encrypt(PLAINTEXT)
+                    .expect("encrypt")
+            };
+            let blobs = thread::scope(|scope| {
+                [(); 4]
+                    .map(|()| scope.spawn(start))
+                    .map(|started| started.join().expect("a start"))
+            });
+
+            let next = Encryptor::load_existing(dir.path()).expect("the key they left");
+            for blob in &blobs {
+                assert_eq!(
+                    PLAINTEXT,
+                    next.decrypt(blob)
+                        .expect("the next start reads what each of them stored")
+                        .as_slice(),
+                );
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_linked_to_a_place_that_is_gone_is_an_error_and_keeps_its_link() {
+        let dir = TempDir::new().expect("tempdir");
+        let key_path = dir.path().join(KEY_FILE_NAME);
+        let place = dir.path().join("not-mounted/key");
+        std::os::unix::fs::symlink(&place, &key_path).expect("a link");
+
+        let loaded = Encryptor::load(dir.path()).err();
+
+        assert!(
+            matches!(
+                &loaded,
+                Some(CryptoError::KeyIo { source, .. }) if source.kind() == ErrorKind::NotFound
+            ),
+            "the key's place is not there: {loaded:?}",
+        );
+        assert_eq!(place, fs::read_link(&key_path).expect("the link stays"));
     }
 
     #[test]

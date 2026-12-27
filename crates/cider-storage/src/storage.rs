@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "crypto")]
 use cider_common::crypto::Encryptor;
+use cider_common::path;
 
 use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
@@ -70,7 +71,7 @@ impl Storage {
     pub async fn open(path: &Path) -> Result<Self, StorageError> {
         let pool = Pool::open(path).await?;
         crate::migrate::run(&pool).await?;
-        let data_dir = folder_of(path);
+        let data_dir = path::folder_of(path);
         Ok(Self::over(
             pool,
             data_dir,
@@ -89,7 +90,7 @@ impl Storage {
     /// [`StorageError`] if the copy cannot be written, opened or migrated.
     pub async fn open_copy(path: &Path, into: &Path) -> Result<Self, StorageError> {
         #[cfg(feature = "crypto")]
-        let encryptor = Encryptor::load_existing(folder_of(path))?;
+        let encryptor = Encryptor::load_existing(path::folder_of(path))?;
         let copy = into.join(DB_FILE_NAME);
         pool::copy(path, &copy).await?;
         let pool = Pool::open(&copy).await?;
@@ -537,13 +538,6 @@ impl Storage {
     /// Close the underlying pool.
     pub async fn close(&self) {
         self.pool.close().await;
-    }
-}
-
-fn folder_of(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
     }
 }
 

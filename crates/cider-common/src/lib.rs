@@ -22,6 +22,8 @@ pub mod middleware;
 pub mod path;
 pub mod redact;
 pub mod rfc3339;
+#[cfg(any(feature = "auth", feature = "crypto"))]
+mod secret_file;
 pub mod settings_validation;
 pub mod signal;
 pub mod slsk;

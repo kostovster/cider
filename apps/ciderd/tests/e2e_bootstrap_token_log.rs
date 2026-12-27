@@ -203,7 +203,22 @@ fn a_dark_library_boot_warn_names_the_settings_label() {
     );
 }
 
-// `probe` must not panic: the child is killed only after it returns.
+#[test]
+fn a_first_start_on_a_bare_database_name_puts_its_files_into_the_working_directory() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config_path = write_min_config(dir.path(), Path::new("cider.db"));
+
+    run_ciderd_and_collect_logs(&config_path, None, |_port| {});
+
+    for name in ["cider.db", "instance_key", "api_key_pepper"] {
+        assert!(
+            dir.path().join(name).is_file(),
+            "{name} lies in the working directory"
+        );
+    }
+}
+
+// Runs in the folder of `config_path`; `probe` must not panic: the child is killed only after it returns.
 fn run_ciderd_and_collect_logs<P>(
     config_path: &Path,
     rust_log: Option<&str>,
@@ -220,6 +235,7 @@ where
         .arg("0")
         .arg("--config")
         .arg(config_path)
+        .current_dir(config_path.parent().expect("the config lies in a folder"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     match rust_log {
