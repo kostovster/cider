@@ -253,4 +253,6 @@ pub(crate) async fn retaggable(path: &Path) -> Result<bool, FileOpError> {
 }
 
 #[cfg(test)]
+mod laws;
+#[cfg(test)]
 mod test;
