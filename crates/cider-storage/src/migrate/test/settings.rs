@@ -846,21 +846,23 @@ async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_
     .fetch_one(pool.read())
     .await
     .expect("the one row");
-    let mut taken = Vec::new();
-    for statement in [
-        "UPDATE plex_settings SET genres_and_covers = 1",
-        "UPDATE plex_settings SET genres_and_covers = 2",
-    ] {
-        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
-    }
     sqlx::query(
-        "INSERT INTO plex_looks (album_id, genres, seen, asked, next_at)
-         VALUES (?1, '[]', '', 1, 5)",
+        "INSERT INTO plex_looks (album_id, cover_put_up, seen, asked, next_at)
+         VALUES (?1, 0, '', 1, 5)",
     )
     .bind(album)
     .execute(pool.write())
     .await
     .expect("a look");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE plex_settings SET genres_and_covers = 1",
+        "UPDATE plex_settings SET genres_and_covers = 2",
+        "UPDATE plex_looks SET cover_put_up = 1",
+        "UPDATE plex_looks SET cover_put_up = 2",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
     run_soft_rollback(&pool, &soft_rollback_through(PLEX_LOOKS_VERSION)).await;
     let kept: (String, String, i64) = sqlx::query_as(
         "SELECT url, music_section, (SELECT count(*) FROM albums) FROM plex_settings",
@@ -872,7 +874,7 @@ async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_
     assert_eq!(
         (
             (0, 0),
-            vec![true, false],
+            vec![true, false, true, false],
             earlier,
             ("http://192.0.2.10:32400".to_owned(), "7".to_owned(), 1),
         ),
@@ -882,8 +884,8 @@ async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_
             (applied_versions(&pool).await, schema_objects(&pool).await),
             kept,
         ),
-        "the switch is off and takes on or off alone, and the rollback keeps the server and \
-             the album",
+        "the switch is off, it and a cover's mark take on or off alone, and the rollback keeps \
+             the server and the album",
     );
     pool.close().await;
 }

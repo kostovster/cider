@@ -94,9 +94,50 @@ async fn look_at_all(storage: &Storage, look: &PlexLook) {
 fn written(name: &str) -> PlexLook {
     PlexLook {
         entry: Some("101".to_owned()),
-        genres: vec![genre(name)],
+        genre: Some(vec![genre(name)]),
+        style: None,
+        cover_put_up: false,
         covers_sought_at: Some(at(NOW)),
     }
+}
+
+#[tokio::test]
+async fn what_cider_did_to_an_entry_is_kept_for_each_part_of_it() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    votes_kept_since(&storage, VOTES_KEPT_SINCE).await;
+    let fixtures = artist_fixtures(&storage).await;
+    let artist = add_artist(&storage, fixtures, ARTIST_MB, "Hot Chip").await;
+    let album = seed_album(&storage, artist, ALBUM_MB, "An Album").await;
+    hold_song(&storage, album, 1, IMPORTED).await;
+    vote(&storage, artist, ALBUM_MB, "house").await;
+    pick_all(&storage).await;
+    let looks = [
+        PlexLook::default(),
+        written("house"),
+        PlexLook {
+            style: Some(vec![genre("techno"), genre("house")]),
+            cover_put_up: true,
+            covers_sought_at: None,
+            ..written("electro")
+        },
+        PlexLook {
+            genre: None,
+            ..written("house")
+        },
+    ];
+
+    let mut kept = Vec::new();
+    for look in &looks {
+        let album = due(&storage, while_votes_come()).await.remove(0);
+        storage
+            .plex_looks()
+            .record(&album, look, at(NOW))
+            .await
+            .expect("record the look");
+        kept.push(due(&storage, while_votes_come()).await.remove(0).last);
+    }
+
+    assert_eq!(looks.map(Some).to_vec(), kept);
 }
 
 #[tokio::test]

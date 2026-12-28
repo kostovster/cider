@@ -3,11 +3,13 @@
 -- `plex_settings.genres_and_covers` is the switch for it, off on every install
 -- until it is turned on. `plex_looks` holds what cider last did to an album
 -- there, one row for each album it looked for: `entry` is Plex's id of the
--- album's entry (NULL while Plex shows none), `genres` the names written into
--- it (a JSON array, empty when none were), `covers_sought_at` when no sharper
--- cover was found. `seen` is what the album was then, its files, its last move
--- and its genres: once it is something else the album is due again, else at
--- `next_at`, which moves further away with each time in `asked`.
+-- album's entry (NULL while Plex shows none), `genre_written` and
+-- `style_written` what cider last wrote into that field of it (a JSON array of
+-- names, NULL when nothing), `cover_put_up` whether its cover is one cider put
+-- up, `covers_sought_at` when no sharper cover was found. `seen` is what the
+-- album was then, its files, its last move and its genres: once it is something
+-- else the album is due again, else at `next_at`, which moves further away with
+-- each time in `asked`.
 --
 -- No row changes, and the table starts empty.
 --
@@ -24,7 +26,9 @@ ALTER TABLE plex_settings ADD COLUMN genres_and_covers INTEGER NOT NULL DEFAULT 
 CREATE TABLE plex_looks (
     album_id         INTEGER PRIMARY KEY REFERENCES albums(id) ON DELETE CASCADE,
     entry            TEXT,
-    genres           TEXT    NOT NULL,
+    genre_written    TEXT,
+    style_written    TEXT,
+    cover_put_up     INTEGER NOT NULL CHECK (cover_put_up IN (0, 1)),
     covers_sought_at INTEGER,
     seen             TEXT    NOT NULL,
     asked            INTEGER NOT NULL,

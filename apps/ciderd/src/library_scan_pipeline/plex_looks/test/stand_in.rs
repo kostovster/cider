@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
@@ -84,6 +85,8 @@ pub struct Shown {
     pub lists_covers_late: bool,
     /// The status it answers a path holding one of these with.
     pub fails: Vec<(String, u16)>,
+    /// The `METHOD path` it leaves unanswered.
+    pub stalls_at: Option<String>,
     /// Each request as `METHOD path`, in the order they came.
     pub asked: Vec<String>,
     /// What each whole picture was asked for by, in the order they came.
@@ -199,6 +202,9 @@ impl Shown {
         self.asked.push(line.clone());
         if let Some((_, status)) = self.fails.iter().find(|(part, _)| line.contains(part)) {
             return ResponseTemplate::new(*status);
+        }
+        if self.stalls_at.as_ref() == Some(&line) {
+            return ResponseTemplate::new(200).set_delay(Duration::from_hours(1));
         }
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
         match (request.method.as_str(), segments.as_slice()) {

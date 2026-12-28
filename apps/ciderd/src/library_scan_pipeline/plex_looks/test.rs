@@ -77,11 +77,15 @@ impl Home {
     }
 
     async fn switch(&self, genres_and_covers: bool) {
+        self.save(None, genres_and_covers).await;
+    }
+
+    async fn save(&self, url: Option<&str>, genres_and_covers: bool) {
         self.storage
             .plex_settings()
             .put(
                 &PlexSettingsUpdate {
-                    url: None,
+                    url: url.map(ToOwned::to_owned),
                     token: None,
                     movies_section: None,
                     series_section: None,
@@ -91,7 +95,7 @@ impl Home {
                 1,
             )
             .await
-            .expect("the switch is saved");
+            .expect("Plex's settings are saved");
     }
 
     // An album of one song, imported at `imported`, which Plex shows as entry `key`.
@@ -242,8 +246,31 @@ impl Home {
 
     // The cover the first entry shows, and whether it is locked.
     fn cover(&self) -> (Option<String>, bool) {
-        let entry = self.plex.entry("101");
+        self.cover_of("101")
+    }
+
+    fn cover_of(&self, key: &str) -> (Option<String>, bool) {
+        let entry = self.plex.entry(key);
         (entry.cover, entry.locked.contains("thumb"))
+    }
+
+    // A pass that cider is stopped in while it waits for Plex to answer `line`.
+    async fn cut_off_at(&self, line: &str, now: i64) {
+        let is_asked = || {
+            self.plex
+                .with(|shown| shown.asked.iter().any(|asked| asked == line))
+        };
+        self.plex
+            .with(|shown| shown.stalls_at = Some(line.to_owned()));
+        tokio::select! {
+            () = self.pass(now) => panic!("the pass ends without an answer to {line}"),
+            () = async {
+                while !is_asked() {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        self.plex.with(|shown| shown.stalls_at = None);
     }
 
     // The first album has the songs 2 to `songs` besides, which Plex shows as entry 103.
@@ -387,6 +414,79 @@ async fn a_field_someone_locked_or_gave_back_to_plex_stays_as_it_is() {
             given_back.style
         ],
     );
+}
+
+#[tokio::test]
+async fn names_someone_locked_stay_when_cider_picked_the_same_and_picks_others() {
+    for (locked, style) in [(&["genre", "style"][..], "House"), (&["genre"], "Techno")] {
+        let home = Home::new().await;
+        home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+        home.plex.change("101", |entry| {
+            entry.genre = names(&["House"]);
+            entry.style = names(&["House"]);
+            entry.locked.extend(names(locked));
+        });
+        home.pass(NOW).await;
+
+        home.pick(0, &["techno"]).await;
+        home.pass(NOW + HOUR).await;
+
+        let entry = home.plex.entry("101");
+        assert_eq!(
+            [names(&["House"]), names(&[style])],
+            [entry.genre, entry.style],
+            "{locked:?} locked",
+        );
+    }
+}
+
+#[tokio::test]
+async fn genres_whose_record_was_lost_stay_like_someone_s() {
+    let home = Home::new().await;
+    home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+    home.pass(NOW).await;
+    // Another address, and the first one again.
+    home.save(Some("http://other.example:32400"), true).await;
+    home.save(None, true).await;
+    home.pass(NOW + HOUR).await;
+
+    home.pick(0, &["techno"]).await;
+    home.pass(NOW + 2 * HOUR).await;
+
+    let entry = home.plex.entry("101");
+    assert_eq!(
+        [names(&["House"]), names(&["House"])],
+        [entry.genre, entry.style]
+    );
+}
+
+#[tokio::test]
+async fn genres_written_before_cider_is_cut_off_at_the_cover_are_known_for_cider_s() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[]).await;
+    home.cut_off_at("GET /library/metadata/101/posters", NOW)
+        .await;
+    let after_the_cut = home.plex.entry("101").genre;
+
+    home.pick(0, &["techno"]).await;
+    home.pass(NOW + 60).await;
+
+    assert_eq!(
+        [names(&["House"]), names(&["Techno"])],
+        [after_the_cut, home.plex.entry("101").genre],
+    );
+}
+
+#[tokio::test]
+async fn a_look_cut_off_at_the_cover_is_taken_up_again_within_the_hour() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+    home.cut_off_at("GET /library/metadata/101/posters", NOW)
+        .await;
+
+    home.pass(NOW + HOUR).await;
+
+    assert_eq!(chosen(DISCOGS), home.cover());
 }
 
 #[tokio::test]
@@ -660,6 +760,30 @@ async fn a_wide_or_locked_cover_is_left_and_no_other_is_looked_for() {
         assert_eq!((Some(SMALL.to_owned()), locked), home.cover());
         assert_eq!(0, home.asked_the_archive());
     }
+}
+
+#[tokio::test]
+async fn a_cover_given_back_to_plex_stays_plex_s_own_until_plex_makes_a_new_entry() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+    home.pass(NOW).await;
+    let at_first = home.cover();
+    // Unlocked and refreshed, so that Plex shows its own again.
+    home.plex.change("101", |entry| {
+        entry.locked.remove("thumb");
+        entry.cover = Some(SMALL.to_owned());
+    });
+    home.pass(NOW + MONTH).await;
+    let given_back = home.cover();
+    let anew = home.plex.entry("101");
+    home.plex
+        .with(|shown| shown.entries = [("201".to_owned(), anew)].into());
+    home.pass(NOW + 2 * MONTH).await;
+
+    assert_eq!(
+        [chosen(DISCOGS), left_as_it_was(), chosen(DISCOGS)],
+        [at_first, given_back, home.cover_of("201")],
+    );
 }
 
 #[tokio::test]

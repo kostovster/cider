@@ -30,9 +30,10 @@ const SETTLES_IN: SignedDuration = SignedDuration::from_mins(10);
 // The weekly read of the artists' albums has brought every vote it brings by then.
 const VOTES_COME_IN: SignedDuration = SignedDuration::from_hours(7 * 24);
 
+const SOON: SignedDuration = SignedDuration::from_hours(1);
 // After a look that left something open, or at an album that changed lately, whose entry Plex may still split or make anew.
 const LOOKED_AT_AGAIN_IN: [SignedDuration; 4] = [
-    SignedDuration::from_hours(1),
+    SOON,
     SignedDuration::from_hours(6),
     SignedDuration::from_hours(24),
     SignedDuration::from_hours(7 * 24),
@@ -56,6 +57,16 @@ struct Looked {
     settled: bool,
     tally: Tally,
     failure: Option<PlexError>,
+}
+
+impl Looked {
+    // What was done before the failure stands.
+    fn failed(mut self, err: PlexError) -> Self {
+        self.settled = false;
+        self.tally.failed = 1;
+        self.failure = Some(err);
+        self
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -149,7 +160,9 @@ impl AlbumLooks {
             let Some(held) = held.first() else {
                 continue;
             };
-            let looked = self.look_at(plex, section, album, held, now).await;
+            let looked = self
+                .look_at(storage, plex, section, album, held, now)
+                .await?;
             let error = looked
                 .failure
                 .as_ref()
@@ -177,12 +190,13 @@ impl AlbumLooks {
 
     async fn look_at(
         &self,
+        storage: &Storage,
         plex: &PlexClient,
         section: &MusicSection,
         album: &DueLook,
         held: &HeldAlbum,
         now: Timestamp,
-    ) -> Looked {
+    ) -> Result<Looked, StorageError> {
         let mut looked = Looked {
             look: album.last.clone().unwrap_or_default(),
             settled: false,
@@ -192,53 +206,28 @@ impl AlbumLooks {
             },
             failure: None,
         };
-        if let Err(err) = self
-            .update(plex, section, album, held, now, &mut looked)
-            .await
-        {
-            looked.settled = false;
-            looked.tally.failed = 1;
-            looked.failure = Some(err);
-        }
-        looked
-    }
-
-    // What was done stands in `looked` when a later request fails.
-    async fn update(
-        &self,
-        plex: &PlexClient,
-        section: &MusicSection,
-        album: &DueLook,
-        held: &HeldAlbum,
-        now: Timestamp,
-        looked: &mut Looked,
-    ) -> Result<(), PlexError> {
-        let Some(entry) = plex.album_entry(section, held).await? else {
-            looked.tally.not_shown = 1;
-            return Ok(());
+        let entry = match write_genres(plex, section, album, held, &mut looked).await {
+            Ok(Some(entry)) => entry,
+            Ok(None) => {
+                looked.tally.not_shown = 1;
+                return Ok(looked);
+            }
+            Err(err) => return Ok(looked.failed(err)),
         };
-        if looked.look.entry.as_deref() != Some(entry.key.as_str()) {
-            looked.look = PlexLook {
-                entry: Some(entry.key.clone()),
-                ..PlexLook::default()
-            };
-        }
-        let names = shown_names(&album.genres);
-        let written = shown_names(&looked.look.genres);
-        let fields: Vec<TagField> = TagField::ALL
-            .into_iter()
-            .filter(|field| is_to_write(entry.tags(*field), &names, &written))
-            .collect();
-        if !fields.is_empty() {
-            plex.write_tags(section, &entry, &fields, &names).await?;
-            looked.tally.genres_written = 1;
-        }
-        // A stop between a write and its record leaves the names in Plex alone.
-        if !fields.is_empty() || shows(&entry, &names) {
-            looked.look.genres.clone_from(&album.genres);
+        if 0 < looked.tally.genres_written {
+            // A cover can take a minute, and names that cider locked with no record of it read as someone's.
+            storage
+                .plex_looks()
+                .record(album, &looked.look, now + SOON)
+                .await?;
         }
         looked.settled = true;
-        self.sharpen(plex, album, &entry, now, looked).await
+        Ok(
+            match self.sharpen(plex, album, &entry, now, &mut looked).await {
+                Ok(()) => looked,
+                Err(err) => looked.failed(err),
+            },
+        )
     }
 
     async fn sharpen(
@@ -253,18 +242,67 @@ impl AlbumLooks {
             .look
             .covers_sought_at
             .is_some_and(|sought_at| now < sought_at + A_MONTH);
-        if entry.cover_locked || sought_lately {
+        // Plex locks a cover cider puts up, so one no longer locked was given back.
+        let given_back = looked.look.cover_put_up;
+        if entry.cover_locked || given_back || sought_lately {
             return Ok(());
         }
         looked.look.covers_sought_at = None;
         let release_group = album.release_group.as_ref();
         match covers::sharpen(plex, entry, release_group, self.covers_come_in).await? {
             Sharpened::SharpEnough => {}
-            Sharpened::Changed => looked.tally.covers_changed = 1,
+            Sharpened::Changed => {
+                looked.look.cover_put_up = true;
+                looked.tally.covers_changed = 1;
+            }
             Sharpened::NoneSharper => looked.look.covers_sought_at = Some(now),
             Sharpened::ArchiveFailed => looked.settled = false,
         }
         Ok(())
+    }
+}
+
+// The album's entry, its genres written; `None` when Plex shows none.
+async fn write_genres(
+    plex: &PlexClient,
+    section: &MusicSection,
+    album: &DueLook,
+    held: &HeldAlbum,
+    looked: &mut Looked,
+) -> Result<Option<AlbumEntry>, PlexError> {
+    let Some(entry) = plex.album_entry(section, held).await? else {
+        return Ok(None);
+    };
+    if looked.look.entry.as_deref() != Some(entry.key.as_str()) {
+        looked.look = PlexLook {
+            entry: Some(entry.key.clone()),
+            ..PlexLook::default()
+        };
+    }
+    let names = shown_names(&album.genres);
+    let fields: Vec<TagField> = TagField::ALL
+        .into_iter()
+        .filter(|field| {
+            let written = written_into(&mut looked.look, *field)
+                .as_deref()
+                .map(shown_names);
+            is_to_write(entry.tags(*field), &names, written.as_deref())
+        })
+        .collect();
+    if !fields.is_empty() {
+        plex.write_tags(section, &entry, &fields, &names).await?;
+        looked.tally.genres_written = 1;
+        for field in fields {
+            *written_into(&mut looked.look, field) = Some(album.genres.clone());
+        }
+    }
+    Ok(Some(entry))
+}
+
+const fn written_into(look: &mut PlexLook, field: TagField) -> &mut Option<Vec<Genre>> {
+    match field {
+        TagField::Genre => &mut look.genre,
+        TagField::Style => &mut look.style,
     }
 }
 
@@ -317,23 +355,13 @@ fn shown_names(genres: &[Genre]) -> Vec<String> {
 }
 
 // Whether a field showing `tags` is to show `names` instead. `written` is what
-// cider last wrote into it, empty when nothing. A field someone locked with other
-// names, or gave back to Plex after cider wrote these ones, is theirs.
-fn is_to_write(tags: &Tags, names: &[String], written: &[String]) -> bool {
-    if names.is_empty() {
-        false
-    } else if tags.locked {
-        !are_same(&tags.names, names) && !written.is_empty() && are_same(&tags.names, written)
-    } else {
-        !are_same(names, written)
-    }
-}
-
-fn shows(entry: &AlbumEntry, names: &[String]) -> bool {
+// cider last wrote into it. A locked field that shows anything else is someone's,
+// and one unlocked since was given back until the names are others.
+fn is_to_write(tags: &Tags, names: &[String], written: Option<&[String]>) -> bool {
     !names.is_empty()
-        && TagField::ALL
-            .into_iter()
-            .any(|field| are_same(&entry.tags(field).names, names))
+        && written.map_or(!tags.locked, |written| {
+            !are_same(names, written) && (!tags.locked || are_same(&tags.names, written))
+        })
 }
 
 // Plex keeps one spelling of a name for a whole library and lists names in an order of its own.

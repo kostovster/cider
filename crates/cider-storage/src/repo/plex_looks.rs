@@ -16,8 +16,12 @@ use crate::pool::Pool;
 pub struct PlexLook {
     /// Plex's id of the album's entry; `None` when Plex showed none.
     pub entry: Option<String>,
-    /// The genres cider wrote into that entry; empty when it wrote none.
-    pub genres: Vec<Genre>,
+    /// What cider last wrote into that entry's genres; `None` when nothing.
+    pub genre: Option<Vec<Genre>>,
+    /// What cider last wrote into that entry's styles; `None` when nothing.
+    pub style: Option<Vec<Genre>>,
+    /// Whether cider put up that entry's cover.
+    pub cover_put_up: bool,
     /// When covers were last sought for that entry and none was sharper.
     pub covers_sought_at: Option<Timestamp>,
 }
@@ -104,8 +108,10 @@ impl<'a> PlexLookRepo<'a> {
                SELECT album.id AS "album_id!: i64", album.mb_id AS "mb_id?: String",
                       album.genres AS "genres!: String", album.seen AS "seen!: String",
                       album.changed_at AS "changed_at!: i64",
-                      look.album_id AS "looked_at?: i64", look.entry AS "entry?: String",
-                      look.genres AS "written?: String",
+                      look.entry AS "entry?: String",
+                      look.genre_written AS "genre_written?: String",
+                      look.style_written AS "style_written?: String",
+                      look.cover_put_up AS "cover_put_up?: bool",
                       look.covers_sought_at AS "covers_sought_at?: i64",
                       CASE WHEN look.seen = album.seen THEN look.asked ELSE 0 END AS "asked!: i64"
                  FROM album LEFT JOIN plex_looks look ON look.album_id = album.id
@@ -123,12 +129,15 @@ impl<'a> PlexLookRepo<'a> {
         .await?
         .into_iter()
         .map(|row| {
+            // NULL only without a row, before the first look.
             let last = row
-                .looked_at
-                .map(|_album| {
+                .cover_put_up
+                .map(|cover_put_up| {
                     Ok::<_, StorageError>(PlexLook {
                         entry: row.entry,
-                        genres: genres::names(row.written.as_deref().unwrap_or("[]"))?,
+                        genre: written(row.genre_written.as_deref())?,
+                        style: written(row.style_written.as_deref())?,
+                        cover_put_up,
                         covers_sought_at: unix_to_datetime_opt(
                             row.covers_sought_at,
                             "covers_sought_at",
@@ -162,22 +171,26 @@ impl<'a> PlexLookRepo<'a> {
         look: &PlexLook,
         next_at: Timestamp,
     ) -> Result<(), StorageError> {
-        let genres: Vec<&str> = look.genres.iter().map(Genre::name).collect();
-        let genres = serde_json::to_string(&genres)?;
+        let genre = look.genre.as_deref().map(stored).transpose()?;
+        let style = look.style.as_deref().map(stored).transpose()?;
         let covers_sought_at = look.covers_sought_at.map(datetime_to_unix);
         let asked = album.asked.saturating_add(1);
         let next_at = datetime_to_unix(next_at);
         sqlx::query!(
             "INSERT INTO plex_looks
-                 (album_id, entry, genres, covers_sought_at, seen, asked, next_at)
-             SELECT id, ?2, ?3, ?4, ?5, ?6, ?7 FROM albums WHERE id = ?1
+                 (album_id, entry, genre_written, style_written, cover_put_up, covers_sought_at,
+                  seen, asked, next_at)
+             SELECT id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM albums WHERE id = ?1
              ON CONFLICT (album_id) DO UPDATE
-                SET entry = excluded.entry, genres = excluded.genres,
+                SET entry = excluded.entry, genre_written = excluded.genre_written,
+                    style_written = excluded.style_written, cover_put_up = excluded.cover_put_up,
                     covers_sought_at = excluded.covers_sought_at, seen = excluded.seen,
                     asked = excluded.asked, next_at = excluded.next_at",
             album.album_id,
             look.entry,
-            genres,
+            genre,
+            style,
+            look.cover_put_up,
             covers_sought_at,
             album.seen,
             asked,
@@ -187,4 +200,13 @@ impl<'a> PlexLookRepo<'a> {
         .await?;
         Ok(())
     }
+}
+
+fn written(stored: Option<&str>) -> Result<Option<Vec<Genre>>, StorageError> {
+    stored.map(genres::names).transpose()
+}
+
+fn stored(written: &[Genre]) -> Result<String, StorageError> {
+    let names: Vec<&str> = written.iter().map(Genre::name).collect();
+    Ok(serde_json::to_string(&names)?)
 }
