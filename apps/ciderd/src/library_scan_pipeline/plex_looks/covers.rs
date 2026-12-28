@@ -74,8 +74,8 @@ struct Measured<'cover> {
 /// one Plex knows. Plex is given `covers_come_in` to ask its online sources.
 ///
 /// # Errors
-/// [`PlexError`] when a request to Plex fails, but for the picture of a cover it
-/// offers, which is passed over.
+/// [`PlexError`] when a request to Plex fails, but for one about the archive's
+/// picture or the picture of a cover Plex offers: that one is passed over.
 pub async fn sharpen(
     plex: &PlexClient,
     entry: &AlbumEntry,
