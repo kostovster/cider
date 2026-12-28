@@ -9,12 +9,14 @@ use std::time::Duration;
 
 use cider_core::{Album, QualityTier, ReleaseType, Track};
 use cider_import::AdoptionLock;
+use cider_import::music::parse;
 use cider_import::music::tagging::{Ended, Outcome, Run, Step, Turn};
-use cider_storage::test_util::{TestStorage, storage};
-use cider_storage::{AlbumUpdate, LibrarySettingsUpdate, Storage};
+use cider_storage::test_util::{TestStorage, at, storage};
+use cider_storage::{AlbumUpdate, LibrarySettingsUpdate, LooksDue, PlexLook, Storage};
 use cider_test_support::media_files::{self, AudioTags};
 use lofty::file::TaggedFileExt as _;
 use lofty::prelude::{Accessor as _, ItemKey};
+use lofty::tag::TagType;
 use tempfile::TempDir;
 
 use self::common::music::{self, AlbumSpec, ArtistSpec, MetadataProfile, Profile, TrackSpec};
@@ -26,6 +28,8 @@ pub mod common;
 const ALBUM_RG: &str = "f22942a1-6f70-4f48-866e-238cb2308fbd";
 const RECORDING: &str = "0f6a5e3c-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
 const LENGTH: Duration = Duration::from_secs(200);
+// Later than any row of a test, and than the day its database came to be.
+const LONG_AFTER: i64 = 100_000_000_000;
 
 struct Library {
     storage: Storage,
@@ -140,6 +144,30 @@ impl Library {
         }
     }
 
+    // How many albums are due for a pick of their genres, and for a look in Plex.
+    async fn genres_and_looks_due(&self) -> (usize, usize) {
+        let genres = self.storage.albums().genres_due(0, 10).await;
+        let looks = self.storage.plex_looks().due(long_after(), 10).await;
+        (genres.expect("genres").len(), looks.expect("looks").len())
+    }
+
+    async fn pick_genres(&self) {
+        let albums = self.storage.albums();
+        for album in albums.genres_due(0, 10).await.expect("genres due") {
+            albums.record_genres(&album, None).await.expect("the pick");
+        }
+    }
+
+    async fn look_in_plex(&self) {
+        let looks = self.storage.plex_looks();
+        for album in looks.due(long_after(), 10).await.expect("looks due") {
+            looks
+                .record(&album, &PlexLook::default(), at(LONG_AFTER + 1))
+                .await
+                .expect("the look");
+        }
+    }
+
     async fn outcomes(&self) -> Vec<String> {
         let (turns, ended) = self.run().await;
         assert_eq!(Ended::Finished, ended);
@@ -167,6 +195,14 @@ fn word(outcome: &Outcome) -> String {
         Outcome::Unwritable(reason) => reason.to_string(),
         Outcome::NoPlainFile => "no plain file".to_owned(),
         Outcome::Failed(_) => "failed".to_owned(),
+    }
+}
+
+fn long_after() -> LooksDue {
+    LooksDue {
+        now: at(LONG_AFTER),
+        settled_before: at(LONG_AFTER),
+        unvoted_since: at(LONG_AFTER),
     }
 }
 
@@ -433,6 +469,61 @@ async fn a_song_that_cannot_take_the_names_is_looked_at_once_and_one_that_failed
             runs,
             [0, 1].map(|index: usize| std::fs::read(&songs[index]).expect("bytes")),
         ),
+    );
+}
+
+#[tokio::test]
+async fn named_songs_say_the_same_genres_and_make_their_album_due_for_no_pick_and_no_look_in_plex()
+{
+    let library = Library::new(&["Airbag", "Lucky", "Lull"]).await;
+    let songs = [
+        (
+            "01.flac",
+            media_files::flac(LENGTH, 16, 44_100).expect("a FLAC stream"),
+            TagType::VorbisComments,
+        ),
+        (
+            "02.mp3",
+            media_files::mp3(LENGTH, 320, 0).expect("an MP3 stream"),
+            TagType::Id3v2,
+        ),
+        ("03.m4a", media_files::SILENT_M4A.to_vec(), TagType::Mp4Ilst),
+    ]
+    .map(|(name, stream, tag_type)| {
+        let path = library.root.path().join("Radiohead/OK Computer").join(name);
+        let tags = AudioTags {
+            album: Some("Rip"),
+            genre: Some("Trip Hop; Downtempo"),
+            ..AudioTags::default()
+        };
+        media_files::write_tagged(&path, &stream, tag_type, &tags);
+        path
+    });
+    for (index, song) in songs.iter().enumerate() {
+        library.record(index, song).await;
+    }
+    let mut due = vec![library.genres_and_looks_due().await];
+    library.pick_genres().await;
+    due.push(library.genres_and_looks_due().await);
+    library.look_in_plex().await;
+    due.push(library.genres_and_looks_due().await);
+
+    let outcomes = library.outcomes().await;
+    due.push(library.genres_and_looks_due().await);
+
+    let mut genres = Vec::new();
+    for song in &songs {
+        genres.push(parse::read_tags(song).await.expect("the tags").genres);
+    }
+    assert_eq!(
+        (
+            vec![(1, 0), (0, 1), (0, 0), (0, 0)],
+            ["01.flac written", "02.mp3 written", "03.m4a written"]
+                .map(str::to_owned)
+                .to_vec(),
+            vec![vec!["Trip Hop; Downtempo".to_owned()]; 3],
+        ),
+        (due, outcomes, genres),
     );
 }
 
