@@ -227,7 +227,7 @@ impl AlbumLooks {
         let written = shown_names(&looked.look.genres);
         let fields: Vec<TagField> = TagField::ALL
             .into_iter()
-            .filter(|field| is_to_write(entry.tags(*field), &names, &written, entry.merged))
+            .filter(|field| is_to_write(entry.tags(*field), &names, &written))
             .collect();
         if !fields.is_empty() {
             plex.write_tags(section, &entry, &fields, &names).await?;
@@ -319,13 +319,13 @@ fn shown_names(genres: &[Genre]) -> Vec<String> {
 // Whether a field showing `tags` is to show `names` instead. `written` is what
 // cider last wrote into it, empty when nothing. A field someone locked with other
 // names, or gave back to Plex after cider wrote these ones, is theirs.
-fn is_to_write(tags: &Tags, names: &[String], written: &[String], merged: bool) -> bool {
+fn is_to_write(tags: &Tags, names: &[String], written: &[String]) -> bool {
     if names.is_empty() {
         false
     } else if tags.locked {
         !are_same(&tags.names, names) && !written.is_empty() && are_same(&tags.names, written)
     } else {
-        merged || !are_same(names, written)
+        !are_same(names, written)
     }
 }
 

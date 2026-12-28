@@ -456,6 +456,26 @@ async fn split_entries_are_joined_before_the_one_left_is_written() {
 }
 
 #[tokio::test]
+async fn a_field_given_back_to_plex_stays_so_when_split_entries_are_joined_into_its_entry() {
+    let home = Home::new().await;
+    let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+    home.pass(NOW).await;
+    home.plex.change("101", |entry| {
+        entry.locked.remove("style");
+        entry.style = names(&["Dance"]);
+    });
+    home.split_off(album, 2).await;
+
+    home.pass(NOW + MONTH).await;
+
+    let entry = home.plex.entry("101");
+    assert_eq!(
+        (names(&["101"]), names(&["Dance"]), false),
+        (home.entries(), entry.style, entry.locked.contains("style")),
+    );
+}
+
+#[tokio::test]
 async fn genres_someone_locked_on_the_smaller_of_two_split_entries_stay() {
     for looks_are_on in [true, false] {
         let home = Home::new().await;

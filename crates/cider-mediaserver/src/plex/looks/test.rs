@@ -68,7 +68,6 @@ fn names(names: &[&str]) -> Vec<String> {
 fn entry(genre: &[&str], style: &[&str]) -> AlbumEntry {
     AlbumEntry {
         key: "101".to_owned(),
-        merged: false,
         genre: Tags {
             names: names(genre),
             locked: false,

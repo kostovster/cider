@@ -75,8 +75,6 @@ pub struct Tags {
 pub struct AlbumEntry {
     /// Plex's id of the entry.
     pub key: String,
-    /// Whether split entries were just merged into it.
-    pub merged: bool,
     pub genre: Tags,
     pub style: Tags,
     /// The picture it shows, as [`PlexClient::picture`] takes it.
@@ -128,7 +126,7 @@ impl PlexClient {
         section: &MusicSection,
         album: &HeldAlbum,
     ) -> Result<Option<AlbumEntry>, PlexError> {
-        let Some(WholeEntry { key, merged }) = self
+        let Some(WholeEntry { key, .. }) = self
             .whole_entry(&section.id, &section.locations, album)
             .await?
         else {
@@ -140,7 +138,7 @@ impl PlexClient {
             .metadata
             .into_iter()
             .next()
-            .map(|row| row.into_entry(key, 0 < merged)))
+            .map(|row| row.into_entry(key)))
     }
 
     /// Make `names` the names each of `fields` of `entry` shows, in place of
@@ -310,7 +308,7 @@ struct LookRow {
 }
 
 impl LookRow {
-    fn into_entry(self, key: String, merged: bool) -> AlbumEntry {
+    fn into_entry(self, key: String) -> AlbumEntry {
         let locked = |name: &str| {
             self.fields
                 .iter()
@@ -322,7 +320,6 @@ impl LookRow {
         };
         AlbumEntry {
             key,
-            merged,
             genre: tags(&self.genres, TagField::Genre),
             style: tags(&self.styles, TagField::Style),
             cover_locked: locked(FIELD_COVER),
