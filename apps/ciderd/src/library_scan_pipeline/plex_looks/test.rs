@@ -787,6 +787,61 @@ async fn a_cover_given_back_to_plex_stays_plex_s_own_until_plex_makes_a_new_entr
 }
 
 #[tokio::test]
+async fn a_listed_cover_plex_gets_no_answer_for_is_asked_for_again_within_the_day() {
+    for (status, an_hour_later) in [
+        (500, chosen(DISCOGS)),
+        (401, chosen(DISCOGS)),
+        // No such picture is an answer, so the month begins.
+        (404, left_as_it_was()),
+    ] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+        home.plex
+            .with(|shown| shown.unread.insert(DISCOGS.to_owned(), status));
+
+        home.pass(NOW).await;
+        let at_first = home.cover();
+        home.plex.with(|shown| shown.unread.clear());
+        home.pass(NOW + HOUR).await;
+
+        assert_eq!(
+            (left_as_it_was(), an_hour_later),
+            (at_first, home.cover()),
+            "a {status}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_holds_for_every_cover_ends_their_measuring_and_not_the_pass() {
+    const OTHER: &str = "https://covers.example/other.jpg";
+    for (status, asked_for) in [(500, vec![DISCOGS, OTHER]), (401, vec![DISCOGS])] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, same(900)), (OTHER, same(900))])
+            .await;
+        home.album(1, "Coming on Strong", LONG_AGO, &["house"])
+            .await;
+        home.plex.with(|shown| {
+            shown.unread = [DISCOGS, OTHER]
+                .map(|cover| (cover.to_owned(), status))
+                .into();
+        });
+
+        home.pass(NOW).await;
+
+        let listed: Vec<String> = home.plex.with(|shown| {
+            let handed_over = shown.handed_over.iter();
+            handed_over
+                .filter(|cover| [DISCOGS, OTHER].contains(&cover.as_str()))
+                .cloned()
+                .collect()
+        });
+        assert_eq!(asked_for, listed, "a {status}");
+        assert_eq!(names(&["House"]), home.plex.entry("102").genre);
+    }
+}
+
+#[tokio::test]
 async fn a_cover_no_source_beats_by_a_third_stays_and_is_sought_again_in_a_month() {
     let home = Home::new().await;
     home.small_cover(Some(420), &[(DISCOGS, same(559))]).await;
@@ -810,11 +865,11 @@ async fn an_archive_plex_gets_no_answer_from_is_asked_again_within_the_day() {
     home.small_cover(Some(300), &[]).await;
     home.archive_has(same(900));
     home.plex
-        .with(|shown| shown.unreachable.insert(FRONT.to_owned()));
+        .with(|shown| shown.unread.insert(FRONT.to_owned(), 500));
 
     home.pass(NOW).await;
     let at_first = home.cover();
-    home.plex.with(|shown| shown.unreachable.clear());
+    home.plex.with(|shown| shown.unread.clear());
     home.pass(NOW + HOUR).await;
 
     assert_eq!(left_as_it_was(), at_first);

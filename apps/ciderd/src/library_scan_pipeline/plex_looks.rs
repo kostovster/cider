@@ -256,7 +256,7 @@ impl AlbumLooks {
                 looked.tally.covers_changed = 1;
             }
             Sharpened::NoneSharper => looked.look.covers_sought_at = Some(now),
-            Sharpened::ArchiveFailed => looked.settled = false,
+            Sharpened::Unanswered => looked.settled = false,
         }
         Ok(())
     }

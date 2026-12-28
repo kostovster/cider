@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use cider_common::redact;
 use cider_core::MediaType;
 use cider_http::error;
 use serde::Deserialize;
@@ -99,6 +100,15 @@ pub struct KnownCover {
     pub picture: String,
     // What it is chosen by: Plex refuses the picture's name for a cover it stores.
     identity: String,
+}
+
+impl KnownCover {
+    /// Where the cover comes from, fit for a log line: the host of one of the
+    /// web, else what kind of a stored one it is.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        redact::redact_url_to_origin(&self.identity)
+    }
 }
 
 impl PlexClient {

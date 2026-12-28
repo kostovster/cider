@@ -79,8 +79,9 @@ pub struct Shown {
     pub entries: BTreeMap<String, Entry>,
     /// The pictures it can hand over, by a cover's identity or a web address.
     pub pictures: BTreeMap<String, Picture>,
-    /// The web addresses it gets no answer from.
-    pub unreachable: BTreeSet<String>,
+    /// The status it answers with in place of a picture, by a cover's identity or
+    /// a web address.
+    pub unread: BTreeMap<String, u16>,
     /// Whether an entry's covers are listed from the second ask on alone.
     pub lists_covers_late: bool,
     /// The status it answers a path holding one of these with.
@@ -228,12 +229,13 @@ impl Shown {
         if !is_small {
             self.handed_over.push(key.clone());
         }
-        let picture = self
-            .pictures
-            .iter()
-            .find(|(identity, _)| picture_key(identity) == key);
-        match picture {
-            _ if self.unreachable.contains(&key) => ResponseTemplate::new(500),
+        let is_asked_for = |identity: &String| picture_key(identity) == key;
+        let mut unread = self.unread.iter();
+        if let Some((_, status)) = unread.find(|(identity, _)| is_asked_for(identity)) {
+            return ResponseTemplate::new(*status);
+        }
+        let mut pictures = self.pictures.iter();
+        match pictures.find(|(identity, _)| is_asked_for(identity)) {
             None => ResponseTemplate::new(404),
             Some((_, picture)) if is_small => {
                 ResponseTemplate::new(200).set_body_bytes(picture.small())
@@ -349,7 +351,7 @@ impl Shown {
             }
             ("POST", ["posters"]) => {
                 let fetched = pair(request, "url")
-                    .filter(|address| !self.unreachable.contains(address))
+                    .filter(|address| !self.unread.contains_key(address))
                     .filter(|address| self.pictures.contains_key(address));
                 entry.choose(fetched, 500)
             }

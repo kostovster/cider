@@ -300,6 +300,20 @@ async fn the_other_covers_leave_out_the_one_shown() {
     );
 }
 
+#[test]
+fn a_cover_s_origin_names_its_host_or_its_kind_and_nothing_secret() {
+    assert_eq!(
+        [
+            "https://covers.example/<redacted>",
+            "metadata://posters/<redacted>",
+        ],
+        [
+            known("a", "https://covers.example/1.jpg?key=secret").origin(),
+            known("b", "metadata://posters/4").origin(),
+        ],
+    );
+}
+
 #[tokio::test]
 async fn a_cover_is_chosen_by_its_identity_or_fetched_from_its_address() {
     let (chosen, fetched) = (MockServer::start().await, MockServer::start().await);
