@@ -4,6 +4,9 @@ const JPEG_MARK: u8 = 0xff;
 // Bits a lossless WebP gives each side, stored less one.
 const LOSSLESS_SIDE_BITS: u32 = 14;
 
+// Points a grey copy keeps each way, whatever the proportions of its picture.
+const GREY_SIDE: u8 = 16;
+
 /// The size of a picture in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PictureSize {
@@ -21,6 +24,65 @@ impl PictureSize {
             .or_else(|| webp(picture))
             .filter(|size| 0 < size.width && 0 < size.height)
     }
+}
+
+/// A small grey copy of a picture, by which it is compared with another.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GreyCopy {
+    // How much lighter each point is than all of them on average.
+    points: Vec<f64>,
+}
+
+impl GreyCopy {
+    /// The grey copy of `ppm`, a small picture in binary PPM of any proportions,
+    /// up to 255 pixels a side; `None` when it is none or is cut off.
+    #[must_use]
+    pub fn read(ppm: &[u8]) -> Option<Self> {
+        let (extent, rest) = line(ppm.strip_prefix(b"P6\n")?)?;
+        let (lightest, pixels) = line(rest)?;
+        (lightest == "255").then_some(())?;
+        let (width, height) = extent.split_once(' ')?;
+        let width = usize::from(width.parse::<u8>().ok()?);
+        let height = usize::from(height.parse::<u8>().ok()?);
+        let pixels = pixels.get(..width * height * 3)?;
+        let side = usize::from(GREY_SIDE);
+        let greys = (0..side * side)
+            .map(|point| {
+                let (row, column) = (point / side, point % side);
+                let pixel = row * height / side * width + column * width / side;
+                array(pixels, pixel * 3).map(|[red, green, blue]| {
+                    // What each colour adds to how light a pixel looks, in thousandths.
+                    f64::from(u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114)
+                })
+            })
+            .collect::<Option<Vec<f64>>>()?;
+        let mean = greys.iter().sum::<f64>() / f64::from(u16::from(GREY_SIDE).pow(2));
+        Some(Self {
+            points: greys.into_iter().map(|grey| grey - mean).collect(),
+        })
+    }
+
+    /// How alike the two are in where they are light and dark: 1 for one picture,
+    /// however light or strong its colours, 0 for two that have nothing in common
+    /// and for a picture of one grey, down to -1 for a negative.
+    #[must_use]
+    pub fn likeness(&self, other: &Self) -> f64 {
+        let together = |one: &Self, two: &Self| -> f64 {
+            one.points.iter().zip(&two.points).map(|(a, b)| a * b).sum()
+        };
+        let scale = (together(self, self) * together(other, other)).sqrt();
+        if 0.0 < scale {
+            together(self, other) / scale
+        } else {
+            0.0
+        }
+    }
+}
+
+// The text up to the next line break, and what follows it.
+fn line(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let end = bytes.iter().position(|&byte| byte == b'\n')?;
+    Some((str::from_utf8(&bytes[..end]).ok()?, &bytes[end + 1..]))
 }
 
 fn array<const N: usize>(bytes: &[u8], at: usize) -> Option<[u8; N]> {
@@ -96,7 +158,7 @@ fn webp(picture: &[u8]) -> Option<PictureSize> {
 
 #[cfg(test)]
 mod test {
-    use super::PictureSize;
+    use super::{GreyCopy, PictureSize};
 
     const SIZE: PictureSize = PictureSize {
         width: 1_200,
@@ -126,6 +188,71 @@ mod test {
 
     fn webp(chunk: &[u8]) -> Vec<u8> {
         [b"RIFF\0\0\0\0WEBP".as_slice(), chunk].concat()
+    }
+
+    // A small picture whose pixel `x` from the left and `y` from the top is `colour(x, y)`.
+    fn ppm(width: u8, height: u8, colour: impl Fn(u8, u8) -> [u8; 3]) -> Vec<u8> {
+        let mut picture = format!("P6\n{width} {height}\n255\n").into_bytes();
+        for y in 0..height {
+            for x in 0..width {
+                picture.extend(colour(x, y));
+            }
+        }
+        picture
+    }
+
+    fn likeness(one: &[u8], other: &[u8]) -> f64 {
+        let read = |picture| GreyCopy::read(picture).expect("a small picture");
+        read(one).likeness(&read(other))
+    }
+
+    #[test]
+    fn a_picture_is_as_alike_to_another_as_their_light_and_dark_agree() {
+        let slope = ppm(32, 32, |x, _| [x * 4; 3]);
+        for (kind, other, expected) in [
+            ("itself", slope.clone(), 1.0),
+            ("a paler copy", ppm(32, 32, |x, _| [x * 2 + 90; 3]), 1.0),
+            ("a copy cut to a strip", ppm(32, 16, |x, _| [x * 4; 3]), 1.0),
+            ("its negative", ppm(32, 32, |x, _| [200 - x * 4; 3]), -1.0),
+            ("the same turned", ppm(32, 32, |_, y| [y * 4; 3]), 0.0),
+            ("one grey", ppm(32, 32, |_, _| [77, 13, 201]), 0.0),
+        ] {
+            let found = likeness(&slope, &other);
+            assert!((expected - found).abs() < 1e-9, "{kind}: {found}");
+            assert!((found - likeness(&other, &slope)).abs() < 1e-9, "{kind}");
+        }
+    }
+
+    #[test]
+    fn colours_count_by_how_light_they_look() {
+        let half = |lit: [u8; 3]| ppm(16, 16, move |x, _| if x < 8 { lit } else { [90; 3] });
+        // Of these greys, 76, 150 and 29, only green's is lighter than 90.
+        let lighter = half([200; 3]);
+        for (colour, expected) in [([255, 0, 0], -1.0), ([0, 255, 0], 1.0), ([0, 0, 255], -1.0)] {
+            let found = likeness(&half(colour), &lighter);
+            assert!((expected - found).abs() < 1e-9, "{colour:?}: {found}");
+        }
+    }
+
+    #[test]
+    fn what_is_no_whole_small_picture_has_no_grey_copy() {
+        let whole = ppm(3, 2, |x, y| [x, y, 9]);
+        assert!(GreyCopy::read(&whole).is_some());
+        for end in 0..whole.len() {
+            assert_eq!(None, GreyCopy::read(&whole[..end]), "cut at {end}");
+        }
+        for (kind, bytes) in [
+            ("a text ppm", b"P3\n1 1\n255\n9 9 9".as_slice()),
+            ("two bytes a colour", b"P6\n1 1\n65535\n\0\0\0\0\0\0"),
+            ("no size", b"P6\n1\n255\n\0\0\0"),
+            ("a side of none", b"P6\n0 1\n255\n\0\0\0"),
+            (
+                "a size past every bound",
+                b"P6\n99999999999999999999 9\n255\n\0\0\0",
+            ),
+        ] {
+            assert_eq!(None, GreyCopy::read(bytes), "{kind}");
+        }
     }
 
     #[test]
