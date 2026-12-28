@@ -1,60 +1,39 @@
 import { useState, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { api, type LibrarySettingsView } from "@/lib/api";
-import { queries } from "@/lib/queries";
-import { queryKeys } from "@/lib/queryKeys";
+import { api } from "@/lib/api";
 import { leftOutWords } from "@/lib/tidy";
 import { invalidateLibrary } from "@/lib/ws";
-import { useAutosaveSwitch, type AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
-import type { useStartScan } from "@/hooks/useLibraryScan";
-import { SettingsSwitchRow, UnreadSwitchRow } from "@/components/blocks/settings-switch-row";
+import type { AutosaveSwitchState } from "@/hooks/useAutosaveSwitch";
+import type { StartScan } from "@/hooks/useLibraryScan";
+import { LibrarySwitchRow } from "@/routes/admin/settings/library-switch-row";
 import { TidyDialog } from "@/routes/admin/settings/tidy/tidy-dialog";
+import { useLibrarySwitch, type LibrarySwitch } from "@/routes/admin/settings/useLibrarySwitch";
 
-const ID = "tidy-music-folders";
-const LABEL = "Tidy up music folders";
-const DESCRIPTION =
-  "Each scan puts your songs into Artist/Album (Year) folders and names them like new downloads.";
+const TIDY_UP: LibrarySwitch = {
+  id: "tidy-music-folders",
+  field: "tidy_music_folders",
+  label: "Tidy up music folders",
+  description:
+    "Each scan puts your songs into Artist/Album (Year) folders and names them like new downloads.",
+  unread: "Couldn't load the setting for the music folders.",
+};
 
 /**
  * The switch that has each scan tidy up the music folders: its settings row, and the dialog that
  * shows what would change before it goes on. Going on from there starts a scan through `scan`.
  */
-export function useTidyUp(scan: ReturnType<typeof useStartScan>): {
-  row: ReactNode;
-  dialog: ReactNode;
-} {
+export function useTidyUp(scan: StartScan): { row: ReactNode; dialog: ReactNode } {
   const queryClient = useQueryClient();
-  const setting = useQuery(queries.librarySettings());
+  const { setting, state, turnOn } = useLibrarySwitch({
+    scan,
+    of: TIDY_UP,
+    // Never rejects: a failed re-read shows in that query's own error state.
+    onStoredOn: () => void invalidateLibrary(queryClient, "music"),
+  });
   const [open, setOpen] = useState(false);
   const read = useMutation({
     mutationFn: (request: AbortController) => api.getLibraryLayout(request.signal),
-  });
-
-  const store = async ({ updated_at: _updatedAt, ...fresh }: LibrarySettingsView, on: boolean) => {
-    const stored = await api.updateLibrarySettings({ ...fresh, tidy_music_folders: on });
-    if (on) {
-      // Never rejects: a failed re-read shows in that query's own error state.
-      void invalidateLibrary(queryClient, "music");
-    }
-    return stored;
-  };
-  const autosave = useAutosaveSwitch<LibrarySettingsView>({
-    id: ID,
-    label: LABEL,
-    rowKey: queryKeys.librarySettings(),
-    read: (settings) => settings.tidy_music_folders,
-    persist: { kind: "whole-row", fetchFresh: () => api.getLibrarySettings(), write: store },
-  });
-  const turnOn = useMutation({
-    // The scope of the switch's own writes, so the two never write the row at once.
-    scope: { id: queryKeys.librarySettings().join(":") },
-    mutationFn: async () => store(await api.getLibrarySettings(), true),
-    onSuccess: (stored) => {
-      queryClient.setQueryData(queryKeys.librarySettings(), stored);
-      setOpen(false);
-      scan.start.mutate();
-    },
   });
 
   const readPlan = () =>
@@ -62,7 +41,7 @@ export function useTidyUp(scan: ReturnType<typeof useStartScan>): {
       onSuccess: (plan) => {
         if (plan.albums === 0) {
           setOpen(false);
-          autosave.onCheckedChange(true);
+          state.onCheckedChange(true);
         }
       },
     });
@@ -76,12 +55,12 @@ export function useTidyUp(scan: ReturnType<typeof useStartScan>): {
     setOpen(false);
   };
   const handleChange = (on: boolean) => {
-    turnOn.reset();
     if (on) {
+      turnOn.reset();
       setOpen(true);
       readPlan();
     } else {
-      autosave.onCheckedChange(false);
+      state.onCheckedChange(false);
     }
   };
 
@@ -92,48 +71,25 @@ export function useTidyUp(scan: ReturnType<typeof useStartScan>): {
           .map(({ path, reason }) => `${path} ${leftOutWords(reason)}`)
           .join(", and ")
       : "";
-  const settled = autosave.status === "idle" || autosave.status === "saved";
-  const saved = (): Pick<AutosaveSwitchState, "status" | "statusText"> => {
-    if (turnOn.isSuccess) {
-      return scan.failed
-        ? { status: "error", statusText: "On, but the scan did not start." }
-        : { status: "idle", statusText: "" };
-    }
-    return autosave.checked === true && settled && leftOut !== ""
+  const settled = state.status === "idle" || state.status === "saved";
+  const shown: AutosaveSwitchState = {
+    ...state,
+    ...(state.checked === true && settled && leftOut !== ""
       ? { status: "error", statusText: `On, but ${leftOut}.` }
-      : autosave;
-  };
-  const { status, statusText } = saved();
-  const state: AutosaveSwitchState = {
-    ...autosave,
-    status,
-    statusText,
+      : {}),
     onCheckedChange: handleChange,
   };
-  const row = (
-    <div className="px-4 py-2.5 lg:py-3">
-      {setting.isLoadingError ? (
-        <UnreadSwitchRow
-          label={LABEL}
-          message="Couldn't load the setting for the music folders."
-          // refetch never rejects; a failure renders this row again.
-          onRetry={() => void setting.refetch()}
-        />
-      ) : (
-        <SettingsSwitchRow id={ID} label={LABEL} description={DESCRIPTION} state={state} />
-      )}
-    </div>
-  );
   return {
-    row,
+    row: <LibrarySwitchRow of={TIDY_UP} setting={setting} state={shown} />,
     dialog: (
       <TidyDialog
-        title={LABEL}
+        title={TIDY_UP.label}
         open={open}
         planRead={read}
         turnOn={turnOn}
         onClose={handleClose}
         onRetry={readPlan}
+        onTurnOn={() => turnOn.mutate(undefined, { onSuccess: () => setOpen(false) })}
       />
     ),
   };

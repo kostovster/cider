@@ -9,42 +9,41 @@ async fn put(api: &AdminApi, body: Value) -> StatusCode {
     api.request("PUT", LIBRARY_SETTINGS, Some(body)).await.0
 }
 
-async fn switch(api: &AdminApi) -> Value {
-    api.request("GET", LIBRARY_SETTINGS, None).await.1["tidy_music_folders"].clone()
+async fn read(api: &AdminApi) -> Value {
+    api.request("GET", LIBRARY_SETTINGS, None).await.1
+}
+
+fn never_edited() -> Value {
+    json!({"tidy_music_folders": false, "tag_music_files": false, "updated_at": null})
 }
 
 #[tokio::test]
-async fn the_tidy_up_is_off_until_it_is_switched_on() {
+async fn each_switch_is_off_until_it_is_switched_on_by_itself() {
     let api = AdminApi::over(RouterDeps::for_tests).await;
 
     let (fresh_status, fresh) = api.request("GET", LIBRARY_SETTINGS, None).await;
-    let (stored_status, stored) = api
-        .request(
-            "PUT",
-            LIBRARY_SETTINGS,
-            Some(json!({"tidy_music_folders": true})),
-        )
-        .await;
-    let (_, reread) = api.request("GET", LIBRARY_SETTINGS, None).await;
+    assert_eq!((StatusCode::OK, never_edited()), (fresh_status, fresh));
+    for (tidy, tag) in [(true, false), (false, true)] {
+        let (status, stored) = api
+            .request(
+                "PUT",
+                LIBRARY_SETTINGS,
+                Some(json!({"tidy_music_folders": tidy, "tag_music_files": tag})),
+            )
+            .await;
 
-    assert_eq!(
-        (
-            StatusCode::OK,
-            json!({"tidy_music_folders": false, "updated_at": null}),
-            StatusCode::OK,
-            json!(true),
-            true,
-        ),
-        (
-            fresh_status,
-            fresh,
-            stored_status,
-            stored["tidy_music_folders"].clone(),
-            stored["updated_at"].is_i64(),
-        ),
-        "the seeded row is off and was never edited, and a save stamps it",
-    );
-    assert_eq!(stored, reread, "a read answers what was stored");
+        assert_eq!(
+            (StatusCode::OK, json!(tidy), json!(tag), true),
+            (
+                status,
+                stored["tidy_music_folders"].clone(),
+                stored["tag_music_files"].clone(),
+                stored["updated_at"].is_i64(),
+            ),
+            "a save stores both switches and stamps the row",
+        );
+        assert_eq!(stored, read(&api).await, "a read answers what was stored");
+    }
     api.storage.close().await;
 }
 
@@ -55,35 +54,40 @@ async fn a_body_that_is_not_the_whole_row_is_refused_and_stores_nothing() {
     let mut refused = Vec::new();
     for body in [
         json!({}),
-        json!({"tidy_music_folders": "yes"}),
-        json!({"tidy_music_folders": true, "tidy_movie_folders": true}),
+        json!({"tidy_music_folders": true}),
+        json!({"tag_music_files": true}),
+        json!({"tidy_music_folders": "yes", "tag_music_files": true}),
+        json!({"tidy_music_folders": true, "tag_music_files": true, "tag_movie_files": true}),
     ] {
         refused.push(put(&api, body).await);
     }
 
     assert_eq!(
-        (vec![StatusCode::BAD_REQUEST; 3], json!(false)),
-        (refused, switch(&api).await),
+        (vec![StatusCode::BAD_REQUEST; 5], never_edited()),
+        (refused, read(&api).await),
     );
     api.storage.close().await;
 }
 
 #[tokio::test]
-async fn only_a_signed_in_operator_reads_or_moves_the_switch() {
+async fn only_a_signed_in_operator_reads_or_moves_the_switches() {
     let api = AdminApi::over(RouterDeps::for_tests).await;
 
     let mut statuses = Vec::new();
     for (method, body) in [
         ("GET", None),
-        ("PUT", Some(json!({"tidy_music_folders": true}))),
+        (
+            "PUT",
+            Some(json!({"tidy_music_folders": true, "tag_music_files": true})),
+        ),
     ] {
         let (status, _) = send(&api.router, method, LIBRARY_SETTINGS, &[], body).await;
         statuses.push(status);
     }
 
     assert_eq!(
-        (vec![StatusCode::UNAUTHORIZED; 2], json!(false)),
-        (statuses, switch(&api).await),
+        (vec![StatusCode::UNAUTHORIZED; 2], never_edited()),
+        (statuses, read(&api).await),
     );
     api.storage.close().await;
 }

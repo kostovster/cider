@@ -14,6 +14,7 @@ fn a_plex_block_takes_every_settings_field_and_hides_the_token() {
         movies_section: Some("1".to_owned()),
         series_section: Some("2".to_owned()),
         music_section: Some("3".to_owned()),
+        genres_and_covers: false,
     });
     assert_eq!(
         (

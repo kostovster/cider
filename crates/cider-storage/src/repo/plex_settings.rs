@@ -44,6 +44,9 @@ pub struct PlexSettings {
     pub series_section: Option<String>,
     /// Music library section id.
     pub music_section: Option<String>,
+    /// Whether cider writes the albums' genres into Plex and gives them sharper
+    /// covers.
+    pub genres_and_covers: bool,
     /// Last write time, Unix seconds, or `None` when never edited.
     pub updated_at: Option<i64>,
 }
@@ -58,6 +61,7 @@ impl PlexSettings {
             movies_section: self.movies_section.clone(),
             series_section: self.series_section.clone(),
             music_section: self.music_section.clone(),
+            genres_and_covers: self.genres_and_covers,
         }
     }
 }
@@ -70,6 +74,7 @@ impl fmt::Debug for PlexSettings {
             .field("movies_section", &self.movies_section)
             .field("series_section", &self.series_section)
             .field("music_section", &self.music_section)
+            .field("genres_and_covers", &self.genres_and_covers)
             .field("updated_at", &self.updated_at)
             .finish()
     }
@@ -94,6 +99,8 @@ pub struct PlexSettingsUpdate {
     pub series_section: Option<String>,
     /// Music section id.
     pub music_section: Option<String>,
+    /// Write the albums' genres into Plex and give them sharper covers.
+    pub genres_and_covers: bool,
 }
 
 impl fmt::Debug for PlexSettingsUpdate {
@@ -104,6 +111,7 @@ impl fmt::Debug for PlexSettingsUpdate {
             .field("movies_section", &self.movies_section)
             .field("series_section", &self.series_section)
             .field("music_section", &self.music_section)
+            .field("genres_and_covers", &self.genres_and_covers)
             .finish()
     }
 }
@@ -115,6 +123,7 @@ struct PlexSettingsRow {
     movies_section: Option<String>,
     series_section: Option<String>,
     music_section: Option<String>,
+    genres_and_covers: bool,
     updated_at: Option<i64>,
 }
 
@@ -142,7 +151,7 @@ impl<'a> PlexSettingsRepo<'a> {
     pub async fn get(&self) -> Result<PlexSettings, StorageError> {
         let row = sqlx::query_as::<_, PlexSettingsRow>(
             "SELECT url, token_enc, movies_section, series_section, music_section,
-                    updated_at
+                    genres_and_covers, updated_at
              FROM plex_settings WHERE id = 1",
         )
         .fetch_one(self.pool.read())
@@ -151,7 +160,9 @@ impl<'a> PlexSettingsRepo<'a> {
     }
 
     /// Overwrite the settings in place, encrypting the token, stamping
-    /// `updated_at`, and return the stored (decrypted) row.
+    /// `updated_at`, and return the stored (decrypted) row. With another server
+    /// or music section, what cider did to the albums in the one before is
+    /// forgotten.
     ///
     /// # Errors
     /// [`StorageError::Crypto`] on an encrypt/decrypt failure, or
@@ -162,22 +173,35 @@ impl<'a> PlexSettingsRepo<'a> {
         updated_at: i64,
     ) -> Result<PlexSettings, StorageError> {
         let token_enc = optional_secret::encrypt(self.encryptor, update.token.as_deref())?;
+        let mut tx = self.pool.begin_immediate().await?;
+        sqlx::query!(
+            "DELETE FROM plex_looks
+              WHERE EXISTS (SELECT 1 FROM plex_settings
+                             WHERE id = 1 AND (url IS NOT ?1 OR music_section IS NOT ?2))",
+            update.url,
+            update.music_section,
+        )
+        .execute(&mut *tx)
+        .await?;
         let row = sqlx::query_as::<_, PlexSettingsRow>(
             "UPDATE plex_settings
              SET url = ?1, token_enc = ?2, movies_section = ?3,
-                 series_section = ?4, music_section = ?5, updated_at = ?6
+                 series_section = ?4, music_section = ?5, genres_and_covers = ?6,
+                 updated_at = ?7
              WHERE id = 1
              RETURNING url, token_enc, movies_section, series_section,
-                       music_section, updated_at",
+                       music_section, genres_and_covers, updated_at",
         )
         .bind(&update.url)
         .bind(token_enc)
         .bind(&update.movies_section)
         .bind(&update.series_section)
         .bind(&update.music_section)
+        .bind(update.genres_and_covers)
         .bind(updated_at)
-        .fetch_one(self.pool.write())
+        .fetch_one(&mut *tx)
         .await?;
+        tx.commit().await?;
         self.decrypt_row(row)
     }
 
@@ -188,6 +212,7 @@ impl<'a> PlexSettingsRepo<'a> {
             movies_section: row.movies_section,
             series_section: row.series_section,
             music_section: row.music_section,
+            genres_and_covers: row.genres_and_covers,
             updated_at: row.updated_at,
         })
     }
@@ -210,6 +235,7 @@ mod tests {
         assert_eq!(None, settings.movies_section);
         assert_eq!(None, settings.series_section);
         assert_eq!(None, settings.music_section);
+        assert!(!settings.genres_and_covers, "nothing is written into Plex");
         assert_eq!(None, settings.updated_at);
         storage.close().await;
     }
@@ -226,6 +252,7 @@ mod tests {
                     movies_section: Some("1".to_owned()),
                     series_section: Some("2".to_owned()),
                     music_section: Some("3".to_owned()),
+                    genres_and_covers: true,
                 },
                 1_700_000_000,
             )
@@ -236,6 +263,7 @@ mod tests {
         assert_eq!(Some("1".to_owned()), stored.movies_section);
         assert_eq!(Some("2".to_owned()), stored.series_section);
         assert_eq!(Some("3".to_owned()), stored.music_section);
+        assert!(stored.genres_and_covers);
         assert_eq!(Some(1_700_000_000), stored.updated_at);
         let reread = storage.plex_settings().get().await.expect("get");
         assert_eq!(stored, reread);
@@ -254,6 +282,7 @@ mod tests {
                     movies_section: None,
                     series_section: None,
                     music_section: None,
+                    genres_and_covers: false,
                 },
                 1,
             )
@@ -285,6 +314,7 @@ mod tests {
                     movies_section: None,
                     series_section: None,
                     music_section: None,
+                    genres_and_covers: false,
                 },
                 1,
             )
@@ -299,6 +329,7 @@ mod tests {
                     movies_section: None,
                     series_section: None,
                     music_section: None,
+                    genres_and_covers: false,
                 },
                 2,
             )
@@ -322,6 +353,7 @@ mod tests {
             movies_section: None,
             series_section: None,
             music_section: None,
+            genres_and_covers: false,
         };
         let rendered = format!("{update:?}");
         assert!(!rendered.contains("plex-secret"), "update leaked the token");

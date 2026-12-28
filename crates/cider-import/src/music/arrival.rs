@@ -50,12 +50,7 @@ pub async fn replace(
     let tracks = storage.tracks().by_album(landing.album.id).await?;
     let held = HeldFiles::read_track(storage, landing.album, &tracks, landing.track.id).await?;
     let as_written = landing.title_as_written(tracks);
-    let naming = Naming::new(
-        landing.source,
-        landing.track,
-        landing.tags.artist.as_deref(),
-        as_written,
-    );
+    let naming = Naming::new(landing.source, landing.track, landing.tags);
     replace_held(
         storage,
         landing,

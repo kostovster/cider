@@ -6,7 +6,7 @@ use crate::pool::Pool;
 use super::super::{MIGRATOR, run};
 use super::{
     applied_versions, apply_through_version, migrated_pool, run_soft_rollback, schema_objects,
-    seed_track_library, soft_rollback_through,
+    seed_album, seed_artist, seed_track_library, soft_rollback_through,
 };
 
 // The quorum it held is derived from `watch_accounts` afterwards, so the drop must not disturb that JSON — or any other surviving field — on an upgraded row.
@@ -716,4 +716,176 @@ async fn credited(pool: &Pool) -> Vec<(i64, Option<String>)> {
         .fetch_all(pool.read())
         .await
         .expect("the credits read")
+}
+
+// Migration 0140: whether cider writes its names into the songs is a switch of
+// its own, off; each file can keep the mark of the names it was last looked at
+// with; and a scan run counts the songs it wrote names into.
+
+const PRE_SONG_NAMES_VERSION: i64 = 139;
+
+#[tokio::test]
+async fn writing_names_into_songs_comes_switched_off_and_goes_leaving_every_row() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, PRE_SONG_NAMES_VERSION).await;
+    seed_track_library(&pool).await;
+    for statement in [
+        "UPDATE library_settings SET tidy_music_folders = 1, updated_at = 3",
+        "UPDATE scan_run SET state = 'completed', started_at = 1, finished_at = 2, cursor = '{}',
+                total_seen = 9, confident = 7, needs_review = 1, no_match = 1, tidied_albums = 5,
+                updated_at = 2",
+    ] {
+        sqlx::query(statement)
+            .execute(pool.write())
+            .await
+            .expect("the library holds a scan and a choice");
+    }
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+    let rows = (
+        tidying(&pool).await,
+        scanned(&pool).await,
+        recorded_files(&pool).await,
+    );
+
+    run(&pool).await.expect("0140 applies");
+    let upgraded = (
+        tidying(&pool).await,
+        scanned(&pool).await,
+        recorded_files(&pool).await,
+    );
+    let start: (i64, i64, i64) = sqlx::query_as(
+        "SELECT tag_music_files, named_songs, (SELECT count(names_mark) FROM track_files)
+             FROM library_settings, scan_run",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("one row of each");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE library_settings SET tag_music_files = 1",
+        "UPDATE library_settings SET tag_music_files = 2",
+        "UPDATE scan_run SET named_songs = 7",
+        "UPDATE track_files SET names_mark = zeroblob(32)",
+        "UPDATE track_files SET names_mark = zeroblob(31)",
+        "UPDATE track_files SET names_mark = '01234567890123456789012345678901'",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
+    let oldest = u32::try_from(PRE_SONG_NAMES_VERSION + 1).expect("a version is small");
+    run_soft_rollback(&pool, &soft_rollback_through(oldest)).await;
+
+    assert_eq!(
+        (
+            rows.clone(),
+            (0, 0, 0),
+            vec![true, false, true, true, false, false],
+            (earlier, rows),
+        ),
+        (
+            upgraded,
+            start,
+            taken,
+            (
+                (applied_versions(&pool).await, schema_objects(&pool).await),
+                (
+                    tidying(&pool).await,
+                    scanned(&pool).await,
+                    recorded_files(&pool).await,
+                ),
+            ),
+        ),
+        "the switch is off, no song is named or looked at, a mark is 32 bytes or none, and the \
+             rollback drops the three columns with every other column and row kept",
+    );
+    pool.close().await;
+}
+
+// The tidy-up's switch, when it was set, and how many albums the last scan tidied up.
+async fn tidying(pool: &Pool) -> (i64, Option<i64>, i64) {
+    sqlx::query_as(
+        "SELECT tidy_music_folders, l.updated_at, tidied_albums FROM library_settings l, scan_run",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("one row of each")
+}
+
+async fn recorded_files(pool: &Pool) -> Vec<(i64, i64, String, i64, Option<String>, i64)> {
+    sqlx::query_as(
+        "SELECT id, track_id, path, size_bytes, quality, imported_at FROM track_files ORDER BY id",
+    )
+    .fetch_all(pool.read())
+    .await
+    .expect("the files read")
+}
+
+const PLEX_LOOKS_VERSION: u32 = 142;
+
+#[tokio::test]
+async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_and_albums() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, i64::from(PLEX_LOOKS_VERSION) - 1).await;
+    let artist = seed_artist(&pool, "83d91898-7763-47d7-b03b-b92132375c47").await;
+    let album = seed_album(&pool, artist, "f22942a1-6f70-4f48-866e-238cb2308fb1").await;
+    sqlx::query("UPDATE plex_settings SET url = 'http://192.0.2.10:32400', music_section = '7'")
+        .execute(pool.write())
+        .await
+        .expect("a Plex server is saved");
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+
+    run(&pool).await.expect("0142 applies");
+    let at_first: (i64, i64) = sqlx::query_as(
+        "SELECT genres_and_covers, (SELECT count(*) FROM plex_looks) FROM plex_settings",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("the one row");
+    sqlx::query(
+        "INSERT INTO plex_looks (album_id, cover_put_up, seen, asked, next_at)
+         VALUES (?1, 0, '', 1, 5)",
+    )
+    .bind(album)
+    .execute(pool.write())
+    .await
+    .expect("a look");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE plex_settings SET genres_and_covers = 1",
+        "UPDATE plex_settings SET genres_and_covers = 2",
+        "UPDATE plex_looks SET cover_put_up = 1",
+        "UPDATE plex_looks SET cover_put_up = 2",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
+    run_soft_rollback(&pool, &soft_rollback_through(PLEX_LOOKS_VERSION)).await;
+    let kept: (String, String, i64) = sqlx::query_as(
+        "SELECT url, music_section, (SELECT count(*) FROM albums) FROM plex_settings",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("the settings read");
+
+    assert_eq!(
+        (
+            (0, 0),
+            vec![true, false, true, false],
+            earlier,
+            ("http://192.0.2.10:32400".to_owned(), "7".to_owned(), 1),
+        ),
+        (
+            at_first,
+            taken,
+            (applied_versions(&pool).await, schema_objects(&pool).await),
+            kept,
+        ),
+        "the switch is off, it and a cover's mark take on or off alone, and the rollback keeps \
+             the server and the album",
+    );
+    pool.close().await;
 }

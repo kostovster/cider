@@ -127,6 +127,13 @@ export const SETTINGS_REGISTRY = [
     keywords: ["rename songs", "move albums", "album folder", "file names", "organise", "organize"],
   },
   {
+    id: "library.names-in-songs",
+    label: "Write names into songs",
+    page: "library",
+    anchor: "library-scan",
+    keywords: ["tags", "metadata", "artist", "musicbrainz", "plex", "id3"],
+  },
+  {
     id: "library.browse-roots",
     label: "Browse roots",
     page: "library",
@@ -174,6 +181,13 @@ export const SETTINGS_REGISTRY = [
     page: "plex",
     anchor: "plex-server",
     keywords: ["movies section", "series section", "music section"],
+  },
+  {
+    id: "plex.plex-genres-covers",
+    label: "Genres and sharper covers",
+    page: "plex",
+    anchor: "plex-server",
+    keywords: ["plex", "album genres", "styles", "album art", "artwork", "music"],
   },
   {
     id: "plex.jellyfin-server",

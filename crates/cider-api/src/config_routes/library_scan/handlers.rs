@@ -43,11 +43,13 @@ async fn current_status(
         needs_review: run.needs_review,
         no_match: run.no_match,
         tidied_albums: run.tidied_albums,
+        named_songs: run.named_songs,
         error: run.error,
         updated_at: run.updated_at,
         deferred: deferral.deferred,
         waiting_on: deferral.waiting_on,
         roots: scan_live.roots(run.started_at, &folders),
+        naming: scan_live.naming(),
     })
 }
 

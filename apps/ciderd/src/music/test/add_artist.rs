@@ -5,7 +5,7 @@ use serde_json::json;
 
 use cider_api::music_routes::port::{AddArtist, ArtistLibrary as _};
 use cider_common::base_url::BaseUrl;
-use cider_core::{AlbumMetadata, MbId, MetadataProfileKind, ReleaseType};
+use cider_core::{AlbumMetadata, Genre, MbId, MetadataProfileKind, ReleaseType, VotedGenre};
 use cider_http::retry::RetryPolicy;
 use cider_import::ImportError;
 use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
@@ -16,7 +16,7 @@ use cider_test_support::FakeMusicMetadataProvider;
 
 use super::{
     ARTIST_MBID, add_request, album_meta, albums_of, collaborators_with, custom_profile,
-    default_profile, held_album, monitored_release_types, quiet_bus, seeded_storage,
+    default_profile, fake_provider, held_album, monitored_release_types, quiet_bus, seeded_storage,
     standard_profile, the_providers_artist,
 };
 use crate::music::{self, MusicCollaborators};
@@ -61,6 +61,49 @@ async fn add_with_album_ep_profile_monitors_only_album_and_ep() {
         monitored,
         "only Album + EP are monitored under the Album+EP profile",
     );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_added_artists_albums_keep_the_genre_votes_its_discography_gives() {
+    let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+    let profile_id = standard_profile(&storage).await;
+    let listed =
+        [("01", "progressive rock"), ("02", "art rock")].map(|(suffix, genre)| AlbumMetadata {
+            genres: vec![VotedGenre {
+                genre: Genre::listed(genre).expect("a genre"),
+                votes: 3,
+            }],
+            ..album_meta(suffix, "An Album", ReleaseType::Album)
+        });
+    let votes = listed
+        .iter()
+        .map(|album| (album.mb_id.clone(), album.genres.clone()))
+        .collect();
+    let mb_id = MbId::try_from(ARTIST_MBID).expect("mbid");
+    let (bus, _disp) = quiet_bus();
+    let provider = fake_provider().with_release_groups(&mb_id, listed.to_vec());
+    let collaborators = collaborators_with(&storage, provider, bus, AdapterCache::default());
+    let request = AddArtist {
+        mb_id,
+        root_folder_id: root_id,
+        quality_profile_id: quality_id,
+        metadata_profile_id: profile_id,
+        monitored: true,
+        release_group: None,
+    };
+
+    let artist = collaborators
+        .add(&request, Timestamp::now())
+        .await
+        .expect("add");
+
+    let changed = storage
+        .albums()
+        .note_genre_votes(artist.id, &votes)
+        .await
+        .expect("note the same votes");
+    assert_eq!(0, changed, "both albums hold the votes already");
     storage.close().await;
 }
 
@@ -592,6 +635,68 @@ async fn add_brings_every_release_group_of_a_paged_browse() {
     storage.close().await;
 }
 
+#[tokio::test]
+async fn an_added_artists_albums_are_dated_the_first_day_they_can_have_come_out() {
+    let listed = [
+        ("2027-01-08", Some("2027-01-08")),
+        ("2009-07", Some("2009-07-01")),
+        ("2001", Some("2001-01-01")),
+        ("????", None),
+        ("2001-13-40", None),
+        ("0000", None),
+        ("", None),
+    ];
+    let groups: Vec<serde_json::Value> = listed
+        .iter()
+        .zip(0..)
+        .map(|((date, _), number)| {
+            json!({
+                "id": format!("00000000-0000-0000-0000-0000000000d{number}"),
+                "title": date,
+                "first-release-date": date,
+            })
+        })
+        .collect();
+    let musicbrainz = musicbrainz_artist().await;
+    mount_first_release_group_page(
+        &musicbrainz,
+        wiremock::ResponseTemplate::new(200).set_body_json(
+            json!({ "release-group-count": groups.len(), "release-groups": groups }),
+        ),
+    )
+    .await;
+    let (storage, root_id, quality_id, _dir) = seeded_storage().await;
+    let profile_id = standard_profile(&storage).await;
+    let (collaborators, request) =
+        musicbrainz_add_request(&storage, &musicbrainz, root_id, quality_id, profile_id);
+
+    let artist = collaborators
+        .add(&request, at(5_000))
+        .await
+        .expect("the artist is added");
+
+    let stored: BTreeMap<String, Option<Timestamp>> = albums_of(&storage, artist.id)
+        .await
+        .into_iter()
+        .map(|album| (album.title, album.released_at))
+        .collect();
+    let first_days = listed.map(|(date, first_day)| {
+        let first_day = first_day.map(|day| {
+            format!("{day}T00:00:00Z")
+                .parse()
+                .expect("the day's first instant")
+        });
+        (date.to_owned(), first_day)
+    });
+    assert_eq!(
+        BTreeMap::from(first_days),
+        stored,
+        "the day where MusicBrainz knows it, the first of the month or of the year where it \
+             knows no more, and none for what is no date",
+    );
+    storage.close().await;
+}
+
 // An artist listing more release groups than cider adds is refused whole:
 // the add fails with the listed count and the bound, and leaves no artist
 // (and so no album) behind.
@@ -677,7 +782,7 @@ async fn add_on_albums_only_monitors_no_release_group_the_artist_page_leaves_out
     storage.close().await;
 }
 
-// Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits+releases`.
+// Shaped as MusicBrainz answers `release-group/<id>?inc=artist-credits+releases+genres`.
 fn credited_lookup_answer(answered: &str, credited_artist: &str) -> wiremock::ResponseTemplate {
     wiremock::ResponseTemplate::new(200).set_body_json(json!({
         "id": answered,
@@ -703,7 +808,7 @@ async fn mount_credited_lookup(
     use wiremock::matchers::{method, path, query_param};
     Mock::given(method("GET"))
         .and(path(format!("/ws/2/release-group/{requested}")))
-        .and(query_param("inc", "artist-credits+releases"))
+        .and(query_param("inc", "artist-credits+releases+genres"))
         .respond_with(response)
         .expect(1)
         .mount(server)

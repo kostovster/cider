@@ -22,6 +22,7 @@ struct Cut {
 enum End {
     Stop(Arc<Notify>),
     Fail,
+    Full,
     Meanwhile(Arc<dyn Fn() + Send + Sync>),
 }
 
@@ -54,6 +55,18 @@ where
     W: Future,
 {
     begin(steps, End::Fail);
+    let output = work.await;
+    CUT.set(None);
+    output
+}
+
+/// Run `work` to its end, the file step after its first `steps` answering that
+/// the disk has no space left.
+pub async fn full<W>(steps: usize, work: W) -> W::Output
+where
+    W: Future,
+{
+    begin(steps, End::Full);
     let output = work.await;
     CUT.set(None);
     output
@@ -114,6 +127,9 @@ pub async fn step(path: &Path) -> Result<(), FileOpError> {
     match end {
         None => Ok(()),
         Some(End::Fail) => Err(FileOpError::from_io(path, io::Error::other("cut off"))),
+        Some(End::Full) => Err(FileOpError::NoSpace {
+            path: path.display().to_string(),
+        }),
         Some(End::Stop(reached)) => {
             reached.notify_one();
             std::future::pending().await

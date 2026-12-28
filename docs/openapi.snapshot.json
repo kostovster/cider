@@ -899,6 +899,13 @@
             "$ref": "#/components/schemas/TrackFileAggregateView",
             "description": "The roll-up of every file backing the album."
           },
+          "genres": {
+            "description": "The album's genres as a page shows them, the most fitting first; three at\nmost, none when none is known.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "history": {
             "description": "The album's newest History lines, newest first.",
             "items": {
@@ -918,6 +925,7 @@
           "album",
           "artist_id",
           "artist_name",
+          "genres",
           "tracks",
           "files",
           "history"
@@ -4817,6 +4825,10 @@
       "LibrarySettingsView": {
         "description": "The library settings as the UI reads them.",
         "properties": {
+          "tag_music_files": {
+            "description": "Whether the songs cider knows are to carry cider's own names, numbers,\nyear and ids.",
+            "type": "boolean"
+          },
           "tidy_music_folders": {
             "description": "Whether the songs cider knows are to lie in the folders and under the\nnames of new downloads.",
             "type": "boolean"
@@ -4831,7 +4843,8 @@
           }
         },
         "required": [
-          "tidy_music_folders"
+          "tidy_music_folders",
+          "tag_music_files"
         ],
         "type": "object"
       },
@@ -6264,6 +6277,26 @@
         ],
         "type": "string"
       },
+      "NamingView": {
+        "description": "How far the scan's step that writes cider's names into the songs has got.",
+        "properties": {
+          "done": {
+            "description": "Songs the step is done with, those it had nothing to write into\nincluded.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "description": "Songs the step looks at in all.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "type": "object"
+      },
       "NewSeasonsView": {
         "description": "What happens to a series' seasons that have not started.",
         "properties": {
@@ -6521,6 +6554,10 @@
       "PlexSettingsView": {
         "description": "The Plex settings as the UI reads them. The token is reduced to a presence\nflag — it never appears in a response.",
         "properties": {
+          "genres_and_covers": {
+            "description": "Whether cider writes the albums' genres into Plex and gives them sharper\ncovers.",
+            "type": "boolean"
+          },
           "has_token": {
             "description": "Whether a Plex token is stored.",
             "type": "boolean"
@@ -6563,7 +6600,8 @@
           }
         },
         "required": [
-          "has_token"
+          "has_token",
+          "genres_and_covers"
         ],
         "type": "object"
       },
@@ -8554,6 +8592,22 @@
               "null"
             ]
           },
+          "named_songs": {
+            "description": "Songs this run wrote cider's own names into.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "naming": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NamingView",
+                "description": "How far the writing of names into the songs has got; `null` while that\nstep is not running."
+              }
+            ]
+          },
           "needs_review": {
             "description": "Units this run could not match confidently (`NeedsReview` verdicts);\nno-match units are counted in `no_match`.",
             "format": "int64",
@@ -8616,8 +8670,10 @@
           "needs_review",
           "no_match",
           "tidied_albums",
+          "named_songs",
           "deferred",
-          "roots"
+          "roots",
+          "naming"
         ],
         "type": "object"
       },
@@ -11431,13 +11487,18 @@
         "additionalProperties": false,
         "description": "The `PUT /api/library-settings` body.",
         "properties": {
+          "tag_music_files": {
+            "description": "Write cider's own names, numbers, year and ids into the songs cider\nknows.",
+            "type": "boolean"
+          },
           "tidy_music_folders": {
             "description": "Bring the songs cider knows into the folders and under the names of new\ndownloads.",
             "type": "boolean"
           }
         },
         "required": [
-          "tidy_music_folders"
+          "tidy_music_folders",
+          "tag_music_files"
         ],
         "type": "object"
       },
@@ -11503,6 +11564,10 @@
         "additionalProperties": false,
         "description": "The `PUT /api/plex-settings` body.\n\n`deny_unknown_fields` makes a stray key a 400. The token is a tri-state\nsecret (omitted keeps the stored token, `null` clears it, a value sets it);\nthe URL and section ids are plain nullable non-secret fields.",
         "properties": {
+          "genres_and_covers": {
+            "description": "Write each album's genres into Plex, in place of Plex's own, and swap\ncovers under 500 pixels for sharper ones; `false` when omitted.",
+            "type": "boolean"
+          },
           "movies_section": {
             "description": "Movies section id, or `null` for unconfigured.",
             "type": [
@@ -11970,7 +12035,7 @@
       "name": "GPL-3.0-only"
     },
     "title": "cider",
-    "version": "0.75.0"
+    "version": "0.76.0"
   },
   "openapi": "3.1.0",
   "paths": {

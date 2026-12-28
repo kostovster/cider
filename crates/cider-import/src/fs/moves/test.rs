@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::fs;
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
 use lofty::file::TaggedFileExt as _;
@@ -7,13 +8,14 @@ use lofty::prelude::Accessor as _;
 use tempfile::TempDir;
 
 use crate::audio_fixtures;
-use crate::fs::staging::FileStamp;
 use crate::fs::temp_name::temp_path_for;
 use crate::fs::test::{outside_path, roots, write};
 use crate::fs::{FileOpError, identity};
-use crate::music::tags::{SourceRelease, TitleTags};
+use crate::music::tags::{SongTags, SourceRelease, TitleTags};
 
-use super::{Move, StagedMoves, commit_replacements, discard_replacements, stage_moves};
+use super::{
+    Move, StagedMoves, Standing, commit_replacements, discard_replacements, seen, stage_moves,
+};
 
 #[tokio::test]
 async fn a_move_lands_a_hardlink_of_its_source_inside_the_root() {
@@ -178,17 +180,11 @@ async fn a_retagged_move_never_writes_into_a_hardlinked_inode() {
     .await
     .expect("the retagged move lands");
 
-    let album = |path: &Path| {
-        lofty::read_from_path(path)
-            .expect("tags")
-            .primary_tag()
-            .and_then(|tag| tag.album().map(Cow::into_owned))
-    };
     assert_eq!(
         (seeded, Some("Album".to_owned()), false),
         (
             fs::read(&download).expect("download bytes"),
-            album(&to),
+            album_of(&to),
             cider_test_support::hard_link::is_hard_link_of(&from, &to),
         ),
         "the seeding download keeps its bytes; only a private copy is tagged",
@@ -196,15 +192,15 @@ async fn a_retagged_move_never_writes_into_a_hardlinked_inode() {
 }
 
 #[tokio::test]
-async fn a_tag_write_that_moves_the_audio_aborts_the_move() {
+async fn a_song_whose_tag_cannot_be_written_aborts_the_move() {
     let root = TempDir::new().expect("root");
     let from = root.path().join("Old/02 Sonic Bloom.m4a");
     let to = root.path().join("Album/02 - Sonic Bloom.m4a");
-    write(
-        &from,
-        &audio_fixtures::minimal_m4a(&[b"first chunk", b"second chunk"], false),
-    );
-    let source = fs::read(&from).expect("source bytes");
+    let fragments = [
+        audio_fixtures::minimal_m4a(&[b"first chunk"], true),
+        audio_fixtures::atom(b"moof", b"a fragment"),
+    ];
+    write(&from, &fragments.concat());
 
     let refused = stage_moves(
         roots(&[&root]),
@@ -213,15 +209,78 @@ async fn a_tag_write_that_moves_the_audio_aborts_the_move() {
     .await;
 
     assert_eq!(
-        (true, source, 0),
+        (true, fragments.concat(), false),
         (
             matches!(refused, Err(FileOpError::Retag { .. })),
             fs::read(&from).expect("source bytes"),
-            fs::read_dir(to.parent().expect("folder"))
+            to.parent().expect("folder").exists(),
+        ),
+        "no copy is made of a layout cider does not write, and the source stays",
+    );
+}
+
+#[tokio::test]
+async fn a_song_renamed_in_place_takes_its_tags_owner_and_mode_with_it() {
+    let root = TempDir::new().expect("root");
+    let song = root.path().join("Album/02 - Sonic Bloom.flac");
+    audio_fixtures::write_flac_blocking(&song, "Old Folder Name");
+    fs::set_permissions(&song, fs::Permissions::from_mode(0o640)).expect("mode");
+    let before = fs::metadata(&song).expect("stat");
+    let retag = |held| vec![Move::in_place(song.clone(), held).retagged(title_tags("Album"))];
+    let held = seen(&song).await.expect("stat").expect("the song");
+
+    let pending = stage_moves(roots(&[&root]), retag(held))
+        .await
+        .expect("the song stages");
+    let written = pending.len();
+    commit_replacements(pending).await.expect("the song lands");
+    let held = seen(&song).await.expect("stat").expect("the song");
+    let second = stage_moves(roots(&[&root]), retag(held))
+        .await
+        .expect("nothing differs");
+
+    let after = fs::metadata(&song).expect("stat");
+    assert_eq!(
+        (
+            1,
+            Vec::new(),
+            Some("Album".to_owned()),
+            (before.uid(), before.gid(), before.mode()),
+            1,
+        ),
+        (
+            written,
+            second,
+            album_of(&song),
+            (after.uid(), after.gid(), after.mode()),
+            fs::read_dir(song.parent().expect("folder"))
                 .expect("list")
                 .count(),
         ),
-        "lofty's stale chunk offsets fail the check: no copy lands and the source stays",
+        "the copy takes the song's name with its owner and mode, and a song that carries every \
+         name already is not copied",
+    );
+}
+
+#[tokio::test]
+async fn a_retagged_move_of_a_file_that_carries_its_tags_links_it() {
+    let root = TempDir::new().expect("root");
+    let from = root.path().join("Old/02 Sonic Bloom.flac");
+    let tagged = root.path().join("Album/02 - Sonic Bloom.flac");
+    let again = root.path().join("Album/02 - Again.flac");
+    audio_fixtures::write_flac_blocking(&from, "Old Folder Name");
+    for (source, to) in [(&from, &tagged), (&tagged, &again)] {
+        stage_moves(
+            roots(&[&root]),
+            vec![Move::new(source.clone(), to.clone()).retagged(title_tags("Album"))],
+        )
+        .await
+        .expect("the move lands");
+    }
+
+    assert!(
+        cider_test_support::hard_link::is_hard_link_of(&tagged, &again),
+        "nothing differs, so nothing is copied",
     );
 }
 
@@ -286,7 +345,7 @@ fn a_batch_whose_commit_fails_part_way_takes_back_the_names_it_landed() {
     let root = TempDir::new().expect("root");
     let first = root.path().join("Album/01 - Song.flac");
     let second = root.path().join("Album/02 - Song.flac");
-    let staged: Vec<(PathBuf, PathBuf, Option<FileStamp>)> = [&first, &second]
+    let staged: Vec<(PathBuf, PathBuf, Option<Standing>)> = [&first, &second]
         .into_iter()
         .map(|to| {
             let tmp = temp_path_for(to);
@@ -356,17 +415,26 @@ async fn a_discarded_replacement_leaves_the_replaced_file_alone() {
     );
 }
 
+fn album_of(path: &Path) -> Option<String> {
+    lofty::read_from_path(path)
+        .expect("tags")
+        .primary_tag()
+        .and_then(|tag| tag.album().map(Cow::into_owned))
+}
+
 fn title_tags(album: &str) -> TitleTags {
     TitleTags {
-        title: None,
         album: album.to_owned(),
         album_artist: "Blu Mar Ten".to_owned(),
-        disc: 1,
-        disc_total: 1,
-        track: 2,
-        track_total: 12,
         year: Some(2003),
-        recording: None,
+        song: Some(SongTags {
+            title: None,
+            disc: 1,
+            disc_total: 1,
+            track: 2,
+            track_total: 12,
+            recording: None,
+        }),
         release_group: None,
         release: None,
         album_artist_id: None,

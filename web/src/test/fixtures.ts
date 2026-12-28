@@ -258,6 +258,7 @@ export function makeAlbumDetail(overrides: Partial<AlbumDetailView> = {}): Album
     album: makeAlbum({ title: "In Rainbows", track_count: 10, have_track_count: 10 }),
     artist_id: 1,
     artist_name: "Radiohead",
+    genres: [],
     files: makeTrackFileAggregate(),
     history: [],
     tracks: [makeTrackView()],
@@ -700,6 +701,8 @@ export function makeScanIdle(): Schemas["ScanStatusView"] {
     needs_review: 5,
     no_match: 0,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 0,
     roots: [],
   };

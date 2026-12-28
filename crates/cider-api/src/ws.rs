@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
 use crate::client_queues::{ClientQueue, ClientQueues};
-use crate::scan_live::ScanRootView;
+use crate::scan_live::{NamingView, ScanRootView};
 use crate::search_missing::MissingSearchProgress;
 
 pub(crate) mod socket;
@@ -68,6 +68,8 @@ pub struct ScanProgressPayload {
     /// Albums whose songs this run brought into the folder and under the names
     /// of a new download.
     pub tidied_albums: i64,
+    /// Songs this run wrote cider's own names into.
+    pub named_songs: i64,
     /// The root folder currently being walked, or `None` between roots.
     pub current_root: Option<String>,
     /// The match unit currently processed, or `None`.
@@ -84,6 +86,9 @@ pub struct ScanProgressPayload {
     pub waiting_on: Option<String>,
     /// Each root folder's progress this run, in root-folder order.
     pub roots: Vec<ScanRootView>,
+    /// How far the writing of names into the songs has got; `None` while that
+    /// step is not running.
+    pub naming: Option<NamingView>,
 }
 
 /// What action a [`ServerEvent::LibraryUpdate`] reports.

@@ -2,13 +2,14 @@
 //! merge took in or the artist's discography leaves out, and the albums that are
 //! one work.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cider_core::{Album, MbId};
+use jiff::Timestamp;
 
 use super::AlbumRepo;
 use crate::error::StorageError;
-use crate::repo::convert::str_to_mb;
+use crate::repo::convert::{datetime_to_unix, str_to_mb};
 use crate::repo::title_delete::LeftDownloads;
 
 /// Two albums of one artist that are one work.
@@ -100,6 +101,37 @@ impl AlbumRepo<'_> {
                     <> (mb_id NOT IN (SELECT value FROM json_each(?2)))",
             artist_id,
             listed,
+        )
+        .execute(self.pool.write())
+        .await?;
+        Ok(noted.rows_affected())
+    }
+
+    /// Date each album of `artist_id` whose release group `dates` names as
+    /// `dates` has it; returns how many albums changed.
+    ///
+    /// # Errors
+    /// [`StorageError::Json`] if the dates cannot be encoded, or
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn note_release_dates(
+        &self,
+        artist_id: i64,
+        dates: &BTreeMap<MbId, Timestamp>,
+    ) -> Result<u64, StorageError> {
+        let dates: BTreeMap<&str, i64> = dates
+            .iter()
+            .map(|(mb_id, date)| (mb_id.as_str(), datetime_to_unix(*date)))
+            .collect();
+        let dates = serde_json::to_string(&dates)?;
+        let noted = sqlx::query!(
+            "UPDATE albums
+                SET released_at = dated.value
+               FROM json_each(?2) AS dated
+              WHERE albums.artist_id = ?1
+                AND albums.mb_id = dated.key
+                AND albums.released_at IS NOT dated.value",
+            artist_id,
+            dates,
         )
         .execute(self.pool.write())
         .await?;

@@ -366,6 +366,53 @@ async fn an_unstattable_file_reports_no_size_rather_than_failing() {
     );
 }
 
+#[tokio::test]
+async fn read_tags_reads_the_genre_texts_an_id3_number_by_its_name() {
+    use lofty::config::WriteOptions;
+    use lofty::prelude::TagExt as _;
+    use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let stream = media_files::mp3(Duration::from_secs(200), 320, 0).expect("an MP3 stream");
+    let flac = dir.path().join("01 Two Values.flac");
+    std::fs::write(&flac, media_files::bare_flac()).expect("write minimal flac");
+    let mut tag = Tag::new(TagType::VorbisComments);
+    for genre in ["Trip Hop", "Electronic; Downtempo"] {
+        tag.push(TagItem::new(
+            ItemKey::Genre,
+            ItemValue::Text(genre.to_owned()),
+        ));
+    }
+    tag.save_to_path(&flac, WriteOptions::default())
+        .expect("save flac tags");
+
+    let mut read = vec![read_tags(&flac).await.expect("read").genres];
+    for (name, frame) in [
+        ("02 Number.mp3", b"(17)".as_slice()),
+        ("03 Two Numbers.mp3", b"(17)(8)"),
+        ("04 Values.mp3", b"House\x0027"),
+        ("05 Text.mp3", b"Deep House"),
+    ] {
+        let mp3 = dir.path().join(name);
+        std::fs::write(
+            &mp3,
+            [id3v24(&[("TCON", frame)]).as_slice(), &stream].concat(),
+        )
+        .expect("write the mp3");
+        read.push(read_tags(&mp3).await.expect("read").genres);
+    }
+
+    assert_eq!(
+        vec![
+            vec!["Trip Hop", "Electronic; Downtempo"],
+            vec!["Rock"],
+            vec!["Rock", "Jazz"],
+            vec!["House", "Trip-Hop"],
+            vec!["Deep House"],
+        ],
+        read,
+    );
+}
+
 // An oversized tag costs bounded memory for as long as its download takes to resolve.
 #[tokio::test]
 async fn oversized_tag_strings_are_kept_only_to_the_byte_cap() {

@@ -10,7 +10,8 @@ use async_trait::async_trait;
 
 use cider_core::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
-    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, MbId, TrackMetadata,
+    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, MbId, PartialDate,
+    TrackMetadata,
 };
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
@@ -252,7 +253,7 @@ impl MusicMetadataProviderCore for FakeMusicMetadataProvider {
                     mb_id: album.mb_id.clone(),
                     title: album.title.clone(),
                     release_type: album.release_type,
-                    year: album.year,
+                    year: album.first_release.map(PartialDate::year),
                     credit: artist.and_then(|artist| {
                         AlbumCredit::new(
                             artist.name.clone(),

@@ -22,12 +22,14 @@ use url::Url;
 use crate::notifier::{LibraryNotifier, RefreshError, RefreshOutcome};
 
 mod history;
+mod looks;
 mod merge;
 
 use self::history::MediaContainer;
 pub use self::history::{
     PlexAccount, PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexWatchKind,
 };
+pub use self::looks::{AlbumEntry, KnownCover, MusicSection, TagField, Tags};
 pub use self::merge::HeldAlbum;
 
 const SEGMENT_LIBRARY: &str = "library";
@@ -186,6 +188,21 @@ pub enum PlexError {
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
     },
+}
+
+impl PlexError {
+    /// Whether the server would fail any request this way now: it does not
+    /// answer, turns the token down, redirects, or its address is refused.
+    #[must_use]
+    pub const fn holds_for_every_request(&self) -> bool {
+        match self {
+            Self::AuthFailed { .. } | Self::Redirected | Self::EgressRefused { .. } => true,
+            Self::Unreachable { source } => {
+                matches!(source, HttpError::Timeout | HttpError::Connect(_))
+            }
+            Self::NotFound { .. } | Self::Rejected { .. } | Self::Other { .. } => false,
+        }
+    }
 }
 
 /// Plex Media Server client.

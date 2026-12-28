@@ -23,7 +23,6 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::acquire::test_support::quiet_bus;
 use crate::shared_parts::SharedParts;
-use crate::stopping::StopSignal;
 
 use super::super::rejudge::{self, REJUDGE_REPEAT};
 use super::super::{CiderScanPipeline, ScanCollaborators};
@@ -32,6 +31,8 @@ use super::SplitAlbumMerges;
 const ROOT: &str = "/music";
 const MUSIC_SECTION: &str = "7";
 const ALBUM: &str = "Animals";
+// What Plex is asked for the album by.
+const FOLDER: &str = "/Pink Floyd/Animals/";
 const DEADLOCK_GUARD: Duration = Duration::from_mins(1);
 const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
@@ -52,7 +53,7 @@ async fn an_album_moved_two_hours_ago_is_not_asked_about_between_two_of_its_time
 
     assert_eq!(
         Vec::<String>::new(),
-        searched_titles(&server).await,
+        asked_folders(&server).await,
         "Plex was asked an hour after the move and is asked again after six",
     );
 }
@@ -90,8 +91,8 @@ async fn a_time_that_came_while_the_albums_could_not_be_read_is_asked_about_on_t
         .expect("the moved albums read");
 
     assert_eq!(
-        (true, vec![ALBUM.to_owned()]),
-        (failed.is_err(), searched_titles(&server).await),
+        (true, vec![FOLDER.to_owned()]),
+        (failed.is_err(), asked_folders(&server).await),
         "the pass that could not read counts as not made",
     );
 }
@@ -117,7 +118,6 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
             fingerprints: None,
         },
         ReviewDecisionLock::default(),
-        StopSignal::default(),
     );
 
     let repeating = tokio::spawn(rejudge::run_review_rejudge(
@@ -126,8 +126,8 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
     ));
     let asked = tokio::time::timeout(DEADLOCK_GUARD, async {
         loop {
-            let asked = searched_titles(&server).await;
-            if asked.iter().any(|title| title == ALBUM) {
+            let asked = asked_folders(&server).await;
+            if asked.iter().any(|folder| folder == FOLDER) {
                 break asked;
             }
             tokio::task::yield_now().await;
@@ -137,7 +137,7 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
     repeating.abort();
 
     assert_eq!(
-        Ok(vec![ALBUM.to_owned()]),
+        Ok(vec![FOLDER.to_owned()]),
         asked,
         "the first album came to its hour more than an hour before the start, \
          so its next time is six hours after its move",
@@ -169,8 +169,8 @@ async fn a_restart_loses_no_time_that_came_since_the_last_pass() {
             .expect("the first pass after the start");
 
         assert_eq!(
-            vec![ALBUM.to_owned()],
-            searched_titles(&server).await,
+            vec![FOLDER.to_owned()],
+            asked_folders(&server).await,
             "due {due} s after the last pass, stopped after {stop} s for {down} s",
         );
     }
@@ -297,7 +297,7 @@ async fn seconds_asked_at(passes: &[Pass]) -> Vec<i64> {
             .pass(&storage, after(*at))
             .await
             .expect("the moved albums read");
-        asked.resize(searched_titles(&server).await.len(), *at);
+        asked.resize(asked_folders(&server).await.len(), *at);
     }
     asked
 }
@@ -463,7 +463,7 @@ async fn plex() -> MockServer {
         .mount(&server)
         .await;
     Mock::given(method("GET"))
-        .and(path(format!("/library/sections/{MUSIC_SECTION}/search")))
+        .and(path(format!("/library/sections/{MUSIC_SECTION}/all")))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(serde_json::json!({ "MediaContainer": { "size": 0 } })),
@@ -492,19 +492,18 @@ fn client(server: &MockServer) -> Arc<PlexClient> {
     .expect("plex client builds")
 }
 
-async fn searched_titles(server: &MockServer) -> Vec<String> {
+async fn asked_folders(server: &MockServer) -> Vec<String> {
     server
         .received_requests()
         .await
         .expect("request recording is on")
         .iter()
-        .filter(|request| request.url.path().ends_with("/search"))
         .filter_map(|request| {
             request
                 .url
                 .query_pairs()
-                .find(|(name, _)| name == "title")
-                .map(|(_, title)| title.into_owned())
+                .find(|(name, _)| name == "file")
+                .map(|(_, folder)| folder.into_owned())
         })
         .collect()
 }

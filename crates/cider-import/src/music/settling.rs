@@ -17,10 +17,10 @@ use super::duplicates::{
     Listening, Verdict,
 };
 use super::import::Landing;
-use super::matching::SlotMatch;
+use super::matching::{self, OwnTitle, SlotMatch};
 use super::outcome::MusicImportOutcome;
 use super::parse::MusicTags;
-use super::tags::{self, SourceRelease, TitleTags};
+use super::tags::{self, SongTags, SourceRelease, TitleTags};
 use crate::error::ImportError;
 use crate::fs::delete::Duplicate;
 use crate::fs::moves::{Move, PendingReplacement};
@@ -172,12 +172,7 @@ impl UnitRecord<'_> {
             .collect();
         let mut moves = Vec::new();
         for held in kept.into_values() {
-            let naming = Naming::new(
-                held.path(),
-                held.track(),
-                held.track_artist(),
-                held.title_as_written(),
-            );
+            let naming = Naming::new(held.path(), held.track(), held.tags());
             if let Some(to) = placing.target(&naming, &[], None).await? {
                 moves.push(HeldMove {
                     file: held.row().clone(),
@@ -564,7 +559,6 @@ pub struct Adoption<'file> {
     source: &'file Path,
     track: Track,
     tags: MusicTags,
-    as_written: bool,
 }
 
 pub struct CopyOf<'file> {
@@ -601,7 +595,6 @@ pub struct SettledClaim<'file> {
     pub path: String,
     pub tags: MusicTags,
     pub slot: SlotMatch,
-    pub as_written: bool,
     pub verdict: Verdict<'file>,
 }
 
@@ -612,7 +605,6 @@ pub fn settled_claim(claim: SettledClaim<'_>) -> Settled<'_> {
         path,
         tags,
         slot,
-        as_written,
         verdict,
     } = claim;
     let track_id = slot.track.id;
@@ -622,7 +614,6 @@ pub fn settled_claim(claim: SettledClaim<'_>) -> Settled<'_> {
             source,
             track: slot.track,
             tags,
-            as_written,
         })
     };
     match verdict {
@@ -737,7 +728,6 @@ fn settled_elsewhere((file, elsewhere): &(LeftOver, Elsewhere)) -> Settled<'_> {
                 source: &file.source,
                 track: elsewhere.track.clone(),
                 tags: file.tags.clone(),
-                as_written: elsewhere.as_written,
             }),
             held: &elsewhere.held,
         },
@@ -908,65 +898,78 @@ impl HeldMove {
 }
 
 /// What names a file in its album's folder and the tags it takes there.
+#[derive(Debug, Clone, Copy)]
 pub struct Naming<'file> {
     source: &'file Path,
     track: &'file Track,
     track_artist: Option<&'file str>,
-    title_as_written: bool,
-    claim: NamedClaim,
+    earned: Earned<'file>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NamedClaim {
-    OfTheAlbum,
-    Item { by_recording: bool },
+// What of its track's own names a file takes.
+#[derive(Debug, Clone, Copy)]
+enum Earned<'file> {
+    // What its own title and length bear out.
+    ByItsTags(&'file MusicTags),
+    // All of them: its audio was judged to be the track's.
+    All,
+    Item {
+        takes_title: bool,
+        by_recording: bool,
+    },
 }
 
 impl<'file> Naming<'file> {
-    /// The naming of `source` on `track`, whose tags name `track_artist`; its
-    /// title is written when `title_as_written`.
-    pub const fn new(
+    /// The naming of `source` on `track`, which takes as much of the track's own
+    /// names as `tags`, the file's, bear out.
+    pub fn new(source: &'file Path, track: &'file Track, tags: &'file MusicTags) -> Self {
+        Self {
+            source,
+            track,
+            track_artist: tags.artist.as_deref(),
+            earned: Earned::ByItsTags(tags),
+        }
+    }
+
+    /// The naming of `source`, whose audio is `track`'s whatever its tags say
+    /// and whose tags name `track_artist`: it takes all of the track's names.
+    pub const fn of_the_track(
         source: &'file Path,
         track: &'file Track,
         track_artist: Option<&'file str>,
-        title_as_written: bool,
     ) -> Self {
         Self {
             source,
             track,
             track_artist,
-            title_as_written,
-            claim: NamedClaim::OfTheAlbum,
+            earned: Earned::All,
         }
     }
 
     /// The naming of `source`, a file of another release an item grab brought
-    /// for `track`, whose tags name `track_artist`: its title is written when
-    /// `title_as_written`, the track's recording id only when `by_recording`,
-    /// and its marks of that release go.
+    /// for `track`, whose tags name `track_artist`: it `takes_title`, the
+    /// track's, or keeps its own, takes the track's recording id only when
+    /// `by_recording`, and its marks of that release go.
     pub const fn of_item(
         source: &'file Path,
         track: &'file Track,
         track_artist: Option<&'file str>,
-        title_as_written: bool,
+        takes_title: bool,
         by_recording: bool,
     ) -> Self {
         Self {
             source,
             track,
             track_artist,
-            title_as_written,
-            claim: NamedClaim::Item { by_recording },
+            earned: Earned::Item {
+                takes_title,
+                by_recording,
+            },
         }
     }
 
     fn of(adoption: &'file Adoption<'_>) -> Self {
-        Self::new(
-            adoption.source,
-            &adoption.track,
-            adoption.tags.artist.as_deref(),
-            adoption.as_written,
-        )
+        Self::new(adoption.source, &adoption.track, &adoption.tags)
     }
 }
 
@@ -1004,14 +1007,24 @@ impl<'unit> TitlePlacement<'unit> {
     }
 
     /// The tags `naming`'s file takes, when the content probe reads it as a
-    /// format the retag can write; `None` otherwise.
+    /// format the retag can write; `None` otherwise. What its own tags bear out
+    /// is judged by its content, whatever its name.
     ///
     /// # Errors
     /// [`ImportError`] when the file's format cannot be probed.
     pub async fn retag(&self, naming: &Naming<'_>) -> Result<Option<TitleTags>, ImportError> {
-        Ok(tags::retaggable(naming.source)
-            .await?
-            .then(|| self.tags(naming)))
+        if !tags::retaggable(naming.source).await? {
+            return Ok(None);
+        }
+        let read = match naming.earned {
+            Earned::ByItsTags(_) => tags::of_song(naming.source).await?,
+            Earned::All | Earned::Item { .. } => None,
+        };
+        let naming = Naming {
+            earned: read.as_ref().map_or(naming.earned, Earned::ByItsTags),
+            ..*naming
+        };
+        Ok(Some(self.tags(&naming)))
     }
 
     /// The naming scheme's file name for a copy of `track` in `extension`; on a
@@ -1035,6 +1048,14 @@ impl<'unit> TitlePlacement<'unit> {
         })
     }
 
+    pub fn track(&self, id: i64) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
     /// Whether `track` is a compilation's and the artists MusicBrainz credits it
     /// to are not known.
     pub fn lacks_credit(&self, track: &Track) -> bool {
@@ -1043,14 +1064,46 @@ impl<'unit> TitlePlacement<'unit> {
 
     /// The tags `naming`'s file takes.
     pub fn tags(&self, naming: &Naming<'_>) -> TitleTags {
+        TitleTags {
+            album: self.album.title.clone(),
+            album_artist: self.artist.name.clone(),
+            year: self.album.released_at.map(naming::year_of),
+            song: self.song_tags(naming),
+            release_group: self.album.mb_id.clone(),
+            release: self.release.clone(),
+            album_artist_id: self.artist.mb_id.clone(),
+            source_release: match naming.earned {
+                Earned::ByItsTags(_) | Earned::All => SourceRelease::Kept,
+                Earned::Item { .. } => SourceRelease::Dropped {
+                    compilation: self.artist.is_various_artists(),
+                },
+            },
+        }
+    }
+
+    // `None` for a file whose own title names another song of the album.
+    fn song_tags(&self, naming: &Naming<'_>) -> Option<SongTags> {
         let track = naming.track;
+        let (title, recording) = match naming.earned {
+            Earned::All => (true, true),
+            Earned::Item {
+                takes_title,
+                by_recording,
+            } => (takes_title, by_recording),
+            Earned::ByItsTags(tags) => match OwnTitle::of(tags, track, &self.tracks) {
+                OwnTitle::AnotherSong => return None,
+                OwnTitle::ThisSong => (
+                    !matching::names_a_guest_of_its_own(tags, track),
+                    matching::length_matches(tags.duration, track) == Some(true),
+                ),
+                OwnTitle::Unlike => (false, false),
+            },
+        };
         let highest = |numbers: &mut dyn Iterator<Item = u16>, fallback: u16| {
             numbers.max().unwrap_or(fallback)
         };
-        TitleTags {
-            title: naming.title_as_written.then(|| track.title.clone()),
-            album: self.album.title.clone(),
-            album_artist: self.artist.name.clone(),
+        Some(SongTags {
+            title: title.then(|| track.title.clone()),
             disc: track.disc_number,
             disc_total: highest(
                 &mut self.tracks.iter().map(|other| other.disc_number),
@@ -1065,25 +1118,8 @@ impl<'unit> TitlePlacement<'unit> {
                     .map(|other| other.track_number),
                 track.track_number,
             ),
-            year: self.album.released_at.map(naming::year_of),
-            recording: match naming.claim {
-                NamedClaim::OfTheAlbum | NamedClaim::Item { by_recording: true } => {
-                    track.mb_id.clone()
-                }
-                NamedClaim::Item {
-                    by_recording: false,
-                } => None,
-            },
-            release_group: self.album.mb_id.clone(),
-            release: self.release.clone(),
-            album_artist_id: self.artist.mb_id.clone(),
-            source_release: match naming.claim {
-                NamedClaim::OfTheAlbum => SourceRelease::Kept,
-                NamedClaim::Item { .. } => SourceRelease::Dropped {
-                    compilation: self.artist.is_various_artists(),
-                },
-            },
-        }
+            recording: track.mb_id.clone().filter(|_recording| recording),
+        })
     }
 }
 
@@ -1388,3 +1424,6 @@ fn old_names(item: &Item<'_>, renamed_over: bool) -> Vec<Duplicate> {
         | Item::Removed { .. } => Vec::new(),
     }
 }
+
+#[cfg(test)]
+mod test;

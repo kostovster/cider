@@ -432,9 +432,9 @@ describe("CommandPalette settings group", () => {
       "Plex serverMedia servers",
       "Plex tokenMedia servers",
       "Plex library sectionsMedia servers",
+      "Write names into songsLibrary",
       "Watched-media cleanupLibrary",
       "Cleanup modeLibrary",
-      "Cleanup scheduleLibrary",
     ]);
 
     await user.type(field(), " server");

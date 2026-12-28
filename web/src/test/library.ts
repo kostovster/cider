@@ -108,6 +108,8 @@ export function makeLastScan(): ScanStatusView {
     needs_review: 17,
     no_match: 0,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 0,
     started_at: started,
     finished_at: started + 88,
@@ -128,6 +130,8 @@ export function makeLibraryScanRunning(now: Date): ScanStatusView {
     needs_review: 19,
     no_match: 5,
     tidied_albums: 0,
+    named_songs: 0,
+    naming: null,
     deferred: 14,
     waiting_on:
       "movie library disabled: set a TMDB API key in Settings → Media servers; tv library disabled: set a TMDB API key in Settings → Media servers. The other root folders are still being scanned.",
@@ -205,14 +209,14 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     }),
     roots: makeLibraryRoots(),
     scan: makeLastScan(),
-    settings: { tidy_music_folders: false, updated_at: null },
+    settings: { tidy_music_folders: false, tag_music_files: false, updated_at: null },
     layout: makeLibraryLayout(),
     cleanup: makeCleanupPolicy(),
     runs: makeCleanupRuns(now),
     manualRun: { state: "idle" },
     accounts: CLEANUP_ACCOUNTS,
     browse: { roots: ["/library/tv", "/library/movies", "/music", "/library/downloads"] },
-    plex: { url: "http://127.0.0.1:32400", has_token: true },
+    plex: { url: "http://127.0.0.1:32400", has_token: true, genres_and_covers: false },
   };
 }
 

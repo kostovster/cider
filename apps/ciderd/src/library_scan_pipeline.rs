@@ -22,7 +22,7 @@ use jiff::Timestamp;
 
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
 use cider_api::folder::FolderJudge;
-use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanReviewError, YearAgreement};
+use cider_api::{Agreement, MatchWhy, ReviewCandidate, ScanLive, ScanReviewError, YearAgreement};
 use cider_core::{Album, CandidateRef, MediaType, RootFolder};
 use cider_events::{EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher};
 use cider_import::fs::FileOpError;
@@ -46,13 +46,17 @@ use crate::shared_parts::SharedParts;
 use crate::stopping::StopSignal;
 use crate::tv::TvCollaborators;
 
+use self::song_names::Naming;
+
 mod answers;
 mod music_adopt;
 mod music_judge;
+pub mod plex_looks;
 mod plex_merge;
 mod reading;
 pub mod rejudge;
 mod review;
+mod song_names;
 mod tidy_up;
 mod video;
 
@@ -158,7 +162,6 @@ impl CiderScanPipeline {
         library: Arc<dyn LibraryPublisher>,
         collaborators: ScanCollaborators,
         decisions: ReviewDecisionLock,
-        stop: StopSignal,
     ) -> Self {
         Self {
             storage: shared.storage.clone(),
@@ -171,7 +174,7 @@ impl CiderScanPipeline {
             adoptions: shared.adoptions.clone(),
             folder_judge: shared.folder_judge.clone(),
             decisions,
-            stop,
+            stop: shared.stop.clone(),
         }
     }
 
@@ -397,20 +400,43 @@ impl ScanPipeline for CiderScanPipeline {
         Ok(resolved)
     }
 
-    async fn finalize(&self) -> Result<RunEnd, ScanError> {
-        let end = if self.stop.is_given() {
+    async fn finalize(&self, live: &ScanLive) -> Result<RunEnd, ScanError> {
+        let tidied = if self.stop.is_given() {
             RunEnd::Stopped
         } else {
             self.tidy_music_folders().await?
         };
-        if matches!(end, RunEnd::Finished) {
-            self.refresh_media_servers().await;
+        match tidied {
+            RunEnd::Finished => {
+                let Naming { end, wrote } = self.name_songs(live).await;
+                let asks = match &end {
+                    Ok(RunEnd::Finished) => true,
+                    Ok(RunEnd::Stopped) => false,
+                    // The next scan may fail at the same place, and finds in place what this run moved.
+                    Err(_reason) => {
+                        !self.stop.is_given() && (wrote || self.run_changed_songs().await)
+                    }
+                };
+                if asks {
+                    self.refresh_media_servers().await;
+                }
+                end
+            }
+            RunEnd::Stopped => Ok(RunEnd::Stopped),
         }
-        Ok(end)
     }
 }
 
 impl CiderScanPipeline {
+    // Before a restart too; a run that does not read may have.
+    async fn run_changed_songs(&self) -> bool {
+        self.storage
+            .scan_run()
+            .get()
+            .await
+            .map_or(true, |run| 0 < run.tidied_albums || 0 < run.named_songs)
+    }
+
     // One scan-grain refresh per wired media type (never per file), asking every media server at once, non-fatal and time-boxed.
     async fn refresh_media_servers(&self) {
         if let Some(bundle) = self.movie.clone() {

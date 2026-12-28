@@ -17,7 +17,7 @@ import { toast } from "sonner";
 
 import { api, type AlbumDetailView, type AlbumRescanView } from "@/lib/api";
 import { FIND_RELEASES, FindReleasesIcon } from "@/lib/findReleases";
-import { formatCountOf } from "@/lib/format";
+import { dotJoin, formatCountOf } from "@/lib/format";
 import { releaseTypeSingularLabel, releaseYear, trackCountLabel } from "@/lib/musicMeta";
 import { downloadProgressByAlbum } from "@/lib/queueProgress";
 import { queryKeys } from "@/lib/queryKeys";
@@ -161,12 +161,15 @@ function TracksBand({
 function AlbumMeta({ detail }: { detail: AlbumDetailView }) {
   const album = detail.album;
   const phone = useLayout() === "phone";
-  const year = releaseYear(album.released_at);
+  const genres = detail.genres.length === 0 ? null : detail.genres.join(", ");
   const unwatched = album.best_quality_reached ? null : notMonitored(album);
   return (
     <>
-      {releaseTypeSingularLabel(album.release_type)}
-      {year === null ? null : ` · ${year}`}
+      {dotJoin([
+        releaseTypeSingularLabel(album.release_type),
+        releaseYear(album.released_at),
+        genres,
+      ])}
       {" · "}
       <Link
         to={titlePath("artist", detail.artist_id)}

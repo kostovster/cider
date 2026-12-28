@@ -662,6 +662,37 @@ async fn an_untagged_item_file_lands_by_title_and_length() {
 }
 
 #[tokio::test]
+async fn an_item_file_whose_title_names_a_guest_lands_and_keeps_it() {
+    let TestStorage { storage, dir: _db } = storage().await;
+    let library = library(&storage).await;
+    let name = "Paranoid Android (feat. Thom Yorke).flac";
+    let download = item_download(&storage, &library, library.paranoid, name).await;
+    flac(
+        &download.file(name),
+        &Fixture::compilation(Some("Paranoid Android (feat. Thom Yorke)"), Some(PARANOID)),
+    );
+
+    let outcomes = import(&storage, &download).await.expect("the import");
+
+    let landed = landed_path(&outcomes);
+    let tag = tag_of(&landed);
+    assert_eq!(
+        (
+            library.home("02 - Paranoid Android.flac"),
+            Some("Paranoid Android (feat. Thom Yorke)".to_owned()),
+            Some(PARANOID.to_owned()),
+            Some("OK Computer".to_owned()),
+        ),
+        (
+            landed,
+            text(&tag, ItemKey::TrackTitle),
+            text(&tag, ItemKey::MusicBrainzRecordingId),
+            text(&tag, ItemKey::AlbumTitle),
+        ),
+    );
+}
+
+#[tokio::test]
 async fn an_item_file_with_a_harmless_note_lands_by_its_title() {
     let TestStorage { storage, dir: _db } = storage().await;
     let library = library(&storage).await;

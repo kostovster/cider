@@ -404,6 +404,7 @@ export type MatchWhy = Schemas["MatchWhy"];
 export type AlbumAdoption = Schemas["AlbumAdoption"];
 export type ScanStatusView = Schemas["ScanStatusView"];
 export type ScanRootView = Schemas["ScanRootView"];
+export type NamingView = Schemas["NamingView"];
 
 export const api = {
   /**

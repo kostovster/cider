@@ -14,6 +14,7 @@ mod disc_folder;
 mod download_client_kind;
 mod episode_title;
 mod failure_reason;
+mod genre;
 mod grab;
 mod health;
 mod identifiers;
@@ -57,6 +58,9 @@ pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};
 pub use failure_reason::{FailureReason, LengthRefusal};
+pub use genre::{
+    AlbumGenres, Genre, GenreSource, GenreSources, VotedGenre, genres_of_songs, names_a_fine_genre,
+};
 pub use grab::{GrabStatus, GrabTargetKind};
 pub use health::Health;
 pub use identifiers::{IdError, ImdbId, MbId, TmdbId, TvdbId};
@@ -83,8 +87,8 @@ pub use music::{
 };
 pub use music_metadata::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
-    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, TrackMetadata,
-    known_credit,
+    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Editions, PartialDate,
+    TrackMetadata, known_credit,
 };
 pub use name_search::{NameMatch, NameQuery, SearchName};
 pub use naming::format_season_episode_tag;
@@ -119,7 +123,7 @@ pub use source::Source;
 pub use source_signals::SourceSignals;
 pub use title_agreement::{
     FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, cut_group_names_a_version_beyond,
-    fold_to_base_letters, names_a_version_beyond, normalise_for_match,
+    fold_to_base_letters, names_a_guest_beyond, names_a_version_beyond, normalise_for_match,
 };
 pub use title_decoration::{TrailingGroup, is_feat_keyword, is_version_word};
 pub use tracker_kind::TrackerKind;

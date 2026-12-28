@@ -445,4 +445,4 @@ pub async fn preview(storage: &Storage, folders: &LibraryFolders) -> Result<Layo
 }
 
 #[cfg(test)]
-mod test;
+pub(super) mod test;

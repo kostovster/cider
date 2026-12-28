@@ -1,5 +1,6 @@
 use cider_core::{
-    AlbumMetadata, ArtistMetadata, EditionSummary, Editions, MbId, ReleaseType, TrackMetadata,
+    AlbumMetadata, ArtistMetadata, EditionSummary, Editions, MbId, PartialDate, ReleaseType,
+    TrackMetadata,
 };
 use cider_metadata::{MetadataError, MusicMetadataProviderCore, ReleaseGroupLookup, TrackListings};
 
@@ -36,7 +37,8 @@ fn provider() -> FakeMusicMetadataProvider {
                 mb_id: mbid(RG_MBID),
                 title: "OK Computer".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1997),
+                first_release: PartialDate::parse("1997"),
+                genres: Vec::new(),
             }],
         )
         .with_tracks(
@@ -145,7 +147,8 @@ async fn a_release_group_resolves_by_its_own_mbid() {
                 mb_id: mbid(RG_MBID),
                 title: "OK Computer".to_owned(),
                 release_type: ReleaseType::Album,
-                year: Some(1997),
+                first_release: PartialDate::parse("1997"),
+                genres: Vec::new(),
             },
             listed_for: vec![mbid(ARTIST_MBID)],
         },
@@ -160,7 +163,8 @@ async fn a_left_out_release_group_is_credited_and_listed_for_no_artist() {
         mb_id: mbid(OTHER_ARTIST_MBID),
         title: "Live in Praha".to_owned(),
         release_type: ReleaseType::Live,
-        year: Some(2009),
+        first_release: PartialDate::parse("2009"),
+        genres: Vec::new(),
     };
     let provider = provider().with_left_out_release_group(&mbid(ARTIST_MBID), bootleg.clone());
     let expected = ReleaseGroupLookup {
@@ -243,7 +247,8 @@ async fn seeded_hits_and_lookups_answer_in_place_of_the_derived_ones() {
         mb_id: mbid(RG_MBID),
         title: "OK Computer OKNOTOK".to_owned(),
         release_type: ReleaseType::Album,
-        year: Some(2017),
+        first_release: PartialDate::parse("2017"),
+        genres: Vec::new(),
     };
     let merged = mbid(OTHER_ARTIST_MBID);
     let provider = provider()

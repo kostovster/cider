@@ -62,6 +62,7 @@ const ID3_RECORDING_DESCRIPTION: &str = "MusicBrainz Recording Id";
 
 // Tag strings are untrusted input of any length, and every file's tags are held until its whole download resolves.
 const MAX_TAG_BYTES: usize = 1024;
+const MAX_GENRE_TEXTS: usize = 50;
 
 /// The track identity recovered from a music file's tags + name.
 ///
@@ -89,6 +90,9 @@ pub struct MusicTags {
     /// untagged-import fallback resolves the candidate artist by this; it falls
     /// back to [`Self::artist`] when absent.
     pub album_artist: Option<String>,
+    /// The first 50 genre texts of the tag as they are written, a joined one
+    /// whole; an ID3 genre number reads as its name.
+    pub genres: Vec<String>,
     /// The album's MusicBrainz release-group id from the tag, when tagged and
     /// valid. The pipeline matches the album by this id (the strict path).
     pub album_release_group_mbid: Option<MbId>,
@@ -204,9 +208,27 @@ fn stream_audio(tagged: &TaggedFile) -> AudioAttributes {
 }
 
 fn read_tags_blocking(path: &Path) -> MusicTags {
-    let Ok(mut tagged) = read_tagged_blocking(path) else {
-        return MusicTags::default();
+    read_tagged_blocking(path).map_or_else(|_err| MusicTags::default(), tags_of)
+}
+
+// The tags of a file of `file_type`, whatever its name; what the strict read
+// refuses is read again leniently, since the file was read as a song before.
+pub(super) fn written_tags_blocking(
+    path: &Path,
+    file_type: FileType,
+) -> Result<MusicTags, LoftyError> {
+    let read = |mode: ParsingMode| {
+        Probe::open(path)?
+            .set_file_type(file_type)
+            .options(ParseOptions::new().parsing_mode(mode))
+            .read()
     };
+    read(ParsingMode::BestAttempt)
+        .or_else(|_err| read(ParsingMode::Relaxed))
+        .map(tags_of)
+}
+
+fn tags_of(mut tagged: TaggedFile) -> MusicTags {
     let quality = Some(stream_tier(&tagged));
     let audio = Some(stream_audio(&tagged));
     let duration = stream_length(tagged.properties().duration());
@@ -225,6 +247,11 @@ fn read_tags_blocking(path: &Path) -> MusicTags {
         artist: tag.artist().as_deref().map(capped_tag),
         album_title: tag.album().as_deref().map(capped_tag),
         album_artist: tag.get_string(ItemKey::AlbumArtist).map(capped_tag),
+        genres: tag
+            .get_strings(ItemKey::Genre)
+            .take(MAX_GENRE_TEXTS)
+            .map(capped_tag)
+            .collect(),
         album_release_group_mbid: tag
             .get_string(ItemKey::MusicBrainzReleaseGroupId)
             .and_then(|raw| MbId::try_from(raw).ok()),
@@ -588,7 +615,7 @@ fn parse_u16(token: &str) -> Option<u16> {
     token.parse::<u16>().ok()
 }
 
-fn capped_tag(value: &str) -> String {
+pub(super) fn capped_tag(value: &str) -> String {
     value[..value.floor_char_boundary(MAX_TAG_BYTES)].to_owned()
 }
 

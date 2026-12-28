@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::scan_live::ScanRootView;
+use crate::scan_live::{NamingView, ScanRootView};
 
 /// The most files [`ReviewFilesView`] lists.
 pub const REVIEW_FILES_LISTED: usize = 100;
@@ -42,6 +42,8 @@ pub struct ScanStatusView {
     /// Albums whose songs this run brought into the folder and under the names
     /// of a new download.
     pub tidied_albums: i64,
+    /// Songs this run wrote cider's own names into.
+    pub named_songs: i64,
     /// A terminal error message when `state = 'failed'`, else `None`.
     pub error: Option<String>,
     /// Last write time, Unix seconds, or `None`.
@@ -60,6 +62,10 @@ pub struct ScanStatusView {
     /// Each root folder's progress this run, in root-folder order, without those
     /// removed since; empty until the run's first tick.
     pub roots: Vec<ScanRootView>,
+    /// How far the writing of names into the songs has got; `null` while that
+    /// step is not running.
+    #[schema(required = true)]
+    pub naming: Option<NamingView>,
 }
 
 /// One candidate of a review row, as the scan or a search scored it; also the

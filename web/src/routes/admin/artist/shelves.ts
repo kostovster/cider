@@ -1,5 +1,5 @@
 import type { AlbumView } from "@/lib/api";
-import { RELEASE_TYPES, releaseYear } from "@/lib/musicMeta";
+import { RELEASE_TYPES } from "@/lib/musicMeta";
 
 /** The releases of one type. */
 export interface ReleaseGroup {
@@ -18,13 +18,13 @@ export interface Shelves {
   readonly rest: readonly ReleaseGroup[];
 }
 
-function yearOf(album: AlbumView): number {
-  return releaseYear(album.released_at) ?? Number.NEGATIVE_INFINITY;
+function releasedMs({ released_at }: AlbumView): number {
+  return released_at ? Date.parse(released_at) : Number.NEGATIVE_INFINITY;
 }
 
 function newestFirst(a: AlbumView, b: AlbumView): number {
-  const [yearA, yearB] = [yearOf(a), yearOf(b)];
-  return yearA === yearB ? a.title.localeCompare(b.title) : yearB - yearA;
+  const [releasedA, releasedB] = [releasedMs(a), releasedMs(b)];
+  return releasedA === releasedB ? a.title.localeCompare(b.title) : releasedB - releasedA;
 }
 
 function shelfOf(album: AlbumView): keyof Shelves {

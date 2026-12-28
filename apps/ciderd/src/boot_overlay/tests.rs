@@ -46,6 +46,7 @@ fn plex_row(updated_at: Option<i64>) -> PlexSettings {
         movies_section: Some("1".to_owned()),
         series_section: Some("2".to_owned()),
         music_section: Some("3".to_owned()),
+        genres_and_covers: false,
         updated_at,
     }
 }
@@ -282,6 +283,7 @@ async fn a_written_plex_row_and_an_unwritten_jellyfin_row_boot_plex_only() {
                 movies_section: Some("1".to_owned()),
                 series_section: Some("2".to_owned()),
                 music_section: Some("3".to_owned()),
+                genres_and_covers: false,
             },
             1_700_000_000,
         )
@@ -334,6 +336,7 @@ async fn stored_plex_and_jellyfin_urls_with_userinfo_still_boot() {
                 movies_section: Some("1".to_owned()),
                 series_section: Some("2".to_owned()),
                 music_section: Some("3".to_owned()),
+                genres_and_covers: false,
             },
             1_700_000_000,
         )
@@ -380,6 +383,7 @@ fn hostile_plex_url_row_fails_boot() {
         movies_section: None,
         series_section: None,
         music_section: None,
+        genres_and_covers: false,
         updated_at: WRITTEN,
     };
     // The always-reject link-local / cloud-metadata class fails boot even
@@ -398,6 +402,7 @@ fn private_plex_url_row_is_gated_on_allow_private() {
         movies_section: None,
         series_section: None,
         music_section: None,
+        genres_and_covers: false,
         updated_at: WRITTEN,
     };
     // Without the opt-in a private-LAN URL fails boot; with it, it overlays.
@@ -421,6 +426,7 @@ fn cgnat_plex_url_row_is_gated_on_allow_private() {
         movies_section: None,
         series_section: None,
         music_section: None,
+        genres_and_covers: false,
         updated_at: WRITTEN,
     };
     assert!(

@@ -94,6 +94,7 @@ describe("searchSettings", () => {
       "plex.plex-server",
       "plex.plex-token",
       "plex.plex-sections",
+      "plex.plex-genres-covers",
       "plex.jellyfin-server",
       "plex.jellyfin-api-key",
       "plex.metadata",
@@ -118,6 +119,13 @@ describe("searchSettings", () => {
     "finds the tidy-up of the music folders by %j",
     (query) => {
       expect(ids(searchSettings(query))).toContain("library.tidy-music-folders");
+    },
+  );
+
+  it.each(["tags", "metadata", "artist", "musicbrainz", "plex", "names", "id3"])(
+    "finds the names in songs by %j among the six the palette lists",
+    (query) => {
+      expect(ids(searchSettings(query, 6))).toContain("library.names-in-songs");
     },
   );
 

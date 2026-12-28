@@ -1,10 +1,14 @@
 //! Placing library files at their destinations, a batch all or none; a file
 //! that replaces another stays staged until its caller commits it.
 
+use std::fs::File;
 use std::io;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
+use crate::music::parse::MusicTags;
 use crate::music::payload;
+use crate::music::tags::edit::Edit;
 use crate::music::tags::{self, RetagError, TitleTags};
 
 use super::roots::ReachableRoots;
@@ -16,8 +20,27 @@ use super::{self as fs, FileIdentity, FileOpError, temp_name};
 pub struct Move {
     from: PathBuf,
     to: PathBuf,
-    replaces: Option<FileIdentity>,
+    replaces: Option<Replaces>,
     retag: Option<TitleTags>,
+}
+
+// Whom a move may take the name of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Replaces {
+    Another(FileIdentity),
+    // The moved file itself, which keeps its name.
+    Itself(Seen),
+}
+
+/// A plain file as it was before anything of it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen(FileStamp);
+
+impl Seen {
+    #[must_use]
+    pub const fn size_bytes(&self) -> u64 {
+        self.0.len
+    }
 }
 
 impl Move {
@@ -32,23 +55,39 @@ impl Move {
         }
     }
 
+    /// A move of `song` onto its own name, only while it is the file `seen`.
+    #[must_use]
+    pub fn in_place(song: PathBuf, seen: Seen) -> Self {
+        Self {
+            from: song.clone(),
+            to: song,
+            replaces: Some(Replaces::Itself(seen)),
+            retag: None,
+        }
+    }
+
     /// The same move onto the file `replaced` that holds its destination.
     #[must_use]
     pub fn replacing(self, replaced: FileIdentity) -> Self {
         Self {
-            replaces: Some(replaced),
+            replaces: Some(Replaces::Another(replaced)),
             ..self
         }
     }
 
     /// The same move landing a copy of a FLAC, MPEG or MP4 file tagged with
-    /// `tags`, whose audio must stay the source's.
+    /// `tags`, whose audio must stay the source's; a file that carries them
+    /// already lands as it is, and stays as it is on its own name.
     #[must_use]
     pub fn retagged(self, tags: TitleTags) -> Self {
         Self {
             retag: Some(tags),
             ..self
         }
+    }
+
+    const fn is_in_place(&self) -> bool {
+        matches!(self.replaces, Some(Replaces::Itself(_)))
     }
 }
 
@@ -59,7 +98,15 @@ pub struct PendingReplacement {
     tmp: PathBuf,
     to: PathBuf,
     size_bytes: u64,
-    replaced: FileStamp,
+    replaced: Standing,
+}
+
+// The file a move takes the name of.
+#[derive(Debug, PartialEq, Eq)]
+struct Standing {
+    stamp: FileStamp,
+    // It is the moved file itself, which keeps its name.
+    is_source: bool,
 }
 
 impl PendingReplacement {
@@ -78,7 +125,7 @@ impl PendingReplacement {
 // Its `Drop` unlinks, so it never leaves the pool closure.
 #[derive(Debug)]
 struct StagedMoves {
-    items: Vec<(PathBuf, PathBuf, Option<FileStamp>)>,
+    items: Vec<(PathBuf, PathBuf, Option<Standing>)>,
     committed: bool,
 }
 
@@ -141,6 +188,40 @@ impl Drop for StagedMoves {
     }
 }
 
+/// The plain file at `path` as it is now; `None` for a symbolic link or anything
+/// else that is no plain file.
+///
+/// # Errors
+/// [`FileOpError::PermissionDenied`] or [`FileOpError::Io`] when the stat fails,
+/// a file that is gone included, [`FileOpError::Task`] when the blocking task
+/// did not complete.
+pub async fn seen(path: &Path) -> Result<Option<Seen>, FileOpError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        let plain =
+            fs::identity_blocking(&target)?.is_none_or(super::FileIdentity::is_regular_file);
+        plain
+            .then(|| staging::file_stamp_blocking(&target).map(Seen))
+            .transpose()
+    })
+    .await
+}
+
+/// The tags of the song at `path`, told by its content whatever its name, read
+/// while it is the file `seen`.
+///
+/// # Errors
+/// [`FileOpError::Retag`] when its format or its tag does not read,
+/// [`FileOpError::SourceChanged`] when another file took its name or it is
+/// gone, [`FileOpError::Task`] when the blocking task did not complete.
+pub async fn tags_of(path: &Path, seen: &Seen) -> Result<MusicTags, FileOpError> {
+    let (song, Seen(before)) = (path.to_path_buf(), seen.clone());
+    fs::blocking(path, move || {
+        unchanged_blocking(&song, &before, tags::song_tags_blocking(&song))
+    })
+    .await
+}
+
 /// Place every move's file at its destination, hardlinked or copied, never over
 /// another file, all or none; a move onto the file it replaces comes back
 /// staged.
@@ -160,11 +241,12 @@ pub async fn stage_moves(
 }
 
 /// Rename each staged replacement over the file it replaces, or onto its
-/// destination when that file is gone.
+/// destination when that file is gone; a song's own copy only over the song.
 ///
 /// # Errors
 /// [`FileOpError::DestinationExists`] when another file now holds a
-/// destination, which is kept; the first failed rename. The replacements not
+/// destination, which is kept; [`FileOpError::SourceChanged`] when a song is
+/// another file by now or gone; the first failed rename. The replacements not
 /// committed are removed.
 pub async fn commit_replacements(pending: Vec<PendingReplacement>) -> Result<(), FileOpError> {
     let Some(context) = pending.first().map(|first| first.to.clone()) else {
@@ -213,62 +295,137 @@ fn stage_moves_blocking(
         .iter()
         .zip(replaced)
         .try_for_each(|(each, replaced)| {
-            stage_move_blocking(each).map(|tmp| staged.items.push((tmp, each.to.clone(), replaced)))
+            stage_move_blocking(each).map(|tmp| {
+                staged
+                    .items
+                    .extend(tmp.map(|tmp| (tmp, each.to.clone(), replaced)));
+            })
         })?;
     staged.commit_blocking()
 }
 
-// The staged copy's path.
-fn stage_move_blocking(each: &Move) -> Result<PathBuf, FileOpError> {
-    tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
+// The staged copy's path; `None` for a song that stays where it is and carries
+// its tags already.
+fn stage_move_blocking(each: &Move) -> Result<Option<PathBuf>, FileOpError> {
+    let in_place = each.is_in_place();
+    if !in_place {
+        tracing::info!(from = %each.from.display(), to = %each.to.display(), retagged = each.retag.is_some(), "placing a file in its title folder");
+    }
     let tmp = temp_name::temp_path_for(&each.to);
-    each.retag
+    let retagged = each
+        .retag
         .as_ref()
-        .map_or_else(
-            || staging::hardlink_or_copy_blocking(&each.from, &tmp, CopyCheck::SourceUnchanged),
-            |tags| {
-                stage_retagged_blocking(&each.from, &tmp, |copy| {
-                    tags::write_title_tags_blocking(copy, tags)
-                })
-            },
-        )
-        .map(|()| tmp)
+        .map_or(Ok(false), |tags| stage_retagged_blocking(each, &tmp, tags))?;
+    match (retagged, in_place) {
+        (true, _) => Ok(Some(tmp)),
+        (false, true) => Ok(None),
+        (false, false) => {
+            staging::hardlink_or_copy_blocking(&each.from, &tmp, CopyCheck::SourceUnchanged)
+                .map(|()| Some(tmp))
+        }
+    }
 }
 
 // The stamp of the file a move may replace, when it still holds the
 // destination; any other file there refuses the move.
-fn standing_replacement_blocking(each: &Move) -> Result<Option<FileStamp>, FileOpError> {
-    match (fs::identity_blocking(&each.to)?, each.replaces) {
+fn standing_replacement_blocking(each: &Move) -> Result<Option<Standing>, FileOpError> {
+    let replaced = match &each.replaces {
+        Some(Replaces::Itself(Seen(stamp))) => {
+            return unchanged_blocking(&each.to, stamp, Ok(())).map(|()| {
+                Some(Standing {
+                    stamp: stamp.clone(),
+                    is_source: true,
+                })
+            });
+        }
+        Some(Replaces::Another(replaced)) => Some(*replaced),
+        None => None,
+    };
+    match (fs::identity_blocking(&each.to)?, replaced) {
         (None, _) => Ok(None),
         (Some(standing), Some(replaced)) if standing.same_inode(replaced) => {
-            staging::file_stamp_blocking(&each.to).map(Some)
+            staging::file_stamp_blocking(&each.to).map(|stamp| {
+                Some(Standing {
+                    stamp,
+                    is_source: false,
+                })
+            })
         }
         (Some(_), _) => Err(fs::destination_exists(&each.to)),
     }
 }
 
-// Always a copy: the tags are written only into this private inode, never into
-// one a download or another library name still links.
-fn stage_retagged_blocking<E>(src: &Path, dst_tmp: &Path, edit: E) -> Result<(), FileOpError>
-where
-    E: FnOnce(&Path) -> Result<bool, RetagError>,
-{
+// `false`, with no copy made, when the file carries every tag already.
+fn stage_retagged_blocking(
+    each: &Move,
+    dst_tmp: &Path,
+    wanted: &TitleTags,
+) -> Result<bool, FileOpError> {
+    let src = each.from.as_path();
+    let before = match &each.replaces {
+        Some(Replaces::Itself(Seen(stamp))) => stamp.clone(),
+        Some(Replaces::Another(_)) | None => staging::file_stamp_blocking(src)?,
+    };
+    let mut source = File::open(src).map_err(|err| FileOpError::from_io(src, err))?;
+    let edit = payload::retaggable_type_blocking(src).and_then(|file_type| {
+        tags::edit_blocking(src, &mut source, file_type, wanted).map(|edit| (file_type, edit))
+    });
+    let (file_type, edit) = unchanged_blocking(src, &before, edit)?;
+    if edit.is_empty() {
+        return Ok(false);
+    }
     staging::create_parent_blocking(dst_tmp)?;
-    staging::file_stamp_blocking(src)
-        .and_then(|before| staging::copy_unchanged_blocking(src, dst_tmp, &before))?;
-    debug_assert!(
-        fs::identity_blocking(dst_tmp).is_ok_and(|copy| copy.is_some_and(|copy| !copy.is_shared())),
-        "postcondition: the copy is the only name of its inode",
-    );
-    edit(dst_tmp)
-        .and_then(|_rewritten| payload::verify_audio_blocking(src, dst_tmp))
-        .map_err(|source| {
-            staging::remove_staged_blocking(dst_tmp);
-            FileOpError::Retag {
-                path: src.display().to_string(),
-                source: Box::new(source),
-            }
+    let copy = File::options()
+        .write(true)
+        .create_new(true)
+        .open(dst_tmp)
+        .map_err(|err| FileOpError::from_io(dst_tmp, err))?;
+    write_retagged_blocking(each, &mut source, copy, edit)
+        .map_err(|err| FileOpError::from_io(dst_tmp, err))
+        .and_then(|()| {
+            let checked = tags::verify_copy_blocking(src, dst_tmp, file_type, wanted);
+            unchanged_blocking(src, &before, checked)
         })
+        .inspect_err(|_err| staging::remove_staged_blocking(dst_tmp))
+        .map(|()| true)
+}
+
+// The tags go only into this private copy, never into an inode a download or
+// another library name still links.
+fn write_retagged_blocking(
+    each: &Move,
+    source: &mut File,
+    mut copy: File,
+    edit: Edit,
+) -> io::Result<()> {
+    edit.copy_blocking(source, &mut copy)?;
+    let meta = source.metadata()?;
+    // A song keeps its owner; a download's copy is cider's, as any it lands.
+    if each.is_in_place()
+        && let Err(err) = std::os::unix::fs::fchown(&copy, Some(meta.uid()), Some(meta.gid()))
+    {
+        tracing::debug!(path = %each.to.display(), error = %err, "a song written anew keeps the owner cider runs as");
+    }
+    copy.set_permissions(meta.permissions())?;
+    copy.sync_all()
+}
+
+// What was found in the file at `path`, only while it is the one stamped
+// `before`: a file that changed meanwhile fails through no fault of its own.
+fn unchanged_blocking<T>(
+    path: &Path,
+    before: &FileStamp,
+    found: Result<T, RetagError>,
+) -> Result<T, FileOpError> {
+    let named = || path.display().to_string();
+    if staging::file_stamp_blocking(path).is_ok_and(|after| after == *before) {
+        found.map_err(|source| FileOpError::Retag {
+            path: named(),
+            source: Box::new(source),
+        })
+    } else {
+        Err(FileOpError::SourceChanged { path: named() })
+    }
 }
 
 fn commit_replacements_blocking(pending: Vec<PendingReplacement>) -> Result<(), FileOpError> {
@@ -282,18 +439,22 @@ fn commit_replacements_blocking(pending: Vec<PendingReplacement>) -> Result<(), 
 }
 
 fn commit_replacement_blocking(each: &PendingReplacement) -> Result<(), FileOpError> {
-    let standing = match staging::file_stamp_blocking(&each.to) {
-        Ok(stamp) => Ok(Some(stamp)),
-        Err(FileOpError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err),
-    }?;
-    match standing {
-        Some(standing) if standing != each.replaced => Err(fs::destination_exists(&each.to)),
-        _ => {
-            tracing::info!(path = %each.to.display(), "replacing a library file with its staged copy");
-            std::fs::rename(&each.tmp, &each.to).map_err(|e| FileOpError::from_io(&each.to, e))
-        }
+    if each.replaced.is_source {
+        // One that is gone stays gone.
+        unchanged_blocking(&each.to, &each.replaced.stamp, Ok(()))?;
+        tracing::debug!(path = %each.to.display(), "a song takes its name back, written anew");
+    } else {
+        match staging::file_stamp_blocking(&each.to) {
+            Ok(standing) if standing == each.replaced.stamp => Ok(()),
+            Ok(_other) => Err(fs::destination_exists(&each.to)),
+            Err(FileOpError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }?;
+        tracing::info!(path = %each.to.display(), "replacing a library file with its staged copy");
     }
+    std::fs::rename(&each.tmp, &each.to).map_err(|e| FileOpError::from_io(&each.to, e))
 }
 
 fn discard_replacements_blocking(pending: &[PendingReplacement]) {

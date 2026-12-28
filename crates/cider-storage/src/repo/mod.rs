@@ -6,7 +6,9 @@
 // A `query!` source is string literals joined by `+`, never a const, so each
 // rule several queries share is written once here and spliced in as a literal:
 // the derived monitored rules, and the track `t` that counts toward its album
-// being wanted. A `name!()` in the source splices the literal its row module's
+// being wanted, and the albums that hold files with `files`, which tells one set
+// of an album's files from another: a new or replaced file is a row of its own,
+// imported when it came, while a file that only moved keeps its row. A `name!()` in the source splices the literal its row module's
 // macro `name` holds, a row type's column list, so the list lives beside its
 // row and compiles under the row's own features.
 macro_rules! with_sql {
@@ -31,6 +33,14 @@ macro_rules! with_sql {
     (@splice [$($callee:ident)::+] [$($done:tt)*] WANTED_TRACK $($rest:tt)*) => {
         $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
             "t.edition_extra IS NOT 'optional'"
+        ] $($rest)*)
+    };
+    (@splice [$($callee:ident)::+] [$($done:tt)*] FILES_OF_ALBUMS $($rest:tt)*) => {
+        $crate::repo::with_sql!(@splice [$($callee)::+] [$($done)*
+            "SELECT t.album_id AS album_id, max(f.imported_at) AS newest, \
+                    count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files \
+               FROM track_files f JOIN tracks t ON t.id = f.track_id \
+              GROUP BY t.album_id"
         ] $($rest)*)
     };
     (@splice [$($callee:ident)::+] [$($done:tt)*] $next:tt $($rest:tt)*) => {
@@ -87,6 +97,7 @@ mod movie_history;
 mod on_delete;
 #[cfg(feature = "crypto")]
 mod optional_secret;
+mod plex_looks;
 #[cfg(feature = "crypto")]
 mod plex_settings;
 mod quality_profile;
@@ -129,7 +140,7 @@ pub use activity_event::{
 };
 pub use album::{
     AlbumCounts, AlbumFileAggregate, AlbumMerge, AlbumRelease, AlbumRepo, AlbumTitle,
-    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, HoldingAlbum, NewAlbum, OneWorkPair,
+    AlbumTrackFacets, AlbumUpdate, AlbumWithArtist, DueGenres, HoldingAlbum, NewAlbum, OneWorkPair,
     ShelfTotals, StudioMonitoring,
 };
 pub use api_key::{ApiKeyRecord, ApiKeyRepo};
@@ -202,6 +213,7 @@ pub use movie_file::{
 };
 pub use movie_history::{MovieFailure, MovieHistoryRepo, NewMovieHistory};
 pub use on_delete::OnDelete;
+pub use plex_looks::{DueLook, LooksDue, PlexLook, PlexLookRepo};
 #[cfg(feature = "crypto")]
 pub use plex_settings::{PlexSettings, PlexSettingsRepo, PlexSettingsUpdate};
 pub use quality_profile::{
@@ -248,8 +260,8 @@ pub use track::{
     PlannedTrack, SourceTrack, TrackRepo, TrackUpdate,
 };
 pub use track_file::{
-    AlbumEvent, FolderOwnFile, NewTrackFile, Reassignment, RecordedUnder, RecordingFile, Refile,
-    RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
+    AlbumEvent, FolderOwnFile, NamedFile, NamesMark, NewTrackFile, Reassignment, RecordedUnder,
+    RecordingFile, Refile, RejudgedSet, Relocation, Replacement, SettledUnit, TrackFileRepo,
 };
 pub use track_history::{
     AlbumEntry, AlbumTracks, EntryGrab, FileNote, HistoryLine, NewTrackHistory, OperatorDeletes,

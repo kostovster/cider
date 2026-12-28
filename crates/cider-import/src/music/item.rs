@@ -268,7 +268,7 @@ impl ItemFile<'_> {
             matches!(
                 titled(tags, track, &read.name),
                 Some(Titled::AsWritten | Titled::ByName)
-            ),
+            ) && !matching::names_a_guest_of_its_own(tags, track),
             claim == ItemClaim::Recording,
         );
         let landing = Landing {

@@ -22,8 +22,8 @@ use cider_common::base_url::BaseUrl;
 use cider_common::error::CiderError;
 use cider_core::{
     Album, AlbumCredit, AlbumEdition, AlbumMetadata, AlbumMetadataSearchResult, Artist,
-    ArtistMetadata, CandidateRef, CreditedArtist, EpisodeDetail, MbId, MediaType, ReleaseType,
-    SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId, Track, TrackMetadata, TvdbId,
+    ArtistMetadata, CandidateRef, CreditedArtist, EpisodeDetail, MbId, MediaType, PartialDate,
+    ReleaseType, SeriesCandidate, SeriesDetail, SeriesStatus, TmdbId, Track, TrackMetadata, TvdbId,
 };
 use cider_events::{
     BusConfig, EventBus, LibraryChange, LibraryChangeAction, LibraryPublisher, NoopLibraryPublisher,
@@ -62,6 +62,7 @@ use crate::tv::TvCollaborators;
 
 mod albums;
 mod edition_choice;
+mod edition_today;
 mod editions;
 mod fingerprints;
 mod left_out;
@@ -75,6 +76,8 @@ mod rejudge;
 mod review_pass;
 mod review_screen;
 mod series;
+mod shelf;
+mod song_names;
 mod tidy_up;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
@@ -203,7 +206,6 @@ async fn scan_harness(
         library,
         collaborators,
         ReviewDecisionLock::default(),
-        StopSignal::default(),
     );
     (pipeline, storage, dir)
 }
@@ -746,7 +748,8 @@ fn album_record(mb_id: &str, title: &str, year: u16) -> AlbumMetadata {
         mb_id: mbid(mb_id),
         title: title.to_owned(),
         release_type: ReleaseType::Album,
-        year: Some(year),
+        first_release: PartialDate::parse(&year.to_string()),
+        genres: Vec::new(),
     }
 }
 
@@ -1243,7 +1246,7 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
     let live_jellyfin = crate::adapters::build_jellyfin(&config.jellyfin, egress)
         .expect("the boot Jellyfin block builds")
         .map(Arc::new);
-    let shared = SharedParts {
+    let mut shared = SharedParts {
         plex: live_plex,
         jellyfin: live_jellyfin,
         ..SharedParts::for_tests(storage.clone(), Arc::new(bus))
@@ -1266,27 +1269,27 @@ async fn a_scan_refreshes_plex_and_jellyfin_once_per_wired_media_type() {
         .expect("build the music bundle")
         .map(Arc::new);
 
+    shared.stop = given_stop();
     let stopped = CiderScanPipeline::new(
         &shared,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie.clone(), tv.clone(), music.clone()),
         ReviewDecisionLock::default(),
-        given_stop(),
     )
-    .finalize()
+    .finalize(&ScanLive::default())
     .await
     .expect("a stopped scan reads nothing that can fail");
     let asked_while_stopping = cider_test_support::mocks::plex_refreshed_section_paths(&plex)
         .await
         .len();
+    shared.stop = StopSignal::default();
     let ended = CiderScanPipeline::new(
         &shared,
         Arc::new(NoopLibraryPublisher),
         scan_collaborators(movie, tv, music),
         ReviewDecisionLock::default(),
-        StopSignal::default(),
     )
-    .finalize()
+    .finalize(&ScanLive::default())
     .await
     .expect("the switch reads");
 
@@ -1481,6 +1484,7 @@ fn stage_edition_folder(
                     track: Some(file.track),
                     title: Some(file.title),
                     artist: Some(file.album_artist),
+                    genre: None,
                     album: Some(file.album),
                     album_artist: Some(file.album_artist),
                     release: file.release,

@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,31 +13,29 @@ use crate::{PlexClient, PlexError};
 use super::history::MediaContainer;
 use super::{DirectoryRow, PROVIDER, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
-const SEGMENT_SEARCH: &str = "search";
-const SEGMENT_METADATA: &str = "metadata";
+pub(super) const SEGMENT_ALL: &str = "all";
+pub(super) const SEGMENT_METADATA: &str = "metadata";
 const SEGMENT_CHILDREN: &str = "children";
 const SEGMENT_MERGE: &str = "merge";
-const QUERY_TYPE: &str = "type";
+pub(super) const QUERY_TYPE: &str = "type";
 // Plex's search type code for an album.
-const TYPE_ALBUM: &str = "9";
-const QUERY_TITLE: &str = "title";
+pub(super) const TYPE_ALBUM: &str = "9";
+const QUERY_FILE: &str = "file";
 const QUERY_IDS: &str = "ids";
 
-/// An album cider holds: its title, its artist's name, and the path of each of
-/// its files relative to the library root folder it lies under.
+/// An album cider holds: its title, and the path of each of its files relative
+/// to the library root folder it lies under.
 #[derive(Debug)]
 pub struct HeldAlbum {
     title: String,
-    artist: String,
     files: HashSet<PathBuf>,
 }
 
 impl HeldAlbum {
-    /// The album titled `title` by `artist` whose files lie at `files`, each
-    /// read relative to the deepest of `roots` it lies under; a file under no
-    /// root is left out.
+    /// The album titled `title` whose files lie at `files`, each read relative
+    /// to the deepest of `roots` it lies under; a file under no root is left out.
     #[must_use]
-    pub fn new<F>(title: String, artist: String, files: &[F], roots: &[PathBuf]) -> Self
+    pub fn new<F>(title: String, files: &[F], roots: &[PathBuf]) -> Self
     where
         F: AsRef<Path>,
     {
@@ -51,15 +49,22 @@ impl HeldAlbum {
                     .map(Path::to_path_buf)
             })
             .collect();
-        Self {
-            title,
-            artist,
-            files,
-        }
+        Self { title, files }
     }
 
-    fn by_its_artist(&self, entry: &EntryRow) -> bool {
-        entry.artist.as_deref() == Some(self.artist.as_str())
+    // What Plex finds the files of each folder by. A comma means "or" to it and
+    // cannot be written otherwise, so a folder's longest piece between commas is asked for.
+    fn folder_texts(&self) -> BTreeSet<String> {
+        self.files
+            .iter()
+            .filter_map(|file| file.parent())
+            .filter_map(|folder| {
+                format!("/{}/", folder.display())
+                    .split(',')
+                    .max_by_key(|piece| piece.len())
+                    .map(ToOwned::to_owned)
+            })
+            .collect()
     }
 
     fn holds_every(&self, tracks: &[TrackRow], locations: &[PathBuf]) -> bool {
@@ -86,19 +91,20 @@ impl HeldAlbum {
     }
 }
 
-struct Merged {
-    kept: String,
-    merged: usize,
+pub(super) struct WholeEntry {
+    pub key: String,
+    /// How many others were just merged into it.
+    pub merged: usize,
 }
 
 impl PlexClient {
     /// Ask Plex to merge the split album entries of each of `albums`, best-effort.
     ///
-    /// Album by album, each under `timeout`, the entries of its title and artist
+    /// Album by album, each under `timeout`, the entries in the album's folders
     /// whose every track is a file of the album merge into the one with the most
-    /// tracks. A failure or timeout logs one `warn!` and the next album is still
-    /// asked, a sent merge one `debug!`, each naming `site`; no music section
-    /// sends nothing.
+    /// tracks, among those with a locked field when there is one. A failure or
+    /// timeout logs one `warn!` and the next album is still asked, a sent merge
+    /// one `debug!`, each naming `site`; no music section sends nothing.
     pub async fn merge_split_albums(
         &self,
         albums: &[HeldAlbum],
@@ -156,19 +162,19 @@ impl PlexClient {
         timeout: Duration,
         site: &'static str,
     ) {
-        let merge = self.merge_split_album(section, locations, album);
+        let merge = self.whole_entry(section, locations, album);
         match tokio::time::timeout(timeout, merge).await {
-            Ok(Ok(Some(Merged { kept, merged }))) => {
+            Ok(Ok(Some(WholeEntry { key, merged }))) if 0 < merged => {
                 tracing::debug!(
                     provider = PROVIDER,
                     album = %album.title,
                     site,
-                    kept = kept.as_str(),
+                    kept = key.as_str(),
                     merged,
                     "plex album entries merged",
                 );
             }
-            Ok(Ok(None)) => {}
+            Ok(Ok(_)) => {}
             Ok(Err(err)) => {
                 tracing::warn!(
                     provider = PROVIDER,
@@ -190,7 +196,7 @@ impl PlexClient {
         }
     }
 
-    async fn section_locations(&self, section: &str) -> Result<Vec<PathBuf>, PlexError> {
+    pub(super) async fn section_locations(&self, section: &str) -> Result<Vec<PathBuf>, PlexError> {
         let url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS]);
         let container: MediaContainer<DirectoryRow> = self.fetch_container(&url, &[]).await?;
         Ok(container
@@ -207,19 +213,26 @@ impl PlexClient {
         section: &str,
         album: &HeldAlbum,
     ) -> Result<Vec<String>, PlexError> {
-        let mut url =
-            self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_SEARCH]);
-        url.query_pairs_mut()
-            .append_pair(QUERY_TYPE, TYPE_ALBUM)
-            .append_pair(QUERY_TITLE, &album.title);
-        let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
-        Ok(container
-            .metadata
-            .into_iter()
-            .filter(|row| album.by_its_artist(row))
-            .filter_map(|row| row.rating_key)
-            .filter(|key| !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
-            .collect())
+        let mut found = Vec::new();
+        for text in album.folder_texts() {
+            let mut url =
+                self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_ALL]);
+            url.query_pairs_mut()
+                .append_pair(QUERY_TYPE, TYPE_ALBUM)
+                .append_pair(QUERY_FILE, &text);
+            let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
+            for key in container
+                .metadata
+                .into_iter()
+                .filter_map(|row| row.rating_key)
+            {
+                let is_id = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
+                if is_id && !found.contains(&key) {
+                    found.push(key);
+                }
+            }
+        }
+        Ok(found)
     }
 
     async fn entry_tracks(&self, key: &str) -> Result<Vec<TrackRow>, PlexError> {
@@ -237,12 +250,14 @@ impl PlexClient {
             .map_err(|err| super::map_http_error(err, url.path()))
     }
 
-    async fn merge_split_album(
+    /// The entry Plex shows of `album` in `section`, whose folders are
+    /// `locations`, split ones merged into it first; `None` when it shows none.
+    pub(super) async fn whole_entry(
         &self,
         section: &str,
         locations: &[PathBuf],
         album: &HeldAlbum,
-    ) -> Result<Option<Merged>, PlexError> {
+    ) -> Result<Option<WholeEntry>, PlexError> {
         let mut whole = Vec::new();
         for key in self.album_entries(section, album).await? {
             let tracks = self.entry_tracks(&key).await?;
@@ -250,21 +265,42 @@ impl PlexClient {
                 whole.push((key, tracks.len()));
             }
         }
-        // A stable sort keeps Plex's order among entries of as many tracks.
-        whole.sort_by_key(|(_, tracks)| Reverse(*tracks));
-        let mut keys = whole.into_iter().map(|(key, _)| key);
-        let kept = keys.next();
-        let others: Vec<String> = keys.collect();
-        match kept {
-            Some(kept) if !others.is_empty() => {
-                self.merge_entries(&kept, &others).await?;
-                Ok(Some(Merged {
-                    kept,
-                    merged: others.len(),
-                }))
-            }
-            _ => Ok(None),
+        if 1 < whole.len() {
+            self.join(whole).await.map(Some)
+        } else {
+            let only = whole.into_iter().next();
+            Ok(only.map(|(key, _)| WholeEntry { key, merged: 0 }))
         }
+    }
+
+    // A merge keeps what the kept entry shows and drops what the others do, so
+    // one with a locked field is kept: that field may be a person's.
+    async fn join(&self, split: Vec<(String, usize)>) -> Result<WholeEntry, PlexError> {
+        debug_assert!(1 < split.len(), "one entry is not joined to itself");
+        let mut ranked = Vec::with_capacity(split.len());
+        for (key, tracks) in split {
+            let is_locked = self.has_a_locked_field(&key).await?;
+            ranked.push(((Reverse(is_locked), Reverse(tracks)), key));
+        }
+        // A stable sort keeps Plex's order among equals.
+        ranked.sort_by_key(|(rank, _)| *rank);
+        let mut others: Vec<String> = ranked.into_iter().map(|(_, key)| key).collect();
+        let key = others.remove(0);
+        self.merge_entries(&key, &others).await?;
+        Ok(WholeEntry {
+            key,
+            merged: others.len(),
+        })
+    }
+
+    async fn has_a_locked_field(&self, key: &str) -> Result<bool, PlexError> {
+        let url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_METADATA, key]);
+        let container: MediaContainer<LockRow> = self.fetch_container(&url, &[]).await?;
+        Ok(container
+            .metadata
+            .iter()
+            .flat_map(|row| &row.fields)
+            .any(|field| field.locked))
     }
 }
 
@@ -273,8 +309,20 @@ impl PlexClient {
 struct EntryRow {
     #[serde(default, rename = "ratingKey")]
     rating_key: Option<String>,
-    #[serde(default, rename = "parentTitle")]
-    artist: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LockRow {
+    #[serde(default, rename = "Field")]
+    fields: Vec<FieldRow>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct FieldRow {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Deserialize)]

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums SET genres = ?2, genres_source = ?3, genres_picked_over = ?4\n              WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "cc173ecfedf6c8e0f68fb32d8782fbe49a1606156a969a0ccbcd536736e950b3"
+}

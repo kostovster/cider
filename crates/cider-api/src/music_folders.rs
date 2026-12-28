@@ -1,5 +1,5 @@
-//! Which music folders the tidy-up may use, and why each other one is left
-//! alone.
+//! Which music folders the tidy-up and the writing of names into songs may use,
+//! and why each other one is left alone.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +13,15 @@ use utoipa::ToSchema;
 
 use crate::folder::{FolderAccess, FolderJudge};
 
-/// The library's music folders as a tidy-up may use them now.
+/// The library's music folders as cider may use them now.
 #[derive(Debug, Clone)]
 pub struct MusicFolders {
-    /// All of them, told which are fit to use.
+    /// All of them, told which are fit for a tidy-up.
     pub library: LibraryFolders,
-    /// Those that are not, in library-folder order.
+    /// Those cider may write to, one on a disk that does not tell upper from
+    /// lower case among them.
+    pub writable: Vec<PathBuf>,
+    /// Those not fit for a tidy-up, in library-folder order.
     pub left_out: Vec<LeftOutFolder>,
 }
 
@@ -74,12 +77,12 @@ impl MusicFolders {
                 judged.push((path, access));
             }
         }
-        let ready: Vec<PathBuf> = judged
+        let writable: Vec<PathBuf> = judged
             .iter()
             .filter(|(_, access)| matches!(access, FolderAccess::Ready))
             .map(|(path, _)| path.clone())
             .collect();
-        let library = LibraryFolders::judge(storage, &ready).await?;
+        let library = LibraryFolders::judge(storage, &writable).await?;
         let left_out = judged
             .into_iter()
             .filter_map(|(path, access)| {
@@ -91,7 +94,11 @@ impl MusicFolders {
                 })
             })
             .collect();
-        Ok(Self { library, left_out })
+        Ok(Self {
+            library,
+            writable,
+            left_out,
+        })
     }
 }
 

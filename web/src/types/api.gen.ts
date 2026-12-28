@@ -3484,6 +3484,11 @@ export interface components {
             artist_name: string;
             /** @description The roll-up of every file backing the album. */
             files: components["schemas"]["TrackFileAggregateView"];
+            /**
+             * @description The album's genres as a page shows them, the most fitting first; three at
+             *     most, none when none is known.
+             */
+            genres: string[];
             /** @description The album's newest History lines, newest first. */
             history: components["schemas"]["HistoryLineView"][];
             /** @description The album's tracks, disc then track order. */
@@ -5473,6 +5478,11 @@ export interface components {
         /** @description The library settings as the UI reads them. */
         LibrarySettingsView: {
             /**
+             * @description Whether the songs cider knows are to carry cider's own names, numbers,
+             *     year and ids.
+             */
+            tag_music_files: boolean;
+            /**
              * @description Whether the songs cider knows are to lie in the folders and under the
              *     names of new downloads.
              */
@@ -6126,6 +6136,16 @@ export interface components {
          * @enum {string}
          */
         NameMatchView: "exact" | "starts" | "words";
+        /** @description How far the scan's step that writes cider's names into the songs has got. */
+        NamingView: {
+            /**
+             * @description Songs the step is done with, those it had nothing to write into
+             *     included.
+             */
+            done: number;
+            /** @description Songs the step looks at in all. */
+            total: number;
+        };
         /** @description What happens to a series' seasons that have not started. */
         NewSeasonsView: {
             /** @description Whether they download when they air. */
@@ -6250,6 +6270,11 @@ export interface components {
          *     flag — it never appears in a response.
          */
         PlexSettingsView: {
+            /**
+             * @description Whether cider writes the albums' genres into Plex and gives them sharper
+             *     covers.
+             */
+            genres_and_covers: boolean;
             /** @description Whether a Plex token is stored. */
             has_token: boolean;
             /** @description Movies library section id. */
@@ -7142,6 +7167,12 @@ export interface components {
              * @description When the current/last run finished, Unix seconds, or `None`.
              */
             finished_at?: number | null;
+            /**
+             * Format: int64
+             * @description Songs this run wrote cider's own names into.
+             */
+            named_songs: number;
+            naming: null | components["schemas"]["NamingView"];
             /**
              * Format: int64
              * @description Units this run could not match confidently (`NeedsReview` verdicts);
@@ -8530,6 +8561,11 @@ export interface components {
         /** @description The `PUT /api/library-settings` body. */
         UpdateLibrarySettingsRequest: {
             /**
+             * @description Write cider's own names, numbers, year and ids into the songs cider
+             *     knows.
+             */
+            tag_music_files: boolean;
+            /**
              * @description Bring the songs cider knows into the folders and under the names of new
              *     downloads.
              */
@@ -8582,6 +8618,11 @@ export interface components {
          *     the URL and section ids are plain nullable non-secret fields.
          */
         UpdatePlexSettingsRequest: {
+            /**
+             * @description Write each album's genres into Plex, in place of Plex's own, and swap
+             *     covers under 500 pixels for sharper ones; `false` when omitted.
+             */
+            genres_and_covers?: boolean;
             /** @description Movies section id, or `null` for unconfigured. */
             movies_section?: string | null;
             /** @description Music section id, or `null` for unconfigured. */

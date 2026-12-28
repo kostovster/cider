@@ -51,6 +51,9 @@ pub struct PlexSettingsView {
     pub series_section: Option<String>,
     /// Music library section id.
     pub music_section: Option<String>,
+    /// Whether cider writes the albums' genres into Plex and gives them sharper
+    /// covers.
+    pub genres_and_covers: bool,
     /// Last write time, Unix seconds, or `None` when never edited.
     pub updated_at: Option<i64>,
 }
@@ -103,6 +106,10 @@ pub struct UpdatePlexSettingsRequest {
     /// Music section id, or `null` for unconfigured.
     #[serde(default)]
     pub music_section: Option<String>,
+    /// Write each album's genres into Plex, in place of Plex's own, and swap
+    /// covers under 500 pixels for sharper ones; `false` when omitted.
+    #[serde(default)]
+    pub genres_and_covers: bool,
 }
 
 fn to_view(settings: &PlexSettings) -> PlexSettingsView {
@@ -112,6 +119,7 @@ fn to_view(settings: &PlexSettings) -> PlexSettingsView {
         movies_section: settings.movies_section.clone(),
         series_section: settings.series_section.clone(),
         music_section: settings.music_section.clone(),
+        genres_and_covers: settings.genres_and_covers,
         updated_at: settings.updated_at,
     }
 }
@@ -165,6 +173,7 @@ async fn checked_update(
         movies_section: request.movies_section,
         series_section: request.series_section,
         music_section: request.music_section,
+        genres_and_covers: request.genres_and_covers,
     })
 }
 

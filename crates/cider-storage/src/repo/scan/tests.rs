@@ -173,12 +173,14 @@ async fn add_progress_accumulates_the_run_counters() {
 }
 
 #[tokio::test]
-async fn the_tidied_albums_of_a_run_outlast_a_restart_and_a_new_run_starts_at_none() {
+async fn what_a_run_tidied_up_and_named_outlasts_a_restart_and_a_new_run_starts_at_none() {
     let TestStorage { storage, dir } = storage().await;
     let run = storage.scan_run();
     run.try_start(1_000).await.expect("the run starts");
     run.add_tidied_album(1_100).await.expect("one album");
     run.add_tidied_album(1_200).await.expect("another album");
+    run.add_named_songs(11, 1_250).await.expect("its songs");
+    run.add_named_songs(3, 1_260).await.expect("more songs");
     storage.close().await;
 
     let storage = Storage::open(&dir.path().join(DB_FILE_NAME))
@@ -195,15 +197,15 @@ async fn the_tidied_albums_of_a_run_outlast_a_restart_and_a_new_run_starts_at_no
     let anew = run.get().await.expect("the run reads");
 
     assert_eq!(
-        (true, 2, Some(1_200), 2, 0),
+        (true, (2, 14), Some(1_260), (2, 14), (0, 0)),
         (
             refused,
-            resumed.tidied_albums,
+            (resumed.tidied_albums, resumed.named_songs),
             resumed.updated_at,
-            ended.tidied_albums,
-            anew.tidied_albums,
+            (ended.tidied_albums, ended.named_songs),
+            (anew.tidied_albums, anew.named_songs),
         ),
-        "a running run keeps its count through a restart, an ended one shows it, and only the \
+        "a running run keeps its counts through a restart, an ended one shows them, and only the \
          next run starts at none",
     );
     storage.close().await;

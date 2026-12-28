@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use cider_api::config_routes::library_scan::ReviewQuery;
 use cider_api::test_util::{self, bearer, cookie, csrf, now};
 use cider_api::{
-    AdoptionOutcome, AlbumAdoption, FileTagsView, FolderView, NullScanReviewExecutor,
+    AdoptionOutcome, AlbumAdoption, FileTagsView, FolderView, NamingView, NullScanReviewExecutor,
     ReviewCandidate, ReviewFileView, ReviewFilesView, ReviewSearch, RouterDeps, ScanDeferral,
     ScanLive, ScanReviewError, ScanReviewExecutor, UnrecordedCause, UnrecordedFile, build_router,
 };
@@ -738,10 +738,19 @@ async fn scan_status_reports_the_seeded_counters() {
             .await
             .expect("an album tidied up");
     }
+    h.storage
+        .scan_run()
+        .add_named_songs(7, now())
+        .await
+        .expect("songs named");
     let (_status, body) = h.send("GET", "/api/library/scan", &[key], None).await;
     assert_eq!(
-        (json!(3), json!(2)),
-        (body["confident"].clone(), body["tidied_albums"].clone()),
+        (json!(3), json!(2), json!(7)),
+        (
+            body["confident"].clone(),
+            body["tidied_albums"].clone(),
+            body["named_songs"].clone(),
+        ),
     );
     h.storage.close().await;
 }
@@ -769,6 +778,28 @@ async fn scan_status_reports_the_live_deferral_the_engine_published() {
     assert_eq!(StatusCode::OK, status);
     assert_eq!(json!(4), body["deferred"]);
     assert_eq!(json!(bounded), body["waiting_on"]);
+    h.storage.close().await;
+}
+
+#[tokio::test]
+async fn scan_status_tells_how_far_the_naming_is_only_while_it_runs() {
+    let h = harness().await;
+    let key = h.admin_key_header().await;
+    h.storage.scan_run().try_start(now()).await.expect("start");
+
+    let mut told = Vec::new();
+    for naming in [None, Some(NamingView { done: 5, total: 9 }), None] {
+        h.scan_live.set_naming(naming);
+        let (_status, body) = h
+            .send("GET", "/api/library/scan", std::slice::from_ref(&key), None)
+            .await;
+        told.push(body["naming"].clone());
+    }
+
+    assert_eq!(
+        vec![json!(null), json!({"done": 5, "total": 9}), json!(null)],
+        told,
+    );
     h.storage.close().await;
 }
 

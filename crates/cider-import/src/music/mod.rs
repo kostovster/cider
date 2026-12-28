@@ -18,6 +18,7 @@ mod item;
 mod manual;
 mod matching;
 mod merging;
+mod octets;
 mod outcome;
 mod own_length;
 pub mod parse;
@@ -28,6 +29,8 @@ pub mod rejudge;
 mod relocation;
 mod rescan;
 mod settling;
+// A module for the same reason as `folder_split`.
+pub mod tagging;
 pub mod tags;
 // A module for the same reason as `folder_split`.
 pub mod tidy;

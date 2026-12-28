@@ -1,11 +1,12 @@
 use std::collections::BTreeSet;
+use std::io::{Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use cider_core::MbId;
 use cider_test_support::media_files;
 use lofty::config::{ParseOptions, WriteOptions};
-use lofty::file::{AudioFile as _, TaggedFileExt as _};
+use lofty::file::{AudioFile as _, FileType, TaggedFileExt as _};
 use lofty::flac::FlacFile;
 use lofty::id3::v2::Id3v2Tag;
 use lofty::mpeg::MpegFile;
@@ -16,11 +17,14 @@ use tempfile::TempDir;
 
 use crate::audio_fixtures::{self, RECORDING, flac_with_extras, minimal_m4a};
 use crate::music::parse::read_tags;
-use crate::music::payload::verify_audio_blocking;
+use crate::music::payload::{retaggable_type_blocking, verify_audio_blocking};
 
-use super::{RetagError, SourceRelease, TitleTags, write_title_tags_blocking};
+use super::{
+    RetagError, SongTags, SourceRelease, TitleTags, edit_blocking, verify_copy_blocking,
+    verify_names_blocking,
+};
 
-const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
+pub(super) const RELEASE_GROUP: &str = "dbb8eb62-553c-4c5a-9133-5a301816adbb";
 const SOURCE_RELEASE_MARKS: [(&str, &str); 13] = [
     ("BARCODE", "5056391741133"),
     ("CATALOGNUMBER", "LEAF 012"),
@@ -54,7 +58,7 @@ fn title_tags_rewrite_names_and_keep_replaygain_and_art() {
     let dir = TempDir::new().expect("tempdir");
     let path = flac_with_extras(&dir);
 
-    let rewritten = write_title_tags_blocking(&path, &title_tags()).expect("the retag");
+    let rewritten = retag(&path, &title_tags()).expect("the retag");
 
     let tagged = lofty::read_from_path(&path).expect("read back");
     let tag = tagged.primary_tag().expect("vorbis comments");
@@ -89,10 +93,10 @@ fn title_tags_rewrite_names_and_keep_replaygain_and_art() {
 fn matching_tags_are_not_rewritten() {
     let dir = TempDir::new().expect("tempdir");
     let path = flac_with_extras(&dir);
-    write_title_tags_blocking(&path, &title_tags()).expect("the first retag");
+    retag(&path, &title_tags()).expect("the first retag");
     let before = std::fs::read(&path).expect("bytes");
 
-    let rewritten = write_title_tags_blocking(&path, &title_tags()).expect("the second retag");
+    let rewritten = retag(&path, &title_tags()).expect("the second retag");
 
     assert_eq!(
         (false, before),
@@ -106,7 +110,7 @@ fn a_retag_keeps_the_files_track_artist_and_title_unless_given() {
     let dir = TempDir::new().expect("tempdir");
     let path = flac_with_extras(&dir);
 
-    write_title_tags_blocking(&path, &title_tags()).expect("the retag");
+    retag(&path, &title_tags()).expect("the retag");
 
     let tagged = lofty::read_from_path(&path).expect("read back");
     let tag = tagged.primary_tag().expect("vorbis comments");
@@ -130,12 +134,15 @@ async fn an_mp3_retag_names_its_recording_and_stays_id3v2_3() {
     tag.save_to_path(&path, WriteOptions::default().use_id3v23(true))
         .expect("id3v2.3 tag");
     let tags = TitleTags {
-        recording: Some(mbid(RECORDING)),
-        title: Some("Sonic Bloom".to_owned()),
+        song: Some(SongTags {
+            recording: Some(mbid(RECORDING)),
+            title: Some("Sonic Bloom".to_owned()),
+            ..song_tags()
+        }),
         ..title_tags()
     };
 
-    write_title_tags_blocking(&path, &tags).expect("the retag");
+    retag(&path, &tags).expect("the retag");
 
     let read = read_tags(&path).await.expect("tags");
     assert_eq!(
@@ -162,7 +169,7 @@ fn an_mp4_retag_that_grows_its_ilst_keeps_every_chunk_offset_on_its_samples() {
     std::fs::write(&source, minimal_m4a(&samples, true)).expect("m4a");
     std::fs::copy(&source, &copy).expect("copy");
 
-    write_title_tags_blocking(&copy, &title_tags()).expect("the retag");
+    retag(&copy, &title_tags()).expect("the retag");
 
     let bytes = std::fs::read(&copy).expect("bytes");
     let at_offsets: Vec<&[u8]> = chunk_offsets(&bytes)
@@ -183,7 +190,7 @@ fn an_mp4_retag_that_grows_its_ilst_keeps_every_chunk_offset_on_its_samples() {
 }
 
 #[test]
-fn an_mp4_write_that_leaves_its_chunk_offsets_behind_fails_the_audio_check() {
+fn an_mp4_without_a_metadata_list_gets_one_and_keeps_its_chunks() {
     let dir = TempDir::new().expect("tempdir");
     let source = dir.path().join("02 - Sonic Bloom.m4a");
     let copy = dir.path().join("02 - Sonic Bloom.copy.m4a");
@@ -194,14 +201,15 @@ fn an_mp4_write_that_leaves_its_chunk_offsets_behind_fails_the_audio_check() {
     .expect("m4a");
     std::fs::copy(&source, &copy).expect("copy");
 
-    write_title_tags_blocking(&copy, &title_tags()).expect("lofty writes the tags");
+    let rewritten = retag(&copy, &title_tags()).expect("the retag");
 
-    assert!(
-        matches!(
-            verify_audio_blocking(&source, &copy),
-            Err(RetagError::AudioChanged)
+    assert_eq!(
+        (true, Ok(())),
+        (
+            rewritten,
+            verify_audio_blocking(&source, &copy).map_err(|err| err.to_string()),
         ),
-        "creating the udta atom moves the media data but not the stco entries, and the check refuses it",
+        "the new atoms before the media data move every chunk offset with it",
     );
 }
 
@@ -219,7 +227,7 @@ fn a_retag_keeps_the_audio_of_each_format() {
         .map(|source| {
             let copy = source.with_extension("copy");
             std::fs::copy(source, &copy).expect("copy");
-            write_title_tags_blocking(&copy, &title_tags()).expect("the retag");
+            retag(&copy, &title_tags()).expect("the retag");
             verify_audio_blocking(source, &copy).map_err(|err| format!("{err:?}"))
         })
         .collect();
@@ -239,7 +247,7 @@ fn an_ogg_file_is_not_retagged() {
 
     assert!(
         matches!(
-            write_title_tags_blocking(&path, &title_tags()),
+            retag(&path, &title_tags()),
             Err(RetagError::Unsupported | RetagError::Audio(_))
         ),
         "a format whose audio cider cannot check is refused",
@@ -254,7 +262,7 @@ fn an_item_retag_removes_its_source_releases_marks_from_a_flac() {
         &[SOURCE_RELEASE_MARKS.as_slice(), &UNTOUCHED].concat(),
     );
 
-    let rewritten = write_title_tags_blocking(&path, &item_tags()).expect("the retag");
+    let rewritten = retag(&path, &item_tags()).expect("the retag");
 
     let keys = vorbis_keys(&path);
     assert_eq!(
@@ -297,7 +305,7 @@ fn an_item_retag_removes_its_source_releases_marks_from_an_mp3_of_either_id3v2_v
         tag.save_to_path(&path, WriteOptions::default().use_id3v23(v2_3))
             .expect("id3v2 tag");
 
-        write_title_tags_blocking(&path, &item_tags()).expect("the retag");
+        retag(&path, &item_tags()).expect("the retag");
 
         let held = id3v2_of(&path);
         let generic = Tag::from(held.clone());
@@ -328,12 +336,12 @@ fn an_item_retag_removes_its_source_releases_marks_from_an_mp3_of_either_id3v2_v
 
     assert_eq!(
         vec![
-            (4, Vec::new(), 0, (true, true)),
-            (3, Vec::new(), 0, (true, true)),
+            (4, Vec::new(), 1, (true, true)),
+            (3, Vec::new(), 1, (true, true)),
         ],
         read_back,
-        "the other release's frames and the TXXX totals go, ISRC and AcoustID stay, and \
-             each tag keeps its ID3v2 version",
+        "the other release's frames and the totals that say another number go, ISRC and \
+             AcoustID stay, and each tag keeps its ID3v2 version",
     );
 }
 
@@ -360,7 +368,7 @@ fn an_item_retag_removes_its_source_releases_marks_from_an_mp4() {
     let copy = dir.path().join("03 - Cherrybomb.copy.m4a");
     std::fs::copy(&source, &copy).expect("copy");
 
-    write_title_tags_blocking(&copy, &item_tags()).expect("the retag");
+    retag(&copy, &item_tags()).expect("the retag");
 
     let tagged = lofty::read_from_path(&copy).expect("read back");
     let tag = tagged.primary_tag().expect("ilst");
@@ -390,7 +398,7 @@ fn an_album_retag_keeps_its_release_marks_and_drops_foreign_totals() {
     let dir = TempDir::new().expect("tempdir");
     let path = flac_commented(&dir, &SOURCE_RELEASE_MARKS);
 
-    write_title_tags_blocking(&path, &title_tags()).expect("the retag");
+    retag(&path, &title_tags()).expect("the retag");
 
     let keys = vorbis_keys(&path);
     let totals = [("DISCC", ""), ("TRACKC", "")];
@@ -421,10 +429,10 @@ fn a_retag_of_a_file_already_clean_rewrites_nothing() {
         &dir,
         &[SOURCE_RELEASE_MARKS.as_slice(), &UNTOUCHED].concat(),
     );
-    write_title_tags_blocking(&path, &item_tags()).expect("the first retag");
+    retag(&path, &item_tags()).expect("the first retag");
     let before = std::fs::read(&path).expect("bytes");
 
-    let rewritten = write_title_tags_blocking(&path, &item_tags()).expect("the second retag");
+    let rewritten = retag(&path, &item_tags()).expect("the second retag");
 
     assert_eq!(
         (false, before),
@@ -446,7 +454,7 @@ fn a_retag_dropping_a_disc_count_keeps_every_other_comment_s_value_order() {
         ],
     );
 
-    write_title_tags_blocking(&path, &title_tags()).expect("the retag");
+    retag(&path, &title_tags()).expect("the retag");
 
     let moods: Vec<String> = vorbis_comments_of(&path)
         .items()
@@ -460,25 +468,109 @@ fn a_retag_dropping_a_disc_count_keeps_every_other_comment_s_value_order() {
     );
 }
 
-fn title_tags() -> TitleTags {
+// The bytes of `song` once a move wrote `wanted` into it and checked it; `None`
+// when it carried every name before.
+pub(super) fn named(
+    song: &[u8],
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<Option<Vec<u8>>, String> {
+    let dir = TempDir::new().expect("tempdir");
+    let (path, copy) = (dir.path().join("song"), dir.path().join("copy"));
+    std::fs::write(&path, song).expect("the song is written");
+    let mut source = std::fs::File::open(&path).expect("the song opens");
+    let edit =
+        edit_blocking(&path, &mut source, file_type, wanted).map_err(|err| err.to_string())?;
+    if edit.is_empty() {
+        return Ok(None);
+    }
+    let mut written = std::fs::File::create(&copy).expect("the copy opens");
+    edit.copy_blocking(&mut source, &mut written)
+        .expect("the copy is written");
+    verify_copy_blocking(&path, &copy, file_type, wanted).map_err(|err| err.to_string())?;
+    Ok(Some(std::fs::read(&copy).expect("the copy reads")))
+}
+
+// By how much a song of `parts` grows once `wanted` is in it, its holes bytes
+// the disk does not store.
+pub(super) fn grown_with_holes(
+    parts: &[Part],
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<u64, String> {
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join("song");
+    let mut song = std::fs::File::create(&path).expect("the song opens");
+    for part in parts {
+        match part {
+            Part::Bytes(bytes) => song.write_all(bytes).expect("the bytes are written"),
+            Part::Hole(len) => {
+                let at = song.stream_position().expect("the song's end");
+                song.set_len(at + len).expect("the hole is made");
+                song.seek(SeekFrom::End(0)).expect("behind the hole");
+            }
+        }
+    }
+    let mut source = std::fs::File::open(&path).expect("the song opens");
+    let edit =
+        edit_blocking(&path, &mut source, file_type, wanted).map_err(|err| err.to_string())?;
+    let mut copy = std::fs::File::create(dir.path().join("copy")).expect("the copy opens");
+    edit.copy_blocking(&mut source, &mut copy)
+        .expect("the copy is written");
+    let len = |file: &std::fs::File| file.metadata().expect("the length").len();
+    Ok(len(&copy).strict_sub(len(&source)))
+}
+
+#[derive(Clone)]
+pub(super) enum Part {
+    Bytes(Vec<u8>),
+    Hole(u64),
+}
+
+pub(super) fn title_tags() -> TitleTags {
     TitleTags {
-        title: None,
         album: "The Six Million Names Of God".to_owned(),
         album_artist: "Blu Mar Ten".to_owned(),
-        disc: 1,
-        disc_total: 1,
-        track: 2,
-        track_total: 12,
         year: Some(2003),
-        recording: None,
         release_group: Some(mbid(RELEASE_GROUP)),
         release: None,
         album_artist_id: None,
+        song: Some(song_tags()),
         source_release: SourceRelease::Kept,
     }
 }
 
-fn mbid(raw: &str) -> MbId {
+pub(super) const fn song_tags() -> SongTags {
+    SongTags {
+        title: None,
+        disc: 1,
+        disc_total: 1,
+        track: 2,
+        track_total: 12,
+        recording: None,
+    }
+}
+
+// What a move writes, without its checks: `false` when nothing differed.
+fn retag(path: &Path, wanted: &TitleTags) -> Result<bool, RetagError> {
+    let file_type = retaggable_type_blocking(path)?;
+    let mut source = std::fs::File::open(path).expect("the song opens");
+    let edit = edit_blocking(path, &mut source, file_type, wanted)?;
+    let differs = !edit.is_empty();
+    if differs {
+        let copy = path.with_extension("retagged");
+        edit.copy_blocking(
+            &mut source,
+            &mut std::fs::File::create(&copy).expect("the copy opens"),
+        )
+        .expect("the copy is written");
+        std::fs::rename(&copy, path).expect("the copy takes the name");
+        verify_names_blocking(path, file_type, wanted)?;
+    }
+    Ok(differs)
+}
+
+pub(super) fn mbid(raw: &str) -> MbId {
     MbId::try_from(raw).expect("a valid mbid")
 }
 

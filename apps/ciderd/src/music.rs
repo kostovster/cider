@@ -14,9 +14,7 @@
 //! `None` provider → the music surface stays unwired (the composition root leaves
 //! the ports `None`), so the routes / tools fail closed.
 
-use jiff::civil;
-use jiff::tz::TimeZone;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -35,7 +33,7 @@ use cider_api::time;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
-    QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind,
+    PartialDate, QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind, VotedGenre,
 };
 use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
@@ -62,6 +60,7 @@ use crate::library_publisher;
 use crate::library_scan::Unanswered;
 use crate::search_budget::{BUDGET_GRACE, SEARCH_MONITORED_BUDGET, gather_until_deadline};
 use crate::shared_parts::SharedParts;
+use crate::stopping::StopSignal;
 
 const SOULSEEK_LEG: &str = "Soulseek";
 // The failure's own text is storage detail, which never reaches the wire.
@@ -162,6 +161,7 @@ pub struct MusicCollaborators {
     adoptions: AdoptionLock,
     folder_judge: FolderJudge,
     held_names: fill::HeldNames,
+    stop: StopSignal,
 }
 
 /// Build the music-library collaborators over the `shared` parts from config,
@@ -215,6 +215,7 @@ impl MusicCollaborators {
             adoptions: shared.adoptions.clone(),
             folder_judge: shared.folder_judge.clone(),
             held_names: fill::HeldNames::default(),
+            stop: shared.stop.clone(),
         }
     }
 
@@ -394,7 +395,9 @@ impl MusicCollaborators {
             .into_iter()
             .map(|album| (album, true))
             .chain(left_out.map(|album| (album, false)));
+        let mut votes = BTreeMap::new();
         for (album, listed) in discography {
+            votes.insert(album.mb_id.clone(), album.genres.clone());
             // Top-level artist monitored is DERIVED from the albums: an explicit
             // `monitored: false` on the add means monitor no album
             // (children-all-unmonitored); otherwise the release the operator
@@ -428,6 +431,7 @@ impl MusicCollaborators {
             }
         }
 
+        self.note_genre_votes(artist.id, &votes).await;
         self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
             .await;
         // Re-read so the returned record carries the now-derived `monitored`
@@ -447,6 +451,18 @@ impl MusicCollaborators {
             albums.create(album).await
         } else {
             albums.create_left_out(album).await
+        }
+    }
+
+    // An album is no worse off without its votes, and the weekly re-check brings them again.
+    async fn note_genre_votes(&self, artist_id: i64, votes: &BTreeMap<MbId, Vec<VotedGenre>>) {
+        if let Err(err) = self
+            .storage
+            .albums()
+            .note_genre_votes(artist_id, votes)
+            .await
+        {
+            tracing::warn!(artist_id, error = %err, "music add could not store the albums' genre votes; the weekly re-check does");
         }
     }
 
@@ -590,6 +606,7 @@ impl MusicCollaborators {
         // the caller looked. Under another artist it is not the album this
         // candidate names.
         let answered = album.mb_id.clone();
+        let votes = BTreeMap::from([(answered.clone(), album.genres.clone())]);
         let albums = self.storage.albums();
         let stored = |held: Option<Album>| {
             held.filter(|stored| stored.artist_id == artist.id)
@@ -601,7 +618,10 @@ impl MusicCollaborators {
                 .store_new_album(&new_album(artist.id, album, monitored), listed)
                 .await
             {
-                Ok(created) => Ok(AlbumAdd::Created(created)),
+                Ok(created) => {
+                    self.note_genre_votes(artist.id, &votes).await;
+                    Ok(AlbumAdd::Created(created))
+                }
                 Err(StorageError::AlreadyExists(_)) => Ok(stored(albums.holding(&answered).await?)),
                 Err(err) => Err(ImportError::from(err)),
             },
@@ -994,6 +1014,7 @@ impl ArtistLibrary for MusicCollaborators {
             .remove(&album_id)
             .unwrap_or_default();
         let edition_extras = self.storage.tracks().edition_extras(album_id).await?;
+        let genres = self.storage.albums().genres(album_id).await?;
         let history = self
             .storage
             .track_history()
@@ -1008,6 +1029,7 @@ impl ArtistLibrary for MusicCollaborators {
             facets,
             artist_id: artist.id,
             artist_name: artist.name,
+            genres,
             tracks,
             tracks_with_files,
             edition_extras,
@@ -1083,10 +1105,11 @@ impl ArtistLibrary for MusicCollaborators {
 
     async fn refresh_album(&self, album_id: i64) -> Result<AlbumRefresh, ImportError> {
         album_refresh::Refresh {
-            storage: &self.storage,
-            adoptions: &self.adoptions,
-            folder_judge: &self.folder_judge,
-            notifiers: &self.notifiers,
+            storage: self.storage.clone(),
+            adoptions: self.adoptions.clone(),
+            folder_judge: self.folder_judge.clone(),
+            notifiers: self.notifiers.clone(),
+            stop: self.stop.clone(),
         }
         .run(album_id)
         .await
@@ -1347,18 +1370,9 @@ fn new_album(artist_id: i64, album: AlbumMetadata, monitored: bool) -> NewAlbum 
         mb_id: Some(album.mb_id),
         title: album.title,
         release_type: album.release_type,
-        released_at: album.year.and_then(year_to_datetime),
+        released_at: album.first_release.map(PartialDate::first_day),
         monitored,
     }
-}
-
-// MusicBrainz release groups carry only a year on this transfer type; the precise release date is not modelled, so the first of the year is the stable representative.
-fn year_to_datetime(year: u16) -> Option<Timestamp> {
-    i16::try_from(year)
-        .ok()
-        .and_then(|year| civil::Date::new(year, 1, 1).ok())
-        .and_then(|date| date.to_zoned(TimeZone::UTC).ok())
-        .map(|date| date.timestamp())
 }
 
 // Here, not in the API layer: only the composition root may name cider-metadata.

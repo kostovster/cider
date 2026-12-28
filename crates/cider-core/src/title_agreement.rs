@@ -60,6 +60,9 @@ const PART_NUMBER_WORDS: [(&str, &str); 10] = [
 // A credit inside a kept group (`(DJ Sabo ft. Dario Boente Remix)`) is spelled any of the keyword's ways.
 const FEAT_WORD: &str = "feat";
 
+// Joins two guests, as `&` does, which is no word.
+const AND: &str = "and";
+
 // Shorter words (`Side A` / `Side B`) are too often different words.
 const MIN_TYPO_WORD_LETTERS: usize = 4;
 
@@ -467,11 +470,32 @@ pub fn cut_group_names_a_version_beyond(file_title: &str, slot_title: &str) -> b
         .is_some_and(|group| beyond(group.version_evidence(), slot_title))
 }
 
+/// Whether `file_title` credits a guest `slot_title` does not name.
+///
+/// A credit is read as the agreement of two titles sets one aside. Its guests
+/// are looked for word by word, accents folded, in what `slot_title` holds
+/// beside the song's own title.
+pub fn names_a_guest_beyond(file_title: &str, slot_title: &str) -> bool {
+    let song = compared_words(&strip_feat_credit(capped(file_title)));
+    let named = words_beside(&song, slot_title);
+    words_beside(&song, file_title).iter().any(|word| {
+        !(word == AND || crate::title_decoration::opens_a_credit(word) || named.contains(word))
+    })
+}
+
+// Each word of the song's own title is set aside once, since a guest can be called what the song is.
+fn words_beside(song: &[String], title: &str) -> Vec<String> {
+    song.iter()
+        .fold(compared_words(capped(title)), |mut words, own| {
+            if let Some(at) = words.iter().position(|word| word == own) {
+                words.remove(at);
+            }
+            words
+        })
+}
+
 fn beyond(evidence: impl IntoIterator<Item = String>, slot_title: &str) -> bool {
-    let carried: BTreeSet<String> = lowercase_words(slot_title)
-        .iter()
-        .map(|word| compared_word(word))
-        .collect();
+    let carried: BTreeSet<String> = compared_words(slot_title).into_iter().collect();
     evidence
         .into_iter()
         .any(|word| !carried.contains(&compared_word(&word)))
@@ -685,6 +709,13 @@ fn canonical_words(key: &str) -> String {
             words
         })
         .join(" ")
+}
+
+fn compared_words(text: &str) -> Vec<String> {
+    lowercase_words(text)
+        .iter()
+        .map(|word| compared_word(word))
+        .collect()
 }
 
 fn compared_word(word: &str) -> String {

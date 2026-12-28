@@ -18,8 +18,11 @@ const BOUND: Duration = Duration::from_mins(1);
 #[tokio::test]
 async fn the_shutdown_tells_the_library_scan_to_stop_and_waits_for_it() {
     let TestStorage { storage, dir: _dir } = storage().await;
-    let shared = SharedParts::for_tests(storage, Arc::new(quiet_bus().0));
     let mut awaited = AwaitedTasks::default();
+    let shared = SharedParts {
+        stop: awaited.stop_signal(),
+        ..SharedParts::for_tests(storage, Arc::new(quiet_bus().0))
+    };
     let scan = Arc::new(CiderScanPipeline::new(
         &shared,
         Arc::new(NoopLibraryPublisher),
@@ -30,7 +33,6 @@ async fn the_shutdown_tells_the_library_scan_to_stop_and_waits_for_it() {
             fingerprints: None,
         },
         ReviewDecisionLock::default(),
-        awaited.stop_signal(),
     ));
     super::start_scan(
         &mut awaited,

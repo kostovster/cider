@@ -39,6 +39,8 @@ type ScanProgress = Pick<
   | "needs_review"
   | "no_match"
   | "tidied_albums"
+  | "named_songs"
+  | "naming"
   | "deferred"
   | "roots"
 > & {
@@ -178,6 +180,8 @@ function applyScanProgress(queryClient: QueryClient, progress: ScanProgress): vo
       needs_review: progress.needs_review,
       no_match: progress.no_match,
       tidied_albums: progress.tidied_albums,
+      named_songs: progress.named_songs,
+      naming: progress.naming,
       deferred: progress.deferred,
       waiting_on: progress.waiting_on,
       roots: progress.roots,
