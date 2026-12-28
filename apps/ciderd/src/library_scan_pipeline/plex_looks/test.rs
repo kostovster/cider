@@ -690,6 +690,57 @@ async fn a_failure_of_one_album_holds_up_no_other_and_one_of_plex_ends_the_pass(
 }
 
 #[tokio::test]
+async fn the_line_of_a_pass_names_its_first_failure_whether_or_not_plex_ended_it() {
+    let capture = crate::acquire::shared::test::capture();
+    for (second, level) in [(404, "INFO"), (401, "WARN")] {
+        let home = Home::new().await;
+        for (place, title) in ["The Warning", "Coming on Strong"].into_iter().enumerate() {
+            home.album(place, title, LONG_AGO, &["house"]).await;
+        }
+        // Keys no other test's line names.
+        let (one, other) = (format!("{second}01"), format!("{second}02"));
+        home.plex.with(|shown| {
+            shown.entries = [one.clone(), other.clone()]
+                .into_iter()
+                .zip(std::mem::take(&mut shown.entries).into_values())
+                .collect();
+            shown.fails = vec![
+                (format!("/library/metadata/{one}/children"), 404),
+                (format!("/library/metadata/{other}/children"), second),
+            ];
+        });
+
+        home.pass(NOW).await;
+
+        let first_error =
+            format!("first_error=plex answered not found for `/library/metadata/{one}/children`");
+        assert!(
+            capture.has_line_with(&[level, "looked_at=2", "failed=2", &first_error]),
+            "with a {second} for the second album; log:\n{}",
+            capture.text(),
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pass_without_a_failure_names_none() {
+    let capture = crate::acquire::shared::test::capture();
+    let home = Home::new().await;
+    home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+
+    home.pass(NOW).await;
+
+    // Every test's lines, this one's among them.
+    let text = capture.text();
+    let without: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("looked at the albums' genres") && line.contains("failed=0"))
+        .collect();
+    assert!(!without.is_empty(), "the pass writes its line");
+    assert!(without.iter().all(|line| !line.contains("first_error")));
+}
+
+#[tokio::test]
 async fn a_plex_that_is_away_costs_one_try_and_no_album() {
     let home = Home::new().await;
     home.album(0, "The Warning", LONG_AGO, &["house"]).await;

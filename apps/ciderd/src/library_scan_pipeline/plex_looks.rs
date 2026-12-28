@@ -67,13 +67,20 @@ struct Tally {
     failed: usize,
 }
 
-impl Tally {
-    const fn add(&mut self, other: Self) {
-        self.looked_at += other.looked_at;
-        self.genres_written += other.genres_written;
-        self.covers_changed += other.covers_changed;
-        self.not_shown += other.not_shown;
-        self.failed += other.failed;
+#[derive(Debug, Default)]
+struct Pass {
+    tally: Tally,
+    first_error: Option<String>,
+}
+
+impl Pass {
+    fn add(&mut self, album: Tally, error: Option<String>) {
+        self.tally.looked_at += album.looked_at;
+        self.tally.genres_written += album.genres_written;
+        self.tally.covers_changed += album.covers_changed;
+        self.tally.not_shown += album.not_shown;
+        self.tally.failed += album.failed;
+        self.first_error = self.first_error.take().or(error);
     }
 }
 
@@ -109,16 +116,16 @@ impl AlbumLooks {
         if due.is_empty() {
             return Ok(());
         }
-        let mut tally = Tally::default();
+        let mut pass = Pass::default();
         let ended = match plex.music_section().await {
             Ok(Some(section)) => {
-                self.look_at_all(storage, plex, &section, &due, now, &mut tally)
+                self.look_at_all(storage, plex, &section, &due, now, &mut pass)
                     .await?
             }
             Ok(None) => return Ok(()),
             Err(err) => Some(err),
         };
-        log_pass(tally, ended.as_ref());
+        log_pass(&pass, ended.as_ref());
         Ok(())
     }
 
@@ -130,7 +137,7 @@ impl AlbumLooks {
         section: &MusicSection,
         due: &[DueLook],
         now: Timestamp,
-        tally: &mut Tally,
+        pass: &mut Pass,
     ) -> Result<Option<PlexError>, StorageError> {
         let started = Instant::now();
         for album in due {
@@ -143,18 +150,19 @@ impl AlbumLooks {
                 continue;
             };
             let looked = self.look_at(plex, section, album, held, now).await;
-            tally.add(looked.tally);
+            let error = looked
+                .failure
+                .as_ref()
+                .map(|err| redact::log_excerpt(&err.to_string()));
             tracing::debug!(
                 album_id = album.album_id,
                 not_shown = looked.tally.not_shown,
                 genres_written = looked.tally.genres_written,
                 covers_changed = looked.tally.covers_changed,
-                error = looked
-                    .failure
-                    .as_ref()
-                    .map(|err| redact::log_excerpt(&err.to_string())),
+                error,
                 "an album was looked at in Plex",
             );
+            pass.add(looked.tally, error);
             let next_at = now + looked_at_again_in(album, looked.settled, now);
             storage
                 .plex_looks()
@@ -260,14 +268,15 @@ impl AlbumLooks {
     }
 }
 
-fn log_pass(tally: Tally, ended: Option<&PlexError>) {
+fn log_pass(pass: &Pass, ended: Option<&PlexError>) {
     let Tally {
         looked_at,
         genres_written,
         covers_changed,
         not_shown,
         failed,
-    } = tally;
+    } = pass.tally;
+    let first_error = pass.first_error.as_ref().map(tracing::field::display);
     if let Some(err) = ended {
         tracing::warn!(
             looked_at,
@@ -275,6 +284,7 @@ fn log_pass(tally: Tally, ended: Option<&PlexError>) {
             covers_changed,
             not_shown,
             failed,
+            first_error,
             error = %redact::log_excerpt(&err.to_string()),
             "Plex did not answer, so the albums' genres and covers wait for a later pass",
         );
@@ -285,6 +295,7 @@ fn log_pass(tally: Tally, ended: Option<&PlexError>) {
             covers_changed,
             not_shown,
             failed,
+            first_error,
             "looked at the albums' genres and covers in Plex",
         );
     }
