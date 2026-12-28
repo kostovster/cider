@@ -90,8 +90,8 @@ pub struct MusicTags {
     /// untagged-import fallback resolves the candidate artist by this; it falls
     /// back to [`Self::artist`] when absent.
     pub album_artist: Option<String>,
-    /// Every genre text of the tag as it is written, a joined one whole; an
-    /// ID3 genre number reads as its name.
+    /// The first 50 genre texts of the tag as they are written, a joined one
+    /// whole; an ID3 genre number reads as its name.
     pub genres: Vec<String>,
     /// The album's MusicBrainz release-group id from the tag, when tagged and
     /// valid. The pipeline matches the album by this id (the strict path).

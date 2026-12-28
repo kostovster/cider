@@ -479,7 +479,7 @@ pub fn names_a_guest_beyond(file_title: &str, slot_title: &str) -> bool {
     let song = compared_words(&strip_feat_credit(capped(file_title)));
     let named = words_beside(&song, slot_title);
     words_beside(&song, file_title).iter().any(|word| {
-        !(word == AND || crate::title_decoration::opens_a_credit(word)) && !named.contains(word)
+        !(word == AND || crate::title_decoration::opens_a_credit(word) || named.contains(word))
     })
 }
 

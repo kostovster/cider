@@ -366,9 +366,8 @@ async fn an_unstattable_file_reports_no_size_rather_than_failing() {
     );
 }
 
-// An oversized tag costs bounded memory for as long as its download takes to resolve.
 #[tokio::test]
-async fn read_tags_reads_every_genre_text_an_id3_number_by_its_name() {
+async fn read_tags_reads_the_genre_texts_an_id3_number_by_its_name() {
     use lofty::config::WriteOptions;
     use lofty::prelude::TagExt as _;
     use lofty::tag::{ItemKey, ItemValue, Tag, TagItem, TagType};
@@ -414,6 +413,7 @@ async fn read_tags_reads_every_genre_text_an_id3_number_by_its_name() {
     );
 }
 
+// An oversized tag costs bounded memory for as long as its download takes to resolve.
 #[tokio::test]
 async fn oversized_tag_strings_are_kept_only_to_the_byte_cap() {
     use lofty::config::WriteOptions;
