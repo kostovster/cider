@@ -5,6 +5,7 @@ use std::time::Duration;
 use cider_core::{Album, Artist, MbId, ReleaseType, Track};
 use cider_storage::test_util::at;
 
+use crate::music::matching::OwnTitle;
 use crate::music::parse::MusicTags;
 use crate::music::tags::SongTags;
 
@@ -31,7 +32,7 @@ fn a_song_takes_what_its_own_title_and_length_bear_out() {
             Some((true, true, 1)),
             Some((true, false, 1)),
             Some((true, false, 1)),
-            Some((true, false, 1)),
+            Some((false, false, 1)),
             Some((false, false, 1)),
             Some((false, false, 1)),
             Some((false, false, 1)),
@@ -42,14 +43,70 @@ fn a_song_takes_what_its_own_title_and_length_bear_out() {
             of_track(Some("Living The Dream"), far),
             of_track(Some("Living The Dream"), None),
             of_track(Some(" "), near),
-            of_track(None, far),
+            of_track(None, near),
             of_track(Some("Living The Dream (Instrumental)"), near),
             of_track(Some("Something Else"), near),
             of_track(Some("Second Song"), near),
         ],
-        "(title, recording id, number): the title when it says the same or is missing at the \
-         track's length, the recording id with both, and nothing of the track for a song that \
-         names another",
+        "(title, recording id, number): the title when the song's own says the same, the \
+         recording id when it is as long too, and nothing of the track for a song that names \
+         another",
+    );
+}
+
+#[test]
+fn a_guest_only_the_song_s_own_title_names_keeps_that_title() {
+    let taken = |own: &str, of_track: &str| {
+        let tags = MusicTags {
+            title: Some(own.to_owned()),
+            duration: Some(LENGTH),
+            ..MusicTags::default()
+        };
+        song_tags_on(&track(1, of_track), &tags)
+            .map(|song| (song.title, song.recording.is_some(), song.track))
+    };
+    let credited = "The Pit (feat. Method Man)";
+
+    assert_eq!(
+        [
+            Some((None, true, 1)),
+            Some((None, true, 1)),
+            Some((Some(credited.to_owned()), true, 1)),
+            Some((Some(credited.to_owned()), true, 1)),
+            Some((Some("The Pit".to_owned()), true, 1)),
+        ],
+        [
+            taken(credited, "The Pit"),
+            taken("The Pit feat. Method Man", "The Pit"),
+            taken("The Pit featuring Method Man", credited),
+            taken("the pit", credited),
+            taken("the pit", "The Pit"),
+        ],
+        "(title, recording id, number): it is this song all the same",
+    );
+}
+
+#[test]
+fn a_title_without_a_latin_letter_is_judged_letter_for_letter() {
+    let (own, other) = (track(1, "劣等歌"), track(2, "カガミ"));
+    let placeholder = track(3, "[untitled]");
+    let tracks = [own.clone(), other, placeholder];
+    let says = |title: &str| {
+        let tags = MusicTags {
+            title: Some(title.to_owned()),
+            ..MusicTags::default()
+        };
+        OwnTitle::of(&tags, &own, &tracks)
+    };
+
+    assert_eq!(
+        [
+            OwnTitle::ThisSong,
+            OwnTitle::AnotherSong,
+            OwnTitle::Unlike,
+            OwnTitle::Unlike,
+        ],
+        ["劣等歌 ", "カガミ", "君だけに愛を", "[untitled]"].map(says),
     );
 }
 
@@ -76,10 +133,13 @@ fn a_file_judged_to_be_the_track_takes_all_of_its_names() {
 }
 
 fn song_tags(tags: &MusicTags) -> Option<SongTags> {
-    let track = track(1, "Living The Dream");
+    song_tags_on(&track(1, "Living The Dream"), tags)
+}
+
+fn song_tags_on(track: &Track, tags: &MusicTags) -> Option<SongTags> {
     let (album, artist) = (album(), artist());
     placement(&album, &artist)
-        .tags(&Naming::new(Path::new("01.flac"), &track, tags))
+        .tags(&Naming::new(Path::new("01.flac"), track, tags))
         .song
 }
 

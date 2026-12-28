@@ -18,6 +18,7 @@ mod item;
 mod manual;
 mod matching;
 mod merging;
+mod octets;
 mod outcome;
 mod own_length;
 pub mod parse;

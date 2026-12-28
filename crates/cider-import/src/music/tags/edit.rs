@@ -1,9 +1,12 @@
 //! What a tag write changes of a song, as stretches of the file replaced; every
 //! byte outside them is copied as it is.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
+
+use crate::music::octets::length;
 
 /// A stretch of a file and the bytes that stand in its place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,25 +17,26 @@ pub struct Splice {
 
 /// A part of a new head: bytes the song has already, or new ones.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Piece {
+pub enum Piece<'song> {
     Kept(Range<u64>),
-    New(Vec<u8>),
+    New(Cow<'song, [u8]>),
 }
 
 /// The splices that put `pieces` in the place of `whole`, in which the kept
 /// ones lie in the order of the file.
-pub fn in_place_of(whole: &Range<u64>, pieces: Vec<Piece>) -> Vec<Splice> {
+pub fn in_place_of(whole: &Range<u64>, pieces: Vec<Piece<'_>>) -> Vec<Splice> {
     let mut splices = Vec::new();
     let mut taken = whole.start;
-    let mut pending = Vec::new();
-    let mut put = |at: Range<u64>, bytes: Vec<u8>| {
+    let mut pending: Vec<Cow<'_, [u8]>> = Vec::new();
+    let mut put = |at: Range<u64>, bytes: Vec<Cow<'_, [u8]>>| {
+        let bytes = bytes.concat();
         if !at.is_empty() || !bytes.is_empty() {
             splices.push(Splice { at, bytes });
         }
     };
     for piece in pieces {
         match piece {
-            Piece::New(bytes) => pending.extend(bytes),
+            Piece::New(bytes) => pending.push(bytes),
             Piece::Kept(kept) if kept.is_empty() => {}
             Piece::Kept(kept) => {
                 debug_assert!(
@@ -69,13 +73,7 @@ impl Edit {
         self.splices.is_empty()
     }
 
-    /// How many bytes it holds that the song does not have.
-    #[cfg(test)]
-    pub fn new_bytes(&self) -> usize {
-        self.splices.iter().map(|splice| splice.bytes.len()).sum()
-    }
-
-    pub fn copy_blocking(&self, source: &mut File, copy: &mut File) -> io::Result<()> {
+    pub fn copy_blocking(self, source: &mut File, copy: &mut File) -> io::Result<()> {
         let end = source.metadata()?.len();
         let kept = self.splices.iter().try_fold(0, |from, splice| {
             copy_range_blocking(source, copy, from..splice.at.start)?;
@@ -87,7 +85,7 @@ impl Edit {
 
 // From file to file, so a song is never read into memory.
 fn copy_range_blocking(source: &mut File, copy: &mut File, range: Range<u64>) -> io::Result<()> {
-    let wanted = range.end.saturating_sub(range.start);
+    let wanted = length(&range);
     source.seek(SeekFrom::Start(range.start))?;
     if io::copy(&mut io::Read::by_ref(source).take(wanted), copy)? == wanted {
         Ok(())

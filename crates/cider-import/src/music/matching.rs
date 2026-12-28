@@ -271,35 +271,44 @@ pub fn title_as_written(
 /// What a file's own title says of the track it lies on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnTitle {
-    Missing,
     /// It is the track's as written.
     ThisSong,
     /// It is another track's of the album as written, and not this one's.
     AnotherSong,
+    /// It is neither, or there is none.
     Unlike,
 }
 
 impl OwnTitle {
     pub fn of(tags: &MusicTags, track: &Track, tracks: &[Track]) -> Self {
-        let Some(title) = tags
-            .title
-            .as_deref()
-            .filter(|title| !title.trim().is_empty())
-        else {
-            return Self::Missing;
-        };
+        let title = tags.title.as_deref().unwrap_or_default().trim();
+        let others: Vec<(&Track, SlotTitle)> = tracks
+            .iter()
+            .filter(|other| other.id != track.id)
+            .map(|other| (other, SlotTitle::new(&other.title)))
+            .filter(|(_other, slot)| !slot.is_placeholder())
+            .collect();
+        // Letter for letter first: folding leaves nothing of a title without a
+        // Latin letter or a digit.
+        if title.is_empty() {
+            return Self::Unlike;
+        }
+        if title == track.title.trim() {
+            return Self::ThisSong;
+        }
+        if others
+            .iter()
+            .any(|(other, _slot)| title == other.title.trim())
+        {
+            return Self::AnotherSong;
+        }
         let Some(title) = FileTitle::new(title, Some(track.track_number)) else {
             return Self::Unlike;
         };
         let names_another = || {
-            tracks
+            others
                 .iter()
-                .filter(|other| other.id != track.id)
-                .map(|other| SlotTitle::new(&other.title))
-                .any(|other| {
-                    !other.is_placeholder()
-                        && title.decorations_to_agree(&other) == Some(AS_WRITTEN)
-                })
+                .any(|(_other, slot)| title.decorations_to_agree(slot) == Some(AS_WRITTEN))
         };
         match title.decorations_to_agree(&SlotTitle::new(&track.title)) {
             Some(AS_WRITTEN) => Self::ThisSong,
@@ -592,6 +601,13 @@ fn renumber(
     found
         .filter(|(found, _)| !found.filled)
         .map(|(found, found_by)| SlotMatch::relocated(found.track.clone(), found_by))
+}
+
+// The track's title in the place of the file's would lose the guest.
+pub fn names_a_guest_of_its_own(tags: &MusicTags, track: &Track) -> bool {
+    tags.title
+        .as_deref()
+        .is_some_and(|title| cider_core::names_a_guest_beyond(title, &track.title))
 }
 
 pub fn length_matches(file: Option<Duration>, track: &Track) -> Option<bool> {

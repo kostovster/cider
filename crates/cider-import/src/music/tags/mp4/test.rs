@@ -2,7 +2,7 @@ use lofty::file::FileType;
 
 use crate::audio_fixtures::atom;
 use crate::music::tags::test::{
-    Part, RELEASE_GROUP, mbid, named, put_into_holes, song_tags, title_tags,
+    Part, RELEASE_GROUP, grown_with_holes, mbid, named, song_tags, title_tags,
 };
 use crate::music::tags::{SongTags, TitleTags};
 
@@ -209,7 +209,7 @@ fn a_layout_cider_does_not_know_is_refused() {
 
 #[test]
 fn what_an_mp4_makes_cider_hold_is_bounded() {
-    const LARGE: u32 = 200 * 1024 * 1024;
+    const LARGE: u32 = 40 * 1024 * 1024;
     let metadata = |list: &[u8]| [&[0; 4], &Song::default().metadata[..], list].concat();
     let in_metadata = |before: &[u8], inner: &[([u8; 4], Vec<u8>)]| {
         let around = [
@@ -236,7 +236,7 @@ fn what_an_mp4_makes_cider_hold_is_bounded() {
     let free = in_metadata(&atom(b"ilst", &[]), &[(*b"free", Vec::new())]);
     let crowd = atom(b"----", &vec![b'x'; 1_000_000]).repeat(9);
 
-    let put = [
+    let by = [
         (free, LARGE),
         (in_list(*b"covr", Vec::new()), LARGE),
         (in_table(2), 8),
@@ -247,25 +247,25 @@ fn what_an_mp4_makes_cider_hold_is_bounded() {
     ]
     .map(|(around, hole)| {
         let song = [Part::Bytes(opened(&around, hole)), Part::Hole(hole.into())];
-        put_into_holes(&song, FileType::Mp4, &album_only())
+        grown_with_holes(&song, FileType::Mp4, &album_only())
     });
 
     let names = (8 + 16 + 28) + (8 + 16 + 11);
-    let grown = names + 4 + (8 + 1024) + 3 * 4;
+    let grown = names + (8 + 1024);
     let too_long = "the file's tag cannot be written: more than the metadata of a song holds";
     let runs_past = "the file's tag cannot be written: MP4 atoms that do not fill their place";
     assert_eq!(
         [
-            Ok(names + 4 + 8),
+            Ok(0),
             Ok(grown),
-            Ok(grown + 2 * 4),
+            Ok(grown),
             Err(too_long),
             Err(too_long),
             Err(runs_past),
             Err(runs_past),
         ],
-        put.each_ref()
-            .map(|put| put.as_ref().copied().map_err(String::as_str)),
+        by.each_ref()
+            .map(|grown| grown.as_ref().copied().map_err(String::as_str)),
         "what is not cider's is copied from where it lies, whatever its size",
     );
 }

@@ -7,18 +7,22 @@ use std::io;
 use std::path::Path;
 
 use cider_core::MbId;
+use lofty::config::{ParseOptions, ParsingMode};
 use lofty::error::{ErrorKind, LoftyError};
-use lofty::file::FileType;
+use lofty::file::{AudioFile as _, FileType};
+use lofty::mpeg::MpegFile;
 
 use crate::fs::{self, FileOpError};
 
 use self::edit::Edit;
-use super::{parse, payload};
+use super::parse::{self, MusicTags};
+use super::payload;
 
 pub mod edit;
 mod head;
 mod id3v2;
 mod mp4;
+mod others;
 mod vorbis;
 
 /// The tags that name the title a music file is placed into. A `None` field
@@ -93,6 +97,9 @@ pub enum RetagError {
     /// The names written do not read back.
     #[error("the names written do not read back")]
     NamesUnread,
+    /// Something beside the names is not in the copy as the song has it.
+    #[error("the tag write changed more than the names")]
+    OthersChanged,
 }
 
 impl RetagError {
@@ -101,8 +108,20 @@ impl RetagError {
     #[must_use]
     pub fn is_of_the_file(&self) -> bool {
         match self {
-            Self::Unsupported | Self::Layout(_) | Self::AudioChanged | Self::NamesUnread => true,
-            Self::Audio(err) => !matches!(err.kind(), ErrorKind::Io(_)),
+            Self::Unsupported
+            | Self::Layout(_)
+            | Self::AudioChanged
+            | Self::NamesUnread
+            | Self::OthersChanged => true,
+            // A song that ends too soon, or states a place before its start, is
+            // no failure of the disk.
+            Self::Audio(err) => match err.kind() {
+                ErrorKind::Io(err) => matches!(
+                    err.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput
+                ),
+                _ => true,
+            },
             Self::Read(_) | Self::Check(_) => false,
         }
     }
@@ -119,7 +138,7 @@ pub(crate) fn edit_blocking(
     match file_type {
         FileType::Flac => vorbis::edit_blocking(file, end, wanted),
         FileType::Mpeg => {
-            let older = || parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio);
+            let older = || older_tags_blocking(path);
             id3v2::edit_blocking(file, end, wanted, older)
         }
         FileType::Mp4 => mp4::edit_blocking(file, end, wanted),
@@ -127,9 +146,41 @@ pub(crate) fn edit_blocking(
     }
 }
 
+// What the older tags name of an MP3 without an ID3v2 tag at its start. One the
+// import's reader finds further on would be lost to it behind a new one.
+fn older_tags_blocking(path: &Path) -> Result<MusicTags, RetagError> {
+    let options = ParseOptions::new()
+        .read_properties(false)
+        .parsing_mode(ParsingMode::Relaxed);
+    let has_tag = File::open(path)
+        .map_err(LoftyError::from)
+        .and_then(|mut song| MpegFile::read_from(&mut song, options))
+        .map_err(RetagError::Audio)?
+        .id3v2()
+        .is_some();
+    if has_tag {
+        Err(RetagError::Layout("an ID3v2 tag that is not at the start"))
+    } else {
+        parse::written_tags_blocking(path, FileType::Mpeg).map_err(RetagError::Audio)
+    }
+}
+
+// `copy`, written from `source`, holds its sound, carries the names of `wanted`
+// and has every other byte of its tags as they were.
+pub(crate) fn verify_copy_blocking(
+    source: &Path,
+    copy: &Path,
+    file_type: FileType,
+    wanted: &TitleTags,
+) -> Result<(), RetagError> {
+    payload::verify_audio_blocking(source, copy)?;
+    verify_names_blocking(copy, file_type, wanted)?;
+    others::verify_blocking(source, copy, file_type, wanted)
+}
+
 // The names of `wanted` in the file at `path`: read by the other reader, and
 // with nothing left to write.
-pub(crate) fn verify_names_blocking(
+fn verify_names_blocking(
     path: &Path,
     file_type: FileType,
     wanted: &TitleTags,
@@ -163,6 +214,27 @@ pub(crate) fn verify_names_blocking(
     }
 }
 
+// The tags of the song at `path`, of a format the retag can check, read as
+// `verify_names_blocking` reads them.
+pub(crate) fn song_tags_blocking(path: &Path) -> Result<MusicTags, RetagError> {
+    let file_type = payload::retaggable_type_blocking(path)?;
+    parse::written_tags_blocking(path, file_type).map_err(RetagError::Audio)
+}
+
+// The tags of the song at `path`, told by its content; `None`, the cause
+// logged, for one whose format or tag does not read.
+pub(crate) async fn of_song(path: &Path) -> Result<Option<MusicTags>, FileOpError> {
+    let target = path.to_path_buf();
+    fs::blocking(path, move || {
+        Ok(song_tags_blocking(&target)
+            .inspect_err(|err| {
+                tracing::debug!(path = %target.display(), error = %err, cause = ?err.source().map(ToString::to_string), "a song's tags could not be read by its content");
+            })
+            .ok())
+    })
+    .await
+}
+
 // Whether the content probe reads the file as a format the retag can check;
 // a file it cannot read is not one, and the cause is logged.
 pub(crate) async fn retaggable(path: &Path) -> Result<bool, FileOpError> {
@@ -180,5 +252,7 @@ pub(crate) async fn retaggable(path: &Path) -> Result<bool, FileOpError> {
     .await
 }
 
+#[cfg(test)]
+mod laws;
 #[cfg(test)]
 mod test;

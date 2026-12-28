@@ -3,9 +3,10 @@
 
 use std::error::Error as _;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Take};
+use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom, Take};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
+use std::time::Duration;
 
 use lofty::config::ParseOptions;
 use lofty::error::LoftyError;
@@ -14,18 +15,19 @@ use lofty::probe::Probe;
 
 use crate::fs::{self, FileOpError};
 
+use super::octets::{self, big_endian, length, read_at_blocking};
 use super::tags::RetagError;
 
-const ID3V2_MAGIC: &[u8] = b"ID3";
-const ID3V2_HEADER_BYTES: u64 = 10;
+pub(super) const ID3V2_MAGIC: &[u8] = b"ID3";
+pub(super) const ID3V2_HEADER_BYTES: u64 = 10;
+const ID3V2_VERSION_AT: usize = 3;
 const ID3V2_FLAGS_AT: usize = 5;
-const ID3V2_SIZE_AT: Range<usize> = 6..10;
-const ID3V2_FOOTER_FLAG: u8 = 0x10;
+const ID3V2_SIZE_AT: usize = 6;
+// A footer repeats the header behind a tag, which 2.4 alone knows.
+pub(super) const ID3V2_FOOTER_FLAG: u8 = 0x10;
+const ID3V2_FOOTER_VERSION: u8 = 4;
 // A real file carries one or two, so a longer row is refused.
 const ID3V2_MAX_TAGS: usize = 16;
-// Seven bits of each byte of an ID3v2 size count.
-const SYNCHSAFE_BITS: u32 = 7;
-const SYNCHSAFE_MASK: u8 = 0x7F;
 const ID3V1_MAGIC: &[u8] = b"TAG";
 const ID3V1_BYTES: u64 = 128;
 const APE_MAGIC: &[u8] = b"APETAGEX";
@@ -33,17 +35,16 @@ const APE_FOOTER_BYTES: u64 = 32;
 const APE_SIZE_AT: Range<usize> = 12..16;
 const APE_FLAGS_AT: Range<usize> = 20..24;
 const APE_HAS_HEADER_FLAG: u32 = 0x8000_0000;
-const ZEROS_READ_BYTES: u64 = 64 * 1024;
 const FLAC_MAGIC: &[u8] = b"fLaC";
 const FLAC_MAGIC_BYTES: u64 = 4;
 const FLAC_BLOCK_HEADER_BYTES: u64 = 4;
 const FLAC_BLOCK_FLAGS_AT: usize = 0;
 const FLAC_BLOCK_LENGTH_AT: Range<usize> = 1..4;
-const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
+pub(super) const FLAC_LAST_BLOCK_FLAG: u8 = 0x80;
 // A real file carries a handful of metadata blocks, so a longer chain is refused.
 const FLAC_MAX_METADATA_BLOCKS: usize = 1024;
 const MP4_MEDIA_DATA: &[u8; 4] = b"mdat";
-const MP4_MOVIE: &[u8; 4] = b"moov";
+pub(super) const MP4_MOVIE: &[u8; 4] = b"moov";
 const MP4_SAMPLE_TABLE_PATH: [&[u8; 4]; 4] = [b"trak", b"mdia", b"minf", b"stbl"];
 const MP4_CHUNK_OFFSETS: &[u8; 4] = b"stco";
 const MP4_LARGE_CHUNK_OFFSETS: &[u8; 4] = b"co64";
@@ -55,13 +56,13 @@ const MP4_OFFSET_COUNT_AT: u64 = 4;
 const MP4_OFFSET_COUNT_BYTES: u64 = 4;
 // Days of sound stay far below it.
 const MP4_MAX_OFFSETS_BYTES: u64 = 16 * 1024 * 1024;
-const MP4_HEADER_BYTES: u64 = 8;
+pub(super) const MP4_HEADER_BYTES: u64 = 8;
 const MP4_SIZE_AT: Range<usize> = 0..4;
 const MP4_KIND_AT: Range<usize> = 4..8;
-const MP4_LARGE_SIZE_BYTES: u64 = 8;
+pub(super) const MP4_LARGE_SIZE_BYTES: u64 = 8;
 // An atom size of 1 announces a 64-bit size after the type; 0 runs to the end.
-const MP4_LARGE_SIZE: u64 = 1;
-const MP4_TO_END: u64 = 0;
+pub(super) const MP4_LARGE_SIZE: u64 = 1;
+pub(super) const MP4_TO_END: u64 = 0;
 // A real atom holds a handful of children, so a longer list is refused.
 const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 
@@ -69,6 +70,16 @@ const MP4_MAX_ATOMS_PER_LEVEL: usize = 1024;
 pub(super) struct Atom {
     pub(super) kind: [u8; 4],
     pub(super) start: u64,
+    pub(super) body: Range<u64>,
+}
+
+/// An ID3v2 tag at the start of a file: its frames and their padding lie in
+/// `body`, and `whole` holds its header and footer too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Id3v2Place {
+    pub(super) version: u8,
+    pub(super) flags: u8,
+    pub(super) whole: Range<u64>,
     pub(super) body: Range<u64>,
 }
 
@@ -140,40 +151,59 @@ fn holds_audio_blocking(path: &Path) -> bool {
 
 // FLAC, MPEG or MP4: the formats whose audio the check can find.
 pub fn retaggable_type_blocking(path: &Path) -> Result<FileType, RetagError> {
-    Probe::open(path)
-        .map_err(RetagError::Audio)?
-        .guess_file_type()
+    // The probe looks for the sound behind one tag alone, and takes a picture in
+    // the next one for it.
+    let probed = || {
+        let mut file = File::open(path)?;
+        let last_tag = last_tag_blocking(&mut file)?.map_or(0, |tag| tag.whole.start);
+        file.seek(SeekFrom::Start(last_tag))?;
+        Probe::new(BufReader::new(file)).guess_file_type()
+    };
+    probed()
         .map_err(|err| RetagError::Audio(LoftyError::from(err)))?
         .file_type()
+        .or_else(|| FileType::from_path(path))
         .filter(|file_type| matches!(file_type, FileType::Flac | FileType::Mpeg | FileType::Mp4))
         .ok_or(RetagError::Unsupported)
+}
+
+// The last of the ID3v2 tags at the start; `None` as well when they do not end.
+fn last_tag_blocking(file: &mut File) -> io::Result<Option<Id3v2Place>> {
+    let end = file.metadata()?.len();
+    id3v2_tags_blocking(file, end).map(|tags| tags.and_then(|mut tags| tags.pop()))
 }
 
 // The copy's audio must be the source's byte for byte, and read as long.
 pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagError> {
     let file_type = retaggable_type_blocking(source)?;
-    // Read as the source's type, since a staged copy's name carries no audio
-    // extension; without the tags where lofty refuses a field of one, and with
-    // them first, since it loses its way over an extended header it skips.
-    let read = |path: &Path, tags: bool| {
-        Probe::open(path)?
-            .set_file_type(file_type)
-            .options(ParseOptions::new().read_tags(tags))
-            .read()
-    };
-    let length = |path: &Path| {
-        read(path, true)
-            .or_else(|_err| read(path, false))
+    // The copy is read as a player reads it, its tags included, unless one of
+    // them is refused.
+    let length_of_copy = || {
+        Probe::open(copy)
+            .and_then(|probe| probe.set_file_type(file_type).read())
             .map(|tagged| tagged.properties().duration())
-            .map_err(RetagError::Audio)
+            .or_else(|_err| sound_length_blocking(copy, file_type))
     };
     let same = same_audio_blocking(file_type, source, copy).map_err(RetagError::Check)?
-        && length(source)? == length(copy)?;
+        && sound_length_blocking(source, file_type).map_err(RetagError::Audio)?
+            == length_of_copy().map_err(RetagError::Audio)?;
     if same {
         Ok(())
     } else {
         Err(RetagError::AudioChanged)
     }
+}
+
+// How long the sound is, read from behind the ID3v2 tags: a reader can lose its
+// way in one it refuses or passes over, and then finds the sound elsewhere.
+fn sound_length_blocking(path: &Path, file_type: FileType) -> Result<Duration, LoftyError> {
+    let mut file = File::open(path)?;
+    let sound = last_tag_blocking(&mut file)?.map_or(0, |tag| tag.whole.end);
+    file.seek(SeekFrom::Start(sound))?;
+    Probe::with_file_type(BufReader::new(file), file_type)
+        .options(ParseOptions::new().read_tags(false))
+        .read()
+        .map(|tagged| tagged.properties().duration())
 }
 
 fn same_audio_blocking(
@@ -187,12 +217,7 @@ fn same_audio_blocking(
         .map_err(|err| FileOpError::from_io(source, err))?;
     let copy_spans = audio_spans_blocking(&mut copy_file, file_type)
         .map_err(|err| FileOpError::from_io(copy, err))?;
-    let lengths = |spans: &[Range<u64>]| {
-        spans
-            .iter()
-            .map(|span| span.end.strict_sub(span.start))
-            .collect::<Vec<_>>()
-    };
+    let lengths = |spans: &[Range<u64>]| spans.iter().map(length).collect::<Vec<_>>();
     let comparable = source_spans
         .zip(copy_spans)
         .filter(|(source_spans, copy_spans)| {
@@ -238,7 +263,7 @@ fn span_reader_blocking<'file>(
     span: &Range<u64>,
 ) -> io::Result<Take<&'file mut File>> {
     file.seek(SeekFrom::Start(span.start))
-        .map(|_at| file.take(span.end.strict_sub(span.start)))
+        .map(|_at| file.take(length(span)))
 }
 
 // Where the audio lies: FLAC frames after the metadata blocks, the MP4 `mdat`
@@ -249,7 +274,8 @@ fn audio_spans_blocking(
     file_type: FileType,
 ) -> io::Result<Option<Vec<Range<u64>>>> {
     let end = file.metadata()?.len();
-    let tags_end = id3v2_tags_blocking(file, end)?.map(|tags| tags.last().map_or(0, |tag| tag.end));
+    let tags_end =
+        id3v2_tags_blocking(file, end)?.map(|tags| tags.last().map_or(0, |tag| tag.whole.end));
     match (file_type, tags_end) {
         (_, None) => Ok(None),
         (FileType::Flac, Some(from)) => flac_blocks_blocking(file, from, end).map(|blocks| {
@@ -271,27 +297,28 @@ fn audio_spans_blocking(
 }
 
 // The ID3v2 tags standing one behind the other at the start; `None` when one
-// runs past `end` or they are too many.
+// runs past `end` or closes on a footer its version does not know, or they are
+// too many.
 pub(super) fn id3v2_tags_blocking(
     file: &mut File,
     end: u64,
-) -> io::Result<Option<Vec<Range<u64>>>> {
-    let mut tags: Vec<Range<u64>> = Vec::new();
+) -> io::Result<Option<Vec<Id3v2Place>>> {
+    let mut tags: Vec<Id3v2Place> = Vec::new();
     while tags.len() < ID3V2_MAX_TAGS {
-        let start = tags.last().map_or(0, |tag| tag.end);
+        let start = tags.last().map_or(0, |tag| tag.whole.end);
         match id3v2_tag_blocking(file, start, end)? {
             Id3v2At::Tag(tag) => tags.push(tag),
             Id3v2At::Nothing => return Ok(Some(tags)),
-            Id3v2At::PastTheEnd => return Ok(None),
+            Id3v2At::OutOfPlace => return Ok(None),
         }
     }
     Ok(None)
 }
 
 enum Id3v2At {
-    Tag(Range<u64>),
+    Tag(Id3v2Place),
     Nothing,
-    PastTheEnd,
+    OutOfPlace,
 }
 
 fn id3v2_tag_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Id3v2At> {
@@ -302,20 +329,28 @@ fn id3v2_tag_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Id3v2At>
         .transpose()?
         .filter(|header| header.starts_with(ID3V2_MAGIC));
     Ok(header.map_or(Id3v2At::Nothing, |header| {
-        let size = header[ID3V2_SIZE_AT].iter().fold(0_u64, |size, byte| {
-            (size << SYNCHSAFE_BITS) | u64::from(byte & SYNCHSAFE_MASK)
-        });
-        let footer = if header[ID3V2_FLAGS_AT] & ID3V2_FOOTER_FLAG == 0 {
-            0
-        } else {
-            ID3V2_HEADER_BYTES
-        };
-        at.checked_add(ID3V2_HEADER_BYTES)
-            .and_then(|body| body.checked_add(size))
-            .and_then(|body_end| body_end.checked_add(footer))
-            .filter(|tag_end| *tag_end <= end)
-            .map_or(Id3v2At::PastTheEnd, |tag_end| Id3v2At::Tag(at..tag_end))
+        id3v2_place(&header, at)
+            .filter(|tag| tag.whole.end <= end)
+            .map_or(Id3v2At::OutOfPlace, Id3v2At::Tag)
     }))
+}
+
+fn id3v2_place(header: &[u8], at: u64) -> Option<Id3v2Place> {
+    let (version, flags) = (header[ID3V2_VERSION_AT], header[ID3V2_FLAGS_AT]);
+    let size = octets::from_synchsafe_masked(*header[ID3V2_SIZE_AT..].first_chunk()?);
+    let footer = match (flags & ID3V2_FOOTER_FLAG, version) {
+        (0, _) => Some(0),
+        (_, ID3V2_FOOTER_VERSION) => Some(ID3V2_HEADER_BYTES),
+        _ => None,
+    }?;
+    let start = at.checked_add(ID3V2_HEADER_BYTES)?;
+    let end = start.checked_add(size)?;
+    Some(Id3v2Place {
+        version,
+        flags,
+        whole: at..end.checked_add(footer)?,
+        body: start..end,
+    })
 }
 
 // Every metadata block of the FLAC stream at `start`, at least one; `None` when
@@ -373,7 +408,7 @@ fn flac_block_blocking(file: &mut File, at: u64, end: u64) -> io::Result<Option<
 }
 
 // Where the frames end; `None` when an APE tag claims more than the file holds.
-fn mpeg_trailer_start_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
+pub(super) fn mpeg_trailer_start_blocking(file: &mut File, end: u64) -> io::Result<Option<u64>> {
     let id3v1 = end
         .checked_sub(ID3V1_BYTES)
         .map(|at| read_at_blocking(file, at, ID3V1_BYTES).map(|tag| (at, tag)))
@@ -476,12 +511,6 @@ fn atom_size_blocking(
         MP4_TO_END => Ok(Some((MP4_HEADER_BYTES, end.strict_sub(at)))),
         size => Ok(Some((MP4_HEADER_BYTES, size))),
     }
-}
-
-fn big_endian(bytes: &[u8]) -> u64 {
-    bytes
-        .iter()
-        .fold(0_u64, |value, byte| (value << u8::BITS) | u64::from(*byte))
 }
 
 fn mp4_media_spans_blocking(file: &mut File, end: u64) -> io::Result<Option<Vec<Range<u64>>>> {
@@ -623,56 +652,21 @@ fn mp4_chunk_offsets_blocking(file: &mut File) -> io::Result<Option<Vec<ChunkOff
 }
 
 fn offsets_blocking(file: &mut File, table: &ChunkOffsets) -> io::Result<Vec<u8>> {
-    read_at_blocking(
-        file,
-        table.entries.start,
-        table.entries.end.strict_sub(table.entries.start),
-    )
-}
-
-// Where the zeros at the start of `within` end.
-pub(super) fn zeros_end_blocking<S>(source: &mut S, within: &Range<u64>) -> io::Result<u64>
-where
-    S: Read + Seek,
-{
-    let mut at = within.start;
-    while at < within.end {
-        let len = within.end.strict_sub(at).min(ZEROS_READ_BYTES);
-        let bytes = read_at_blocking(source, at, len)?;
-        let zeros = bytes.iter().take_while(|byte| **byte == 0).count();
-        at = at.strict_add(u64::try_from(zeros).unwrap_or(len));
-        if zeros < bytes.len() {
-            break;
-        }
-    }
-    Ok(at)
-}
-
-pub(super) fn read_at_blocking<S>(source: &mut S, at: u64, len: u64) -> io::Result<Vec<u8>>
-where
-    S: Read + Seek,
-{
-    let mut bytes = Vec::new();
-    source.seek(SeekFrom::Start(at))?;
-    source.by_ref().take(len).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).ok() == Some(len) {
-        Ok(bytes)
-    } else {
-        Err(io::Error::from(io::ErrorKind::UnexpectedEof))
-    }
+    read_at_blocking(file, table.entries.start, length(&table.entries))
 }
 
 #[cfg(test)]
 mod test {
     use cider_test_support::media_files;
     use lofty::config::WriteOptions;
+    use lofty::file::FileType;
     use lofty::prelude::{Accessor as _, TagExt as _};
     use lofty::tag::{ItemKey, Tag, TagType};
     use tempfile::TempDir;
 
     use crate::audio_fixtures::{self, RECORDING, atom, flac_with_extras};
 
-    use super::{RetagError, same_payload, verify_audio_blocking};
+    use super::{RetagError, retaggable_type_blocking, same_payload, verify_audio_blocking};
 
     #[test]
     fn a_changed_audio_byte_fails_the_audio_check() {
@@ -793,6 +787,59 @@ mod test {
             Ok(()),
             verify_audio_blocking(&source, &copy).map_err(|err| err.to_string()),
             "the frames begin behind the last of the tags",
+        );
+    }
+
+    #[test]
+    fn a_song_is_as_long_as_its_sound_whatever_a_reader_makes_of_the_tags_before_it() {
+        let dir = TempDir::new().expect("tempdir");
+        let written = |name: &str, tags: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [tags, &media_files::bare_mp3()].concat()).expect("mp3");
+            path
+        };
+        let not_packed = b"XYZ1\0\0\0\x0E\0\x09\0\0\0\x0Anot packed";
+        let copy = written("copy.mp3", b"");
+
+        let verdicts = [
+            [
+                b"ID3\x04\0\x40\0\0\0\x1E\0\0\0\x06\x01\0".as_slice(),
+                not_packed,
+            ]
+            .concat(),
+            [
+                b"ID3\x02\0\0\0\0\0\0ID3\x04\0\x10\0\0\0\x003DI\x04\0\x10\0\0\0\0".as_slice(),
+                b"ID3\x02\0\0\0\0\0\x11PIC\0\0\x0B\0JPG\x03\0\xFF\0\0\0\xFF",
+            ]
+            .concat(),
+        ]
+        .map(|tags| {
+            verify_audio_blocking(&written("01.mp3", &tags), &copy).map_err(|err| err.to_string())
+        });
+
+        assert_eq!(
+            [Ok(()), Ok(())],
+            verdicts,
+            "behind an extended header beside a frame that does not read, and behind the footer \
+             of a second tag",
+        );
+    }
+
+    #[test]
+    fn a_song_behind_two_tags_is_told_by_its_sound_and_not_by_a_picture_in_the_second() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("song");
+        let picture = b"PIC\0\0\x08\0JPG\x03\0\xFF\xF1";
+        let tags = [
+            b"ID3\x04\0\0\0\0\0\0ID3\x02\0\0\0\0\0\x0E".as_slice(),
+            picture,
+        ]
+        .concat();
+        std::fs::write(&path, [tags, media_files::bare_mp3()].concat()).expect("mp3");
+
+        assert_eq!(
+            Ok(FileType::Mpeg),
+            retaggable_type_blocking(&path).map_err(|err| err.to_string()),
         );
     }
 

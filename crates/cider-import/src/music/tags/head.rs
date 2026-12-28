@@ -95,6 +95,77 @@ pub fn name<H: Head>(wanted: &TitleTags, heads: &mut [H]) -> bool {
     named
 }
 
+/// The native keys a write of `wanted` may put, change or take away.
+pub fn own_keys<H>(wanted: &TitleTags) -> Vec<&'static str>
+where
+    H: Head,
+{
+    let song = wanted.song.as_ref();
+    let is_dropped = matches!(wanted.source_release, SourceRelease::Dropped { .. });
+    let names = [
+        (
+            true,
+            &[
+                ItemKey::AlbumTitle,
+                ItemKey::AlbumTitleSortOrder,
+                ItemKey::AlbumArtist,
+                ItemKey::AlbumArtistSortOrder,
+                ItemKey::MusicBrainzReleaseId,
+                ItemKey::MusicBrainzTrackId,
+            ][..],
+        ),
+        (wanted.year.is_some(), &[ItemKey::RecordingDate]),
+        (
+            wanted.release_group.is_some(),
+            &[ItemKey::MusicBrainzReleaseGroupId],
+        ),
+        (
+            wanted.album_artist_id.is_some(),
+            &[ItemKey::MusicBrainzReleaseArtistId],
+        ),
+        (
+            song.is_some_and(|song| song.title.is_some()),
+            &[ItemKey::TrackTitle, ItemKey::TrackTitleSortOrder],
+        ),
+        (
+            song.is_some_and(|song| song.recording.is_some()),
+            &[ItemKey::MusicBrainzRecordingId],
+        ),
+        (
+            song.is_some(),
+            &[
+                ItemKey::DiscNumber,
+                ItemKey::DiscTotal,
+                ItemKey::TrackNumber,
+                ItemKey::TrackTotal,
+            ],
+        ),
+        (is_dropped, &SOURCE_RELEASE_KEYS),
+        (is_dropped, &[ItemKey::FlagCompilation]),
+    ];
+    let spellings = [
+        (true, H::SPELLINGS.album_artists),
+        (true, H::SPELLINGS.releases),
+        (true, H::SPELLINGS.release_tracks),
+        (song.is_some(), H::SPELLINGS.disc_totals),
+        (song.is_some(), H::SPELLINGS.track_totals),
+        (is_dropped, H::SPELLINGS.source_release),
+    ];
+    names
+        .into_iter()
+        .filter(|(is_own, _keys)| *is_own)
+        .flat_map(|(_is_own, keys)| keys)
+        .filter_map(|key| H::native(*key))
+        .chain(
+            spellings
+                .into_iter()
+                .filter(|(is_own, _keys)| *is_own)
+                .flat_map(|(_is_own, keys)| keys)
+                .copied(),
+        )
+        .collect()
+}
+
 // What the song says as a whole, which decides for each of its tags.
 struct Write<'tags> {
     wanted: &'tags TitleTags,
@@ -237,9 +308,12 @@ impl<'tags> Write<'tags> {
         year.zip(H::native(ItemKey::RecordingDate))
             .is_some_and(|(year, key)| {
                 let dates = head.values(key);
+                // The longer of two says more; of two alike the first stays.
                 let date = dates
                     .iter()
-                    .find(|date| date.starts_with(&year))
+                    .rev()
+                    .filter(|date| date.starts_with(&year))
+                    .max_by_key(|date| date.len())
                     .unwrap_or(&year);
                 let differs = dates != [date.as_str()];
                 if differs {
