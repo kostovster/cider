@@ -89,7 +89,7 @@ pub async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum
         // An album deleted since the read takes its events with it.
         if let Some(album) = titles.remove(id) {
             let files = storage.track_files().own_file_paths(*id).await?;
-            albums.push(HeldAlbum::new(album.title, album.artist, &files, &roots));
+            albums.push(HeldAlbum::new(album.title, &files, &roots));
         }
     }
     Ok(albums)

@@ -159,7 +159,7 @@ impl Shown {
                 "Directory",
                 &[json!({ "key": MUSIC, "type": "artist", "Location": [{ "path": PLEX_FOLDER }] })],
             ),
-            ("GET", ["library", "sections", MUSIC, "search"]) => self.search(request),
+            ("GET", ["library", "sections", MUSIC, "all"]) => self.with_files(request),
             ("PUT", ["library", "sections", MUSIC, "all"]) => self.write_tags(request),
             ("GET", ["photo", ":", "transcode"]) => pair(request, "url")
                 .and_then(|key| self.widths.get(&key).copied())
@@ -174,12 +174,18 @@ impl Shown {
         }
     }
 
-    fn search(&self, request: &Request) -> ResponseTemplate {
-        let title = pair(request, "title").unwrap_or_default();
+    // As Plex does: a comma means "or", and one written as `%2C` is not read as one.
+    fn with_files(&self, request: &Request) -> ResponseTemplate {
+        let text = pair(request, "file").unwrap_or_default();
         let found: Vec<Value> = self
             .entries
             .iter()
-            .filter(|(_, entry)| entry.title.contains(&title))
+            .filter(|(_, entry)| {
+                entry.files.iter().any(|file| {
+                    let path = format!("{PLEX_FOLDER}/{file}");
+                    text.split(',').any(|piece| path.contains(piece))
+                })
+            })
             .map(|(key, entry)| {
                 json!({ "ratingKey": key, "title": entry.title, "parentTitle": entry.artist })
             })

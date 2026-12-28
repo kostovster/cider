@@ -17,7 +17,8 @@ const TOKEN: &str = "plex-token-xyz";
 const SITE: &str = "merge_test";
 const MUSIC_SECTION: &str = "7";
 const TITLE: &str = "Animals";
-const ARTIST: &str = "Pink Floyd";
+// The album's folder as the files Plex lists hold it.
+const FOLDER: &str = "/Pink Floyd/Animals/";
 const CIDER_ROOT: &str = "/music";
 const PLEX_LOCATION: &str = "/Music";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,7 +43,7 @@ async fn two_plex_entries_whose_tracks_are_all_the_album_s_files_are_merged_into
     assert_eq!(
         vec![
             "GET /library/sections".to_owned(),
-            format!("GET /library/sections/{MUSIC_SECTION}/search?title={TITLE}&type=9"),
+            format!("GET /library/sections/{MUSIC_SECTION}/all?file={FOLDER}&type=9"),
             "GET /library/metadata/101/children".to_owned(),
             "GET /library/metadata/102/children".to_owned(),
             "PUT /library/metadata/102/merge?ids=101".to_owned(),
@@ -108,7 +109,7 @@ async fn a_single_plex_entry_sends_no_merge() {
     assert_eq!(
         vec![
             "GET /library/sections".to_owned(),
-            format!("GET /library/sections/{MUSIC_SECTION}/search?title={TITLE}&type=9"),
+            format!("GET /library/sections/{MUSIC_SECTION}/all?file={FOLDER}&type=9"),
             "GET /library/metadata/101/children".to_owned(),
         ],
         received(&server).await,
@@ -144,7 +145,6 @@ async fn plex_paths_map_to_cider_paths_through_the_section_locations() {
     merges(&server, 200).await;
     let album = HeldAlbum::new(
         TITLE.to_owned(),
-        ARTIST.to_owned(),
         &[
             "/mnt/library/music/Pink Floyd/Animals/01 Dogs.flac",
             "/mnt/library/music/Pink Floyd/Animals/02 Pigs.flac",
@@ -169,40 +169,61 @@ async fn plex_paths_map_to_cider_paths_through_the_section_locations() {
 }
 
 #[tokio::test]
-async fn a_plex_entry_of_another_artist_is_never_looked_into() {
+async fn each_folder_of_an_album_is_asked_for_and_an_entry_in_two_is_looked_into_once() {
     let server = plex_with_locations(&[PLEX_LOCATION]).await;
-    listed_by(
-        &server,
-        &[
-            ("101", ARTIST),
-            ("201", "Animals as Leaders"),
-            ("102", ARTIST),
-        ],
-    )
-    .await;
+    let (first, second) = (format!("{FOLDER}CD 1/"), format!("{FOLDER}CD 2/"));
+    listed_for(&server, &first, &["101"]).await;
+    listed_for(&server, &second, &["101", "102"]).await;
+    let files = [
+        "CD 1/01 Dogs.flac",
+        "CD 2/01 Pigs.flac",
+        "CD 2/02 Sheep.flac",
+    ];
     holding(
         &server,
         "101",
-        &[&plex_file("01 Dogs.flac"), &plex_file("02 Pigs.flac")],
+        &[&plex_file(files[0]), &plex_file(files[1])],
     )
     .await;
-    holding(&server, "102", &[&plex_file("03 Sheep.flac")]).await;
+    holding(&server, "102", &[&plex_file(files[2])]).await;
     merges(&server, 200).await;
 
     client(&server)
-        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .merge_split_albums(&[held(&files.map(cider_file))], TIMEOUT, SITE)
         .await;
 
     assert_eq!(
         vec![
             "GET /library/sections".to_owned(),
-            format!("GET /library/sections/{MUSIC_SECTION}/search?title={TITLE}&type=9"),
+            format!("GET /library/sections/{MUSIC_SECTION}/all?file={first}&type=9"),
+            format!("GET /library/sections/{MUSIC_SECTION}/all?file={second}&type=9"),
             "GET /library/metadata/101/children".to_owned(),
             "GET /library/metadata/102/children".to_owned(),
             "PUT /library/metadata/101/merge?ids=102".to_owned(),
         ],
         received(&server).await,
-        "an entry whose artist is not the album's costs no track listing and is never merged",
+    );
+}
+
+#[tokio::test]
+async fn a_folder_with_commas_is_asked_for_by_its_longest_piece_between_them() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    let folder = "Crosby, Stills, Nash & Young/4 Way Street, Vol. 1";
+
+    client(&server)
+        .merge_split_albums(
+            &[held(&[format!("{CIDER_ROOT}/{folder}/01 Triad.flac")])],
+            TIMEOUT,
+            SITE,
+        )
+        .await;
+
+    assert_eq!(
+        Some(&format!(
+            "GET /library/sections/{MUSIC_SECTION}/all?file= Nash & Young/4 Way Street&type=9"
+        )),
+        received(&server).await.last(),
+        "a comma means \"or\" to Plex, so a text holding one would find other albums",
     );
 }
 
@@ -257,16 +278,11 @@ async fn a_plex_client_with_no_music_section_sends_nothing() {
 }
 
 fn animals() -> HeldAlbum {
-    HeldAlbum::new(
-        TITLE.to_owned(),
-        ARTIST.to_owned(),
-        &[
-            cider_file("01 Dogs.flac"),
-            cider_file("02 Pigs.flac"),
-            cider_file("03 Sheep.flac"),
-        ],
-        &[PathBuf::from(CIDER_ROOT)],
-    )
+    held(&["01 Dogs.flac", "02 Pigs.flac", "03 Sheep.flac"].map(cider_file))
+}
+
+fn held(files: &[String]) -> HeldAlbum {
+    HeldAlbum::new(TITLE.to_owned(), files, &[PathBuf::from(CIDER_ROOT)])
 }
 
 fn cider_file(name: &str) -> String {
@@ -321,21 +337,22 @@ async fn plex_with_locations(locations: &[&str]) -> MockServer {
 }
 
 async fn listed(server: &MockServer, keys: &[&str]) {
-    let by_the_artist: Vec<_> = keys.iter().map(|key| (*key, ARTIST)).collect();
-    listed_by(server, &by_the_artist).await;
+    listed_for(server, FOLDER, keys).await;
 }
 
-async fn listed_by(server: &MockServer, entries: &[(&str, &str)]) {
-    let entries: Vec<_> = entries
+// The entries with a file whose path holds `text`, titled and credited as Plex likes.
+async fn listed_for(server: &MockServer, text: &str, keys: &[&str]) {
+    let entries: Vec<_> = keys
         .iter()
-        .map(|(key, artist)| {
-            json!({ "ratingKey": key, "type": "album", "title": TITLE, "parentTitle": artist })
+        .map(|key| {
+            json!({ "ratingKey": key, "type": "album",
+                    "title": "Animals EP", "parentTitle": "The Pink Floyd" })
         })
         .collect();
     Mock::given(method("GET"))
-        .and(path(format!("/library/sections/{MUSIC_SECTION}/search")))
+        .and(path(format!("/library/sections/{MUSIC_SECTION}/all")))
         .and(query_param("type", "9"))
-        .and(query_param("title", TITLE))
+        .and(query_param("file", text))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "MediaContainer": { "size": entries.len(), "Metadata": entries }
         })))

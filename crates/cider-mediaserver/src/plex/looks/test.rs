@@ -117,9 +117,9 @@ async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
     .await;
     answers(
         &server,
-        "/library/sections/7/search",
+        "/library/sections/7/all",
         "Metadata",
-        json!([{ "ratingKey": "101", "title": "Animals", "parentTitle": "Pink Floyd" }]),
+        json!([{ "ratingKey": "101", "title": "Animals EP" }]),
     )
     .await;
     answers(
@@ -145,7 +145,6 @@ async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
     let album = |file: &str| {
         HeldAlbum::new(
             "Animals".to_owned(),
-            "Pink Floyd".to_owned(),
             &[format!("/music/Animals/{file}")],
             &[PathBuf::from("/music")],
         )

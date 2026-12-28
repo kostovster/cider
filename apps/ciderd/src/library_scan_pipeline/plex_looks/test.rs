@@ -405,6 +405,26 @@ async fn nothing_is_asked_while_the_switch_is_off_or_cider_stops() {
 }
 
 #[tokio::test]
+async fn an_album_plex_titles_and_credits_otherwise_gets_its_genres_like_any() {
+    let home = Home::new().await;
+    home.album(0, "Rhythm, Truth & Soul, Vol. 8", LONG_AGO, &["house"])
+        .await;
+    // Of a folder a piece of the first one's name stands in, too.
+    home.album(1, " Truth & Soul", LONG_AGO, &["techno"]).await;
+    home.plex.change("101", |entry| {
+        entry.title = "Rhythm And Truth EP".to_owned();
+        entry.artist = "Various Artists".to_owned();
+    });
+
+    home.pass(NOW).await;
+
+    assert_eq!(
+        [names(&["House"]), names(&["Techno"])],
+        ["101", "102"].map(|key| home.plex.entry(key).genre),
+    );
+}
+
+#[tokio::test]
 async fn split_entries_are_joined_before_the_one_left_is_written() {
     let home = Home::new().await;
     let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;

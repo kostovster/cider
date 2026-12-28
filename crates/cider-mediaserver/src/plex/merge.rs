@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -13,31 +13,29 @@ use crate::{PlexClient, PlexError};
 use super::history::MediaContainer;
 use super::{DirectoryRow, PROVIDER, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
-const SEGMENT_SEARCH: &str = "search";
+pub(super) const SEGMENT_ALL: &str = "all";
 pub(super) const SEGMENT_METADATA: &str = "metadata";
 const SEGMENT_CHILDREN: &str = "children";
 const SEGMENT_MERGE: &str = "merge";
 pub(super) const QUERY_TYPE: &str = "type";
 // Plex's search type code for an album.
 pub(super) const TYPE_ALBUM: &str = "9";
-const QUERY_TITLE: &str = "title";
+const QUERY_FILE: &str = "file";
 const QUERY_IDS: &str = "ids";
 
-/// An album cider holds: its title, its artist's name, and the path of each of
-/// its files relative to the library root folder it lies under.
+/// An album cider holds: its title, and the path of each of its files relative
+/// to the library root folder it lies under.
 #[derive(Debug)]
 pub struct HeldAlbum {
     title: String,
-    artist: String,
     files: HashSet<PathBuf>,
 }
 
 impl HeldAlbum {
-    /// The album titled `title` by `artist` whose files lie at `files`, each
-    /// read relative to the deepest of `roots` it lies under; a file under no
-    /// root is left out.
+    /// The album titled `title` whose files lie at `files`, each read relative
+    /// to the deepest of `roots` it lies under; a file under no root is left out.
     #[must_use]
-    pub fn new<F>(title: String, artist: String, files: &[F], roots: &[PathBuf]) -> Self
+    pub fn new<F>(title: String, files: &[F], roots: &[PathBuf]) -> Self
     where
         F: AsRef<Path>,
     {
@@ -51,15 +49,22 @@ impl HeldAlbum {
                     .map(Path::to_path_buf)
             })
             .collect();
-        Self {
-            title,
-            artist,
-            files,
-        }
+        Self { title, files }
     }
 
-    fn by_its_artist(&self, entry: &EntryRow) -> bool {
-        entry.artist.as_deref() == Some(self.artist.as_str())
+    // What Plex finds the files of each folder by. A comma means "or" to it and
+    // cannot be written otherwise, so a folder's longest piece between commas is asked for.
+    fn folder_texts(&self) -> BTreeSet<String> {
+        self.files
+            .iter()
+            .filter_map(|file| file.parent())
+            .filter_map(|folder| {
+                format!("/{}/", folder.display())
+                    .split(',')
+                    .max_by_key(|piece| piece.len())
+                    .map(ToOwned::to_owned)
+            })
+            .collect()
     }
 
     fn holds_every(&self, tracks: &[TrackRow], locations: &[PathBuf]) -> bool {
@@ -95,7 +100,7 @@ pub(super) struct WholeEntry {
 impl PlexClient {
     /// Ask Plex to merge the split album entries of each of `albums`, best-effort.
     ///
-    /// Album by album, each under `timeout`, the entries of its title and artist
+    /// Album by album, each under `timeout`, the entries in the album's folders
     /// whose every track is a file of the album merge into the one with the most
     /// tracks. A failure or timeout logs one `warn!` and the next album is still
     /// asked, a sent merge one `debug!`, each naming `site`; no music section
@@ -208,19 +213,26 @@ impl PlexClient {
         section: &str,
         album: &HeldAlbum,
     ) -> Result<Vec<String>, PlexError> {
-        let mut url =
-            self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_SEARCH]);
-        url.query_pairs_mut()
-            .append_pair(QUERY_TYPE, TYPE_ALBUM)
-            .append_pair(QUERY_TITLE, &album.title);
-        let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
-        Ok(container
-            .metadata
-            .into_iter()
-            .filter(|row| album.by_its_artist(row))
-            .filter_map(|row| row.rating_key)
-            .filter(|key| !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit()))
-            .collect())
+        let mut found = Vec::new();
+        for text in album.folder_texts() {
+            let mut url =
+                self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_SECTIONS, section, SEGMENT_ALL]);
+            url.query_pairs_mut()
+                .append_pair(QUERY_TYPE, TYPE_ALBUM)
+                .append_pair(QUERY_FILE, &text);
+            let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
+            for key in container
+                .metadata
+                .into_iter()
+                .filter_map(|row| row.rating_key)
+            {
+                let is_id = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
+                if is_id && !found.contains(&key) {
+                    found.push(key);
+                }
+            }
+        }
+        Ok(found)
     }
 
     async fn entry_tracks(&self, key: &str) -> Result<Vec<TrackRow>, PlexError> {
@@ -275,8 +287,6 @@ impl PlexClient {
 struct EntryRow {
     #[serde(default, rename = "ratingKey")]
     rating_key: Option<String>,
-    #[serde(default, rename = "parentTitle")]
-    artist: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

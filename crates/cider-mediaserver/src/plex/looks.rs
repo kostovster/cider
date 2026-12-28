@@ -9,10 +9,9 @@ use serde::Deserialize;
 use crate::{PlexClient, PlexError};
 
 use super::history::MediaContainer;
-use super::merge::{HeldAlbum, QUERY_TYPE, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry};
+use super::merge::{HeldAlbum, QUERY_TYPE, SEGMENT_ALL, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry};
 use super::{SEGMENT_COLON, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
-const SEGMENT_ALL: &str = "all";
 const SEGMENT_POSTERS: &str = "posters";
 const SEGMENT_POSTER: &str = "poster";
 const SEGMENT_PHOTO: &str = "photo";
