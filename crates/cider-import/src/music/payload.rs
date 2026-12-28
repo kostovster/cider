@@ -3,9 +3,10 @@
 
 use std::error::Error as _;
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _, SeekFrom, Take};
+use std::io::{self, BufReader, Read as _, Seek as _, SeekFrom, Take};
 use std::ops::{ControlFlow, Range};
 use std::path::Path;
+use std::time::Duration;
 
 use lofty::config::ParseOptions;
 use lofty::error::LoftyError;
@@ -150,40 +151,59 @@ fn holds_audio_blocking(path: &Path) -> bool {
 
 // FLAC, MPEG or MP4: the formats whose audio the check can find.
 pub fn retaggable_type_blocking(path: &Path) -> Result<FileType, RetagError> {
-    Probe::open(path)
-        .map_err(RetagError::Audio)?
-        .guess_file_type()
+    // The probe looks for the sound behind one tag alone, and takes a picture in
+    // the next one for it.
+    let probed = || {
+        let mut file = File::open(path)?;
+        let last_tag = last_tag_blocking(&mut file)?.map_or(0, |tag| tag.whole.start);
+        file.seek(SeekFrom::Start(last_tag))?;
+        Probe::new(BufReader::new(file)).guess_file_type()
+    };
+    probed()
         .map_err(|err| RetagError::Audio(LoftyError::from(err)))?
         .file_type()
+        .or_else(|| FileType::from_path(path))
         .filter(|file_type| matches!(file_type, FileType::Flac | FileType::Mpeg | FileType::Mp4))
         .ok_or(RetagError::Unsupported)
+}
+
+// The last of the ID3v2 tags at the start; `None` as well when they do not end.
+fn last_tag_blocking(file: &mut File) -> io::Result<Option<Id3v2Place>> {
+    let end = file.metadata()?.len();
+    id3v2_tags_blocking(file, end).map(|tags| tags.and_then(|mut tags| tags.pop()))
 }
 
 // The copy's audio must be the source's byte for byte, and read as long.
 pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagError> {
     let file_type = retaggable_type_blocking(source)?;
-    // Read as the source's type, since a staged copy's name carries no audio
-    // extension; without the tags where lofty refuses a field of one, and with
-    // them first, since it loses its way over an extended header it skips.
-    let read = |path: &Path, tags: bool| {
-        Probe::open(path)?
-            .set_file_type(file_type)
-            .options(ParseOptions::new().read_tags(tags))
-            .read()
-    };
-    let duration = |path: &Path| {
-        read(path, true)
-            .or_else(|_err| read(path, false))
+    // The copy is read as a player reads it, its tags included, unless one of
+    // them is refused.
+    let length_of_copy = || {
+        Probe::open(copy)
+            .and_then(|probe| probe.set_file_type(file_type).read())
             .map(|tagged| tagged.properties().duration())
-            .map_err(RetagError::Audio)
+            .or_else(|_err| sound_length_blocking(copy, file_type))
     };
     let same = same_audio_blocking(file_type, source, copy).map_err(RetagError::Check)?
-        && duration(source)? == duration(copy)?;
+        && sound_length_blocking(source, file_type).map_err(RetagError::Audio)?
+            == length_of_copy().map_err(RetagError::Audio)?;
     if same {
         Ok(())
     } else {
         Err(RetagError::AudioChanged)
     }
+}
+
+// How long the sound is, read from behind the ID3v2 tags: a reader can lose its
+// way in one it refuses or passes over, and then finds the sound elsewhere.
+fn sound_length_blocking(path: &Path, file_type: FileType) -> Result<Duration, LoftyError> {
+    let mut file = File::open(path)?;
+    let sound = last_tag_blocking(&mut file)?.map_or(0, |tag| tag.whole.end);
+    file.seek(SeekFrom::Start(sound))?;
+    Probe::with_file_type(BufReader::new(file), file_type)
+        .options(ParseOptions::new().read_tags(false))
+        .read()
+        .map(|tagged| tagged.properties().duration())
 }
 
 fn same_audio_blocking(
@@ -639,13 +659,14 @@ fn offsets_blocking(file: &mut File, table: &ChunkOffsets) -> io::Result<Vec<u8>
 mod test {
     use cider_test_support::media_files;
     use lofty::config::WriteOptions;
+    use lofty::file::FileType;
     use lofty::prelude::{Accessor as _, TagExt as _};
     use lofty::tag::{ItemKey, Tag, TagType};
     use tempfile::TempDir;
 
     use crate::audio_fixtures::{self, RECORDING, atom, flac_with_extras};
 
-    use super::{RetagError, same_payload, verify_audio_blocking};
+    use super::{RetagError, retaggable_type_blocking, same_payload, verify_audio_blocking};
 
     #[test]
     fn a_changed_audio_byte_fails_the_audio_check() {
@@ -766,6 +787,59 @@ mod test {
             Ok(()),
             verify_audio_blocking(&source, &copy).map_err(|err| err.to_string()),
             "the frames begin behind the last of the tags",
+        );
+    }
+
+    #[test]
+    fn a_song_is_as_long_as_its_sound_whatever_a_reader_makes_of_the_tags_before_it() {
+        let dir = TempDir::new().expect("tempdir");
+        let written = |name: &str, tags: &[u8]| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, [tags, &media_files::bare_mp3()].concat()).expect("mp3");
+            path
+        };
+        let not_packed = b"XYZ1\0\0\0\x0E\0\x09\0\0\0\x0Anot packed";
+        let copy = written("copy.mp3", b"");
+
+        let verdicts = [
+            [
+                b"ID3\x04\0\x40\0\0\0\x1E\0\0\0\x06\x01\0".as_slice(),
+                not_packed,
+            ]
+            .concat(),
+            [
+                b"ID3\x02\0\0\0\0\0\0ID3\x04\0\x10\0\0\0\x003DI\x04\0\x10\0\0\0\0".as_slice(),
+                b"ID3\x02\0\0\0\0\0\x11PIC\0\0\x0B\0JPG\x03\0\xFF\0\0\0\xFF",
+            ]
+            .concat(),
+        ]
+        .map(|tags| {
+            verify_audio_blocking(&written("01.mp3", &tags), &copy).map_err(|err| err.to_string())
+        });
+
+        assert_eq!(
+            [Ok(()), Ok(())],
+            verdicts,
+            "behind an extended header beside a frame that does not read, and behind the footer \
+             of a second tag",
+        );
+    }
+
+    #[test]
+    fn a_song_behind_two_tags_is_told_by_its_sound_and_not_by_a_picture_in_the_second() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("song");
+        let picture = b"PIC\0\0\x08\0JPG\x03\0\xFF\xF1";
+        let tags = [
+            b"ID3\x04\0\0\0\0\0\0ID3\x02\0\0\0\0\0\x0E".as_slice(),
+            picture,
+        ]
+        .concat();
+        std::fs::write(&path, [tags, media_files::bare_mp3()].concat()).expect("mp3");
+
+        assert_eq!(
+            Ok(FileType::Mpeg),
+            retaggable_type_blocking(&path).map_err(|err| err.to_string()),
         );
     }
 
