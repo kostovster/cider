@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use self::stand_in::{Entry, Picture, Plex};
 use super::AlbumLooks;
 use crate::acquire::test_support::quiet_bus;
-use crate::library_scan_pipeline::{CiderScanPipeline, ScanCollaborators, rejudge};
+use crate::library_scan_pipeline::{CiderScanPipeline, ScanCollaborators, plex_merge, rejudge};
 use crate::shared_parts::SharedParts;
 use crate::stopping::StopSignal;
 
@@ -245,6 +245,27 @@ impl Home {
         let entry = self.plex.entry("101");
         (entry.cover, entry.locked.contains("thumb"))
     }
+
+    // The first album has the songs 2 to `songs` besides, which Plex shows as entry 103.
+    async fn split_off(&self, album_id: i64, songs: u16) {
+        for number in 2..=songs {
+            self.song(album_id, "The Warning", number, LONG_AGO).await;
+        }
+        self.pick(0, &["house"]).await;
+        let other = Entry {
+            files: (2..=songs)
+                .map(|number| format!("The Warning/{number}.flac"))
+                .collect(),
+            ..self.plex.entry("101")
+        };
+        self.plex
+            .with(|shown| shown.entries.insert("103".to_owned(), other));
+    }
+
+    fn entries(&self) -> Vec<String> {
+        self.plex
+            .with(|shown| shown.entries.keys().cloned().collect())
+    }
 }
 
 // The picture of the small cover shown, this wide.
@@ -426,22 +447,41 @@ async fn an_album_plex_titles_and_credits_otherwise_gets_its_genres_like_any() {
 async fn split_entries_are_joined_before_the_one_left_is_written() {
     let home = Home::new().await;
     let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
-    home.song(album, "The Warning", 2, LONG_AGO).await;
-    home.pick(0, &["house"]).await;
-    let other = Entry {
-        files: names(&["The Warning/2.flac"]),
-        ..home.plex.entry("101")
-    };
-    home.plex
-        .with(|shown| shown.entries.insert("103".to_owned(), other));
+    home.split_off(album, 2).await;
 
     home.pass(NOW).await;
 
-    let left: Vec<String> = home
-        .plex
-        .with(|shown| shown.entries.keys().cloned().collect());
-    assert_eq!(names(&["101"]), left);
+    assert_eq!(names(&["101"]), home.entries());
     assert_eq!(names(&["House"]), home.plex.entry("101").genre);
+}
+
+#[tokio::test]
+async fn genres_someone_locked_on_the_smaller_of_two_split_entries_stay() {
+    for looks_are_on in [true, false] {
+        let home = Home::new().await;
+        let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+        home.split_off(album, 3).await;
+        home.plex.change("101", |entry| {
+            entry.genre = names(&["My Own"]);
+            entry.locked = ["genre".to_owned()].into();
+        });
+        home.plex.change("103", |entry| entry.locked.clear());
+
+        if looks_are_on {
+            home.pass(NOW).await;
+        } else {
+            let held = plex_merge::held_albums(&home.storage, &[album])
+                .await
+                .expect("the album reads");
+            home.plex
+                .client()
+                .merge_split_albums(&held, Duration::from_mins(1), "a_test")
+                .await;
+        }
+
+        assert_eq!(names(&["101"]), home.entries(), "looks on: {looks_are_on}");
+        assert_eq!(names(&["My Own"]), home.plex.entry("101").genre);
+    }
 }
 
 #[tokio::test]

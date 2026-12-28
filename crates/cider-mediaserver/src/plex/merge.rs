@@ -102,9 +102,9 @@ impl PlexClient {
     ///
     /// Album by album, each under `timeout`, the entries in the album's folders
     /// whose every track is a file of the album merge into the one with the most
-    /// tracks. A failure or timeout logs one `warn!` and the next album is still
-    /// asked, a sent merge one `debug!`, each naming `site`; no music section
-    /// sends nothing.
+    /// tracks, among those with a locked field when there is one. A failure or
+    /// timeout logs one `warn!` and the next album is still asked, a sent merge
+    /// one `debug!`, each naming `site`; no music section sends nothing.
     pub async fn merge_split_albums(
         &self,
         albums: &[HeldAlbum],
@@ -265,20 +265,42 @@ impl PlexClient {
                 whole.push((key, tracks.len()));
             }
         }
-        // A stable sort keeps Plex's order among entries of as many tracks.
-        whole.sort_by_key(|(_, tracks)| Reverse(*tracks));
-        let mut keys = whole.into_iter().map(|(key, _)| key);
-        let Some(key) = keys.next() else {
-            return Ok(None);
-        };
-        let others: Vec<String> = keys.collect();
-        if !others.is_empty() {
-            self.merge_entries(&key, &others).await?;
+        if 1 < whole.len() {
+            self.join(whole).await.map(Some)
+        } else {
+            let only = whole.into_iter().next();
+            Ok(only.map(|(key, _)| WholeEntry { key, merged: 0 }))
         }
-        Ok(Some(WholeEntry {
+    }
+
+    // A merge keeps what the kept entry shows and drops what the others do, so
+    // one with a locked field is kept: that field may be a person's.
+    async fn join(&self, split: Vec<(String, usize)>) -> Result<WholeEntry, PlexError> {
+        debug_assert!(1 < split.len(), "one entry is not joined to itself");
+        let mut ranked = Vec::with_capacity(split.len());
+        for (key, tracks) in split {
+            let is_locked = self.has_a_locked_field(&key).await?;
+            ranked.push(((Reverse(is_locked), Reverse(tracks)), key));
+        }
+        // A stable sort keeps Plex's order among equals.
+        ranked.sort_by_key(|(rank, _)| *rank);
+        let mut others: Vec<String> = ranked.into_iter().map(|(_, key)| key).collect();
+        let key = others.remove(0);
+        self.merge_entries(&key, &others).await?;
+        Ok(WholeEntry {
             key,
             merged: others.len(),
-        }))
+        })
+    }
+
+    async fn has_a_locked_field(&self, key: &str) -> Result<bool, PlexError> {
+        let url = self.endpoint_url(&[SEGMENT_LIBRARY, SEGMENT_METADATA, key]);
+        let container: MediaContainer<LockRow> = self.fetch_container(&url, &[]).await?;
+        Ok(container
+            .metadata
+            .iter()
+            .flat_map(|row| &row.fields)
+            .any(|field| field.locked))
     }
 }
 
@@ -287,6 +309,20 @@ impl PlexClient {
 struct EntryRow {
     #[serde(default, rename = "ratingKey")]
     rating_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LockRow {
+    #[serde(default, rename = "Field")]
+    fields: Vec<FieldRow>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct FieldRow {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Debug, Deserialize)]

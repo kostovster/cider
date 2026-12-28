@@ -7,7 +7,9 @@ use serde::Deserialize;
 use crate::{PlexClient, PlexError};
 
 use super::history::MediaContainer;
-use super::merge::{HeldAlbum, QUERY_TYPE, SEGMENT_ALL, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry};
+use super::merge::{
+    FieldRow, HeldAlbum, QUERY_TYPE, SEGMENT_ALL, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry,
+};
 use super::{SEGMENT_COLON, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
 const SEGMENT_POSTERS: &str = "posters";
@@ -333,14 +335,6 @@ impl LookRow {
 struct TagRow {
     #[serde(default)]
     tag: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FieldRow {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    locked: bool,
 }
 
 #[derive(Debug, Deserialize)]

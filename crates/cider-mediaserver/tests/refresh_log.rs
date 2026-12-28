@@ -276,7 +276,7 @@ async fn a_timed_out_plex_section_read_is_one_warn_naming_the_bound() {
 }
 
 // Real clock by necessity, since a paused one would skip ahead through the stall:
-// the first album's search stalls past the bound while the second album's four
+// the first album's search stalls past the bound while the second album's six
 // requests must land inside it, so the bound is 1 s, as for the refresh tests.
 #[tokio::test]
 async fn a_timed_out_album_is_a_warn_and_the_next_album_is_still_asked() {
@@ -368,6 +368,13 @@ async fn split_in_plex(
             .and(path(format!("/library/metadata/{key}/children")))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "MediaContainer": { "Metadata": tracks }
+            })))
+            .mount(server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/library/metadata/{key}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "MediaContainer": { "Metadata": [{ "ratingKey": key }] }
             })))
             .mount(server)
             .await;

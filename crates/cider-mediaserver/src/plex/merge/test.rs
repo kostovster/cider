@@ -46,11 +46,51 @@ async fn two_plex_entries_whose_tracks_are_all_the_album_s_files_are_merged_into
             format!("GET /library/sections/{MUSIC_SECTION}/all?file={FOLDER}&type=9"),
             "GET /library/metadata/101/children".to_owned(),
             "GET /library/metadata/102/children".to_owned(),
+            "GET /library/metadata/101".to_owned(),
+            "GET /library/metadata/102".to_owned(),
             "PUT /library/metadata/102/merge?ids=101".to_owned(),
         ],
         received(&server).await,
         "the entry with the most tracks keeps the other merged into it",
     );
+}
+
+#[tokio::test]
+async fn the_entry_kept_has_a_locked_field_if_one_does_and_the_most_tracks_among_those() {
+    let songs = ["01 A.flac", "02 B.flac", "03 C.flac", "04 D.flac"];
+    for (locked, merge) in [
+        (&[][..], "102/merge?ids=101,103"),
+        (&["101"], "101/merge?ids=102,103"),
+        (&["103", "101"], "101/merge?ids=103,102"),
+        (&["103", "102"], "102/merge?ids=103,101"),
+    ] {
+        let server = plex_with_locations(&[PLEX_LOCATION]).await;
+        listed(&server, &["101", "102", "103"]).await;
+        // The first mock of a path answers.
+        for key in locked {
+            fields(&server, key, json!([{ "name": "summary", "locked": true }])).await;
+        }
+        let files = songs.map(plex_file);
+        for (key, held) in [
+            ("101", &files[..1]),
+            ("102", &files[1..3]),
+            ("103", &files[3..]),
+        ] {
+            let held: Vec<&str> = held.iter().map(String::as_str).collect();
+            holding(&server, key, &held).await;
+        }
+        merges(&server, 200).await;
+
+        client(&server)
+            .merge_split_albums(&[held(&songs.map(cider_file))], TIMEOUT, SITE)
+            .await;
+
+        assert_eq!(
+            Some(&format!("PUT /library/metadata/{merge}")),
+            received(&server).await.last(),
+            "{locked:?} locked",
+        );
+    }
 }
 
 #[tokio::test]
@@ -199,6 +239,8 @@ async fn each_folder_of_an_album_is_asked_for_and_an_entry_in_two_is_looked_into
             format!("GET /library/sections/{MUSIC_SECTION}/all?file={second}&type=9"),
             "GET /library/metadata/101/children".to_owned(),
             "GET /library/metadata/102/children".to_owned(),
+            "GET /library/metadata/101".to_owned(),
+            "GET /library/metadata/102".to_owned(),
             "PUT /library/metadata/101/merge?ids=102".to_owned(),
         ],
         received(&server).await,
@@ -373,6 +415,17 @@ async fn listing(server: &MockServer, key: &str, tracks: Vec<Value>) {
         .and(path(format!("/library/metadata/{key}/children")))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "MediaContainer": { "size": tracks.len(), "Metadata": tracks }
+        })))
+        .mount(server)
+        .await;
+    fields(server, key, json!([{ "name": "genre", "locked": false }])).await;
+}
+
+async fn fields(server: &MockServer, key: &str, fields: Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/library/metadata/{key}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "MediaContainer": { "size": 1, "Metadata": [{ "ratingKey": key, "Field": fields }] }
         })))
         .mount(server)
         .await;
