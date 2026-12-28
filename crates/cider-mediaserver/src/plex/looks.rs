@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use cider_common::redact;
 use cider_core::MediaType;
 use cider_http::error;
 use serde::Deserialize;
@@ -7,7 +8,9 @@ use serde::Deserialize;
 use crate::{PlexClient, PlexError};
 
 use super::history::MediaContainer;
-use super::merge::{HeldAlbum, QUERY_TYPE, SEGMENT_ALL, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry};
+use super::merge::{
+    FieldRow, HeldAlbum, QUERY_TYPE, SEGMENT_ALL, SEGMENT_METADATA, TYPE_ALBUM, WholeEntry,
+};
 use super::{SEGMENT_COLON, SEGMENT_LIBRARY, SEGMENT_SECTIONS};
 
 const SEGMENT_POSTERS: &str = "posters";
@@ -73,8 +76,6 @@ pub struct Tags {
 pub struct AlbumEntry {
     /// Plex's id of the entry.
     pub key: String,
-    /// Whether split entries were just merged into it.
-    pub merged: bool,
     pub genre: Tags,
     pub style: Tags,
     /// The picture it shows, as [`PlexClient::picture`] takes it.
@@ -99,6 +100,15 @@ pub struct KnownCover {
     pub picture: String,
     // What it is chosen by: Plex refuses the picture's name for a cover it stores.
     identity: String,
+}
+
+impl KnownCover {
+    /// Where the cover comes from, fit for a log line: the host of one of the
+    /// web, else what kind of a stored one it is.
+    #[must_use]
+    pub fn origin(&self) -> String {
+        redact::redact_url_to_origin(&self.identity)
+    }
 }
 
 impl PlexClient {
@@ -126,7 +136,7 @@ impl PlexClient {
         section: &MusicSection,
         album: &HeldAlbum,
     ) -> Result<Option<AlbumEntry>, PlexError> {
-        let Some(WholeEntry { key, merged }) = self
+        let Some(WholeEntry { key, .. }) = self
             .whole_entry(&section.id, &section.locations, album)
             .await?
         else {
@@ -138,7 +148,7 @@ impl PlexClient {
             .metadata
             .into_iter()
             .next()
-            .map(|row| row.into_entry(key, 0 < merged)))
+            .map(|row| row.into_entry(key)))
     }
 
     /// Make `names` the names each of `fields` of `entry` shows, in place of
@@ -308,7 +318,7 @@ struct LookRow {
 }
 
 impl LookRow {
-    fn into_entry(self, key: String, merged: bool) -> AlbumEntry {
+    fn into_entry(self, key: String) -> AlbumEntry {
         let locked = |name: &str| {
             self.fields
                 .iter()
@@ -320,7 +330,6 @@ impl LookRow {
         };
         AlbumEntry {
             key,
-            merged,
             genre: tags(&self.genres, TagField::Genre),
             style: tags(&self.styles, TagField::Style),
             cover_locked: locked(FIELD_COVER),
@@ -333,14 +342,6 @@ impl LookRow {
 struct TagRow {
     #[serde(default)]
     tag: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct FieldRow {
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    locked: bool,
 }
 
 #[derive(Debug, Deserialize)]

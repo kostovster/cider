@@ -1,0 +1,126 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH held AS (SELECT t.album_id AS album_id, max(f.imported_at) AS newest, count(*) || ':' || sum(f.id) || ':' || max(f.imported_at) AS files FROM track_files f JOIN tracks t ON t.id = f.track_id GROUP BY t.album_id),\n               moved AS (\n                   SELECT subject_id AS album_id, max(at) AS at FROM activity_event\n                    WHERE subject_kind = 'album' AND kind = 'copy_settled' AND reason = 'moved'\n                    GROUP BY subject_id\n               ),\n               votes_kept AS (\n                   SELECT unixepoch(installed_on) AS since FROM _sqlx_migrations WHERE version = 141\n               ),\n               album AS (\n                   SELECT a.id, a.mb_id, COALESCE(a.genres, '[]') AS genres,\n                          held.files || ' ' || COALESCE(moved.at, '') || ' ' || COALESCE(a.genres, '')\n                              AS seen,\n                          max(held.newest, COALESCE(moved.at, 0)) AS changed_at\n                     FROM held\n                     JOIN albums a ON a.id = held.album_id\n                     JOIN artists r ON r.id = a.artist_id\n                     CROSS JOIN votes_kept\n                     LEFT JOIN moved ON moved.album_id = a.id\n                    WHERE substr(a.genres_picked_over, instr(a.genres_picked_over, ' ') + 1)\n                              = COALESCE(a.genre_votes, '')\n                      AND (a.genre_votes IS NOT NULL\n                           OR votes_kept.since <= ?3\n                           OR (a.left_out_of_discography = 0\n                               AND r.mb_id IS NOT ?4\n                               AND votes_kept.since <= r.discography_checked_at))\n               )\n               SELECT album.id AS \"album_id!: i64\", album.mb_id AS \"mb_id?: String\",\n                      album.genres AS \"genres!: String\", album.seen AS \"seen!: String\",\n                      album.changed_at AS \"changed_at!: i64\",\n                      look.entry AS \"entry?: String\",\n                      look.genre_written AS \"genre_written?: String\",\n                      look.style_written AS \"style_written?: String\",\n                      look.cover_put_up AS \"cover_put_up?: bool\",\n                      look.covers_sought_at AS \"covers_sought_at?: i64\",\n                      CASE WHEN look.seen = album.seen THEN look.asked ELSE 0 END AS \"asked!: i64\"\n                 FROM album LEFT JOIN plex_looks look ON look.album_id = album.id\n                WHERE album.changed_at <= ?2\n                  AND (look.album_id IS NULL OR look.seen <> album.seen OR look.next_at <= ?1)\n                ORDER BY COALESCE(look.next_at, 0), album.id\n                LIMIT ?5",
+  "describe": {
+    "columns": [
+      {
+        "name": "album_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "mb_id?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "mb_id"
+          }
+        }
+      },
+      {
+        "name": "genres!: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "seen!: String",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "changed_at!: i64",
+        "ordinal": 4,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "entry?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plex_looks",
+            "name": "entry"
+          }
+        }
+      },
+      {
+        "name": "genre_written?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plex_looks",
+            "name": "genre_written"
+          }
+        }
+      },
+      {
+        "name": "style_written?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "plex_looks",
+            "name": "style_written"
+          }
+        }
+      },
+      {
+        "name": "cover_put_up?: bool",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plex_looks",
+            "name": "cover_put_up"
+          }
+        }
+      },
+      {
+        "name": "covers_sought_at?: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "plex_looks",
+            "name": "covers_sought_at"
+          }
+        }
+      },
+      {
+        "name": "asked!: i64",
+        "ordinal": 10,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      null,
+      true,
+      null,
+      null,
+      null,
+      true,
+      true,
+      true,
+      false,
+      true,
+      null
+    ]
+  },
+  "hash": "26308d5d0052634d88baec26b9dd5e065a301ea36c82be067ea798e779c541ae"
+}

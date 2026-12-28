@@ -68,7 +68,6 @@ fn names(names: &[&str]) -> Vec<String> {
 fn entry(genre: &[&str], style: &[&str]) -> AlbumEntry {
     AlbumEntry {
         key: "101".to_owned(),
-        merged: false,
         genre: Tags {
             names: names(genre),
             locked: false,
@@ -298,6 +297,20 @@ async fn the_other_covers_leave_out_the_one_shown() {
             known("/library/metadata/101/file?url=4", "metadata://posters/4"),
         ],
         covers,
+    );
+}
+
+#[test]
+fn a_cover_s_origin_names_its_host_or_its_kind_and_nothing_secret() {
+    assert_eq!(
+        [
+            "https://covers.example/<redacted>",
+            "metadata://posters/<redacted>",
+        ],
+        [
+            known("a", "https://covers.example/1.jpg?key=secret").origin(),
+            known("b", "metadata://posters/4").origin(),
+        ],
     );
 }
 

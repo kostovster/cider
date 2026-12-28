@@ -22,10 +22,10 @@ const COVERS_MEASURED: usize = 12;
 pub enum Sharpened {
     SharpEnough,
     Changed,
-    /// Every source was asked and none had a sharper one.
+    /// Every source answered and none had a sharper one.
     NoneSharper,
-    /// None was put up, and Plex got no answer from the archive.
-    ArchiveFailed,
+    /// None was put up, and Plex got no answer for one or more.
+    Unanswered,
 }
 
 enum Shown {
@@ -33,26 +33,39 @@ enum Shown {
     Small { width: u32, grey: GreyCopy },
 }
 
-enum Cover {
-    Known(KnownCover),
+#[derive(Clone, Copy)]
+enum Cover<'cover> {
+    Known(&'cover KnownCover),
     // The address of the archive's front picture.
-    Archived(String),
+    Archived(&'cover str),
 }
 
-impl Cover {
-    fn picture(&self) -> &str {
+impl<'cover> Cover<'cover> {
+    const fn picture(self) -> &'cover str {
         match self {
-            Self::Known(cover) => &cover.picture,
+            Self::Known(cover) => cover.picture.as_str(),
             Self::Archived(address) => address,
+        }
+    }
+
+    fn origin(self) -> String {
+        match self {
+            Self::Known(cover) => cover.origin(),
+            Self::Archived(address) => redact::redact_url_to_origin(address),
         }
     }
 }
 
-struct Candidate {
-    cover: Cover,
+struct Candidate<'cover> {
+    cover: Cover<'cover>,
     // How alike to the cover shown, in whole tenths; 0 beside none.
     likeness: f64,
     width: u32,
+}
+
+struct Measured<'cover> {
+    best: Option<Cover<'cover>>,
+    all_answered: bool,
 }
 
 /// Give `entry`, when it shows a narrow cover, the sharper copy of the same
@@ -62,7 +75,7 @@ struct Candidate {
 ///
 /// # Errors
 /// [`PlexError`] when a request to Plex fails, but for the picture of a cover it
-/// only knows of, which is passed over, and for what the archive did not answer.
+/// offers, which is passed over.
 pub async fn sharpen(
     plex: &PlexClient,
     entry: &AlbumEntry,
@@ -76,27 +89,24 @@ pub async fn sharpen(
     let Some(shown) = shown else {
         return Ok(Sharpened::SharpEnough);
     };
+    let address = release_group.map(front_picture);
     plex.other_covers(entry).await?;
     let (archived, ()) = tokio::join!(
-        archived(plex, release_group, &shown),
+        archived(plex, entry, address.as_deref(), &shown),
         tokio::time::sleep(covers_come_in),
     );
-    let archive_answered = archived.is_ok();
-    let archived = archived.unwrap_or_else(|err| {
-        log_unanswered(entry, &err);
-        None
-    });
     let known = plex.other_covers(entry).await?;
-    match best(plex, &shown, archived, known).await {
-        Some(Cover::Known(cover)) => plex.choose_cover(entry, &cover).await?,
-        Some(Cover::Archived(address)) => {
-            if let Err(err) = plex.fetch_cover(entry, &address).await {
-                log_unanswered(entry, &err);
-                return Ok(Sharpened::ArchiveFailed);
+    let measured = best(plex, entry, &shown, archived, &known).await;
+    match measured.best {
+        Some(Cover::Known(cover)) => plex.choose_cover(entry, cover).await?,
+        Some(cover @ Cover::Archived(address)) => {
+            if let Err(err) = plex.fetch_cover(entry, address).await {
+                log_unanswered(entry, cover, &err);
+                return Ok(Sharpened::Unanswered);
             }
         }
-        None if archive_answered => return Ok(Sharpened::NoneSharper),
-        None => return Ok(Sharpened::ArchiveFailed),
+        None if measured.all_answered => return Ok(Sharpened::NoneSharper),
+        None => return Ok(Sharpened::Unanswered),
     }
     Ok(Sharpened::Changed)
 }
@@ -111,58 +121,86 @@ async fn shown_small(plex: &PlexClient, cover: &str) -> Result<Option<Shown>, Pl
     Ok(grey.map(|grey| Shown::Small { width, grey }))
 }
 
-// `None` when the archive has no such front picture, or the album no release group.
-async fn archived(
-    plex: &PlexClient,
-    release_group: Option<&MbId>,
-    shown: &Shown,
-) -> Result<Option<Candidate>, PlexError> {
-    let Some(release_group) = release_group else {
-        return Ok(None);
-    };
-    let address = format!(
+fn front_picture(release_group: &MbId) -> String {
+    format!(
         "{ARCHIVE}/release-group/{}/{FRONT_PICTURE}",
         release_group.as_str(),
-    );
-    match sharper(plex, Cover::Archived(address), shown).await {
-        Err(PlexError::NotFound { .. }) => Ok(None),
-        answered => answered,
+    )
+}
+
+async fn archived<'cover>(
+    plex: &PlexClient,
+    entry: &AlbumEntry,
+    address: Option<&'cover str>,
+    shown: &Shown,
+) -> Result<Option<Candidate<'cover>>, PlexError> {
+    match address {
+        Some(address) => sharper(plex, entry, Cover::Archived(address), shown).await,
+        None => Ok(None),
     }
 }
 
-async fn best(
+async fn best<'cover>(
     plex: &PlexClient,
+    entry: &AlbumEntry,
     shown: &Shown,
-    archived: Option<Candidate>,
-    known: Vec<KnownCover>,
-) -> Option<Cover> {
+    archived: Result<Option<Candidate<'cover>>, PlexError>,
+    known: &'cover [KnownCover],
+) -> Measured<'cover> {
     let is_first_enough = matches!(shown, Shown::Nothing);
-    let mut best = archived;
-    for cover in known.into_iter().take(COVERS_MEASURED) {
+    let mut all_answered = archived.is_ok();
+    let mut best = archived.ok().flatten();
+    for cover in known.iter().take(COVERS_MEASURED) {
         if is_first_enough && best.is_some() {
             break;
         }
-        // One whose picture Plex cannot hand over is passed over.
-        let candidate = sharper(plex, Cover::Known(cover), shown)
-            .await
-            .ok()
-            .flatten();
-        // Of two as alike and as wide the later wins, so one Plex knows before the archive's.
-        best = best.into_iter().chain(candidate).max_by(|one, other| {
-            one.likeness
-                .total_cmp(&other.likeness)
-                .then(one.width.cmp(&other.width))
-        });
+        match sharper(plex, entry, Cover::Known(cover), shown).await {
+            // Of two as alike and as wide the later wins, so one Plex knows before the archive's.
+            Ok(candidate) => {
+                best = best.into_iter().chain(candidate).max_by(|one, other| {
+                    one.likeness
+                        .total_cmp(&other.likeness)
+                        .then(one.width.cmp(&other.width))
+                });
+            }
+            Err(err) => {
+                all_answered = false;
+                // One slow picture of the web looks like a Plex that is away: the next album tells which.
+                if err.holds_for_every_request() {
+                    break;
+                }
+            }
+        }
     }
-    best.map(|candidate| candidate.cover)
+    Measured {
+        best: best.map(|candidate| candidate.cover),
+        all_answered,
+    }
 }
 
-// `None` when `cover` is too narrow to take the place of what is shown, or another picture.
-async fn sharper(
+// `None` when `cover` is too narrow to take the place of what is shown, another
+// picture, or not there.
+async fn sharper<'cover>(
     plex: &PlexClient,
-    cover: Cover,
+    entry: &AlbumEntry,
+    cover: Cover<'cover>,
     shown: &Shown,
-) -> Result<Option<Candidate>, PlexError> {
+) -> Result<Option<Candidate<'cover>>, PlexError> {
+    match measured(plex, cover, shown).await {
+        Err(PlexError::NotFound { .. }) => Ok(None),
+        Err(err) => {
+            log_unanswered(entry, cover, &err);
+            Err(err)
+        }
+        Ok(candidate) => Ok(candidate),
+    }
+}
+
+async fn measured<'cover>(
+    plex: &PlexClient,
+    cover: Cover<'cover>,
+    shown: &Shown,
+) -> Result<Option<Candidate<'cover>>, PlexError> {
     let width = width_of(&plex.picture(cover.picture()).await?);
     let Some(width) = width.filter(|width| is_sharper(*width, shown)) else {
         return Ok(None);
@@ -194,10 +232,11 @@ const fn is_sharper(width: u32, shown: &Shown) -> bool {
     WIDE_ENOUGH <= width && shown.saturating_mul(4) <= width.saturating_mul(3)
 }
 
-fn log_unanswered(entry: &AlbumEntry, err: &PlexError) {
+fn log_unanswered(entry: &AlbumEntry, cover: Cover<'_>, err: &PlexError) {
     tracing::debug!(
         entry = entry.key,
+        cover = %redact::log_excerpt(&cover.origin()),
         error = %redact::log_excerpt(&err.to_string()),
-        "Plex got no cover from the Cover Art Archive; the album is asked about again",
+        "Plex got no answer for a cover it could give an album",
     );
 }

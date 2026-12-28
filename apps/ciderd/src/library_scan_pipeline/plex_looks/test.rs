@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use self::stand_in::{Entry, Picture, Plex};
 use super::AlbumLooks;
 use crate::acquire::test_support::quiet_bus;
-use crate::library_scan_pipeline::{CiderScanPipeline, ScanCollaborators, rejudge};
+use crate::library_scan_pipeline::{CiderScanPipeline, ScanCollaborators, plex_merge, rejudge};
 use crate::shared_parts::SharedParts;
 use crate::stopping::StopSignal;
 
@@ -77,11 +77,15 @@ impl Home {
     }
 
     async fn switch(&self, genres_and_covers: bool) {
+        self.save(None, genres_and_covers).await;
+    }
+
+    async fn save(&self, url: Option<&str>, genres_and_covers: bool) {
         self.storage
             .plex_settings()
             .put(
                 &PlexSettingsUpdate {
-                    url: None,
+                    url: url.map(ToOwned::to_owned),
                     token: None,
                     movies_section: None,
                     series_section: None,
@@ -91,7 +95,7 @@ impl Home {
                 1,
             )
             .await
-            .expect("the switch is saved");
+            .expect("Plex's settings are saved");
     }
 
     // An album of one song, imported at `imported`, which Plex shows as entry `key`.
@@ -242,8 +246,52 @@ impl Home {
 
     // The cover the first entry shows, and whether it is locked.
     fn cover(&self) -> (Option<String>, bool) {
-        let entry = self.plex.entry("101");
+        self.cover_of("101")
+    }
+
+    fn cover_of(&self, key: &str) -> (Option<String>, bool) {
+        let entry = self.plex.entry(key);
         (entry.cover, entry.locked.contains("thumb"))
+    }
+
+    // A pass that cider is stopped in while it waits for Plex to answer `line`.
+    async fn cut_off_at(&self, line: &str, now: i64) {
+        let is_asked = || {
+            self.plex
+                .with(|shown| shown.asked.iter().any(|asked| asked == line))
+        };
+        self.plex
+            .with(|shown| shown.stalls_at = Some(line.to_owned()));
+        tokio::select! {
+            () = self.pass(now) => panic!("the pass ends without an answer to {line}"),
+            () = async {
+                while !is_asked() {
+                    tokio::task::yield_now().await;
+                }
+            } => {}
+        }
+        self.plex.with(|shown| shown.stalls_at = None);
+    }
+
+    // The first album has the songs 2 to `songs` besides, which Plex shows as entry 103.
+    async fn split_off(&self, album_id: i64, songs: u16) {
+        for number in 2..=songs {
+            self.song(album_id, "The Warning", number, LONG_AGO).await;
+        }
+        self.pick(0, &["house"]).await;
+        let other = Entry {
+            files: (2..=songs)
+                .map(|number| format!("The Warning/{number}.flac"))
+                .collect(),
+            ..self.plex.entry("101")
+        };
+        self.plex
+            .with(|shown| shown.entries.insert("103".to_owned(), other));
+    }
+
+    fn entries(&self) -> Vec<String> {
+        self.plex
+            .with(|shown| shown.entries.keys().cloned().collect())
     }
 }
 
@@ -369,6 +417,79 @@ async fn a_field_someone_locked_or_gave_back_to_plex_stays_as_it_is() {
 }
 
 #[tokio::test]
+async fn names_someone_locked_stay_when_cider_picked_the_same_and_picks_others() {
+    for (locked, style) in [(&["genre", "style"][..], "House"), (&["genre"], "Techno")] {
+        let home = Home::new().await;
+        home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+        home.plex.change("101", |entry| {
+            entry.genre = names(&["House"]);
+            entry.style = names(&["House"]);
+            entry.locked.extend(names(locked));
+        });
+        home.pass(NOW).await;
+
+        home.pick(0, &["techno"]).await;
+        home.pass(NOW + HOUR).await;
+
+        let entry = home.plex.entry("101");
+        assert_eq!(
+            [names(&["House"]), names(&[style])],
+            [entry.genre, entry.style],
+            "{locked:?} locked",
+        );
+    }
+}
+
+#[tokio::test]
+async fn genres_whose_record_was_lost_stay_like_someone_s() {
+    let home = Home::new().await;
+    home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+    home.pass(NOW).await;
+    // Another address, and the first one again.
+    home.save(Some("http://other.example:32400"), true).await;
+    home.save(None, true).await;
+    home.pass(NOW + HOUR).await;
+
+    home.pick(0, &["techno"]).await;
+    home.pass(NOW + 2 * HOUR).await;
+
+    let entry = home.plex.entry("101");
+    assert_eq!(
+        [names(&["House"]), names(&["House"])],
+        [entry.genre, entry.style]
+    );
+}
+
+#[tokio::test]
+async fn genres_written_before_cider_is_cut_off_at_the_cover_are_known_for_cider_s() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[]).await;
+    home.cut_off_at("GET /library/metadata/101/posters", NOW)
+        .await;
+    let after_the_cut = home.plex.entry("101").genre;
+
+    home.pick(0, &["techno"]).await;
+    home.pass(NOW + 60).await;
+
+    assert_eq!(
+        [names(&["House"]), names(&["Techno"])],
+        [after_the_cut, home.plex.entry("101").genre],
+    );
+}
+
+#[tokio::test]
+async fn a_look_cut_off_at_the_cover_is_taken_up_again_within_the_hour() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+    home.cut_off_at("GET /library/metadata/101/posters", NOW)
+        .await;
+
+    home.pass(NOW + HOUR).await;
+
+    assert_eq!(chosen(DISCOGS), home.cover());
+}
+
+#[tokio::test]
 async fn an_album_without_genres_keeps_plex_s_own() {
     let home = Home::new().await;
     home.album(0, "The Warning", LONG_AGO, &[]).await;
@@ -426,22 +547,61 @@ async fn an_album_plex_titles_and_credits_otherwise_gets_its_genres_like_any() {
 async fn split_entries_are_joined_before_the_one_left_is_written() {
     let home = Home::new().await;
     let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
-    home.song(album, "The Warning", 2, LONG_AGO).await;
-    home.pick(0, &["house"]).await;
-    let other = Entry {
-        files: names(&["The Warning/2.flac"]),
-        ..home.plex.entry("101")
-    };
-    home.plex
-        .with(|shown| shown.entries.insert("103".to_owned(), other));
+    home.split_off(album, 2).await;
 
     home.pass(NOW).await;
 
-    let left: Vec<String> = home
-        .plex
-        .with(|shown| shown.entries.keys().cloned().collect());
-    assert_eq!(names(&["101"]), left);
+    assert_eq!(names(&["101"]), home.entries());
     assert_eq!(names(&["House"]), home.plex.entry("101").genre);
+}
+
+#[tokio::test]
+async fn a_field_given_back_to_plex_stays_so_when_split_entries_are_joined_into_its_entry() {
+    let home = Home::new().await;
+    let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+    home.pass(NOW).await;
+    home.plex.change("101", |entry| {
+        entry.locked.remove("style");
+        entry.style = names(&["Dance"]);
+    });
+    home.split_off(album, 2).await;
+
+    home.pass(NOW + MONTH).await;
+
+    let entry = home.plex.entry("101");
+    assert_eq!(
+        (names(&["101"]), names(&["Dance"]), false),
+        (home.entries(), entry.style, entry.locked.contains("style")),
+    );
+}
+
+#[tokio::test]
+async fn genres_someone_locked_on_the_smaller_of_two_split_entries_stay() {
+    for looks_are_on in [true, false] {
+        let home = Home::new().await;
+        let album = home.album(0, "The Warning", LONG_AGO, &["house"]).await;
+        home.split_off(album, 3).await;
+        home.plex.change("101", |entry| {
+            entry.genre = names(&["My Own"]);
+            entry.locked = ["genre".to_owned()].into();
+        });
+        home.plex.change("103", |entry| entry.locked.clear());
+
+        if looks_are_on {
+            home.pass(NOW).await;
+        } else {
+            let held = plex_merge::held_albums(&home.storage, &[album])
+                .await
+                .expect("the album reads");
+            home.plex
+                .client()
+                .merge_split_albums(&held, Duration::from_mins(1), "a_test")
+                .await;
+        }
+
+        assert_eq!(names(&["101"]), home.entries(), "looks on: {looks_are_on}");
+        assert_eq!(names(&["My Own"]), home.plex.entry("101").genre);
+    }
 }
 
 #[tokio::test]
@@ -603,6 +763,85 @@ async fn a_wide_or_locked_cover_is_left_and_no_other_is_looked_for() {
 }
 
 #[tokio::test]
+async fn a_cover_given_back_to_plex_stays_plex_s_own_until_plex_makes_a_new_entry() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+    home.pass(NOW).await;
+    let at_first = home.cover();
+    // Unlocked and refreshed, so that Plex shows its own again.
+    home.plex.change("101", |entry| {
+        entry.locked.remove("thumb");
+        entry.cover = Some(SMALL.to_owned());
+    });
+    home.pass(NOW + MONTH).await;
+    let given_back = home.cover();
+    let anew = home.plex.entry("101");
+    home.plex
+        .with(|shown| shown.entries = [("201".to_owned(), anew)].into());
+    home.pass(NOW + 2 * MONTH).await;
+
+    assert_eq!(
+        [chosen(DISCOGS), left_as_it_was(), chosen(DISCOGS)],
+        [at_first, given_back, home.cover_of("201")],
+    );
+}
+
+#[tokio::test]
+async fn a_listed_cover_plex_gets_no_answer_for_is_asked_for_again_within_the_day() {
+    for (status, an_hour_later) in [
+        (500, chosen(DISCOGS)),
+        (401, chosen(DISCOGS)),
+        // No such picture is an answer, so the month begins.
+        (404, left_as_it_was()),
+    ] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+        home.plex
+            .with(|shown| shown.unread.insert(DISCOGS.to_owned(), status));
+
+        home.pass(NOW).await;
+        let at_first = home.cover();
+        home.plex.with(|shown| shown.unread.clear());
+        home.pass(NOW + HOUR).await;
+
+        assert_eq!(
+            (left_as_it_was(), an_hour_later),
+            (at_first, home.cover()),
+            "a {status}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_answer_that_holds_for_every_cover_ends_their_measuring_and_not_the_pass() {
+    const OTHER: &str = "https://covers.example/other.jpg";
+    for (status, asked_for) in [(500, vec![DISCOGS, OTHER]), (401, vec![DISCOGS])] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, same(900)), (OTHER, same(900))])
+            .await;
+        home.album(1, "Coming on Strong", LONG_AGO, &["house"])
+            .await;
+        home.plex.with(|shown| {
+            shown.unread = [DISCOGS, OTHER]
+                .map(|cover| (cover.to_owned(), status))
+                .into();
+        });
+
+        home.pass(NOW).await;
+
+        let listed: Vec<String> = home.plex.with(|shown| {
+            let handed_over = shown.handed_over.iter();
+            handed_over
+                .filter(|cover| [DISCOGS, OTHER].contains(&cover.as_str()))
+                .cloned()
+                .collect()
+        });
+        assert_eq!(asked_for, listed, "a {status}");
+        assert_eq!(names(&["House"]), home.plex.entry("102").genre);
+    }
+}
+
+#[tokio::test]
 async fn a_cover_no_source_beats_by_a_third_stays_and_is_sought_again_in_a_month() {
     let home = Home::new().await;
     home.small_cover(Some(420), &[(DISCOGS, same(559))]).await;
@@ -626,11 +865,11 @@ async fn an_archive_plex_gets_no_answer_from_is_asked_again_within_the_day() {
     home.small_cover(Some(300), &[]).await;
     home.archive_has(same(900));
     home.plex
-        .with(|shown| shown.unreachable.insert(FRONT.to_owned()));
+        .with(|shown| shown.unread.insert(FRONT.to_owned(), 500));
 
     home.pass(NOW).await;
     let at_first = home.cover();
-    home.plex.with(|shown| shown.unreachable.clear());
+    home.plex.with(|shown| shown.unread.clear());
     home.pass(NOW + HOUR).await;
 
     assert_eq!(left_as_it_was(), at_first);

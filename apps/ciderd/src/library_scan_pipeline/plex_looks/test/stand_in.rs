@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
@@ -78,12 +79,15 @@ pub struct Shown {
     pub entries: BTreeMap<String, Entry>,
     /// The pictures it can hand over, by a cover's identity or a web address.
     pub pictures: BTreeMap<String, Picture>,
-    /// The web addresses it gets no answer from.
-    pub unreachable: BTreeSet<String>,
+    /// The status it answers with in place of a picture, by a cover's identity or
+    /// a web address.
+    pub unread: BTreeMap<String, u16>,
     /// Whether an entry's covers are listed from the second ask on alone.
     pub lists_covers_late: bool,
     /// The status it answers a path holding one of these with.
     pub fails: Vec<(String, u16)>,
+    /// The `METHOD path` it leaves unanswered.
+    pub stalls_at: Option<String>,
     /// Each request as `METHOD path`, in the order they came.
     pub asked: Vec<String>,
     /// What each whole picture was asked for by, in the order they came.
@@ -200,6 +204,9 @@ impl Shown {
         if let Some((_, status)) = self.fails.iter().find(|(part, _)| line.contains(part)) {
             return ResponseTemplate::new(*status);
         }
+        if self.stalls_at.as_ref() == Some(&line) {
+            return ResponseTemplate::new(200).set_delay(Duration::from_hours(1));
+        }
         let segments: Vec<&str> = path.trim_start_matches('/').split('/').collect();
         match (request.method.as_str(), segments.as_slice()) {
             ("GET", ["library", "sections"]) => rows(
@@ -222,12 +229,13 @@ impl Shown {
         if !is_small {
             self.handed_over.push(key.clone());
         }
-        let picture = self
-            .pictures
-            .iter()
-            .find(|(identity, _)| picture_key(identity) == key);
-        match picture {
-            _ if self.unreachable.contains(&key) => ResponseTemplate::new(500),
+        let is_asked_for = |identity: &String| picture_key(identity) == key;
+        let mut unread = self.unread.iter();
+        if let Some((_, status)) = unread.find(|(identity, _)| is_asked_for(identity)) {
+            return ResponseTemplate::new(*status);
+        }
+        let mut pictures = self.pictures.iter();
+        match pictures.find(|(identity, _)| is_asked_for(identity)) {
             None => ResponseTemplate::new(404),
             Some((_, picture)) if is_small => {
                 ResponseTemplate::new(200).set_body_bytes(picture.small())
@@ -343,7 +351,7 @@ impl Shown {
             }
             ("POST", ["posters"]) => {
                 let fetched = pair(request, "url")
-                    .filter(|address| !self.unreachable.contains(address))
+                    .filter(|address| !self.unread.contains_key(address))
                     .filter(|address| self.pictures.contains_key(address));
                 entry.choose(fetched, 500)
             }
