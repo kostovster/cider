@@ -40,8 +40,9 @@ const UNIQUE_FILE_ID: &str = "UFID";
 const USER_TEXT: &str = "TXXX";
 const YEAR_OF_V2_3: &str = "TYER";
 const DATE_OF_V2_4: &str = "TDRC";
-// The day and the hour 2.3 keeps beside the year, wrong once the year changes.
-const BESIDE_THE_YEAR: [&str; 2] = ["TDAT", "TIME"];
+// Every frame that says when, whichever version it is of: 2.3 keeps the day and
+// the hour beside the year, wrong once that changes.
+const DATES: [&str; 4] = [YEAR_OF_V2_3, DATE_OF_V2_4, "TDAT", "TIME"];
 const YEAR_DIGITS: usize = 4;
 const LATIN_1: u8 = 0;
 const UTF_16: u8 = 1;
@@ -300,7 +301,7 @@ impl Id3v2 {
                     .iter()
                     .find(|(_id, short)| *short == id.as_bytes())
                     .map_or(id, |(id, _short)| id);
-                is(id) || (BESIDE_THE_YEAR.contains(&id) && is(DATE_OF_V2_4))
+                is(id) || (DATES.contains(&id) && is(DATE_OF_V2_4))
             }
         }
     }
@@ -495,10 +496,7 @@ impl Id3v2 {
         let is = |key: &'static str| self.version.id(key).is_some_and(|id| frame.id == id);
         match field {
             Field::Recording => is(UNIQUE_FILE_ID) && self.recording(frame).is_some(),
-            Field::Date => [YEAR_OF_V2_3, DATE_OF_V2_4]
-                .into_iter()
-                .chain(BESIDE_THE_YEAR)
-                .any(is),
+            Field::Date => DATES.into_iter().any(is),
             Field::Frame(id) => frame.id == id,
             Field::UserText(description) => {
                 is(USER_TEXT)

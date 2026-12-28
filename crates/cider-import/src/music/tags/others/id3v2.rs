@@ -8,7 +8,7 @@ use std::ops::Range;
 use crate::music::octets::{
     big_endian, from_synchsafe, length, read_at_blocking, zeros_end_blocking,
 };
-use crate::music::payload::{self, Id3v2Place};
+use crate::music::payload::{self, ID3V2_FOOTER_FLAG, Id3v2Place};
 use crate::music::tags::RetagError;
 use crate::music::tags::id3v2::{Id3v2, Role};
 
@@ -61,7 +61,12 @@ pub(super) fn parts_blocking(
     let mut read = TagsRead {
         parts: Vec::new(),
         has_tag: !tags.is_empty(),
-        is_read_otherwise: false,
+        // It passes over the first tag's footer alone, and any other hides from
+        // it the tag behind.
+        is_read_otherwise: tags
+            .iter()
+            .skip(1)
+            .any(|tag| tag.flags & ID3V2_FOOTER_FLAG != 0),
     };
     let mut undone = MAX_UNDONE_BYTES;
     for tag in &tags {
@@ -108,6 +113,8 @@ fn tag_blocking(
     parts: &mut Vec<Part>,
 ) -> Result<bool, RetagError> {
     let whole = tag.flags & UNSYNCHRONISED != 0;
+    // It takes what an extended header holds past its flags for the padding.
+    let is_extended = tag.flags & EXTENDED != 0;
     if whole && tag.version < 4 {
         *undone = undone.checked_sub(length(&tag.body)).ok_or(UNREAD)?;
         let stands =
@@ -126,7 +133,7 @@ fn tag_blocking(
                     parts,
                     |source, at| read_at_blocking(source, at.start, length(at)).map(Bytes::Held),
                 )?;
-                return Ok(false);
+                return Ok(is_extended);
             }
         }
     }
@@ -137,7 +144,7 @@ fn tag_blocking(
     foreign_blocking(file, tag, reading.frames, keys, parts, |_file, at| {
         Ok(Bytes::At(at.clone()))
     })?;
-    Ok(whole || is_plain)
+    Ok(whole || is_plain || is_extended)
 }
 
 fn foreign_blocking<S, F>(

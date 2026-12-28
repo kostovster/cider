@@ -137,6 +137,29 @@ fn a_date_goes_into_an_older_version_s_year_with_four_digits() {
 }
 
 #[test]
+fn a_year_an_older_version_s_frame_says_goes_with_the_date_written() {
+    let wanted = TitleTags {
+        year: Some(2003),
+        ..album_only()
+    };
+    let expected = Tag::new(4)
+        .frame("TDRC", b"\x032003")
+        .frame("TALB", b"\x03The Six Million Names Of God")
+        .frame("TPE2", b"\x03Blu Mar Ten");
+
+    for years in [&[b"\x001999"][..], &[b"\x002003", b"\x002003"]] {
+        let song = tagged(&[years
+            .iter()
+            .fold(Tag::new(4), |tag, year| tag.frame("TYER", *year))
+            .padding(300)]);
+
+        let written = names(&song, &wanted);
+
+        assert_eq!(tagged(&[expected.clone().filling(&song)]), written);
+    }
+}
+
+#[test]
 fn a_tag_unsynchronised_as_a_whole_is_undone_and_its_extended_header_goes() {
     let extended = b"\0\0\0\x06\0\0\0\0\0\0";
     let plain = Tag::new(3).frame("APIC", PICTURE).padding(400);
@@ -323,6 +346,45 @@ fn a_reader_that_stops_at_a_frame_it_cannot_read_has_the_names_by_then() {
     assert!(
         named(&song, FileType::Mpeg, &title_tags()).is_ok_and(|written| written.is_some()),
         "the names read back through the other reader too",
+    );
+}
+
+#[test]
+fn a_tag_the_other_reader_does_not_see_takes_the_names_as_well() {
+    let id = |id: &[u8]| [b"http://other.example\0", id].concat();
+    let extended = Tag {
+        flags: 0x40,
+        ..Tag::new(3)
+            .raw(b"\0\0\0\x06\0\0\0\0\0\0")
+            .frame("UFID", &id(b"0"))
+    };
+    let closed = Tag {
+        flags: 0x10,
+        ..Tag::new(4)
+    };
+    let footer = b"3DI\x04\0\x10\0\0\0\0".to_vec();
+    let songs = [
+        vec![
+            Tag::new(4).frame("UFID", &id(b"A")).bytes(),
+            extended.bytes(),
+        ],
+        vec![
+            Tag::new(4).bytes(),
+            closed.frame("UFID", &id(b"A")).bytes(),
+            footer,
+            Tag::new(4).frame("UFID", &id(b"0")).bytes(),
+        ],
+    ];
+
+    let written = songs.map(|tags| {
+        let song = [tags.concat(), media_files::bare_mp3()].concat();
+        named(&song, FileType::Mpeg, &album_only()).map(|written| written.is_some())
+    });
+
+    assert_eq!(
+        [Ok(true), Ok(true)],
+        written,
+        "it reads nothing behind a 2.3 extended header, nor behind a second tag's footer",
     );
 }
 
