@@ -6,6 +6,9 @@ const LOSSLESS_SIDE_BITS: u32 = 14;
 
 // Points a grey copy keeps each way, whatever the proportions of its picture.
 const GREY_SIDE: u8 = 16;
+const COLOURS: usize = 3;
+// What red, green and blue each add to how light a pixel looks, in thousandths.
+const LIGHTNESS: [u32; COLOURS] = [299, 587, 114];
 
 /// The size of a picture in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,16 +47,16 @@ impl GreyCopy {
         let (width, height) = extent.split_once(' ')?;
         let width = usize::from(width.parse::<u8>().ok()?);
         let height = usize::from(height.parse::<u8>().ok()?);
-        let pixels = pixels.get(..width * height * 3)?;
+        let pixels = pixels.get(..width * height * COLOURS)?;
         let side = usize::from(GREY_SIDE);
         let greys = (0..side * side)
             .map(|point| {
                 let (row, column) = (point / side, point % side);
                 let pixel = row * height / side * width + column * width / side;
-                array(pixels, pixel * 3).map(|[red, green, blue]| {
-                    // What each colour adds to how light a pixel looks, in thousandths.
-                    f64::from(u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114)
-                })
+                let colours: [u8; COLOURS] = array(pixels, pixel * COLOURS)?;
+                let weighed = colours.into_iter().zip(LIGHTNESS);
+                let grey: u32 = weighed.map(|(colour, part)| u32::from(colour) * part).sum();
+                Some(f64::from(grey))
             })
             .collect::<Option<Vec<f64>>>()?;
         let mean = greys.iter().sum::<f64>() / f64::from(u16::from(GREY_SIDE).pow(2));

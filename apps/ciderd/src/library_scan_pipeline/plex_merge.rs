@@ -17,7 +17,7 @@ const ASKED_AFTER: [SignedDuration; 5] = [
     SignedDuration::from_hours(7 * 24),
 ];
 
-// No pass is on record, so a start cannot tell which times the one before it took. An hour covers a restart and the review pass it cut short; asking about an album twice costs two requests, and an earlier time that no pass took stays lost.
+// No pass is on record, so a start cannot tell which times the one before it took. An hour covers a restart and the review pass it cut short; asking about an album twice costs Plex a few requests, and an earlier time that no pass took stays lost.
 const START_REACH: SignedDuration = SignedDuration::from_hours(1);
 
 const ONE_SECOND: SignedDuration = SignedDuration::from_secs(1);
