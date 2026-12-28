@@ -15,6 +15,8 @@ use super::test::{RELEASE_GROUP, mbid, song_tags, title_tags};
 use super::{SongTags, TitleTags};
 
 mod id3v2;
+mod mp4;
+mod vorbis;
 
 const CASES: u32 = 192;
 const RECORDING: &str = "bbbbbbbb-0000-4000-8000-000000000002";
@@ -111,8 +113,15 @@ fn named(song: &[u8], name: &str) -> Result<Vec<u8>, TestCaseError> {
 
 #[test]
 fn a_layout_the_laws_leave_out_is_refused_and_stays_as_it_was() {
+    let [wide, open] = mp4::left_out();
     let [before, after] = id3v2::left_out();
-    let songs = [("song.mp3", before), ("song.mp3", after)];
+    let songs = [
+        ("song.flac", vorbis::left_out()),
+        ("song.m4a", wide),
+        ("song.m4a", open),
+        ("song.mp3", before),
+        ("song.mp3", after),
+    ];
 
     let refused = songs.map(|(name, song)| {
         let dir = TempDir::new().expect("tempdir");
@@ -125,9 +134,16 @@ fn a_layout_the_laws_leave_out_is_refused_and_stays_as_it_was() {
             .map(|(_song, why)| why.to_owned())
     });
 
+    let unread = Some("the file could not be read as audio");
     let two_ways = Some("the file's tag cannot be written: ID3v2 frames that read two ways");
     assert_eq!(
-        [two_ways, two_ways],
+        [
+            unread,
+            unread,
+            Some("the file's tag cannot be written: an MP4 without a movie"),
+            two_ways,
+            two_ways,
+        ],
         refused.each_ref().map(Option::as_deref),
     );
 }
@@ -142,8 +158,24 @@ proptest! {
     }
 
     #[test]
+    fn a_flac_keeps_every_other_block_and_entry_and_its_sound(song in vorbis::song()) {
+        let written = named(&song.bytes(), "song.flac")?;
+        song.is_kept_in(&written)?;
+    }
+
+    #[test]
+    fn an_mp4_keeps_every_other_atom_and_its_chunks(song in mp4::song()) {
+        let written = named(&song.bytes(), "song.m4a")?;
+        song.is_kept_in(&written)?;
+    }
+
+    #[test]
     fn a_broken_song_stays_as_it_was_or_takes_the_names_for_good(
-        (name, song) in id3v2::song().prop_map(|song| ("song.mp3", song.bytes())),
+        (name, song) in prop_oneof![
+            id3v2::song().prop_map(|song| ("song.mp3", song.bytes())),
+            vorbis::song().prop_map(|song| ("song.flac", song.bytes())),
+            mp4::song().prop_map(|song| ("song.m4a", song.bytes())),
+        ],
         breaks in proptest::collection::vec((any::<Index>(), any::<u8>()), 0..4),
         cut in proptest::option::weighted(0.3, any::<Index>()),
     ) {
