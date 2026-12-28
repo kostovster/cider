@@ -1,4 +1,4 @@
-use proptest::prelude::{any, prop_assert_eq, proptest};
+use proptest::prelude::{any, prop_assert, prop_assert_eq, proptest};
 
 use super::{
     FileTitle, MAX_DECORATIONS, MAX_TITLE_BYTES, SlotTitle, capped,
@@ -12,6 +12,12 @@ proptest! {
     fn fold_to_base_letters_is_idempotent(text in any::<String>()) {
         let folded = fold_to_base_letters(&text);
         prop_assert_eq!(fold_to_base_letters(&folded), folded);
+    }
+
+    #[test]
+    fn a_title_names_no_guest_beyond_itself(song in ".{0,40}", guests in ".{0,40}") {
+        let title = format!("{song} (feat. {guests})");
+        prop_assert!(!names_a_guest_beyond(&title, &title));
     }
 }
 
@@ -53,6 +59,34 @@ fn a_title_names_a_guest_beyond_its_slot_only_as_the_title_rules_read_one() {
             false,
         ),
         ("The Pit", "The Pit (feat. Method Man)", false),
+        (
+            "The Pit (feat. Method Man & Redman)",
+            "The Pit (feat. Method Man)",
+            true,
+        ),
+        (
+            "The Pit (feat. Method Man)",
+            "The Pit (feat. Method Man & Redman)",
+            false,
+        ),
+        ("Wu (feat. GZA)", "Wu (feat. RZA)", true),
+        ("Song (feat. 椎名林檎)", "Song (feat. 東京事変)", true),
+        ("Love (feat. Love)", "Love", true),
+        (
+            "Runnin' feat. Dame and Wallace Rice",
+            "Runnin' (feat. Damé & Wallace Rice)",
+            false,
+        ),
+        (
+            "The Pit (feat. Method Man)",
+            "The Pit ft. Method Man",
+            false,
+        ),
+        (
+            "Song (con Eli Wewentxu)",
+            "Song (feat. Eli Wewentxu)",
+            false,
+        ),
         ("The Pit ", "The Pit", false),
         ("Live in Ft. Worth", "Live in Worth", false),
         ("Song (con orchestra)", "Song", false),

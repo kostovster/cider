@@ -379,6 +379,22 @@ async fn a_song_whose_title_names_a_guest_keeps_it_and_takes_every_other_name() 
 }
 
 #[tokio::test]
+async fn a_song_whose_title_names_another_guest_than_its_track_s_keeps_it() {
+    let own = ["The Pit (feat. Method Man & Redman)", "Wu (feat. GZA)"];
+    let library = Library::new(&["The Pit (feat. Method Man)", "Wu (feat. RZA)"]).await;
+    for (index, title) in own.iter().enumerate() {
+        library.song(index, title).await;
+    }
+
+    library.outcomes().await;
+
+    assert_eq!(
+        own.map(str::to_owned),
+        [0, 1].map(|index| names(&library.path(index)).1),
+    );
+}
+
+#[tokio::test]
 async fn a_song_is_found_to_name_another_once_the_other_s_title_says_so() {
     let library = Library::new(&["Airbag", "Lucky"]).await;
     library.song(0, "Lucky (Live)").await;
