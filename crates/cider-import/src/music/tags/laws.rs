@@ -114,13 +114,14 @@ fn named(song: &[u8], name: &str) -> Result<Vec<u8>, TestCaseError> {
 #[test]
 fn a_layout_the_laws_leave_out_is_refused_and_stays_as_it_was() {
     let [wide, open] = mp4::left_out();
-    let [before, after] = id3v2::left_out();
+    let [before, after, marked] = id3v2::left_out();
     let songs = [
         ("song.flac", vorbis::left_out()),
         ("song.m4a", wide),
         ("song.m4a", open),
         ("song.mp3", before),
         ("song.mp3", after),
+        ("song.mp3", marked),
     ];
 
     let refused = songs.map(|(name, song)| {
@@ -143,6 +144,10 @@ fn a_layout_the_laws_leave_out_is_refused_and_stays_as_it_was() {
             Some("the file's tag cannot be written: an MP4 without a movie"),
             two_ways,
             two_ways,
+            Some(
+                "the file's tag cannot be written: an ID3v2 tag that may or may not be \
+                 unsynchronised"
+            ),
         ],
         refused.each_ref().map(Option::as_deref),
     );

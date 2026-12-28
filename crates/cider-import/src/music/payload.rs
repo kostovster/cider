@@ -176,12 +176,10 @@ fn last_tag_blocking(file: &mut File) -> io::Result<Option<Id3v2Place>> {
 // The copy's audio must be the source's byte for byte, and read as long.
 pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagError> {
     let file_type = retaggable_type_blocking(source)?;
-    // The copy is read as a player reads it, its tags included, unless one of
-    // them is refused.
+    // The copy is read as a player reads it, the tags before its sound
+    // included, unless one of them is refused.
     let length_of_copy = || {
-        Probe::open(copy)
-            .and_then(|probe| probe.set_file_type(file_type).read())
-            .map(|tagged| tagged.properties().duration())
+        length_from_blocking(copy, file_type, 0, ParseOptions::new())
             .or_else(|_err| sound_length_blocking(copy, file_type))
     };
     let same = same_audio_blocking(file_type, source, copy).map_err(RetagError::Check)?
@@ -197,11 +195,28 @@ pub fn verify_audio_blocking(source: &Path, copy: &Path) -> Result<(), RetagErro
 // How long the sound is, read from behind the ID3v2 tags: a reader can lose its
 // way in one it refuses or passes over, and then finds the sound elsewhere.
 fn sound_length_blocking(path: &Path, file_type: FileType) -> Result<Duration, LoftyError> {
+    let sound = last_tag_blocking(&mut File::open(path)?)?.map_or(0, |tag| tag.whole.end);
+    let options = ParseOptions::new().read_tags(false);
+    length_from_blocking(path, file_type, sound, options)
+}
+
+// The length a reader finds from `start` on. It is not shown the tags behind an
+// MP3's sound: passing over an APE tag, it ends the sound that much too early.
+fn length_from_blocking(
+    path: &Path,
+    file_type: FileType,
+    start: u64,
+    options: ParseOptions,
+) -> Result<Duration, LoftyError> {
     let mut file = File::open(path)?;
-    let sound = last_tag_blocking(&mut file)?.map_or(0, |tag| tag.whole.end);
-    file.seek(SeekFrom::Start(sound))?;
-    Probe::with_file_type(BufReader::new(file), file_type)
-        .options(ParseOptions::new().read_tags(false))
+    let end = file.metadata()?.len();
+    let stop = match file_type {
+        FileType::Mpeg => mpeg_trailer_start_blocking(&mut file, end)?.unwrap_or(end),
+        _ => end,
+    };
+    let shown = span_reader_blocking(&mut file, &(start..stop.max(start)))?;
+    Probe::with_file_type(BufReader::new(shown), file_type)
+        .options(options)
         .read()
         .map(|tagged| tagged.properties().duration())
 }
@@ -683,6 +698,32 @@ mod test {
                 Err(RetagError::AudioChanged)
             ),
             "one flipped audio byte is caught",
+        );
+    }
+
+    #[test]
+    fn an_mp3_holds_its_own_sound_whatever_stands_behind_it() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = dir.path().join("01.mp3");
+        let older = [b"TAG".as_slice(), &[b' '; 125]].concat();
+        let longer_than_a_frame = audio_fixtures::ape_tag(1500);
+
+        let verdicts = [
+            Vec::new(),
+            older.clone(),
+            longer_than_a_frame.clone(),
+            [longer_than_a_frame, older].concat(),
+        ]
+        .map(|behind| {
+            let song = [media_files::bare_mp3().repeat(4), behind].concat();
+            std::fs::write(&path, song).expect("mp3");
+            verify_audio_blocking(&path, &path).map_err(|err| err.to_string())
+        });
+
+        assert_eq!(
+            [const { Ok::<(), String>(()) }; 4],
+            verdicts,
+            "with nothing, an ID3v1 tag, an APE tag and both behind the sound",
         );
     }
 

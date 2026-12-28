@@ -75,7 +75,7 @@ pub(super) fn verify_blocking(
             let held = vorbis::parts_blocking(&mut song, &keys)?;
             let kept = vorbis::parts_blocking(&mut written, &keys).map_err(of_the_copy)?;
             same_blocking(&held, (&mut song, source), &kept, (&mut written, copy))?
-                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Comments(&keys))
+                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Comments(&keys))?
         }
         FileType::Mpeg => {
             let keys = head::own_keys::<super::id3v2::Id3v2>(wanted);
@@ -92,14 +92,14 @@ pub(super) fn verify_blocking(
                 &kept.parts,
                 (&mut written, copy),
             )? && (held.is_read_otherwise
-                || lofty_view::keeps_blocking(source, copy, lofty_view::Of::Id3v2(&keys)))
+                || lofty_view::keeps_blocking(source, copy, lofty_view::Of::Id3v2(&keys))?)
         }
         FileType::Mp4 => {
             let keys = head::own_keys::<Fields>(wanted);
             let held = mp4::parts_blocking(&mut song, &keys)?;
             let kept = mp4::parts_blocking(&mut written, &keys).map_err(of_the_copy)?;
             same_blocking(&held, (&mut song, source), &kept, (&mut written, copy))?
-                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Ilst(&keys))
+                && lofty_view::keeps_blocking(source, copy, lofty_view::Of::Ilst(&keys))?
         }
         _ => return Err(RetagError::Unsupported),
     };

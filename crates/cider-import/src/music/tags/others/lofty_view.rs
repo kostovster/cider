@@ -1,5 +1,6 @@
 //! What the reader the import uses sees in a song beside cider's names.
 
+use std::error::Error as _;
 use std::fmt::{self, Debug, Write as _};
 use std::fs::File;
 use std::path::Path;
@@ -15,6 +16,7 @@ use lofty::ogg::OggPictureStorage as _;
 use lofty::picture::Picture;
 use sha2::{Digest as _, Sha256};
 
+use crate::music::tags::RetagError;
 use crate::music::tags::id3v2::Id3v2;
 
 // The tag of a song's format, without the fields of these keys.
@@ -39,19 +41,25 @@ impl fmt::Write for Digested {
 }
 
 // `true` when every field of `source` is one of `copy`'s; a song the reader
-// refuses has none to compare.
-pub(super) fn keeps_blocking(source: &Path, copy: &Path, of: Of<'_>) -> bool {
-    match (fields_blocking(source, of), fields_blocking(copy, of)) {
-        (Err(err), _) => {
-            tracing::debug!(path = %source.display(), error = %err, "the tag reader refuses the song; what it holds beside its names is compared by its bytes alone");
-            true
+// refuses has none to compare. A failure of the moment, of either, is an error.
+pub(super) fn keeps_blocking(source: &Path, copy: &Path, of: Of<'_>) -> Result<bool, RetagError> {
+    let read = |path| fields_blocking(path, of).map_err(RetagError::Audio);
+    let held = match read(source) {
+        Err(err) if err.is_of_the_file() => {
+            tracing::debug!(path = %source.display(), error = %err, cause = ?err.source().map(ToString::to_string), "the tag reader refuses the song; what it holds beside its names is compared by its bytes alone");
+            return Ok(true);
         }
-        (Ok(_held), Err(_err)) => false,
-        (Ok(held), Ok(mut kept)) => held.into_iter().all(|field| {
-            kept.iter()
-                .position(|kept| *kept == field)
-                .map(|at| kept.swap_remove(at))
-                .is_some()
+        held => held?,
+    };
+    match read(copy) {
+        Err(err) if err.is_of_the_file() => Ok(false),
+        kept => kept.map(|mut kept| {
+            held.into_iter().all(|field| {
+                kept.iter()
+                    .position(|kept| *kept == field)
+                    .map(|at| kept.swap_remove(at))
+                    .is_some()
+            })
         }),
     }
 }

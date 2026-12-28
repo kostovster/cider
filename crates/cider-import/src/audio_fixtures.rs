@@ -48,6 +48,29 @@ pub fn flac_with_extras(dir: &TempDir) -> PathBuf {
     path
 }
 
+// An APE tag that holds one comment of so many letters.
+pub fn ape_tag(letters: u32) -> Vec<u8> {
+    let item = [
+        &letters.to_le_bytes()[..],
+        &0_u32.to_le_bytes(),
+        b"Comment\0",
+        &vec![b'x'; usize::try_from(letters).expect("length")],
+    ]
+    .concat();
+    let end = |flags: u32| {
+        [
+            b"APETAGEX".as_slice(),
+            &2000_u32.to_le_bytes(),
+            &u32::try_from(item.len() + 32).expect("size").to_le_bytes(),
+            &1_u32.to_le_bytes(),
+            &flags.to_le_bytes(),
+            &[0; 8],
+        ]
+        .concat()
+    };
+    [end(0xA000_0000), item.clone(), end(0x8000_0000)].concat()
+}
+
 pub fn atom(kind: &[u8], body: &[u8]) -> Vec<u8> {
     let mut atom = u32::try_from(body.len() + 8)
         .expect("size")

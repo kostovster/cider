@@ -4,6 +4,8 @@ use cider_test_support::media_files;
 use proptest::prelude::*;
 use proptest::sample::select;
 
+use crate::audio_fixtures;
+
 use super::{OTHER_ID, bytes};
 
 const UNSYNCHRONISED: u8 = 0x80;
@@ -47,25 +49,14 @@ struct Frame {
 
 pub(super) fn song() -> impl Strategy<Value = Song> {
     let older = [b"TAG".to_vec(), vec![b' '; 125]].concat();
-    let ape = {
-        let of = |flags: u32| {
-            [
-                b"APETAGEX".as_slice(),
-                &2000_u32.to_le_bytes(),
-                &32_u32.to_le_bytes(),
-                &0_u32.to_le_bytes(),
-                &flags.to_le_bytes(),
-                &[0; 8],
-            ]
-            .concat()
-        };
-        [of(0xA000_0000), of(0x8000_0000)].concat()
-    };
+    // Shorter than a frame of the sound, and longer.
+    let [short, long] = [40, 1500].map(audio_fixtures::ape_tag);
     let behind = select(vec![
         Vec::new(),
         older.clone(),
-        ape.clone(),
-        [ape, older].concat(),
+        short,
+        long.clone(),
+        [long, older].concat(),
     ]);
     (proptest::collection::vec(tag(), 1..=3), behind)
         .prop_map(|(tags, behind)| Song { tags, behind })
@@ -128,23 +119,31 @@ fn tag() -> impl Strategy<Value = Tag> {
 }
 
 // By plain sizes one frame, by synchsafe ones two: before the names are written,
-// and only once they take the place of the album's title.
-pub(super) fn left_out() -> [Vec<u8>; 2] {
-    let frame = |id, len| Frame {
+// and only once they take the place of the album's title. Then one frame that
+// ends in zeros behind a byte of ones, which reads to an end undone and as it
+// stands.
+pub(super) fn left_out() -> [Vec<u8>; 3] {
+    let frame = |id, body| Frame {
         id,
         flags: [0; 2],
-        body: vec![b'x'; len],
+        body,
         is_own: id == "TALB",
     };
+    let of = |id, len| frame(id, vec![b'x'; len]);
     [
-        vec![frame("PRIV", 128), frame("XYZ1", 118)],
-        vec![frame("PRIV", 128), frame("TALB", 30), frame("XYZ1", 118)],
+        (4, Mark::None, vec![of("PRIV", 128), of("XYZ1", 118)]),
+        (
+            4,
+            Mark::None,
+            vec![of("PRIV", 128), of("TALB", 30), of("XYZ1", 118)],
+        ),
+        (3, Mark::True, vec![frame("PRIV", b"x\xFF\0x\0\0".to_vec())]),
     ]
-    .map(|frames| {
+    .map(|(version, mark, frames)| {
         let tag = Tag {
-            version: 4,
+            version,
             is_plain: false,
-            mark: Mark::None,
+            mark,
             is_extended: false,
             padding: Some(0),
             frames,
@@ -341,15 +340,24 @@ impl Tag {
     }
 
     // By plain sizes the frames end where the tag does and by synchsafe ones
-    // too, before the names are written or after, yet they are not the same.
+    // too, before the names are written or after, yet they are not the same. In
+    // an older version they end so undone and as they stand.
     fn reads_two_ways(&self) -> bool {
-        self.version == 4
-            && [self.padded_frames(), self.others()].iter().any(|frames| {
-                let [plain, synchsafe] = [8, 7].map(|bits| ends(frames, bits));
+        if self.version == 4 {
+            return [self.padded_frames(), self.others()].iter().any(|frames| {
+                let [plain, synchsafe] = [8, 7].map(|bits| ends(self.version, frames, bits));
                 synchsafe.zip(plain).is_some_and(|(synchsafe, plain)| {
                     synchsafe != plain && plain.last() <= synchsafe.last()
                 })
-            })
+            });
+        }
+        let frames = self.padded_frames();
+        let stored = unsynchronised(&frames);
+        let upto = |bytes: &[u8]| {
+            ends(self.version, bytes, 8)
+                .map(|ends| bytes[..ends.last().copied().unwrap_or_default()].to_vec())
+        };
+        self.mark == Mark::True && upto(&stored).is_some_and(|stands| upto(&frames) != Some(stands))
     }
 
     // The frame as the song has it, or as it is once the names are written.
@@ -372,17 +380,19 @@ impl Tag {
     }
 }
 
-// Where each 2.4 frame ends when so many bits of a size's bytes count; `None`
-// when something else than zeros is left.
-fn ends(frames: &[u8], bits: u32) -> Option<Vec<usize>> {
+// Where each frame ends when so many bits of a size's bytes count; `None` when
+// something else than zeros is left.
+fn ends(version: u8, frames: &[u8], bits: u32) -> Option<Vec<usize>> {
+    let (id_bytes, size_bytes, header_bytes) = if version == 2 { (3, 3, 6) } else { (4, 4, 10) };
     let mut ends = Vec::new();
     let mut at = 0;
     while frames[at..].iter().any(|byte| *byte != 0) {
-        let (header, body) = frames[at..].split_at_checked(10)?;
-        let is_named = header[..4]
+        let (header, body) = frames[at..].split_at_checked(header_bytes)?;
+        let (id, behind) = header.split_at(id_bytes);
+        let is_named = id
             .iter()
             .all(|letter| letter.is_ascii_uppercase() || letter.is_ascii_digit());
-        let size = header[4..8].iter().try_fold(0, |size, byte| {
+        let size = behind[..size_bytes].iter().try_fold(0, |size, byte| {
             (u32::from(*byte) >> bits == 0).then_some((size << bits) | usize::from(*byte))
         });
         let size = size.filter(|size| is_named && *size <= body.len())?;

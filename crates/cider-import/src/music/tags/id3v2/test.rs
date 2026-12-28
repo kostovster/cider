@@ -549,6 +549,59 @@ fn a_tag_whose_walk_does_not_end_is_refused() {
 }
 
 #[test]
+fn a_mark_that_may_be_true_or_false_is_refused() {
+    let picture = [PICTURE, b"\xFF\xE0\0\x10JFIF \xFF\0 scan \xFF\0\xFF\xD9"].concat();
+    let stored = unsynchronised(&picture);
+    // No byte of it shows that a mark over it is not true.
+    let quiet = [PICTURE, b"\xFF\xDB\0\x04 scan \xFF\0\xFF\xD9"].concat();
+    let songs = [
+        // Unsynchronised frame by frame: each size is of the bytes as stored.
+        Tag::new(2).frame("PIC", &stored).frame("TCO", b"\0Drum"),
+        Tag::new(3).frame("APIC", &stored).frame("TCON", b"\0Drum"),
+        // Undone, the last frame takes the bytes it lacks from the padding.
+        Tag::new(3).frame("APIC", &quiet).padding(300),
+        Tag::new(3).frame("APIC", &quiet).frame("TCON", b"\0Drum"),
+    ];
+
+    let refused = songs.map(|tag| {
+        let song = tagged(&[Tag { flags: 0x80, ..tag }]);
+        named(&song, FileType::Mpeg, &title_tags())
+            .map(|written| written.is_some())
+            .expect_err("cider does not write it")
+    });
+
+    assert_eq!(
+        [const { "the file's tag cannot be written: an ID3v2 tag that may or may not be unsynchronised" };
+            4],
+        refused.each_ref().map(String::as_str),
+    );
+}
+
+#[test]
+fn a_mark_that_is_true_is_undone_also_where_a_frame_ends_in_ones_before_the_padding() {
+    let ends_in_ones: (&str, &[u8]) = ("PRIV", b"owner\0 ends in \xFF");
+    for frames in [vec![("APIC", PICTURE), ends_in_ones], vec![ends_in_ones]] {
+        let holding = |tag| {
+            frames
+                .iter()
+                .fold(tag, |tag: Tag, (id, body)| tag.frame(id, body))
+        };
+        let song = tagged(&[Tag {
+            flags: 0x80,
+            body: unsynchronised(&holding(Tag::new(3)).padding(300).body),
+            ..Tag::new(3)
+        }]);
+
+        let written = names(&song, &album_only());
+
+        let named = Tag::new(3)
+            .frame("TALB", b"\0The Six Million Names Of God")
+            .frame("TPE2", b"\0Blu Mar Ten");
+        assert_eq!(tagged(&[holding(named).filling(&song)]), written);
+    }
+}
+
+#[test]
 fn what_an_mp3_makes_cider_hold_is_bounded() {
     const LARGE: u32 = 40 * 1024 * 1024;
     let tag = |flags: u8, version: u8, body: &[u8], hole: u32| {
@@ -691,6 +744,17 @@ impl Tag {
         ]
         .concat()
     }
+}
+
+fn unsynchronised(bytes: &[u8]) -> Vec<u8> {
+    let mut stored = Vec::new();
+    for (at, byte) in bytes.iter().enumerate() {
+        stored.push(*byte);
+        if *byte == 0xFF && matches!(bytes.get(at + 1), None | Some(0 | 0xE0..)) {
+            stored.push(0);
+        }
+    }
+    stored
 }
 
 fn synchsafe(len: u32) -> [u8; 4] {

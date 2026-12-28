@@ -15,7 +15,7 @@ use crate::music::tags::test::title_tags;
 use crate::music::tags::vorbis::Comments;
 
 use super::lofty_view::{self, Of};
-use super::verify_blocking;
+use super::{RetagError, verify_blocking};
 
 const KEPT: &[u8] = b"ripped from the CD";
 
@@ -106,8 +106,72 @@ fn the_other_reader_sees_a_value_that_changed() {
             (b"Kaili".as_slice(), b"Other".as_slice()),
             (KEPT, b"ripped from the cD"),
         ]
-        .map(|(held, other)| lofty_view::keeps_blocking(&song, &with(&song, held, other), of))
+        .map(|(held, other)| {
+            lofty_view::keeps_blocking(&song, &with(&song, held, other), of)
+                .expect("both songs read")
+        })
     });
 
     assert_eq!([[true, false]; 3], kept);
+}
+
+#[test]
+fn a_song_or_a_copy_that_is_gone_says_nothing_of_the_song() {
+    let dir = TempDir::new().expect("tempdir");
+    let [(song, _type), ..] = songs(&dir);
+    let gone = dir.path().join("gone.flac");
+
+    let judged = [(&gone, &song), (&song, &gone)].map(|(source, copy)| {
+        lofty_view::keeps_blocking(source, copy, Of::Comments(&[]))
+            .map_err(|err| err.is_of_the_file())
+    });
+
+    assert_eq!(
+        [Err(false), Err(false)],
+        judged,
+        "the song, then its copy, is gone: no fault of its own that another try would meet again",
+    );
+}
+
+#[test]
+fn a_mark_that_may_be_true_or_false_leaves_nothing_to_compare() {
+    let dir = TempDir::new().expect("tempdir");
+    let song = dir.path().join("01.mp3");
+    let frame = |id: &[u8], body: &[u8]| {
+        let len = u32::try_from(body.len()).expect("length").to_be_bytes();
+        [id, &len, &[0; 2], body].concat()
+    };
+    let bodies = [
+        // Each size is of the bytes as stored.
+        [
+            frame(b"APIC", b"\0image/jpeg\0\x03\0\xFF\xD8\xFF\0\xE0 a cover"),
+            frame(b"TCON", b"\0Drum"),
+        ]
+        .concat(),
+        // Undone, the frame takes the byte it lacks from the padding.
+        [
+            frame(b"APIC", b"\0image/jpeg\0\x03\0\xFF\xD8 \xFF\0 a cover"),
+            vec![0; 60],
+        ]
+        .concat(),
+    ];
+
+    let judged = bodies.map(|body| {
+        let len = u8::try_from(body.len()).expect("a short tag");
+        let bytes = [
+            &[b'I', b'D', b'3', 3, 0, 0x80, 0, 0, 0, len][..],
+            &body,
+            &media_files::bare_mp3(),
+        ]
+        .concat();
+        std::fs::write(&song, bytes).expect("the song is written");
+        verify_blocking(&song, &song, FileType::Mpeg, &title_tags())
+    });
+
+    assert!(
+        judged
+            .iter()
+            .all(|judged| matches!(judged, Err(RetagError::Layout(_)))),
+        "{judged:?}",
+    );
 }

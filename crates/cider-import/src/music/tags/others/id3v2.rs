@@ -50,6 +50,14 @@ struct Reading {
     is_plain: bool,
 }
 
+impl Reading {
+    // The bytes of `body`, which it was read from, up to its last frame's end.
+    fn held<'body>(&self, body: &'body [u8]) -> Option<&'body [u8]> {
+        let end = self.frames.last().map_or(0, |frame| frame.body.end);
+        body.get(..usize::try_from(end).ok()?)
+    }
+}
+
 pub(super) fn parts_blocking(
     file: &mut File,
     keys: &[&'static str],
@@ -120,21 +128,21 @@ fn tag_blocking(
         let stands =
             read_at_blocking(file, tag.body.start, length(&tag.body)).map_err(RetagError::Read)?;
         if let Some(plain) = undo(&stands) {
-            let end = u64::try_from(plain.len()).map_err(|_err| UNREAD)?;
-            let mut plain = Cursor::new(plain);
-            if let Some(reading) =
-                reading_blocking(&mut plain, tag, &(0..end)).map_err(RetagError::Read)?
-            {
-                foreign_blocking(
-                    &mut plain,
-                    tag,
-                    reading.frames,
-                    keys,
-                    parts,
-                    |source, at| read_at_blocking(source, at.start, length(at)).map(Bytes::Held),
-                )?;
-                return Ok(is_extended);
+            let as_it_stands = held_blocking(&stands, tag)?;
+            let reading = held_blocking(&plain, tag)?.ok_or(UNREAD)?;
+            // It says two things, and nothing tells which.
+            if as_it_stands.is_some_and(|other| other.held(&stands) != reading.held(&plain)) {
+                return Err(UNREAD);
             }
+            foreign_blocking(
+                &mut Cursor::new(&plain),
+                tag,
+                reading.frames,
+                keys,
+                parts,
+                |source, at| read_at_blocking(source, at.start, length(at)).map(Bytes::Held),
+            )?;
+            return Ok(is_extended);
         }
     }
     let reading = reading_blocking(file, tag, &tag.body)
@@ -187,6 +195,11 @@ where
     }
     parts.append(&mut others);
     Ok(())
+}
+
+fn held_blocking(body: &[u8], tag: &Id3v2Place) -> Result<Option<Reading>, RetagError> {
+    let end = u64::try_from(body.len()).map_err(|_err| UNREAD)?;
+    reading_blocking(&mut Cursor::new(body), tag, &(0..end)).map_err(RetagError::Read)
 }
 
 // The tag's frames, by the one way to read them that ends where nothing but

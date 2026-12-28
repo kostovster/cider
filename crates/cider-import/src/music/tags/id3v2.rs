@@ -35,6 +35,7 @@ const MAX_UNDONE_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_FRAMES: usize = 10_000;
 const DO_NOT_END: RetagError = RetagError::Layout("ID3v2 frames that do not end");
 const TOO_LONG: RetagError = RetagError::Layout("more than an ID3v2 tag of a song holds");
+const UNTOLD: RetagError = RetagError::Layout("an ID3v2 tag that may or may not be unsynchronised");
 const MUSICBRAINZ: &[u8] = b"http://musicbrainz.org";
 const UNIQUE_FILE_ID: &str = "UFID";
 const USER_TEXT: &str = "TXXX";
@@ -339,7 +340,9 @@ impl Id3v2 {
     }
 
     // The tag read from its body with the unsynchronisation undone; `None` when
-    // it was marked as unsynchronised and is not.
+    // it was marked as unsynchronised and is not. One that reads to an end as it
+    // stands too, over other frames, is refused: the mark can be false, or the
+    // sizes be of the bytes as stored.
     fn undone_blocking(
         file: &mut File,
         version: Version,
@@ -353,13 +356,20 @@ impl Id3v2 {
             return Ok(None);
         }
         let undone = synchronised(&stands);
+        let framed = |body| framed_blocking(body, version, flags, left.frames);
+        let as_it_stands = framed(&stands);
+        if as_it_stands.is_some() && as_it_stands != framed(&undone) {
+            return Err(UNTOLD);
+        }
         let end = u64::try_from(undone.len()).map_err(|_err| TOO_LONG)?;
         let mut undone = Cursor::new(undone);
         let tag = Self::read_blocking(&mut undone, version, flags, 0..end, left)?;
-        Ok(tag.map(|tag| Self {
-            undone: Some(undone.into_inner()),
-            ..tag
-        }))
+        tag.ok_or(DO_NOT_END).map(|tag| {
+            Some(Self {
+                undone: Some(undone.into_inner()),
+                ..tag
+            })
+        })
     }
 
     // `None` when its frames do not end where nothing but zeros follows.
@@ -373,14 +383,8 @@ impl Id3v2 {
     where
         S: Read + Seek,
     {
-        let start = if flags & FLAG_EXTENDED == 0 {
-            Some(body.start)
-        } else {
-            behind_extended_header_blocking(source, version, &body)?
-        }
-        .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
         let Some(Walk { mut frames, end }) =
-            frames_blocking(source, version, &(start..body.end), left.frames)?
+            tag_walk_blocking(source, version, flags, &body, left.frames)?
         else {
             return Ok(None);
         };
@@ -861,6 +865,33 @@ where
 struct Walk {
     frames: Vec<Frame>,
     end: u64,
+}
+
+// A body held in memory up to where its frames end; `None` when they do not.
+fn framed_blocking(body: &[u8], version: Version, flags: u8, most: usize) -> Option<&[u8]> {
+    let within = 0..u64::try_from(body.len()).ok()?;
+    let walk = tag_walk_blocking(&mut Cursor::new(body), version, flags, &within, most).ok()??;
+    body.get(..usize::try_from(walk.end).ok()?)
+}
+
+// `None` when the frames of a tag's body do not end.
+fn tag_walk_blocking<S>(
+    source: &mut S,
+    version: Version,
+    flags: u8,
+    body: &Range<u64>,
+    most: usize,
+) -> Result<Option<Walk>, RetagError>
+where
+    S: Read + Seek,
+{
+    let start = if flags & FLAG_EXTENDED == 0 {
+        Some(body.start)
+    } else {
+        behind_extended_header_blocking(source, version, body)?
+    }
+    .ok_or(RetagError::Layout("an extended ID3v2 header out of place"))?;
+    frames_blocking(source, version, &(start..body.end), most)
 }
 
 // `None` when they do not end. 2.4 states its sizes synchsafe, yet old writers
