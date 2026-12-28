@@ -467,6 +467,16 @@ pub fn cut_group_names_a_version_beyond(file_title: &str, slot_title: &str) -> b
         .is_some_and(|group| beyond(group.version_evidence(), slot_title))
 }
 
+/// Whether `file_title` credits a guest and `slot_title` none, a credit read as
+/// the agreement of two titles sets one aside.
+pub fn names_a_guest_beyond(file_title: &str, slot_title: &str) -> bool {
+    let names_a_guest = |title: &str| {
+        let title = capped(title);
+        strip_feat_credit(title) != title.trim_end()
+    };
+    names_a_guest(file_title) && !names_a_guest(slot_title)
+}
+
 fn beyond(evidence: impl IntoIterator<Item = String>, slot_title: &str) -> bool {
     let carried: BTreeSet<String> = lowercase_words(slot_title)
         .iter()

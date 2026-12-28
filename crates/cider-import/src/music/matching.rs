@@ -603,6 +603,13 @@ fn renumber(
         .map(|(found, found_by)| SlotMatch::relocated(found.track.clone(), found_by))
 }
 
+// The track's title in the place of the file's would lose the guest.
+pub fn names_a_guest_of_its_own(tags: &MusicTags, track: &Track) -> bool {
+    tags.title
+        .as_deref()
+        .is_some_and(|title| cider_core::names_a_guest_beyond(title, &track.title))
+}
+
 pub fn length_matches(file: Option<Duration>, track: &Track) -> Option<bool> {
     file.zip(length_of(track))
         .map(|(file, track)| file.abs_diff(track) <= LENGTH_TOLERANCE)

@@ -914,7 +914,7 @@ enum Earned<'file> {
     // All of them: its audio was judged to be the track's.
     All,
     Item {
-        title_as_written: bool,
+        takes_title: bool,
         by_recording: bool,
     },
 }
@@ -947,14 +947,14 @@ impl<'file> Naming<'file> {
     }
 
     /// The naming of `source`, a file of another release an item grab brought
-    /// for `track`, whose tags name `track_artist`: its title is written when
-    /// `title_as_written`, the track's recording id only when `by_recording`,
-    /// and its marks of that release go.
+    /// for `track`, whose tags name `track_artist`: it `takes_title`, the
+    /// track's, or keeps its own, takes the track's recording id only when
+    /// `by_recording`, and its marks of that release go.
     pub const fn of_item(
         source: &'file Path,
         track: &'file Track,
         track_artist: Option<&'file str>,
-        title_as_written: bool,
+        takes_title: bool,
         by_recording: bool,
     ) -> Self {
         Self {
@@ -962,7 +962,7 @@ impl<'file> Naming<'file> {
             track,
             track_artist,
             earned: Earned::Item {
-                title_as_written,
+                takes_title,
                 by_recording,
             },
         }
@@ -1087,13 +1087,13 @@ impl<'unit> TitlePlacement<'unit> {
         let (title, recording) = match naming.earned {
             Earned::All => (true, true),
             Earned::Item {
-                title_as_written,
+                takes_title,
                 by_recording,
-            } => (title_as_written, by_recording),
+            } => (takes_title, by_recording),
             Earned::ByItsTags(tags) => match OwnTitle::of(tags, track, &self.tracks) {
                 OwnTitle::AnotherSong => return None,
                 OwnTitle::ThisSong => (
-                    true,
+                    !matching::names_a_guest_of_its_own(tags, track),
                     matching::length_matches(tags.duration, track) == Some(true),
                 ),
                 OwnTitle::Unlike => (false, false),

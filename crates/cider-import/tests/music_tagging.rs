@@ -316,6 +316,33 @@ async fn a_song_titled_without_a_latin_letter_takes_the_recording_id() {
 }
 
 #[tokio::test]
+async fn a_song_whose_title_names_a_guest_keeps_it_and_takes_every_other_name() {
+    let library = Library::new(&["The Pit"]).await;
+    library.song(0, "The Pit (feat. Method Man)").await;
+
+    let first = library.outcomes().await;
+    sqlx::query("UPDATE track_files SET names_mark = NULL")
+        .execute(library.storage.pool().write())
+        .await
+        .expect("the song is due again");
+    let second = library.outcomes().await;
+
+    assert_eq!(
+        (
+            vec!["01.flac written".to_owned()],
+            vec!["01.flac right".to_owned()],
+            (
+                "OK Computer".to_owned(),
+                "The Pit (feat. Method Man)".to_owned(),
+                1,
+                Some(RECORDING.to_owned())
+            ),
+        ),
+        (first, second, names(&library.path(0))),
+    );
+}
+
+#[tokio::test]
 async fn a_song_is_found_to_name_another_once_the_other_s_title_says_so() {
     let library = Library::new(&["Airbag", "Lucky"]).await;
     library.song(0, "Lucky (Live)").await;

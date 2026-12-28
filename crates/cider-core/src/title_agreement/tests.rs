@@ -2,8 +2,9 @@ use proptest::prelude::{any, prop_assert_eq, proptest};
 
 use super::{
     FileTitle, MAX_DECORATIONS, MAX_TITLE_BYTES, SlotTitle, capped,
-    cut_group_names_a_version_beyond, fold_to_base_letters, names_a_version_beyond,
-    normalise_for_match, set_aside_trailing_group, strip_feat_credit, strip_track_number_prefix,
+    cut_group_names_a_version_beyond, fold_to_base_letters, names_a_guest_beyond,
+    names_a_version_beyond, normalise_for_match, set_aside_trailing_group, strip_feat_credit,
+    strip_track_number_prefix,
 };
 
 proptest! {
@@ -30,6 +31,37 @@ fn a_title_names_a_version_beyond_its_slot_only_as_the_title_rules_read_one() {
             beyond,
             names_a_version_beyond(file_title, slot_title),
             "whether {file_title:?} names a version beyond {slot_title:?}",
+        );
+    }
+}
+
+#[test]
+fn a_title_names_a_guest_beyond_its_slot_only_as_the_title_rules_read_one() {
+    let cases: &[(&str, &str, bool)] = &[
+        ("The Pit (feat. Method Man)", "The Pit", true),
+        ("The Pit (ft Method Man) ", "The Pit", true),
+        (
+            "Living The Life feat. Seth Troxler",
+            "Living the Life",
+            true,
+        ),
+        ("Song (Remix feat. Guest)", "Song (Remix)", true),
+        ("Song (con Eli Wewentxu)", "Song", true),
+        (
+            "The Pit (feat. Method Man)",
+            "The Pit featuring Method Man",
+            false,
+        ),
+        ("The Pit", "The Pit (feat. Method Man)", false),
+        ("The Pit ", "The Pit", false),
+        ("Live in Ft. Worth", "Live in Worth", false),
+        ("Song (con orchestra)", "Song", false),
+    ];
+    for &(file_title, slot_title, beyond) in cases {
+        assert_eq!(
+            beyond,
+            names_a_guest_beyond(file_title, slot_title),
+            "whether {file_title:?} names a guest beyond {slot_title:?}",
         );
     }
 }
