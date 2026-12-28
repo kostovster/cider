@@ -17,7 +17,7 @@ pub use notifier::{
 };
 pub use picture::{GreyCopy, PictureSize};
 pub use plex::{
-    AlbumEntry, HeldAlbum, MusicSection, PlexAccount, PlexClient, PlexConfig, PlexError,
-    PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexSection, PlexSections, PlexWatchKind,
-    TagField, Tags,
+    AlbumEntry, HeldAlbum, KnownCover, MusicSection, PlexAccount, PlexClient, PlexConfig,
+    PlexError, PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexSection, PlexSections,
+    PlexWatchKind, TagField, Tags,
 };

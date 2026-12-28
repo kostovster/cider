@@ -1,6 +1,3 @@
-use cider_api::ArtworkCache;
-
-use super::super::plex_looks::CoverSources;
 use super::*;
 
 #[tokio::test]
@@ -772,7 +769,6 @@ async fn the_repeat_pass_judges_a_row_the_provider_left_unanswered_once_it_answe
     let repeating = tokio::spawn(super::super::rejudge::run_review_rejudge(
         Arc::new(pipeline),
         None,
-        CoverSources::new(ArtworkCache::new(PathBuf::new())),
     ));
     // The boot pass ends with the unanswered proof, so the loop already
     // waits for its next tick when the call is seen.
@@ -828,7 +824,6 @@ async fn the_repeat_pass_settles_a_row_whose_folder_went_away_after_boot() {
     let repeating = tokio::spawn(super::super::rejudge::run_review_rejudge(
         Arc::new(pipeline),
         None,
-        CoverSources::new(ArtworkCache::new(PathBuf::new())),
     ));
     // The boot pass ends by stamping the marker row it judged.
     let booted = tokio::time::timeout(ADOPTION_DEADLOCK_GUARD, async {

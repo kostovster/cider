@@ -18,7 +18,6 @@ cider-core = { path = "../cider-core" }
 cider-common = { path = "../cider-common" }
 cider-http = { path = "../cider-http" }
 async-trait = { workspace = true }
-bytes = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }

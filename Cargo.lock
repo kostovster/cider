@@ -539,7 +539,6 @@ name = "cider-mediaserver"
 version = "0.75.0"
 dependencies = [
  "async-trait",
- "bytes",
  "cider-common",
  "cider-core",
  "cider-http",

@@ -22,7 +22,7 @@ use crate::library_scan::{ScanError, ScanPipeline as _};
 use crate::music::MusicCollaborators;
 
 use super::music_judge::{Contender, MusicJudging, MusicSearched, PROVEN_CANDIDATES_PER_UNIT};
-use super::plex_looks::{AlbumLooks, CoverSources};
+use super::plex_looks::AlbumLooks;
 use super::plex_merge::SplitAlbumMerges;
 use super::{CiderScanPipeline, Halt, REFRESH_SITE, RecordedFiles, music_adopt};
 
@@ -41,13 +41,9 @@ const PENDING_PAGE: u16 = 200;
 /// a row; after each pass `plex` is asked to merge the entries of the moved
 /// albums that are due, as [`SplitAlbumMerges`] says, then given the albums'
 /// genres and sharper covers, as [`AlbumLooks`] says.
-pub async fn run_review_rejudge(
-    pipeline: Arc<CiderScanPipeline>,
-    plex: Option<Arc<PlexClient>>,
-    covers: CoverSources,
-) {
+pub async fn run_review_rejudge(pipeline: Arc<CiderScanPipeline>, plex: Option<Arc<PlexClient>>) {
     let mut merges = SplitAlbumMerges::new(plex.clone(), Timestamp::now());
-    let looks = AlbumLooks::new(plex, covers, pipeline.stop.clone());
+    let looks = AlbumLooks::new(plex, pipeline.stop.clone());
     let mut repeat = tokio::time::interval(REJUDGE_REPEAT);
     repeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     repeat.tick().await;

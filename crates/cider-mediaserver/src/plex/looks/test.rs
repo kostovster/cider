@@ -1,16 +1,15 @@
 use std::path::PathBuf;
 
-use bytes::Bytes;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_http::test_util;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::{HeldAlbum, PlexClient, PlexConfig, PlexSections};
 
-use super::{AlbumEntry, MusicSection, TagField, Tags};
+use super::{AlbumEntry, KnownCover, MusicSection, TagField, Tags};
 
 const TOKEN: &str = "plex-token-xyz";
 
@@ -84,10 +83,10 @@ fn entry(genre: &[&str], style: &[&str]) -> AlbumEntry {
 }
 
 // The query of the one request `server` got, its token left out, in the order sent.
-async fn only_request(server: &MockServer) -> (String, Vec<(String, String)>, Request) {
-    let mut requests = server.received_requests().await.expect("recording is on");
+async fn only_request(server: &MockServer) -> (String, Vec<(String, String)>) {
+    let requests = server.received_requests().await.expect("recording is on");
     assert_eq!(1, requests.len());
-    let request = requests.remove(0);
+    let request = &requests[0];
     let query = request
         .url
         .query_pairs()
@@ -95,7 +94,14 @@ async fn only_request(server: &MockServer) -> (String, Vec<(String, String)>, Re
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
     let line = format!("{} {}", request.method, request.url.path());
-    (line, query, request)
+    (line, query)
+}
+
+fn known(picture: &str, identity: &str) -> KnownCover {
+    KnownCover {
+        picture: picture.to_owned(),
+        identity: identity.to_owned(),
+    }
 }
 
 fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -194,7 +200,7 @@ async fn new_names_take_the_place_of_the_old_ones_and_are_locked() {
         .await
         .expect("the write is taken");
 
-    let (line, query, _) = only_request(&server).await;
+    let (line, query) = only_request(&server).await;
     assert_eq!("PUT /library/sections/7/all", line);
     assert_eq!(
         pairs(&[
@@ -214,28 +220,46 @@ async fn new_names_take_the_place_of_the_old_ones_and_are_locked() {
 }
 
 #[tokio::test]
-async fn a_picture_is_asked_of_plex_itself_in_its_own_size() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .respond_with(ResponseTemplate::new(200).set_body_bytes(b"picture".as_slice()))
-        .mount(&server)
-        .await;
+async fn a_picture_is_asked_of_plex_itself_in_its_own_size_or_small() {
+    const ADDRESS: &str = "https://covers.example/a b.jpg?x=1&y=2";
+    let (whole, small) = (MockServer::start().await, MockServer::start().await);
+    for server in [&whole, &small] {
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"picture".as_slice()))
+            .mount(server)
+            .await;
+    }
 
-    let picture = client(&server)
-        .picture("https://covers.example/a b.jpg?x=1&y=2")
-        .await
-        .expect("the picture reads");
+    let pictures = [
+        client(&whole).picture(ADDRESS).await,
+        client(&small).small_picture(ADDRESS).await,
+    ];
 
-    let (line, query, _) = only_request(&server).await;
-    assert_eq!(b"picture".as_slice(), picture);
+    for picture in pictures {
+        assert_eq!(b"picture".as_slice(), picture.expect("the picture reads"));
+    }
+    let (line, query) = only_request(&whole).await;
     assert_eq!("GET /photo/:/transcode", line);
     assert_eq!(
         pairs(&[
-            ("url", "https://covers.example/a b.jpg?x=1&y=2"),
+            ("url", ADDRESS),
             ("width", "2000"),
             ("height", "2000"),
             ("minSize", "1"),
             ("upscale", "0"),
+        ]),
+        query,
+    );
+    let (line, query) = only_request(&small).await;
+    assert_eq!("GET /photo/:/transcode", line);
+    assert_eq!(
+        pairs(&[
+            ("url", ADDRESS),
+            ("width", "32"),
+            ("height", "32"),
+            ("minSize", "0"),
+            ("upscale", "1"),
+            ("format", "ppm"),
         ]),
         query,
     );
@@ -249,10 +273,13 @@ async fn the_other_covers_leave_out_the_one_shown() {
         "/library/metadata/101/posters",
         "Metadata",
         json!([
-            { "key": "/library/metadata/101/file?url=embedded", "selected": true },
-            { "key": "https://covers.example/1.jpg", "provider": "discogs", "selected": false },
-            { "provider": "tivo" },
-            { "key": "metadata://posters/lastfm" },
+            { "key": "/library/metadata/101/file?url=0", "ratingKey": "upload://posters/0",
+              "selected": true },
+            { "key": "https://covers.example/1.jpg", "ratingKey": "https://covers.example/1.jpg",
+              "provider": "discogs", "selected": false },
+            { "ratingKey": "https://covers.example/2.jpg" },
+            { "key": "https://covers.example/3.jpg" },
+            { "key": "/library/metadata/101/file?url=4", "ratingKey": "metadata://posters/4" },
         ]),
     )
     .await;
@@ -263,39 +290,43 @@ async fn the_other_covers_leave_out_the_one_shown() {
         .expect("the covers read");
 
     assert_eq!(
-        names(&["https://covers.example/1.jpg", "metadata://posters/lastfm"]),
+        vec![
+            known(
+                "https://covers.example/1.jpg",
+                "https://covers.example/1.jpg"
+            ),
+            known("/library/metadata/101/file?url=4", "metadata://posters/4"),
+        ],
         covers,
     );
 }
 
 #[tokio::test]
-async fn a_cover_is_chosen_by_its_name_or_sent_as_a_picture() {
-    let (chosen, sent) = (MockServer::start().await, MockServer::start().await);
+async fn a_cover_is_chosen_by_its_identity_or_fetched_from_its_address() {
+    let (chosen, fetched) = (MockServer::start().await, MockServer::start().await);
     accepts(&chosen, "PUT").await;
-    accepts(&sent, "POST").await;
+    accepts(&fetched, "POST").await;
 
     client(&chosen)
-        .choose_cover(&entry(&[], &[]), "https://covers.example/1.jpg")
+        .choose_cover(
+            &entry(&[], &[]),
+            &known("/library/metadata/101/file?url=1", "metadata://posters/1"),
+        )
         .await
         .expect("the choice is taken");
-    client(&sent)
-        .upload_cover(&entry(&[], &[]), Bytes::from_static(b"jpeg"))
+    client(&fetched)
+        .fetch_cover(&entry(&[], &[]), "https://covers.example/1.jpg?a=1&b=2")
         .await
-        .expect("the picture is taken");
+        .expect("the address is taken");
 
-    let (line, query, _) = only_request(&chosen).await;
+    let (line, query) = only_request(&chosen).await;
     assert_eq!("PUT /library/metadata/101/poster", line);
-    assert_eq!(pairs(&[("url", "https://covers.example/1.jpg")]), query);
-    let (line, query, request) = only_request(&sent).await;
+    assert_eq!(pairs(&[("url", "metadata://posters/1")]), query);
+    let (line, query) = only_request(&fetched).await;
     assert_eq!("POST /library/metadata/101/posters", line);
-    assert_eq!(pairs(&[]), query);
-    assert_eq!(b"jpeg".as_slice(), request.body);
     assert_eq!(
-        Some("image/jpeg"),
-        request
-            .headers
-            .get("content-type")
-            .and_then(|value| value.to_str().ok()),
+        pairs(&[("url", "https://covers.example/1.jpg?a=1&b=2")]),
+        query
     );
 }
 

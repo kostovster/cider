@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cider_api::ArtworkCache;
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
 use cider_core::{AlbumGenres, Genre, GenreSource, MbId, MediaType, ReleaseType, VotedGenre};
 use cider_events::NoopLibraryPublisher;
@@ -11,11 +9,9 @@ use cider_mediaserver::PlexClient;
 use cider_storage::test_util::{self, Placement, TestStorage, at, storage};
 use cider_storage::{NewAlbum, NewTrack, NewTrackFile, PlexSettingsUpdate, Storage};
 use jiff::{SignedDuration, Timestamp};
-use wiremock::matchers::{method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use self::stand_in::{Entry, Plex};
-use super::{AlbumLooks, CoverSources};
+use self::stand_in::{Entry, Picture, Plex};
+use super::AlbumLooks;
 use crate::acquire::test_support::quiet_bus;
 use crate::library_scan_pipeline::{CiderScanPipeline, ScanCollaborators, rejudge};
 use crate::shared_parts::SharedParts;
@@ -35,11 +31,13 @@ const RELEASE_GROUPS: [&str; 2] = [
 const SMALL: &str = "/library/metadata/101/thumb/1";
 const DISCOGS: &str = "https://covers.example/discogs.jpg";
 const LASTFM: &str = "metadata://posters/lastfm";
+// The archive's front picture of the first release group.
+const FRONT: &str =
+    "https://coverartarchive.org/release-group/f22942a1-6f70-4f48-866e-238cb2308fb1/front-1200";
 
 struct Home {
     storage: Storage,
     plex: Plex,
-    archive: MockServer,
     artist_id: i64,
     stop: StopSignal,
     _dir: tempfile::TempDir,
@@ -70,7 +68,6 @@ impl Home {
         let home = Self {
             storage,
             plex: Plex::new().await,
-            archive: MockServer::start().await,
             artist_id,
             stop: StopSignal::default(),
             _dir: dir,
@@ -190,36 +187,34 @@ impl Home {
         }
     }
 
-    fn sources(&self) -> CoverSources {
-        CoverSources::for_tests(
-            ArtworkCache::new(PathBuf::new()).admitting_any_upstream(),
-            self.archive.uri(),
-        )
-    }
-
     async fn pass(&self, now: i64) {
         self.pass_with(self.plex.client(), now).await;
     }
 
     async fn pass_with(&self, plex: Arc<PlexClient>, now: i64) {
-        AlbumLooks::new(Some(plex), self.sources(), self.stop.clone())
+        let looks = AlbumLooks {
+            covers_come_in: Duration::from_millis(5),
+            ..AlbumLooks::new(Some(plex), self.stop.clone())
+        };
+        looks
             .pass(&self.storage, at(now))
             .await
             .expect("the pass reads and records");
     }
 
-    // Its first album's entry shows a cover `width` wide, or none, that no one locked.
-    async fn small_cover(&self, width: Option<u32>, covers: &[(&str, u32)]) {
+    // Its first album's entry shows a cover `width` wide, or none, that no one
+    // locked, and lists `known` besides, some seconds after the first ask.
+    async fn small_cover(&self, width: Option<u32>, known: &[(&str, Picture)]) {
         self.album(0, "The Warning", LONG_AGO, &["house"]).await;
-        let widths = covers
-            .iter()
-            .copied()
-            .chain(width.map(|width| (SMALL, width)));
         self.plex.with(|shown| {
             shown.lists_covers_late = true;
-            shown
-                .widths
-                .extend(widths.map(|(cover, width)| (cover.to_owned(), width)));
+            for (cover, picture) in width
+                .map(|width| (SMALL, same(width)))
+                .into_iter()
+                .chain(known.iter().copied())
+            {
+                shown.pictures.insert(cover.to_owned(), picture);
+            }
         });
         self.plex.change("101", |entry| {
             entry.locked.clear();
@@ -228,47 +223,50 @@ impl Home {
                 .cover
                 .iter()
                 .cloned()
-                .chain(covers.iter().map(|&(cover, _)| cover.to_owned()))
+                .chain(known.iter().map(|&(cover, _)| cover.to_owned()))
                 .collect();
         });
     }
 
-    async fn archive_answers(&self, answer: ResponseTemplate) {
-        self.archive.reset().await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/release-group/{}/front-1200",
-                RELEASE_GROUPS[0]
-            )))
-            .respond_with(answer)
-            .mount(&self.archive)
-            .await;
+    fn archive_has(&self, picture: Picture) {
+        self.plex
+            .with(|shown| shown.pictures.insert(FRONT.to_owned(), picture));
     }
 
-    async fn asked_the_archive(&self) -> usize {
-        self.archive
-            .received_requests()
-            .await
-            .expect("recording is on")
-            .len()
+    fn asked_the_archive(&self) -> usize {
+        self.plex.with(|shown| {
+            let handed_over = shown.handed_over.iter();
+            handed_over.filter(|address| *address == FRONT).count()
+        })
     }
 
-    // The width of the cover the first entry shows, and whether it is locked.
-    fn cover(&self) -> (Option<u32>, bool) {
+    // The cover the first entry shows, and whether it is locked.
+    fn cover(&self) -> (Option<String>, bool) {
         let entry = self.plex.entry("101");
-        let width = entry
-            .cover
-            .and_then(|cover| self.plex.with(|shown| shown.widths.get(&cover).copied()));
-        (width, entry.locked.contains("thumb"))
+        (entry.cover, entry.locked.contains("thumb"))
     }
+}
+
+// The picture of the small cover shown, this wide.
+const fn same(width: u32) -> Picture {
+    alike(width, 0)
+}
+
+// One alike to it by 1 less a 128th of `turned`.
+const fn alike(width: u32, turned: usize) -> Picture {
+    Picture { width, turned }
+}
+
+fn chosen(cover: &str) -> (Option<String>, bool) {
+    (Some(cover.to_owned()), true)
+}
+
+fn left_as_it_was() -> (Option<String>, bool) {
+    (Some(SMALL.to_owned()), false)
 }
 
 fn names(names: &[&str]) -> Vec<String> {
     names.iter().map(|&name| name.to_owned()).collect()
-}
-
-fn archived(width: u32) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_bytes(stand_in::picture(width))
 }
 
 fn writes(asked: &[String]) -> Vec<&str> {
@@ -499,60 +497,98 @@ async fn an_album_that_changed_this_week_is_looked_at_again_within_it() {
 }
 
 #[tokio::test]
-async fn a_small_cover_gives_way_to_the_widest_one_plex_knows_or_the_archive_has() {
-    for (shown, known, archive, now_shown) in [
-        // One of Plex's own, listed only some seconds after the first ask.
+async fn a_small_cover_gives_way_to_the_most_alike_of_the_sharper_ones_then_to_the_widest() {
+    for (known, archived, now_shown) in [
+        (vec![(DISCOGS, same(600))], alike(2_000, 26), DISCOGS),
+        // Alike by the same tenth, so the widest.
+        (vec![(DISCOGS, same(600))], alike(1_200, 6), FRONT),
         (
-            Some(300),
-            vec![(DISCOGS, 600), (LASTFM, 1_000)],
-            Some(900),
-            1_000,
+            vec![(DISCOGS, alike(600, 24)), (LASTFM, alike(1_000, 28))],
+            alike(900, 26),
+            LASTFM,
         ),
-        (Some(300), vec![(DISCOGS, 600)], Some(1_200), 1_200),
-        (None, vec![], Some(500), 500),
-        // Of two as wide Plex's own.
-        (Some(300), vec![(DISCOGS, 1_200)], Some(1_200), 1_200),
-        // Plex cannot fetch one it lists.
+        // Of two as alike and as wide one Plex lists.
+        (vec![(DISCOGS, same(1_200))], same(1_200), DISCOGS),
+        // Plex cannot hand over one it lists.
         (
-            Some(300),
-            vec![(DISCOGS, 600), ("https://gone.example", 0)],
-            None,
-            600,
+            vec![(DISCOGS, same(600)), (LASTFM, same(0))],
+            same(450),
+            DISCOGS,
         ),
     ] {
         let home = Home::new().await;
-        home.small_cover(shown, &known).await;
+        home.small_cover(Some(300), &known).await;
+        home.archive_has(archived);
         home.plex
-            .with(|shown| shown.widths.retain(|_, width| 0 < *width));
-        home.archive_answers(archive.map_or_else(|| ResponseTemplate::new(404), archived))
-            .await;
+            .with(|shown| shown.pictures.retain(|_, picture| 0 < picture.width));
 
         home.pass(NOW).await;
 
         assert_eq!(
-            (Some(now_shown), true),
+            chosen(now_shown),
             home.cover(),
-            "{shown:?} shown, {known:?} known, {archive:?} archived",
+            "{known:?} known, {archived:?} archived",
         );
     }
 }
 
 #[tokio::test]
-async fn of_two_covers_as_wide_plex_s_own_needs_no_upload() {
-    let home = Home::new().await;
-    home.small_cover(Some(300), &[(DISCOGS, 1_200)]).await;
-    home.archive_answers(archived(1_200)).await;
+async fn a_sharper_cover_that_is_another_picture_is_never_taken() {
+    // The likeness of the first is 0.703, of the second 0.688.
+    for (turned, now) in [(38, chosen(DISCOGS)), (40, left_as_it_was())] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, alike(600, turned))])
+            .await;
+        home.archive_has(alike(1_200, 128));
 
-    home.pass(NOW).await;
+        home.pass(NOW).await;
 
-    assert_eq!(Some(DISCOGS), home.plex.entry("101").cover.as_deref());
+        assert_eq!(now, home.cover(), "with {turned} points turned round");
+    }
+}
+
+#[tokio::test]
+async fn an_album_that_shows_no_cover_gets_the_archive_s_else_the_first_wide_one_plex_lists() {
+    let known = [
+        ("https://covers.example/small.jpg", same(499)),
+        (DISCOGS, alike(500, 64)),
+        (LASTFM, same(1_000)),
+    ];
+    for (archived, now_shown) in [
+        (Some(same(500)), FRONT),
+        (Some(same(499)), DISCOGS),
+        (None, DISCOGS),
+    ] {
+        let home = Home::new().await;
+        home.small_cover(None, &known).await;
+        if let Some(archived) = archived {
+            home.archive_has(archived);
+        }
+
+        home.pass(NOW).await;
+
+        assert_eq!(chosen(now_shown), home.cover(), "{archived:?} archived");
+    }
+}
+
+#[tokio::test]
+async fn a_cover_plex_stores_is_chosen_like_one_from_the_web() {
+    for cover in [LASTFM, "upload://posters/sent", DISCOGS] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(cover, same(600))]).await;
+
+        home.pass(NOW).await;
+
+        assert_eq!(chosen(cover), home.cover());
+    }
 }
 
 #[tokio::test]
 async fn a_wide_or_locked_cover_is_left_and_no_other_is_looked_for() {
     for (width, locked) in [(500, false), (300, true)] {
         let home = Home::new().await;
-        home.small_cover(Some(width), &[(DISCOGS, 2_000)]).await;
+        home.small_cover(Some(width), &[(DISCOGS, same(2_000))])
+            .await;
         if locked {
             home.plex.change("101", |entry| {
                 entry.locked.insert("thumb".to_owned());
@@ -561,40 +597,62 @@ async fn a_wide_or_locked_cover_is_left_and_no_other_is_looked_for() {
 
         home.pass(NOW).await;
 
-        assert_eq!((Some(width), locked), home.cover());
-        assert_eq!(0, home.asked_the_archive().await);
+        assert_eq!((Some(SMALL.to_owned()), locked), home.cover());
+        assert_eq!(0, home.asked_the_archive());
     }
 }
 
 #[tokio::test]
 async fn a_cover_no_source_beats_by_a_third_stays_and_is_sought_again_in_a_month() {
     let home = Home::new().await;
-    home.small_cover(Some(420), &[(DISCOGS, 559)]).await;
-    home.archive_answers(archived(499)).await;
+    home.small_cover(Some(420), &[(DISCOGS, same(559))]).await;
+    home.archive_has(same(499));
 
     home.pass(NOW).await;
     // Other genres bring the album back long before its month is over.
     home.pick(0, &["techno"]).await;
     home.pass(NOW + DAY).await;
-    let within_the_month = (home.cover(), home.asked_the_archive().await);
-    home.archive_answers(archived(560)).await;
+    let within_the_month = (home.cover(), home.asked_the_archive());
+    home.archive_has(same(560));
     home.pass(NOW + DAY + MONTH).await;
 
-    assert_eq!(((Some(420), false), 1), within_the_month);
-    assert_eq!((Some(560), true), home.cover());
+    assert_eq!((left_as_it_was(), 1), within_the_month);
+    assert_eq!(chosen(FRONT), home.cover());
 }
 
 #[tokio::test]
-async fn an_archive_that_does_not_answer_is_asked_again_within_the_day() {
+async fn an_archive_plex_gets_no_answer_from_is_asked_again_within_the_day() {
     let home = Home::new().await;
     home.small_cover(Some(300), &[]).await;
-    home.archive_answers(ResponseTemplate::new(503)).await;
+    home.archive_has(same(900));
+    home.plex
+        .with(|shown| shown.unreachable.insert(FRONT.to_owned()));
 
     home.pass(NOW).await;
-    home.archive_answers(archived(900)).await;
+    let at_first = home.cover();
+    home.plex.with(|shown| shown.unreachable.clear());
     home.pass(NOW + HOUR).await;
 
-    assert_eq!((Some(900), true), home.cover());
+    assert_eq!(left_as_it_was(), at_first);
+    assert_eq!(chosen(FRONT), home.cover());
+}
+
+#[tokio::test]
+async fn an_archive_lost_between_the_look_and_the_choice_is_asked_again_within_the_day() {
+    let home = Home::new().await;
+    home.small_cover(Some(300), &[]).await;
+    home.archive_has(same(900));
+    home.plex.with(|shown| {
+        shown
+            .fails
+            .push(("POST /library/metadata/101/posters".to_owned(), 500));
+    });
+
+    home.pass(NOW).await;
+    home.plex.with(|shown| shown.fails.clear());
+    home.pass(NOW + HOUR).await;
+
+    assert_eq!(chosen(FRONT), home.cover());
 }
 
 #[tokio::test]
@@ -647,7 +705,7 @@ async fn a_plex_that_is_away_costs_one_try_and_no_album() {
 #[tokio::test]
 async fn a_cover_that_fails_leaves_the_genres_written_and_recorded() {
     let home = Home::new().await;
-    home.small_cover(Some(300), &[(DISCOGS, 900)]).await;
+    home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
     home.plex.with(|shown| {
         shown
             .fails
@@ -693,7 +751,6 @@ async fn the_review_loop_looks_at_the_albums_after_its_first_pass() {
     let repeating = tokio::spawn(rejudge::run_review_rejudge(
         Arc::new(pipeline),
         Some(home.plex.client()),
-        home.sources(),
     ));
     let written = tokio::time::timeout(Duration::from_mins(1), async {
         while home.plex.entry("101").genre != names(&["House"]) {

@@ -6,14 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
 use cider_http::test_util;
-use cider_mediaserver::{PictureSize, PlexClient, PlexConfig, PlexSections};
+use cider_mediaserver::{PlexClient, PlexConfig, PlexSections};
 use serde_json::{Value, json};
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 pub const MUSIC: &str = "7";
 const PLEX_FOLDER: &str = "/data/Music";
-const SENT: &str = "upload://posters/sent";
 
 /// An album's entry as the stand-in shows it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,22 +24,70 @@ pub struct Entry {
     pub genre: Vec<String>,
     pub style: Vec<String>,
     pub locked: BTreeSet<String>,
+    /// The identity of the cover it shows.
     pub cover: Option<String>,
-    /// The covers it lists, one shown among them included.
+    /// The identities of the covers it lists, one shown among them included.
     pub covers: Vec<String>,
+}
+
+impl Entry {
+    // Shows and locks `cover`, or answers `otherwise` when there is none.
+    fn choose(&mut self, cover: Option<String>, otherwise: u16) -> ResponseTemplate {
+        if cover.is_none() {
+            return ResponseTemplate::new(otherwise);
+        }
+        self.cover = cover;
+        self.locked.insert("thumb".to_owned());
+        ResponseTemplate::new(200)
+    }
+}
+
+/// A picture of 16 by 16 points, light and dark in turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Picture {
+    pub width: u32,
+    /// How many of its 256 points are turned round, from the top. An even number
+    /// makes it alike to one with none by 1 less a 128th of that number.
+    pub turned: usize,
+}
+
+impl Picture {
+    // The head of a PNG.
+    fn whole(self) -> Vec<u8> {
+        [
+            b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(),
+            &self.width.to_be_bytes(),
+            &self.width.to_be_bytes(),
+        ]
+        .concat()
+    }
+
+    // Two pixels a point each way.
+    fn small(self) -> Vec<u8> {
+        let pixels = (0..32 * 32).flat_map(|pixel| {
+            let point = pixel / 64 * 16 + pixel % 32 / 2;
+            let is_light = (point % 2 == 0) != (point < self.turned);
+            [if is_light { 200 } else { 40 }; 3]
+        });
+        b"P6\n32 32\n255\n".iter().copied().chain(pixels).collect()
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct Shown {
     pub entries: BTreeMap<String, Entry>,
-    /// The width of each picture it can hand over.
-    pub widths: BTreeMap<String, u32>,
+    /// The pictures it can hand over, by a cover's identity or a web address.
+    pub pictures: BTreeMap<String, Picture>,
+    /// The web addresses it gets no answer from.
+    pub unreachable: BTreeSet<String>,
     /// Whether an entry's covers are listed from the second ask on alone.
     pub lists_covers_late: bool,
     /// The status it answers a path holding one of these with.
     pub fails: Vec<(String, u16)>,
     /// Each request as `METHOD path`, in the order they came.
     pub asked: Vec<String>,
+    /// What each whole picture was asked for by, in the order they came.
+    pub handed_over: Vec<String>,
     asked_for_covers: BTreeSet<String>,
 }
 
@@ -106,14 +153,14 @@ pub fn client_at(url: &str) -> Arc<PlexClient> {
     .expect("a Plex client")
 }
 
-/// The head of a PNG `width` pixels wide.
-pub fn picture(width: u32) -> Vec<u8> {
-    [
-        b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(),
-        &width.to_be_bytes(),
-        &width.to_be_bytes(),
-    ]
-    .concat()
+// What a cover's picture is asked for by: a web address by itself, one that Plex
+// stores by a path of the server. Neither is taken for the other.
+fn picture_key(identity: &str) -> String {
+    if identity.contains("://") && !identity.starts_with("https://") {
+        format!("/library/metadata/1/file?url={identity}")
+    } else {
+        identity.to_owned()
+    }
 }
 
 impl StandIn {
@@ -161,16 +208,31 @@ impl Shown {
             ),
             ("GET", ["library", "sections", MUSIC, "all"]) => self.with_files(request),
             ("PUT", ["library", "sections", MUSIC, "all"]) => self.write_tags(request),
-            ("GET", ["photo", ":", "transcode"]) => pair(request, "url")
-                .and_then(|key| self.widths.get(&key).copied())
-                .map_or_else(
-                    || ResponseTemplate::new(404),
-                    |width| ResponseTemplate::new(200).set_body_bytes(picture(width)),
-                ),
+            ("GET", ["photo", ":", "transcode"]) => self.hand_over(request),
             (method, ["library", "metadata", key, rest @ ..]) => {
                 self.of_entry(request, method, key, rest)
             }
             _ => ResponseTemplate::new(404),
+        }
+    }
+
+    fn hand_over(&mut self, request: &Request) -> ResponseTemplate {
+        let key = pair(request, "url").unwrap_or_default();
+        let is_small = pair(request, "format").as_deref() == Some("ppm");
+        if !is_small {
+            self.handed_over.push(key.clone());
+        }
+        let picture = self
+            .pictures
+            .iter()
+            .find(|(identity, _)| picture_key(identity) == key);
+        match picture {
+            _ if self.unreachable.contains(&key) => ResponseTemplate::new(500),
+            None => ResponseTemplate::new(404),
+            Some((_, picture)) if is_small => {
+                ResponseTemplate::new(200).set_body_bytes(picture.small())
+            }
+            Some((_, picture)) => ResponseTemplate::new(200).set_body_bytes(picture.whole()),
         }
     }
 
@@ -238,7 +300,7 @@ impl Shown {
                 "Metadata",
                 &[json!({
                     "ratingKey": key,
-                    "thumb": entry.cover,
+                    "thumb": entry.cover.as_deref().map(picture_key),
                     "Genre": tags(&entry.genre),
                     "Style": tags(&entry.style),
                     "Field": entry
@@ -266,22 +328,24 @@ impl Shown {
                     .iter()
                     .filter(|_| !(first && self.lists_covers_late))
                     .map(|cover| {
-                        json!({ "key": cover, "selected": Some(cover) == entry.cover.as_ref() })
+                        json!({
+                            "key": picture_key(cover),
+                            "ratingKey": cover,
+                            "selected": Some(cover) == entry.cover.as_ref(),
+                        })
                     })
                     .collect();
                 rows("Metadata", &listed)
             }
             ("PUT", ["poster"]) => {
-                entry.cover = pair(request, "url");
-                entry.locked.insert("thumb".to_owned());
-                ResponseTemplate::new(200)
+                let chosen = pair(request, "url").filter(|cover| entry.covers.contains(cover));
+                entry.choose(chosen, 400)
             }
             ("POST", ["posters"]) => {
-                let width = PictureSize::read(&request.body).map_or(0, |size| size.width);
-                entry.cover = Some(SENT.to_owned());
-                entry.locked.insert("thumb".to_owned());
-                self.widths.insert(SENT.to_owned(), width);
-                ResponseTemplate::new(200)
+                let fetched = pair(request, "url")
+                    .filter(|address| !self.unreachable.contains(address))
+                    .filter(|address| self.pictures.contains_key(address));
+                entry.choose(fetched, 500)
             }
             ("PUT", ["merge"]) => {
                 let others = pair(request, "ids").unwrap_or_default();

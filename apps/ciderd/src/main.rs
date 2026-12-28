@@ -474,7 +474,6 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     // managed cider-http client (never raw reqwest) is built lazily on the first
     // cache miss inside the cache.
     let artwork = cider_api::ArtworkCache::new(cfg.data_dir());
-    let cover_sources = library_scan_pipeline::plex_looks::CoverSources::new(artwork.clone());
 
     // Trusted-proxy / cookie-scheme trust surface, built and validated in
     // `load_config` and threaded in.
@@ -558,14 +557,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         request_collaborators,
         cleanup_engine,
     );
-    loops::start_scan(
-        &mut awaited,
-        &shared,
-        &events,
-        scan_live,
-        scan_pipeline,
-        cover_sources,
-    );
+    loops::start_scan(&mut awaited, &shared, &events, scan_live, scan_pipeline);
     boot_passes::start(
         &mut awaited,
         tv_collaborators.as_ref(),

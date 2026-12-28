@@ -1,10 +1,8 @@
 use std::time::Duration;
 
-use bytes::Bytes;
-use cider_api::ArtworkCache;
-use cider_common::error::CiderError;
+use cider_common::redact;
 use cider_core::MbId;
-use cider_mediaserver::{AlbumEntry, PictureSize, PlexClient, PlexError};
+use cider_mediaserver::{AlbumEntry, GreyCopy, KnownCover, PictureSize, PlexClient, PlexError};
 
 const ARCHIVE: &str = "https://coverartarchive.org";
 // The archive's largest sized picture, never drawn larger than the original.
@@ -13,54 +11,11 @@ const FRONT_PICTURE: &str = "front-1200";
 // A cover at least this wide is left alone, and one narrower replaces none.
 const WIDE_ENOUGH: u32 = 500;
 
-// Plex asks its online sources once a list is read and lists what they answer some seconds later.
-const COVERS_COME_IN: Duration = Duration::from_secs(5);
+// Two covers less alike than this show different pictures: a label's photo, say, or another edition's sleeve.
+const SAME_PICTURE: f64 = 0.7;
 
 // More than any album was seen to have (8); each costs Plex a fetch from the web.
 const COVERS_MEASURED: usize = 12;
-
-/// Where sharper covers come from besides Plex's own list: the Cover Art Archive,
-/// asked through the host list and the address guard of the artwork cider shows.
-#[derive(Clone)]
-pub struct CoverSources {
-    artwork: ArtworkCache,
-    archive: String,
-    plex_lists_in: Duration,
-}
-
-impl CoverSources {
-    pub fn new(artwork: ArtworkCache) -> Self {
-        Self {
-            artwork,
-            archive: ARCHIVE.to_owned(),
-            plex_lists_in: COVERS_COME_IN,
-        }
-    }
-
-    #[cfg(test)]
-    pub fn for_tests(artwork: ArtworkCache, archive: String) -> Self {
-        Self {
-            archive,
-            plex_lists_in: Duration::from_millis(5),
-            ..Self::new(artwork)
-        }
-    }
-
-    // `None` when the archive has no front picture, or the album no release group.
-    async fn archived(&self, release_group: Option<&MbId>) -> Result<Option<Bytes>, CiderError> {
-        match release_group {
-            Some(release_group) => {
-                let url = format!(
-                    "{}/release-group/{}/{FRONT_PICTURE}",
-                    self.archive,
-                    release_group.as_str(),
-                );
-                self.artwork.fetch_uncached(&url).await
-            }
-            None => Ok(None),
-        }
-    }
-}
 
 /// What became of an entry's cover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,64 +24,161 @@ pub enum Sharpened {
     Changed,
     /// Every source was asked and none had a sharper one.
     NoneSharper,
-    /// None was found, and the archive did not answer.
+    /// None was put up, and Plex got no answer from the archive.
     ArchiveFailed,
 }
 
-enum Source {
-    Plex(String),
-    Archive(Bytes),
+enum Shown {
+    Nothing,
+    Small { width: u32, grey: GreyCopy },
 }
 
-/// Give `entry` the widest of the covers Plex knows and the archive's front
-/// picture of `release_group`, when it shows a narrow cover or none.
+enum Cover {
+    Known(KnownCover),
+    // The address of the archive's front picture.
+    Archived(String),
+}
+
+impl Cover {
+    fn picture(&self) -> &str {
+        match self {
+            Self::Known(cover) => &cover.picture,
+            Self::Archived(address) => address,
+        }
+    }
+}
+
+struct Candidate {
+    cover: Cover,
+    // How alike to the cover shown, in whole tenths; 0 beside none.
+    likeness: f64,
+    width: u32,
+}
+
+/// Give `entry`, when it shows a narrow cover, the sharper copy of the same
+/// picture among the covers Plex knows and the archive's front picture of
+/// `release_group`; one that shows none gets the archive's, else the first wide
+/// one Plex knows. Plex is given `covers_come_in` to ask its online sources.
 ///
 /// # Errors
 /// [`PlexError`] when a request to Plex fails, but for the picture of a cover it
-/// only knows of: that cover is passed over.
+/// only knows of, which is passed over, and for what the archive did not answer.
 pub async fn sharpen(
     plex: &PlexClient,
-    sources: &CoverSources,
     entry: &AlbumEntry,
     release_group: Option<&MbId>,
+    covers_come_in: Duration,
 ) -> Result<Sharpened, PlexError> {
     let shown = match &entry.cover {
-        Some(cover) => width_of(&plex.picture(cover).await?),
-        None => Some(0),
+        Some(cover) => shown_small(plex, cover).await?,
+        None => Some(Shown::Nothing),
     };
-    // A picture whose size cannot be told is not known to be narrow.
-    let Some(shown) = shown.filter(|&width| width < WIDE_ENOUGH) else {
+    let Some(shown) = shown else {
         return Ok(Sharpened::SharpEnough);
     };
     plex.other_covers(entry).await?;
-    let (front, ()) = tokio::join!(
-        sources.archived(release_group),
-        tokio::time::sleep(sources.plex_lists_in),
+    let (archived, ()) = tokio::join!(
+        archived(plex, release_group, &shown),
+        tokio::time::sleep(covers_come_in),
     );
-    let archive_answered = front.is_ok();
-    let mut found = Vec::new();
-    if let Ok(Some(picture)) = front {
-        found.push((width_of(&picture), Source::Archive(picture)));
-    }
+    let archive_answered = archived.is_ok();
+    let archived = archived.unwrap_or_else(|err| {
+        log_unanswered(entry, &err);
+        None
+    });
     let known = plex.other_covers(entry).await?;
-    for cover in known.into_iter().take(COVERS_MEASURED) {
-        if let Ok(picture) = plex.picture(&cover).await {
-            found.push((width_of(&picture), Source::Plex(cover)));
+    match best(plex, &shown, archived, known).await {
+        Some(Cover::Known(cover)) => plex.choose_cover(entry, &cover).await?,
+        Some(Cover::Archived(address)) => {
+            if let Err(err) = plex.fetch_cover(entry, &address).await {
+                log_unanswered(entry, &err);
+                return Ok(Sharpened::ArchiveFailed);
+            }
         }
-    }
-    // Of several as wide the last wins, so one of Plex's own, which needs no upload.
-    let widest = found
-        .into_iter()
-        .filter_map(|(width, source)| Some((width?, source)))
-        .filter(|&(width, _)| is_sharper(width, shown))
-        .max_by_key(|&(width, _)| width);
-    match widest {
-        Some((_width, Source::Plex(cover))) => plex.choose_cover(entry, &cover).await?,
-        Some((_width, Source::Archive(picture))) => plex.upload_cover(entry, picture).await?,
         None if archive_answered => return Ok(Sharpened::NoneSharper),
         None => return Ok(Sharpened::ArchiveFailed),
     }
     Ok(Sharpened::Changed)
+}
+
+// `None` for a wide cover, and for one that cannot be read, which is not known to be narrow.
+async fn shown_small(plex: &PlexClient, cover: &str) -> Result<Option<Shown>, PlexError> {
+    let Some(width) = width_of(&plex.picture(cover).await?).filter(|width| *width < WIDE_ENOUGH)
+    else {
+        return Ok(None);
+    };
+    let grey = GreyCopy::read(&plex.small_picture(cover).await?);
+    Ok(grey.map(|grey| Shown::Small { width, grey }))
+}
+
+// `None` when the archive has no such front picture, or the album no release group.
+async fn archived(
+    plex: &PlexClient,
+    release_group: Option<&MbId>,
+    shown: &Shown,
+) -> Result<Option<Candidate>, PlexError> {
+    let Some(release_group) = release_group else {
+        return Ok(None);
+    };
+    let address = format!(
+        "{ARCHIVE}/release-group/{}/{FRONT_PICTURE}",
+        release_group.as_str(),
+    );
+    match sharper(plex, Cover::Archived(address), shown).await {
+        Err(PlexError::NotFound { .. }) => Ok(None),
+        answered => answered,
+    }
+}
+
+async fn best(
+    plex: &PlexClient,
+    shown: &Shown,
+    archived: Option<Candidate>,
+    known: Vec<KnownCover>,
+) -> Option<Cover> {
+    let is_first_enough = matches!(shown, Shown::Nothing);
+    let mut best = archived;
+    for cover in known.into_iter().take(COVERS_MEASURED) {
+        if is_first_enough && best.is_some() {
+            break;
+        }
+        // One whose picture Plex cannot hand over is passed over.
+        let candidate = sharper(plex, Cover::Known(cover), shown)
+            .await
+            .ok()
+            .flatten();
+        // Of two as alike and as wide the later wins, so one Plex knows before the archive's.
+        best = best.into_iter().chain(candidate).max_by(|one, other| {
+            one.likeness
+                .total_cmp(&other.likeness)
+                .then(one.width.cmp(&other.width))
+        });
+    }
+    best.map(|candidate| candidate.cover)
+}
+
+// `None` when `cover` is too narrow to take the place of what is shown, or another picture.
+async fn sharper(
+    plex: &PlexClient,
+    cover: Cover,
+    shown: &Shown,
+) -> Result<Option<Candidate>, PlexError> {
+    let width = width_of(&plex.picture(cover.picture()).await?);
+    let Some(width) = width.filter(|width| is_sharper(*width, shown)) else {
+        return Ok(None);
+    };
+    let likeness = match shown {
+        Shown::Nothing => Some(0.0),
+        Shown::Small { grey, .. } => GreyCopy::read(&plex.small_picture(cover.picture()).await?)
+            .map(|small| small.likeness(grey))
+            .filter(|likeness| SAME_PICTURE <= *likeness)
+            .map(|likeness| (likeness * 10.0).round()),
+    };
+    Ok(likeness.map(|likeness| Candidate {
+        cover,
+        likeness,
+        width,
+    }))
 }
 
 fn width_of(picture: &[u8]) -> Option<u32> {
@@ -134,6 +186,18 @@ fn width_of(picture: &[u8]) -> Option<u32> {
 }
 
 // A third wider than the cover shown, or the swap is hardly seen.
-const fn is_sharper(width: u32, shown: u32) -> bool {
+const fn is_sharper(width: u32, shown: &Shown) -> bool {
+    let shown = match shown {
+        Shown::Nothing => 0,
+        Shown::Small { width, .. } => *width,
+    };
     WIDE_ENOUGH <= width && shown.saturating_mul(4) <= width.saturating_mul(3)
+}
+
+fn log_unanswered(entry: &AlbumEntry, err: &PlexError) {
+    tracing::debug!(
+        entry = entry.key,
+        error = %redact::log_excerpt(&err.to_string()),
+        "Plex got no cover from the Cover Art Archive; the album is asked about again",
+    );
 }

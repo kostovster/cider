@@ -1,9 +1,7 @@
 use std::path::PathBuf;
 
-use bytes::Bytes;
 use cider_core::MediaType;
 use cider_http::error;
-use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 
 use crate::{PlexClient, PlexError};
@@ -25,8 +23,15 @@ const WHOLE_PICTURE: [(&str, &str); 4] = [
     ("minSize", "1"),
     ("upscale", "0"),
 ];
+// The whole of a picture in at most 32 pixels a side, three bytes a pixel.
+const SMALL_PICTURE: [(&str, &str); 5] = [
+    ("width", "32"),
+    ("height", "32"),
+    ("minSize", "0"),
+    ("upscale", "1"),
+    ("format", "ppm"),
+];
 const FIELD_COVER: &str = "thumb";
-const TYPE_JPEG: &str = "image/jpeg";
 
 /// The music section cider refreshes on the Plex server: its id and the folders
 /// it reads.
@@ -85,6 +90,15 @@ impl AlbumEntry {
             TagField::Style => &self.style,
         }
     }
+}
+
+/// A cover Plex lists for an entry, one of the web or one it stores.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownCover {
+    /// Its picture, as [`PlexClient::picture`] takes it.
+    pub picture: String,
+    // What it is chosen by: Plex refuses the picture's name for a cover it stores.
+    identity: String,
 }
 
 impl PlexClient {
@@ -167,13 +181,13 @@ impl PlexClient {
             .map_err(|err| super::map_http_error(err, url.path()))
     }
 
-    /// The other covers Plex knows for `entry`, as [`Self::picture`] takes them.
-    /// The first answer after a while can be short: Plex goes on to ask its
-    /// online sources and lists more some seconds later.
+    /// The covers Plex knows for `entry` beside the one it shows. The first answer
+    /// after a while can be short: Plex goes on to ask its online sources and
+    /// lists more some seconds later.
     ///
     /// # Errors
     /// [`PlexError`] when the request fails.
-    pub async fn other_covers(&self, entry: &AlbumEntry) -> Result<Vec<String>, PlexError> {
+    pub async fn other_covers(&self, entry: &AlbumEntry) -> Result<Vec<KnownCover>, PlexError> {
         let url = self.endpoint_url(&[
             SEGMENT_LIBRARY,
             SEGMENT_METADATA,
@@ -185,21 +199,44 @@ impl PlexClient {
             .metadata
             .into_iter()
             .filter(|row| !row.selected)
-            .filter_map(|row| row.key)
-            .filter(|key| !key.is_empty())
+            .filter_map(|row| {
+                Some(KnownCover {
+                    picture: row.key.filter(|key| !key.is_empty())?,
+                    identity: row.rating_key.filter(|key| !key.is_empty())?,
+                })
+            })
             .collect())
     }
 
-    /// The bytes of the picture Plex names `key`, handed over by Plex itself in
-    /// the picture's own size, 2000 pixels a side at most.
+    /// The bytes of `picture`, a picture as Plex names it or the web address of
+    /// one, handed over by Plex in the picture's own size, 2000 pixels a side at
+    /// most.
     ///
     /// # Errors
+    /// [`PlexError::NotFound`] when there is no such picture, another
     /// [`PlexError`] when the request fails or the picture is too large.
-    pub async fn picture(&self, key: &str) -> Result<Vec<u8>, PlexError> {
+    pub async fn picture(&self, picture: &str) -> Result<Vec<u8>, PlexError> {
+        self.transcoded(picture, &WHOLE_PICTURE).await
+    }
+
+    /// The picture [`Self::picture`] hands over, as [`crate::GreyCopy::read`]
+    /// takes it.
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub async fn small_picture(&self, picture: &str) -> Result<Vec<u8>, PlexError> {
+        self.transcoded(picture, &SMALL_PICTURE).await
+    }
+
+    async fn transcoded(
+        &self,
+        picture: &str,
+        shape: &[(&str, &str)],
+    ) -> Result<Vec<u8>, PlexError> {
         let mut url = self.endpoint_url(&[SEGMENT_PHOTO, SEGMENT_COLON, SEGMENT_TRANSCODE]);
         url.query_pairs_mut()
-            .append_pair(QUERY_URL, key)
-            .extend_pairs(WHOLE_PICTURE);
+            .append_pair(QUERY_URL, picture)
+            .extend_pairs(shape);
         self.run(|| async {
             let answer = error::send_ok(self.http.get(url.clone())).await?;
             error::read_body_capped(answer).await
@@ -208,44 +245,44 @@ impl PlexClient {
         .map_err(|err| super::map_http_error(err, url.path()))
     }
 
-    /// Have `entry` show the cover Plex names `cover`; Plex locks it.
+    /// Have `entry` show `cover`, one of those just listed for it; Plex locks it.
     ///
     /// # Errors
     /// [`PlexError`] when the request fails.
-    pub async fn choose_cover(&self, entry: &AlbumEntry, cover: &str) -> Result<(), PlexError> {
+    pub async fn choose_cover(
+        &self,
+        entry: &AlbumEntry,
+        cover: &KnownCover,
+    ) -> Result<(), PlexError> {
         let mut url = self.endpoint_url(&[
             SEGMENT_LIBRARY,
             SEGMENT_METADATA,
             &entry.key,
             SEGMENT_POSTER,
         ]);
-        url.query_pairs_mut().append_pair(QUERY_URL, cover);
+        url.query_pairs_mut()
+            .append_pair(QUERY_URL, &cover.identity);
         self.run(|| async { error::send_ok(self.http.put(url.clone())).await.map(drop) })
             .await
             .map_err(|err| super::map_http_error(err, url.path()))
     }
 
-    /// Give `entry` the cover `jpeg`, a whole JPEG file; Plex locks it.
+    /// Have Plex fetch the picture at the web address `address` and show it as
+    /// `entry`'s cover; Plex locks it.
     ///
     /// # Errors
-    /// [`PlexError`] when the request fails.
-    pub async fn upload_cover(&self, entry: &AlbumEntry, jpeg: Bytes) -> Result<(), PlexError> {
-        let url = self.endpoint_url(&[
+    /// [`PlexError`] when the request fails, or Plex gets no picture there.
+    pub async fn fetch_cover(&self, entry: &AlbumEntry, address: &str) -> Result<(), PlexError> {
+        let mut url = self.endpoint_url(&[
             SEGMENT_LIBRARY,
             SEGMENT_METADATA,
             &entry.key,
             SEGMENT_POSTERS,
         ]);
-        self.run(|| async {
-            let upload = self
-                .http
-                .post(url.clone())
-                .header(CONTENT_TYPE, TYPE_JPEG)
-                .body(jpeg.clone());
-            error::send_ok(upload).await.map(drop)
-        })
-        .await
-        .map_err(|err| super::map_http_error(err, url.path()))
+        url.query_pairs_mut().append_pair(QUERY_URL, address);
+        self.run(|| async { error::send_ok(self.http.post(url.clone())).await.map(drop) })
+            .await
+            .map_err(|err| super::map_http_error(err, url.path()))
     }
 }
 
@@ -310,6 +347,8 @@ struct FieldRow {
 struct PosterRow {
     #[serde(default)]
     key: Option<String>,
+    #[serde(default, rename = "ratingKey")]
+    rating_key: Option<String>,
     #[serde(default)]
     selected: bool,
 }

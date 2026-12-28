@@ -1,9 +1,7 @@
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use cider_api::ArtworkCache;
 use cider_api::config_routes::library_scan::ReviewDecisionLock;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SecretString;
@@ -27,7 +25,6 @@ use crate::acquire::test_support::quiet_bus;
 use crate::shared_parts::SharedParts;
 use crate::stopping::StopSignal;
 
-use super::super::plex_looks::CoverSources;
 use super::super::rejudge::{self, REJUDGE_REPEAT};
 use super::super::{CiderScanPipeline, ScanCollaborators};
 use super::SplitAlbumMerges;
@@ -128,7 +125,6 @@ async fn the_review_loop_starts_with_the_times_of_the_hour_before_it() {
     let repeating = tokio::spawn(rejudge::run_review_rejudge(
         Arc::new(pipeline),
         Some(client(&server)),
-        CoverSources::new(ArtworkCache::new(PathBuf::new())),
     ));
     let asked = tokio::time::timeout(DEADLOCK_GUARD, async {
         loop {

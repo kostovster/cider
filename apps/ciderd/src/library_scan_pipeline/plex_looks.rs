@@ -12,7 +12,6 @@ use tokio::time::Instant;
 
 use crate::stopping::StopSignal;
 
-pub use self::covers::CoverSources;
 use self::covers::Sharpened;
 use super::plex_merge;
 
@@ -21,6 +20,9 @@ mod covers;
 const ALBUMS_PER_PASS: u32 = 100;
 // No album is begun later in a pass, so slow sources of covers hold up the next review pass no longer.
 const PASS_BEGINS_ALBUMS_FOR: Duration = Duration::from_mins(10);
+
+// Plex asks its online sources once a list of covers is read and lists what they answer some seconds later.
+const COVERS_COME_IN: Duration = Duration::from_secs(5);
 
 // Plex scans a folder at its own pace after an import or a move.
 const SETTLES_IN: SignedDuration = SignedDuration::from_mins(10);
@@ -44,8 +46,8 @@ const A_MONTH: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// while the switch for it is on.
 pub struct AlbumLooks {
     plex: Option<Arc<PlexClient>>,
-    covers: CoverSources,
     stop: StopSignal,
+    covers_come_in: Duration,
 }
 
 struct Looked {
@@ -76,12 +78,12 @@ impl Tally {
 }
 
 impl AlbumLooks {
-    pub const fn new(
-        plex: Option<Arc<PlexClient>>,
-        covers: CoverSources,
-        stop: StopSignal,
-    ) -> Self {
-        Self { plex, covers, stop }
+    pub const fn new(plex: Option<Arc<PlexClient>>, stop: StopSignal) -> Self {
+        Self {
+            plex,
+            stop,
+            covers_come_in: COVERS_COME_IN,
+        }
     }
 
     /// Look at the albums due, a bounded number, one after another; a Plex that
@@ -247,7 +249,8 @@ impl AlbumLooks {
             return Ok(());
         }
         looked.look.covers_sought_at = None;
-        match covers::sharpen(plex, &self.covers, entry, album.release_group.as_ref()).await? {
+        let release_group = album.release_group.as_ref();
+        match covers::sharpen(plex, entry, release_group, self.covers_come_in).await? {
             Sharpened::SharpEnough => {}
             Sharpened::Changed => looked.tally.covers_changed = 1,
             Sharpened::NoneSharper => looked.look.covers_sought_at = Some(now),
