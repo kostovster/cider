@@ -16,9 +16,9 @@ use cider_api::test_util::{bearer, drop_once_gone, json_request, seed_admin_key}
 use cider_api::{ClientQueue, EventHub, RouterDeps, ServerEvent, build_router};
 use cider_common::rfc3339;
 use cider_core::{
-    Album, AlbumCredit, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
-    CreditedArtist, EditionExtra, GrabTargetKind, MbId, MediaType, QualityTier, ReleaseProtocol,
-    ReleaseType, Track, TrackHistory,
+    Album, AlbumCredit, AlbumGenres, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult,
+    CreditedArtist, EditionExtra, Genre, GenreSource, GrabTargetKind, MbId, MediaType, QualityTier,
+    ReleaseProtocol, ReleaseType, Track, TrackHistory,
 };
 use cider_import::music::{DownloadFile, FileMapping, FoundBy, MappedOutcome, Placement};
 use cider_import::{AlbumRescanSummary, ImportError, RefusalReason};
@@ -635,6 +635,12 @@ fn animals_detail() -> AlbumDetail {
         facets: facets(2, 1),
         artist_id: 1,
         artist_name: "Pink Floyd".to_owned(),
+        genres: Some(AlbumGenres {
+            genres: ["progressive rock", "uk garage"]
+                .map(|name| Genre::listed(name).expect("a genre"))
+                .to_vec(),
+            source: GenreSource::MusicBrainz,
+        }),
         tracks: vec![
             track(10, 5, 1, 1, "Pigs on the Wing"),
             track(11, 5, 1, 2, "Dogs"),
@@ -669,6 +675,11 @@ async fn get_album_returns_detail_with_tracks_files_history_and_artist() {
     assert_eq!(
         "Pink Floyd",
         body["artist_name"].as_str().expect("artist_name"),
+    );
+    assert_eq!(
+        json!(["Progressive Rock", "UK Garage"]),
+        body["genres"],
+        "the genres as a page shows them",
     );
     assert_eq!(
         2,
@@ -2571,6 +2582,24 @@ async fn album_monitor_toggle_returns_updated_album() {
         .await;
     assert_eq!(StatusCode::OK, status);
     assert!(!body["monitored"].as_bool().expect("monitored"));
+    h.close().await;
+}
+
+#[tokio::test]
+async fn get_album_answers_no_genre_for_an_album_none_is_known_of() {
+    let detail = AlbumDetail {
+        genres: None,
+        ..animals_detail()
+    };
+    let library = Arc::new(FakeArtistLibrary::default().seed_album_detail(detail));
+    let h = harness(library).await;
+
+    let (status, body) = h.send("GET", "/api/albums/5", None).await;
+
+    assert_eq!(
+        (StatusCode::OK, json!([])),
+        (status, body["genres"].clone())
+    );
     h.close().await;
 }
 

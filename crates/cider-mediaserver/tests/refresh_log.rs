@@ -341,14 +341,14 @@ async fn split_in_plex(
     delay: Duration,
 ) {
     Mock::given(method("GET"))
-        .and(path("/library/sections/7/search"))
-        .and(query_param("title", title))
+        .and(path("/library/sections/7/all"))
+        .and(query_param("file", format!("/Pink Floyd/{title}/")))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({
                     "MediaContainer": { "Metadata": [
-                        { "ratingKey": smaller, "type": "album", "parentTitle": "Pink Floyd" },
-                        { "ratingKey": larger, "type": "album", "parentTitle": "Pink Floyd" }
+                        { "ratingKey": smaller, "type": "album" },
+                        { "ratingKey": larger, "type": "album" }
                     ] }
                 }))
                 .set_delay(delay),
@@ -377,7 +377,6 @@ async fn split_in_plex(
 fn held(title: &str) -> HeldAlbum {
     HeldAlbum::new(
         title.to_owned(),
-        "Pink Floyd".to_owned(),
         &[1, 2, 3].map(|track| format!("/music/Pink Floyd/{title}/0{track}.flac")),
         &[PathBuf::from("/music")],
     )

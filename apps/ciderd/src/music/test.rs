@@ -70,6 +70,7 @@ fn album_meta(suffix: &str, title: &str, release_type: ReleaseType) -> AlbumMeta
         title: title.to_owned(),
         release_type,
         first_release: PartialDate::parse("1977"),
+        genres: Vec::new(),
     }
 }
 
@@ -294,6 +295,7 @@ pub(in crate::music) fn provider_with_tracks(
                 title: "Animals".to_owned(),
                 release_type: ReleaseType::Album,
                 first_release: PartialDate::parse("1977"),
+                genres: Vec::new(),
             }],
         )
         .with_tracks(&rg, tracks)

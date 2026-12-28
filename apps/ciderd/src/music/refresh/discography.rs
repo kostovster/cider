@@ -24,7 +24,8 @@ const RECHECK_DAYS: i32 = 7;
 /// never ran: each stored album is marked as listed or left out and takes the
 /// date the list gives, each group the library neither holds nor had deleted
 /// becomes an album, and `library` is told of each artist that gained an album
-/// or a date. Nothing is removed; Various Artists is only stamped as checked.
+/// or a date; every album takes the genre votes the list gives it. Nothing is
+/// removed; Various Artists is only stamped as checked.
 pub async fn recheck_due(
     storage: &Storage,
     provider: &dyn MusicMetadataProviderCore,
@@ -223,8 +224,8 @@ async fn add_and_stamp(
 }
 
 // Add each of `release_groups` the artist neither holds an album of nor had one
-// deleted from, returning how many were added. A group another artist's album
-// holds stays that artist's.
+// deleted from, returning how many were added, then store the genre votes of
+// every one it holds. A group another artist's album holds stays that artist's.
 async fn add_new(
     storage: &Storage,
     artist: &DueDiscography,
@@ -242,6 +243,10 @@ async fn add_new(
         .metadata_profiles()
         .by_id(artist.metadata_profile_id)
         .await?;
+    let votes = release_groups
+        .iter()
+        .map(|album| (album.mb_id.clone(), album.genres.clone()))
+        .collect();
     let mut added = 0;
     for album in release_groups
         .into_iter()
@@ -263,6 +268,7 @@ async fn add_new(
             tracing::info!(artist_id = artist.id, album = %title, monitored, "music discography re-check added a new album");
         }
     }
+    storage.albums().note_genre_votes(artist.id, &votes).await?;
     Ok(added)
 }
 

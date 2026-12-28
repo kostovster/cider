@@ -17,7 +17,12 @@ import { PlexCard, type PlexCardProps } from "@/routes/admin/settings/PlexCard";
 import { apiError } from "@/test/fixtures";
 import { GUARD_SENTENCE, serveHomeSwitch } from "@/test/home-network";
 
-const UNSET: PlexSettingsView = { has_token: false, url: null, updated_at: null };
+const UNSET: PlexSettingsView = {
+  has_token: false,
+  url: null,
+  genres_and_covers: false,
+  updated_at: null,
+};
 const REFUSED = "Plex did not accept this token. Sign in to Plex and copy a fresh token.";
 
 type Body = Record<string, unknown>;
@@ -103,9 +108,38 @@ describe("PlexCard", () => {
         movies_section: "1",
         series_section: "2",
         music_section: "3",
+        genres_and_covers: false,
       },
     ]);
     expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("saves the switch for genres and covers with the form, asking nothing first", async () => {
+    stubDesktop();
+    const user = userEvent.setup();
+    const calls = serve();
+    renderCard();
+    const toggle = await screen.findByRole("switch", { name: "Genres and sharper covers" });
+
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(
+      "Writes each album's genres into Plex, in place of Plex's own, and swaps covers under 500 pixels for sharper ones.",
+    );
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Save and restart" }));
+
+    await waitFor(() =>
+      expect(calls.puts).toEqual([
+        expect.objectContaining({ url: "http://192.0.2.10:32400", genres_and_covers: true }),
+      ]),
+    );
+  });
+
+  it("shows the switch as it is saved", async () => {
+    serve({ settings: { ...PLEX_MOCKUP, genres_and_covers: true } });
+    renderCard();
+
+    expect(await screen.findByRole("switch", { name: "Genres and sharper covers" })).toBeChecked();
   });
 
   it("reads Not connected and probes nothing while no server is saved", async () => {
@@ -214,6 +248,7 @@ describe("PlexCard", () => {
         movies_section: "1",
         series_section: "2",
         music_section: "3",
+        genres_and_covers: false,
       },
     ]);
     expect(screen.queryByText("Saved. Restarting cider…")).toBeNull();

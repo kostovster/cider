@@ -6,7 +6,7 @@ use crate::pool::Pool;
 use super::super::{MIGRATOR, run};
 use super::{
     applied_versions, apply_through_version, migrated_pool, run_soft_rollback, schema_objects,
-    seed_track_library, soft_rollback_through,
+    seed_album, seed_artist, seed_track_library, soft_rollback_through,
 };
 
 // The quorum it held is derived from `watch_accounts` afterwards, so the drop must not disturb that JSON — or any other surviving field — on an upgraded row.
@@ -820,4 +820,70 @@ async fn recorded_files(pool: &Pool) -> Vec<(i64, i64, String, i64, Option<Strin
     .fetch_all(pool.read())
     .await
     .expect("the files read")
+}
+
+const PLEX_LOOKS_VERSION: u32 = 142;
+
+#[tokio::test]
+async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_and_albums() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, i64::from(PLEX_LOOKS_VERSION) - 1).await;
+    let artist = seed_artist(&pool, "83d91898-7763-47d7-b03b-b92132375c47").await;
+    let album = seed_album(&pool, artist, "f22942a1-6f70-4f48-866e-238cb2308fb1").await;
+    sqlx::query("UPDATE plex_settings SET url = 'http://192.0.2.10:32400', music_section = '7'")
+        .execute(pool.write())
+        .await
+        .expect("a Plex server is saved");
+    let earlier = (applied_versions(&pool).await, schema_objects(&pool).await);
+
+    run(&pool).await.expect("0142 applies");
+    let at_first: (i64, i64) = sqlx::query_as(
+        "SELECT genres_and_covers, (SELECT count(*) FROM plex_looks) FROM plex_settings",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("the one row");
+    let mut taken = Vec::new();
+    for statement in [
+        "UPDATE plex_settings SET genres_and_covers = 1",
+        "UPDATE plex_settings SET genres_and_covers = 2",
+    ] {
+        taken.push(sqlx::query(statement).execute(pool.write()).await.is_ok());
+    }
+    sqlx::query(
+        "INSERT INTO plex_looks (album_id, genres, seen, asked, next_at)
+         VALUES (?1, '[]', '', 1, 5)",
+    )
+    .bind(album)
+    .execute(pool.write())
+    .await
+    .expect("a look");
+    run_soft_rollback(&pool, &soft_rollback_through(PLEX_LOOKS_VERSION)).await;
+    let kept: (String, String, i64) = sqlx::query_as(
+        "SELECT url, music_section, (SELECT count(*) FROM albums) FROM plex_settings",
+    )
+    .fetch_one(pool.read())
+    .await
+    .expect("the settings read");
+
+    assert_eq!(
+        (
+            (0, 0),
+            vec![true, false],
+            earlier,
+            ("http://192.0.2.10:32400".to_owned(), "7".to_owned(), 1),
+        ),
+        (
+            at_first,
+            taken,
+            (applied_versions(&pool).await, schema_objects(&pool).await),
+            kept,
+        ),
+        "the switch is off and takes on or off alone, and the rollback keeps the server and \
+             the album",
+    );
+    pool.close().await;
 }

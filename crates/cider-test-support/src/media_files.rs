@@ -105,6 +105,7 @@ pub struct AudioTags<'tags> {
     pub artist: Option<&'tags str>,
     pub album: Option<&'tags str>,
     pub album_artist: Option<&'tags str>,
+    pub genre: Option<&'tags str>,
     /// The MusicBrainz release id.
     pub release: Option<&'tags str>,
     /// The MusicBrainz release-group id.
@@ -346,6 +347,7 @@ pub fn write_tagged(path: &Path, stream: &[u8], tag_type: TagType, tags: &AudioT
     }
     for (key, value) in [
         (ItemKey::AlbumArtist, tags.album_artist),
+        (ItemKey::Genre, tags.genre),
         (ItemKey::MusicBrainzReleaseId, tags.release),
         (ItemKey::MusicBrainzReleaseGroupId, tags.release_group),
         (ItemKey::MusicBrainzRecordingId, tags.recording),

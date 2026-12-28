@@ -3484,6 +3484,11 @@ export interface components {
             artist_name: string;
             /** @description The roll-up of every file backing the album. */
             files: components["schemas"]["TrackFileAggregateView"];
+            /**
+             * @description The album's genres as a page shows them, the most fitting first; three at
+             *     most, none when none is known.
+             */
+            genres: string[];
             /** @description The album's newest History lines, newest first. */
             history: components["schemas"]["HistoryLineView"][];
             /** @description The album's tracks, disc then track order. */
@@ -6265,6 +6270,11 @@ export interface components {
          *     flag — it never appears in a response.
          */
         PlexSettingsView: {
+            /**
+             * @description Whether cider writes the albums' genres into Plex and gives them sharper
+             *     covers.
+             */
+            genres_and_covers: boolean;
             /** @description Whether a Plex token is stored. */
             has_token: boolean;
             /** @description Movies library section id. */
@@ -8608,6 +8618,11 @@ export interface components {
          *     the URL and section ids are plain nullable non-secret fields.
          */
         UpdatePlexSettingsRequest: {
+            /**
+             * @description Write each album's genres into Plex, in place of Plex's own, and swap
+             *     covers under 500 pixels for sharper ones; `false` when omitted.
+             */
+            genres_and_covers?: boolean;
             /** @description Movies section id, or `null` for unconfigured. */
             movies_section?: string | null;
             /** @description Music section id, or `null` for unconfigured. */

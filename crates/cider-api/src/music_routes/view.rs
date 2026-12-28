@@ -10,7 +10,7 @@ use utoipa::ToSchema;
 use std::collections::{HashMap, HashSet};
 
 use cider_core::{
-    Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra,
+    Album, AlbumMetadataSearchResult, Artist, ArtistMetadataSearchResult, EditionExtra, Genre,
     LibraryState, MetadataProfile, MonitoredChild, ReleaseType, Track, TrackFile, TrackHistory,
     TrackHistoryKind, TrackState, album_state, rollup, track_state,
 };
@@ -685,6 +685,9 @@ pub struct AlbumDetailView {
     pub artist_id: i64,
     /// The owning artist's display name.
     pub artist_name: String,
+    /// The album's genres as a page shows them, the most fitting first; three at
+    /// most, none when none is known.
+    pub genres: Vec<String>,
     /// The album's tracks, disc then track order.
     pub tracks: Vec<TrackView>,
     /// The roll-up of every file backing the album.
@@ -709,6 +712,7 @@ impl AlbumDetailView {
             facets,
             artist_id,
             artist_name,
+            genres,
             tracks,
             tracks_with_files,
             edition_extras,
@@ -743,6 +747,11 @@ impl AlbumDetailView {
             ),
             artist_id,
             artist_name,
+            genres: genres
+                .iter()
+                .flat_map(|picked| &picked.genres)
+                .map(Genre::shown)
+                .collect(),
             tracks: track_views,
             files: TrackFileAggregateView::from(files),
             history: history.into_iter().map(HistoryLineView::from).collect(),

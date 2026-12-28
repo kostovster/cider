@@ -108,7 +108,8 @@ const INC_RELEASE_DETAIL: &str = "recordings+artist-credits+media";
 const INC_ARTIST_LOOKUP: &str = "genres+url-rels";
 const INC_RECORDING_LOOKUP: &str = "releases+media+artist-credits";
 const INC_RELEASE_LISTINGS: &str = "recordings";
-const INC_RELEASE_GROUP_LOOKUP: &str = "artist-credits+releases";
+const INC_RELEASE_GROUP_LOOKUP: &str = "artist-credits+releases+genres";
+const INC_RELEASE_GROUP_BROWSE: &str = "genres";
 const SEARCH_LIMIT: &str = "25";
 // Upper bound on rows per browse page — MusicBrainz's browse maximum.
 const BROWSE_LIMIT: &str = "100";
@@ -507,6 +508,7 @@ impl MusicBrainzProvider {
                 &[
                     (PARAM_ARTIST, mb_id.as_str()),
                     (PARAM_RELEASE_GROUP_STATUS, STATUS_ARTIST_PAGE),
+                    (PARAM_INC, INC_RELEASE_GROUP_BROWSE),
                     (PARAM_LIMIT, BROWSE_LIMIT),
                     (PARAM_OFFSET, &offset),
                 ],

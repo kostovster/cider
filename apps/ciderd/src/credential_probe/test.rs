@@ -32,6 +32,7 @@ fn plex_settings(url: &str, token: Option<&str>) -> PlexSettingsUpdate {
         movies_section: None,
         series_section: None,
         music_section: None,
+        genres_and_covers: false,
     }
 }
 

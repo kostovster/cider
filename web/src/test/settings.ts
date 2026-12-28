@@ -412,7 +412,7 @@ export function makeSettingsMockup(now: Date): SettingsMockup {
       root(2, "/data/tv", "tv"),
       root(3, "/music", "music"),
     ],
-    plex: { url: "http://127.0.0.1:32400", has_token: true },
+    plex: { url: "http://127.0.0.1:32400", has_token: true, genres_and_covers: false },
     metadata: {
       has_tmdb_api_key: true,
       musicbrainz_user_agent: "cider (owner@example.com)",

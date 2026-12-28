@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE albums\n                SET genre_votes = voted.value\n               FROM json_each(?2) AS voted\n              WHERE albums.artist_id = ?1\n                AND albums.mb_id = voted.key\n                AND albums.genre_votes IS NOT voted.value",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "5aa1c8f48915ada61481e26587aacd574fec435e36f54523c46b674d54d8f253"
+}

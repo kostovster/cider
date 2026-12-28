@@ -259,6 +259,7 @@ async fn name_songs_and_refresh(db_path: &Path, switched_on: bool, plex: &MockSe
                 movies_section: None,
                 series_section: None,
                 music_section: Some("7".to_owned()),
+                genres_and_covers: false,
             },
             SEED_UNIX,
         )

@@ -31,6 +31,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { runProbe, type ProbeResult } from "@/lib/normalizeProbe";
 import {
   checkAsksForHome,
@@ -53,6 +54,7 @@ const schema = z.object({
   moviesSection: z.string(),
   seriesSection: z.string(),
   musicSection: z.string(),
+  genresAndCovers: z.boolean(),
 });
 
 type FormValues = z.infer<typeof schema>;
@@ -67,6 +69,7 @@ function toValues(settings: PlexSettingsView): FormValues {
     moviesSection: settings.movies_section ?? "",
     seriesSection: settings.series_section ?? "",
     musicSection: settings.music_section ?? "",
+    genresAndCovers: settings.genres_and_covers,
   };
 }
 
@@ -80,6 +83,7 @@ function buildBody(values: FormValues): UpdatePlexSettingsRequest {
     movies_section: nullable(values.moviesSection),
     series_section: nullable(values.seriesSection),
     music_section: nullable(values.musicSection),
+    genres_and_covers: values.genresAndCovers,
   };
   body = applySecret(body, "token", values.token);
   if (values.clearToken) body = { ...body, token: null };
@@ -218,6 +222,38 @@ function LibrariesNote({ check }: { check: PlexCheck | undefined }) {
   );
 }
 
+function LooksSwitch({ form }: { form: PlexForm }) {
+  return (
+    <label htmlFor="plex-looks" className="flex items-start justify-between gap-4">
+      <span className="flex min-w-0 flex-col gap-1">
+        <span id="plex-looks-label" className="text-body font-medium">
+          Genres and sharper covers
+        </span>
+        <span id="plex-looks-help" className="text-small text-muted-foreground">
+          Writes each album&apos;s genres into Plex, in place of Plex&apos;s own, and swaps covers
+          under 500 pixels for sharper ones.
+        </span>
+      </span>
+      <span className="flex min-h-11 shrink-0 items-center lg:min-h-6">
+        <Controller
+          control={form.control}
+          name="genresAndCovers"
+          render={({ field }) => (
+            <Switch
+              id="plex-looks"
+              checked={field.value}
+              onCheckedChange={field.onChange}
+              onBlur={field.onBlur}
+              aria-labelledby="plex-looks-label"
+              aria-describedby="plex-looks-help"
+            />
+          )}
+        />
+      </span>
+    </label>
+  );
+}
+
 function TokenField({ form, hasToken }: { form: PlexForm; hasToken: boolean }) {
   const replacing = form.watch("replaceToken");
   if (hasToken && !replacing) {
@@ -343,6 +379,7 @@ function PlexFields({ plex, settings }: { plex: PlexSettings; settings: PlexSett
         </div>
         <LibrariesNote check={connection.latest} />
       </fieldset>
+      <LooksSwitch form={form} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
           type="button"

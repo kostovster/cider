@@ -468,6 +468,7 @@ const PLEX_SETTINGS = {
   movies_section: null,
   series_section: null,
   music_section: null,
+  genres_and_covers: false,
   updated_at: 1_700_000_000,
 };
 

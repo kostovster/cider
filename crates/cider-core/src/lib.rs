@@ -14,6 +14,7 @@ mod disc_folder;
 mod download_client_kind;
 mod episode_title;
 mod failure_reason;
+mod genre;
 mod grab;
 mod health;
 mod identifiers;
@@ -57,6 +58,9 @@ pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
 pub use episode_title::{EpisodeIndex, NamedEpisode};
 pub use failure_reason::{FailureReason, LengthRefusal};
+pub use genre::{
+    AlbumGenres, Genre, GenreSource, GenreSources, VotedGenre, genres_of_songs, names_a_fine_genre,
+};
 pub use grab::{GrabStatus, GrabTargetKind};
 pub use health::Health;
 pub use identifiers::{IdError, ImdbId, MbId, TmdbId, TvdbId};

@@ -90,6 +90,7 @@ export const PLEX_MOCKUP: PlexSettingsView = {
   movies_section: "1",
   series_section: "2",
   music_section: "3",
+  genres_and_covers: false,
   updated_at: CREATED,
 };
 

@@ -1,10 +1,12 @@
 //! MusicBrainz's JSON answers and what cider reads from them. Upstream data is
 //! not trusted: an id is checked, and text, lengths and lists are bounded.
 
+use std::cmp::Reverse;
+
 use cider_core::{
     AlbumCredit, AlbumMetadata, AlbumMetadataSearchResult, ArtistMetadata,
-    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, MbId, PartialDate, ReleaseType,
-    TrackMetadata,
+    ArtistMetadataSearchResult, CreditedArtist, EditionSummary, Genre, MbId, PartialDate,
+    ReleaseType, TrackMetadata, VotedGenre,
 };
 use serde::Deserialize;
 
@@ -76,6 +78,9 @@ pub struct MbArtist {
 #[derive(Debug, Deserialize)]
 struct MbGenre {
     name: String,
+    // The votes for it less those against it.
+    #[serde(default)]
+    count: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -111,6 +116,8 @@ pub struct MbReleaseGroup {
     secondary_types: Vec<String>,
     #[serde(default, rename = "first-release-date")]
     first_release_date: Option<String>,
+    #[serde(default)]
+    genres: Vec<MbGenre>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -389,7 +396,24 @@ pub fn to_album_metadata(group: MbReleaseGroup) -> Result<AlbumMetadata, Metadat
             .first_release_date
             .as_deref()
             .and_then(PartialDate::parse),
+        genres: voted_genres(group.genres),
     })
+}
+
+fn voted_genres(genres: Vec<MbGenre>) -> Vec<VotedGenre> {
+    let mut voted: Vec<VotedGenre> = genres
+        .into_iter()
+        .filter_map(|genre| {
+            let votes = u32::try_from(genre.count).ok().filter(|&votes| 0 < votes)?;
+            Genre::named_by_musicbrainz(&util::clamp_title(genre.name))
+                .map(|genre| VotedGenre { genre, votes })
+        })
+        .collect();
+    voted.sort_by(|one, other| {
+        (Reverse(one.votes), one.genre.name()).cmp(&(Reverse(other.votes), other.genre.name()))
+    });
+    voted.truncate(util::MAX_GENRES);
+    voted
 }
 
 pub fn to_edition_summary(release: &MbRelease) -> Result<EditionSummary, MetadataError> {

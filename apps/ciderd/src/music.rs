@@ -14,7 +14,7 @@
 //! `None` provider → the music surface stays unwired (the composition root leaves
 //! the ports `None`), so the routes / tools fail closed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -33,7 +33,7 @@ use cider_api::time;
 use cider_core::{
     Album, AlbumMetadata, AlbumMetadataSearchResult, Artist, ArtistMetadata,
     ArtistMetadataSearchResult, EditionExtra, GrabTargetKind, MbId, MediaType, MetadataProfile,
-    PartialDate, QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind,
+    PartialDate, QualityProfile, TitledAlbum, TrackHistory, TrackHistoryKind, VotedGenre,
 };
 use cider_events::{AlbumGrabbed, Event, EventBus, LibraryPublisher};
 use cider_import::music::MusicImportPipeline;
@@ -395,7 +395,9 @@ impl MusicCollaborators {
             .into_iter()
             .map(|album| (album, true))
             .chain(left_out.map(|album| (album, false)));
+        let mut votes = BTreeMap::new();
         for (album, listed) in discography {
+            votes.insert(album.mb_id.clone(), album.genres.clone());
             // Top-level artist monitored is DERIVED from the albums: an explicit
             // `monitored: false` on the add means monitor no album
             // (children-all-unmonitored); otherwise the release the operator
@@ -429,6 +431,7 @@ impl MusicCollaborators {
             }
         }
 
+        self.note_genre_votes(artist.id, &votes).await;
         self.enrich_added(artist.id, wikidata_qid.as_deref(), now)
             .await;
         // Re-read so the returned record carries the now-derived `monitored`
@@ -448,6 +451,18 @@ impl MusicCollaborators {
             albums.create(album).await
         } else {
             albums.create_left_out(album).await
+        }
+    }
+
+    // An album is no worse off without its votes, and the weekly re-check brings them again.
+    async fn note_genre_votes(&self, artist_id: i64, votes: &BTreeMap<MbId, Vec<VotedGenre>>) {
+        if let Err(err) = self
+            .storage
+            .albums()
+            .note_genre_votes(artist_id, votes)
+            .await
+        {
+            tracing::warn!(artist_id, error = %err, "music add could not store the albums' genre votes; the weekly re-check does");
         }
     }
 
@@ -591,6 +606,7 @@ impl MusicCollaborators {
         // the caller looked. Under another artist it is not the album this
         // candidate names.
         let answered = album.mb_id.clone();
+        let votes = BTreeMap::from([(answered.clone(), album.genres.clone())]);
         let albums = self.storage.albums();
         let stored = |held: Option<Album>| {
             held.filter(|stored| stored.artist_id == artist.id)
@@ -602,7 +618,10 @@ impl MusicCollaborators {
                 .store_new_album(&new_album(artist.id, album, monitored), listed)
                 .await
             {
-                Ok(created) => Ok(AlbumAdd::Created(created)),
+                Ok(created) => {
+                    self.note_genre_votes(artist.id, &votes).await;
+                    Ok(AlbumAdd::Created(created))
+                }
                 Err(StorageError::AlreadyExists(_)) => Ok(stored(albums.holding(&answered).await?)),
                 Err(err) => Err(ImportError::from(err)),
             },
@@ -995,6 +1014,7 @@ impl ArtistLibrary for MusicCollaborators {
             .remove(&album_id)
             .unwrap_or_default();
         let edition_extras = self.storage.tracks().edition_extras(album_id).await?;
+        let genres = self.storage.albums().genres(album_id).await?;
         let history = self
             .storage
             .track_history()
@@ -1009,6 +1029,7 @@ impl ArtistLibrary for MusicCollaborators {
             facets,
             artist_id: artist.id,
             artist_name: artist.name,
+            genres,
             tracks,
             tracks_with_files,
             edition_extras,

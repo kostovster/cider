@@ -183,6 +183,13 @@ export const SETTINGS_REGISTRY = [
     keywords: ["movies section", "series section", "music section"],
   },
   {
+    id: "plex.plex-genres-covers",
+    label: "Genres and sharper covers",
+    page: "plex",
+    anchor: "plex-server",
+    keywords: ["plex", "album genres", "styles", "album art", "artwork", "music"],
+  },
+  {
     id: "plex.jellyfin-server",
     label: "Jellyfin server",
     page: "plex",

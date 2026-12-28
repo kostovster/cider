@@ -17,7 +17,7 @@ const ASKED_AFTER: [SignedDuration; 5] = [
     SignedDuration::from_hours(7 * 24),
 ];
 
-// No pass is on record, so a start cannot tell which times the one before it took. An hour covers a restart and the review pass it cut short; asking about an album twice costs two requests, and an earlier time that no pass took stays lost.
+// No pass is on record, so a start cannot tell which times the one before it took. An hour covers a restart and the review pass it cut short; asking about an album twice costs Plex a few requests, and an earlier time that no pass took stays lost.
 const START_REACH: SignedDuration = SignedDuration::from_hours(1);
 
 const ONE_SECOND: SignedDuration = SignedDuration::from_secs(1);
@@ -76,7 +76,12 @@ impl SplitAlbumMerges {
     }
 }
 
-async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
+/// The albums `ids` as Plex's entries are compared with them; one deleted since
+/// is left out.
+///
+/// # Errors
+/// [`StorageError`] when they cannot be read.
+pub async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, StorageError> {
     let roots = storage.root_folders().paths_for(MediaType::Music).await?;
     let mut titles = storage.albums().titles_for(ids).await?;
     let mut albums = Vec::with_capacity(ids.len());
@@ -84,7 +89,7 @@ async fn held_albums(storage: &Storage, ids: &[i64]) -> Result<Vec<HeldAlbum>, S
         // An album deleted since the read takes its events with it.
         if let Some(album) = titles.remove(id) {
             let files = storage.track_files().own_file_paths(*id).await?;
-            albums.push(HeldAlbum::new(album.title, album.artist, &files, &roots));
+            albums.push(HeldAlbum::new(album.title, &files, &roots));
         }
     }
     Ok(albums)

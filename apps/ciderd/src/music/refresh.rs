@@ -23,6 +23,7 @@ mod asked;
 mod credits;
 mod discography;
 mod edition;
+mod genres;
 mod lengths;
 mod merge;
 mod refill;
@@ -117,9 +118,10 @@ struct RefreshRun<'run> {
 }
 
 #[derive(Default)]
-struct AskedBefore {
+struct KeptBetweenTicks {
     lengths: lengths::UnknownLengths,
     credits: credits::AskedCredits,
+    genres: genres::GenrePicks,
 }
 
 /// Run the music track-refresh loop forever. Each cycle re-reads its cadence from
@@ -134,8 +136,8 @@ pub async fn run_track_refresh_loop(
     crate::reload::every(
         || crate::reload::webhooks(collaborators.storage()),
         |settings: &WebhooksSettings| settings.rss_sync_secs.duration(),
-        AskedBefore::default(),
-        move |_settings: WebhooksSettings, mut asked: AskedBefore| async move {
+        KeptBetweenTicks::default(),
+        move |_settings: WebhooksSettings, mut asked: KeptBetweenTicks| async move {
             let now = Timestamp::now();
             // Load the metadata provider once per cycle and reuse it across this
             // tick's serial provider calls; a credential reload is picked up on the
@@ -151,6 +153,10 @@ pub async fn run_track_refresh_loop(
             asked
                 .credits
                 .fill_missing(collaborators.storage(), &*metadata, Timestamp::now())
+                .await;
+            asked
+                .genres
+                .pick_due(collaborators.storage(), library)
                 .await;
             merge::merge_monitored(
                 collaborators.storage(),

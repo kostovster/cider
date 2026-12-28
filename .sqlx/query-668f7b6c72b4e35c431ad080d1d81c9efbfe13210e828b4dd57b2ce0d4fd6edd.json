@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT genres, genres_source FROM albums WHERE id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "genres",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "genres"
+          }
+        }
+      },
+      {
+        "name": "genres_source",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "albums",
+            "name": "genres_source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "668f7b6c72b4e35c431ad080d1d81c9efbfe13210e828b4dd57b2ce0d4fd6edd"
+}

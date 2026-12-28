@@ -95,6 +95,7 @@ impl Library {
                     movies_section: None,
                     series_section: None,
                     music_section: Some("7".to_owned()),
+                    genres_and_covers: false,
                 },
                 1,
             )
