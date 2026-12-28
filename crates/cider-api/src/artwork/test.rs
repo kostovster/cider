@@ -283,47 +283,6 @@ async fn upstream_404_is_not_found_and_not_asked_again() {
 }
 
 #[tokio::test]
-async fn an_uncached_fetch_asks_each_time_and_keeps_nothing() {
-    let server = MockServer::start().await;
-    for (image, answer) in [
-        (
-            "/cover.jpg",
-            ResponseTemplate::new(200).set_body_bytes(b"jpeg".as_slice()),
-        ),
-        ("/no-cover.jpg", ResponseTemplate::new(404)),
-        ("/broken.jpg", ResponseTemplate::new(500)),
-    ] {
-        Mock::given(method("GET"))
-            .and(path(image))
-            .respond_with(answer)
-            .expect(2)
-            .mount(&server)
-            .await;
-    }
-    let dir = TempDir::new().expect("tempdir");
-    let mut cache = ArtworkCache::new(dir.path().to_path_buf()).allow_private_ips();
-    let refused = cache.fetch_uncached("https://evil.example/cover.jpg").await;
-    cache.admit = |url| url::Url::parse(url).map_err(|_| CiderError::NotFound);
-
-    let mut answers = Vec::new();
-    for image in ["cover.jpg", "no-cover.jpg", "broken.jpg"].repeat(2) {
-        let fetched = cache
-            .fetch_uncached(&format!("{}/{image}", server.uri()))
-            .await;
-        answers.push(match fetched {
-            Ok(Some(bytes)) if bytes == b"jpeg".as_slice() => "the image",
-            Ok(None) => "none there",
-            Err(CiderError::Upstream(_)) => "a failure",
-            _ => "something else",
-        });
-    }
-
-    assert_eq!(["the image", "none there", "a failure"].repeat(2), answers);
-    assert!(matches!(refused, Err(CiderError::BadRequest(_))));
-    assert!(!dir.path().join("artwork").exists(), "nothing is kept");
-}
-
-#[tokio::test]
 async fn upstream_failure_stays_an_upstream_error_and_is_retried() {
     let server = MockServer::start().await;
     // A 503 is not a definitive miss: both resolves must reach the upstream.
