@@ -68,6 +68,16 @@ fn a_line_breaks_where_its_halves_are_even_or_at_a_comma() {
     }
 }
 
+// Counted anew at every blank, these would take hours.
+#[test]
+fn a_text_of_a_million_signs_is_broken_in_the_middle() {
+    let half = vec!["да"; 200_000].join(" ");
+    assert_eq!(
+        format!("{half}\n{half}"),
+        two_lines(&format!("{half} {half}"))
+    );
+}
+
 fn rows_at(times: &[Option<(u64, u64)>]) -> Rows {
     let cues = times
         .iter()
