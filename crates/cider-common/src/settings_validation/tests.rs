@@ -2,10 +2,11 @@ use crate::error::CiderError;
 
 use super::{
     DOWNLOAD_CLIENT_URL_CREDENTIALS_FIX, DOWNLOAD_CLIENT_URL_LABEL, EgressPolicy,
-    JELLYFIN_API_KEY_SHAPE, JELLYFIN_URL_LABEL, MIN_CLEANUP_MARGIN_HOURS, duration_secs,
-    effective_cleanup_margin_hours, egress_block_reason, refuse_url_credentials,
+    JELLYFIN_API_KEY_SHAPE, JELLYFIN_URL_LABEL, MIN_CLEANUP_MARGIN_HOURS, MODELS_API_KEY_SHAPE,
+    duration_secs, effective_cleanup_margin_hours, egress_block_reason, refuse_url_credentials,
     validate_browse_root, validate_cleanup_margin, validate_egress_url, validate_jellyfin_api_key,
-    validate_jellyfin_url, validate_nonzero_cadence, validate_plex_url, validate_workers,
+    validate_jellyfin_url, validate_models_api_key, validate_nonzero_cadence, validate_plex_url,
+    validate_workers,
 };
 
 const LAN_CLIENT: &str = "http://10.0.0.5:9091";
@@ -210,6 +211,25 @@ fn a_jellyfin_api_key_that_cannot_ride_the_auth_header_is_rejected() {
                 CiderError::BadRequest(message) => message,
                 other => panic!("{key:?} must be a 400, got {other:?}"),
             }),
+            "{key:?} must be refused with the plain sentence",
+        );
+    }
+}
+
+#[test]
+fn a_models_api_key_is_visible_ascii_alone() {
+    for key in ["sk-0123_ABC", "a\"b\\c,d", "~!"] {
+        assert!(
+            validate_models_api_key(key).is_ok(),
+            "a header carries {key:?}"
+        );
+    }
+    for key in ["", " ", "a b", "ab\n", "a\tb", "a\u{7f}b", "caf\u{e9}"] {
+        assert!(
+            matches!(
+                validate_models_api_key(key),
+                Err(CiderError::BadRequest(message)) if message == MODELS_API_KEY_SHAPE
+            ),
             "{key:?} must be refused with the plain sentence",
         );
     }
