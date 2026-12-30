@@ -12,5 +12,6 @@ mod tracks;
 // `translate::say`, `translate::sample`).
 pub mod translate;
 
+pub use look::{beside, stamp};
 pub use name::SubtitleName;
 pub use rows::{At, Cue, Origin, Rows};

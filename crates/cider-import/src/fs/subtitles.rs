@@ -82,7 +82,9 @@ fn move_subtitles_blocking(
     }
 }
 
-fn subtitle_suffix<'name>(name: &'name str, stem: &str) -> Option<&'name str> {
+/// What stands behind `stem` in the name `name` of a subtitle of the video of
+/// that stem, from its first dot on; [`None`] for any other name.
+pub fn subtitle_suffix<'name>(name: &'name str, stem: &str) -> Option<&'name str> {
     let rest = name
         .strip_prefix(stem)
         .filter(|rest| rest.starts_with('.'))?;
