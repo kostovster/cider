@@ -33,7 +33,7 @@ use crate::repo::{
 #[cfg(feature = "crypto")]
 use crate::repo::{
     DownloadClientRepo, IndexerRepo, JellyfinSettingsRepo, MetadataSettingsRepo, PlexSettingsRepo,
-    SlskdRepo, SubscriberRepo, TrackerSessionRepo,
+    SlskdRepo, SubscriberRepo, SubtitleSettingsRepo, TrackerSessionRepo,
 };
 
 /// The persistence layer's public handle.
@@ -398,6 +398,14 @@ impl Storage {
     #[must_use]
     pub fn jellyfin_settings(&self) -> JellyfinSettingsRepo<'_> {
         JellyfinSettingsRepo::new(&self.pool, &self.encryptor)
+    }
+
+    /// The singleton subtitle settings row. Its API key is never stored in
+    /// plaintext.
+    #[cfg(feature = "crypto")]
+    #[must_use]
+    pub fn subtitle_settings(&self) -> SubtitleSettingsRepo<'_> {
+        SubtitleSettingsRepo::new(&self.pool, &self.encryptor)
     }
 
     /// Root-folder repository. Holds no secret.
