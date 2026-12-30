@@ -530,7 +530,7 @@ impl<'a> ImportPipeline<'a> {
     }
 
     async fn land_file(&self, landing: &Landing<'_>) -> Result<Landed, ImportError> {
-        match landing.at.paths.stage_and_commit().await {
+        match landing::place(self.storage, MediaType::Movies, landing.at.paths).await {
             Ok(()) => self.record_landed(landing).await.map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => match self.collision(landing.at).await? {
                 Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),

@@ -359,6 +359,7 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
             return 0;
         }
     };
+    drop_own_subtitles(plan).await;
     let pending = match fs::moves::stage_moves(plan.roots.clone(), staging.moves).await {
         Ok(pending) => pending,
         Err(err) => {
@@ -366,7 +367,6 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
             return 0;
         }
     };
-    drop_own_subtitles(plan).await;
     let refiles: Vec<EpisodeRefile> = plan
         .moves
         .iter()
@@ -413,7 +413,8 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
 
 // The moved files can trade names, and a name one takes can have been another
 // video's before, so a subtitle cider made could end up beside a file it is not
-// of. The record can still fail: cider makes a text again, a wrong one stays.
+// of, and stay there after a stop once the first file has its new name. What
+// follows can still fail: cider makes a text again, a wrong one stays.
 async fn drop_own_subtitles(plan: &SeriesPlan) {
     let names = plan
         .moves
