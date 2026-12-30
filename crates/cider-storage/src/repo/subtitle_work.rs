@@ -22,6 +22,15 @@ pub enum VideoFile {
 }
 
 impl VideoFile {
+    /// The library the file is in.
+    #[must_use]
+    pub const fn media_type(self) -> MediaType {
+        match self {
+            Self::Movie(_) => MediaType::Movies,
+            Self::Episode(_) => MediaType::Tv,
+        }
+    }
+
     const fn movie_id(self) -> Option<i64> {
         match self {
             Self::Movie(id) => Some(id),
