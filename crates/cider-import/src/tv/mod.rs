@@ -599,7 +599,7 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
-        match request.at.paths.stage_and_commit().await {
+        match landing::place(self.storage, MediaType::Tv, request.at.paths).await {
             Ok(()) => self.record_landed(request).await.map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => match self.collision(request.at).await? {
                 Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
