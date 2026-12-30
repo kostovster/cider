@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_core::{CastMember, Sex, SubtitleLanguage};
-use cider_models::{ModelError, Question, Translator};
+use cider_models::{AnswerForm, ModelError, Question, Translator};
 use serde_json::{Map, Value, json};
 
 use crate::subtitles::rows::{At, Cue, Origin, Rows};
@@ -93,12 +93,10 @@ where
 }
 
 pub fn keys(question: &Question) -> Vec<String> {
-    question.schema["properties"]
-        .as_object()
-        .expect("a schema names its fields")
-        .keys()
-        .cloned()
-        .collect()
+    match &question.form {
+        AnswerForm::Fields(fields) => fields.iter().map(|(name, _form)| name.clone()).collect(),
+        other => panic!("every question asks for fields: {other:?}"),
+    }
 }
 
 pub fn about() -> About {
@@ -180,7 +178,7 @@ pub fn story(story: &str, forms: &[(&str, &str, &str)]) -> String {
 }
 
 pub fn is_about_the_story(question: &Question) -> bool {
-    question.schema["properties"].get("story").is_some()
+    keys(question).iter().any(|name| name == "story")
 }
 
 pub async fn read_whole(model: &Scripted, script: &mut Script, at_once: usize) {

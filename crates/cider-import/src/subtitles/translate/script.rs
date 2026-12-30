@@ -2,9 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use cider_models::{ModelError, Question, Translator};
+use cider_models::{AnswerForm, ModelError, Question, Translator};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::subtitles::rows::{Row, RowNumber, Rows, SpokenRow};
 use crate::subtitles::shown::{self, Shown};
@@ -24,7 +23,7 @@ const PART_CHARS: usize = 24_000;
 const STORY_CHARS: usize = 900;
 const STORY_TOKENS: u32 = 3_000;
 // Without a limit the model lists every pair of a large cast and comes to no end.
-const MOST_PAIRS: usize = 20;
+const MOST_PAIRS: u32 = 20;
 const ROWS_BEFORE: usize = 12;
 const ROWS_AFTER: usize = 6;
 const SPEAKERS_LIMITS: Limits = Limits {
@@ -240,35 +239,30 @@ impl Script {
                 text: &part.text,
             }
             .prompt(),
-            schema: self.story_schema(),
+            form: self.story_form(),
             answer_tokens: STORY_TOKENS,
         }
     }
 
-    fn story_schema(&self) -> Value {
-        let name = json!({"enum": self.cast.names().collect::<Vec<_>>()});
-        json!({
-            "type": "object",
-            "required": ["story", "pairs"],
-            "properties": {
-                "story": {"type": "string"},
-                "pairs": {
-                    "type": "array",
-                    "maxItems": MOST_PAIRS,
-                    "items": {
-                        "type": "object",
-                        "required": ["one", "to", "form"],
-                        "properties": {
-                            "one": name,
-                            "to": name,
-                            "form": {"enum": Form::ALL},
-                        },
-                        "additionalProperties": false,
-                    },
+    // The model writes the story before the pairs, and so tells them from it.
+    fn story_form(&self) -> AnswerForm {
+        let name = AnswerForm::OneOf(self.cast.names().map(ToOwned::to_owned).collect());
+        let form = AnswerForm::OneOf(Form::ALL.iter().map(ToString::to_string).collect());
+        let pair = AnswerForm::Fields(vec![
+            ("one".to_owned(), name.clone()),
+            ("to".to_owned(), name),
+            ("form".to_owned(), form),
+        ]);
+        AnswerForm::Fields(vec![
+            ("story".to_owned(), AnswerForm::Text { most_chars: None }),
+            (
+                "pairs".to_owned(),
+                AnswerForm::List {
+                    each: Box::new(pair),
+                    most: MOST_PAIRS,
                 },
-            },
-            "additionalProperties": false,
-        })
+            ),
+        ])
     }
 
     fn speakers_prompt(&self, about: &About, piece: &Piece, numbers: &[RowNumber]) -> String {
