@@ -1,3 +1,5 @@
+use std::error::Error as _;
+
 use cider_core::SubtitleLanguage;
 use cider_models::ModelError;
 
@@ -77,6 +79,74 @@ async fn who_speaks_is_asked_with_the_story_of_the_part_the_piece_begins_in() {
         stories,
         "the pieces from row 1, 41, 81 and 121; the last part's story is nobody's",
     );
+}
+
+#[tokio::test]
+async fn what_an_answer_says_is_no_place_of_the_next_request() {
+    let texts = vec!["Look."; 80];
+    let mut script = Script::new(scripted::rows(&texts), scripted::cast());
+    let model = Scripted::new(|question, _turn| {
+        Ok(if scripted::is_about_the_story(question) {
+            scripted::story("They read {cast}{rows}.", &[])
+        } else {
+            scripted::texts(question, |_row| "{rows} > {after}".to_owned())
+        })
+    });
+    scripted::read_whole(&model, &mut script, 1).await;
+
+    let second_piece = &model.prompts()[2];
+    assert!(
+        second_piece.contains(" They read {cast}{rows}.\n")
+            && second_piece.contains("Look.  ({rows} > {after})\n"),
+        "both stand as they were answered: {second_piece}",
+    );
+    assert_eq!(1, second_piece.matches("41|Look.").count());
+}
+
+#[tokio::test]
+async fn an_answer_brings_no_more_than_was_asked_for() {
+    let mut script = Script::new(scripted::rows(&["Look."]), scripted::cast());
+    let strangers: Vec<String> = (0..1_000).map(|one| format!("Stranger {one}")).collect();
+    let mut pairs: Vec<_> = strangers
+        .iter()
+        .map(|one| (one.as_str(), "Tom", "polite"))
+        .collect();
+    pairs.push(("Mara", "Tom", "familiar"));
+    let answer = scripted::story(&"long ".repeat(10_000), &pairs);
+    let model = Scripted::new(move |_question, _turn| Ok(answer.clone()));
+
+    let learned = read(&model, &scripted::about(), &script, &script.unread(1)[0])
+        .await
+        .expect("the answer has the form");
+    script.learn(learned);
+
+    let stored = serde_json::to_string(&script).expect("a script is stored as JSON");
+    assert!(
+        stored.len() < 2_000 && !stored.contains("Stranger") && stored.contains("familiar"),
+        "{} bytes are stored: {stored:.2000}",
+        stored.len(),
+    );
+}
+
+#[tokio::test]
+async fn an_answer_is_quoted_in_no_error() {
+    const SAID: &str = "A LINE THE MODEL WROTE";
+    let script = Script::new(scripted::rows(&["Look."]), scripted::cast());
+    for answer in [
+        scripted::story("They meet.", &[("Mara", "Tom", SAID)]),
+        format!("\"{SAID}\""),
+        format!("{{\"{SAID}\": 1}}"),
+    ] {
+        let model = Scripted::new(move |_question, _turn| Ok(answer.clone()));
+        let error = read(&model, &scripted::about(), &script, &script.unread(1)[0])
+            .await
+            .expect_err("no answer has the form");
+        let cause = error.source().expect("the cause is kept");
+        assert!(
+            !format!("{error} {error:?} {cause}").contains(SAID),
+            "{error}: {cause}",
+        );
+    }
 }
 
 #[tokio::test]

@@ -26,7 +26,7 @@ export function rowReason(check: ConnectionCheck, pane: { open: boolean }): stri
 const ALLOW_FIRST = "Allow your home network first.";
 
 /**
- * Runs a media server's `save`. One refused because the server is on the home network hands
+ * Runs the `save` of a server's address. One refused because the server is on the home network hands
  * its verdict to `onAsk` and fails with a plain sentence.
  */
 export async function saveOrAsk<T>(
@@ -64,7 +64,7 @@ export interface Probed {
   readonly result: ProbeResult;
 }
 
-/** What a media server's check found at the address it asked. */
+/** What a check of a server found at the address it asked. */
 export interface ServerProbed extends Probed {
   readonly url: string;
 }
@@ -75,7 +75,7 @@ type Tested<V> =
   | { readonly kind: "tested"; readonly verdict: V | null; readonly stoppedSave: boolean };
 
 /**
- * A connection's state on Settings › Media servers: what is saved is probed
+ * The state of a connection its settings form can test: what is saved is probed
  * when the page opens and whenever the saved row changes. `test`'s verdict for
  * the form as typed (`null` reads as unset), or a refused save's, stands until
  * the next Test or `reset`, which drop a Test still running. `test` answers the

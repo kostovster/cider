@@ -10841,7 +10841,7 @@
         ]
       },
       "SubtitleSample": {
-        "description": "One short sentence as the translating model says it.",
+        "description": "One short sentence: the English one is cider's own, any other the\ntranslating model's.",
         "properties": {
           "language": {
             "$ref": "#/components/schemas/SubtitleLanguageView"
@@ -19536,7 +19536,7 @@
         ]
       },
       "put": {
-        "description": "The models are not asked: a save succeeds while they are away. Switched off,\na half-filled row is stored as it is.",
+        "description": "The models are not asked: a save succeeds while they are away. Switched off,\na half-filled row is stored as it is, and so is an address in a home network\ncider may not reach yet: it is refused once the switch goes on.",
         "operationId": "update_subtitle_settings",
         "requestBody": {
           "content": {
@@ -19598,7 +19598,7 @@
             "description": "The request body, URL or API key was malformed"
           }
         },
-        "summary": "Have the models translate one short sentence into each language of the\nsupplied settings WITHOUT persisting them, whatever the switch says.",
+        "summary": "Have the models translate one short sentence into each language of the\nsupplied settings WITHOUT persisting them, whatever the switch says.\nThe English one is the sentence itself.",
         "tags": [
           "subtitles"
         ]

@@ -264,7 +264,7 @@ pub fn validate_jellyfin_api_key(key: &str) -> Result<(), CiderError> {
 }
 
 /// What an API key of the models that make subtitles is refused with when no
-/// request header can carry it. It never quotes the key.
+/// request header can carry it.
 pub const MODELS_API_KEY_SHAPE: &str =
     "paste the models' API key exactly as the server shows it, with no spaces";
 

@@ -203,6 +203,40 @@ async fn off_takes_a_half_filled_form() {
 }
 
 #[tokio::test]
+async fn a_home_address_never_keeps_the_switch_on() {
+    let h = serve().await;
+    let at =
+        |url: &str, on: bool| whole_with(&[("url", json!(url)), ("make_subtitles", json!(on))]);
+    let home = "http://192.168.1.10:8086/v1";
+    let metadata = "http://169.254.169.254/v1";
+    let refused = StatusCode::BAD_REQUEST;
+
+    for (case, method, path, body, expected) in [
+        ("on", "PUT", SETTINGS, at(home, true), refused),
+        ("off", "PUT", SETTINGS, at(home, false), StatusCode::OK),
+        ("on again", "PUT", SETTINGS, at(home, true), refused),
+        (
+            "a Test while it is off",
+            "POST",
+            TEST,
+            at(home, false),
+            refused,
+        ),
+        (
+            "off, never allowed",
+            "PUT",
+            SETTINGS,
+            at(metadata, false),
+            refused,
+        ),
+    ] {
+        let (status, answer) = h.api.request(method, path, Some(body)).await;
+        assert_eq!(expected, status, "{case}: {answer}");
+    }
+    h.api.storage.close().await;
+}
+
+#[tokio::test]
 async fn a_save_wakes_the_loop_and_restarts_nothing() {
     let h = serve().await;
     let (status, _answer) = h.save(whole_with(&[("url", json!("no address"))])).await;

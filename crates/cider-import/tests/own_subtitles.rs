@@ -898,6 +898,48 @@ async fn an_episode_re_filed_onto_a_used_name_starts_without_its_old_subtitles()
 }
 
 #[tokio::test]
+async fn a_stop_once_a_file_took_a_used_name_leaves_no_old_subtitle_beside_it() {
+    for (kind, held) in [
+        (Kind::Movie, false),
+        (Kind::Movie, true),
+        (Kind::Episode, false),
+        (Kind::Episode, true),
+    ] {
+        let title = if held {
+            Title::holding(kind, Height::P720).await.0
+        } else {
+            Title::seed(kind).await
+        };
+        let landed = title.folder().join(kind.name(Height::P1080));
+        put(&landed.with_extension(OWN), LONG_GONE_TEXT);
+        let grab = title.grab(Height::P1080, GrabbedBy::Cider).await;
+
+        stop_once_placed(title.import_grab(grab, Height::P1080), &landed).await;
+
+        assert!(
+            !landed.with_extension(OWN).exists(),
+            "an import as {kind:?}, a worse copy held: {held}",
+        );
+    }
+
+    let title = Title::seed(Kind::Episode).await;
+    let titles = [Some("Paper Lanterns"), Some("Low Tide")];
+    let ids = seed_season(&title.storage, title.id, 2, &titles).await;
+    let folder = title.library.path().join("Northbound/Season 02");
+    let video = folder.join("Northbound - S02E01 - Paper Lanterns WEBDL-1080p.mkv");
+    let release = "Northbound.S02E01.Low.Tide.1080p.WEB-DL.x264-GRP";
+    put(&video, release);
+    record_grabbed(&title, &video, release, ids[0]).await;
+    let landed = folder.join("Northbound - S02E02 - Low Tide WEBDL-1080p.mkv");
+    put(&landed.with_extension(OWN), LONG_GONE_TEXT);
+
+    let lock = AdoptionLock::default();
+    stop_once_placed(refile::run(&title.storage, &[], &lock, at(300)), &landed).await;
+
+    assert!(!landed.with_extension(OWN).exists(), "a re-file at boot");
+}
+
+#[tokio::test]
 async fn episodes_that_trade_names_at_the_re_file_keep_none() {
     let title = Title::seed(Kind::Episode).await;
     let titles = [Some("Paper Lanterns"), Some("Low Tide")];
@@ -1142,6 +1184,23 @@ async fn record_unfinished(title: &Title, video: &Path, grab_id: i64) {
         .expect("the held file opens")
         .set_modified(SystemTime::UNIX_EPOCH)
         .expect("the held file is older than its new row");
+}
+
+// Drops `pass` as soon as `placed` stands, as a stop right after the placing does.
+async fn stop_once_placed<F>(pass: F, placed: &Path)
+where
+    F: Future,
+{
+    let stands = async {
+        while !placed.exists() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = stands => {}
+        _ended = pass => panic!("the pass ended before it was stopped"),
+    }
 }
 
 fn put(path: &Path, text: &str) {

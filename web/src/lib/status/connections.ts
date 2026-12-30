@@ -53,8 +53,8 @@ const CONNECTION_WORDS = {
 } as const;
 
 /**
- * The chip of a media server (`server`) or metadata source (`source`) on Settings ›
- * Media servers: a server not set up reads Not connected, a source Not set up.
+ * The chip of a server cider connects to (`server`) or a metadata source (`source`): a
+ * server not set up reads Not connected, a source Not set up.
  */
 export function connectionChip(
   check: ConnectionCheck,
@@ -76,7 +76,7 @@ export function connectionChip(
 /** A resource the operator switched off. */
 export const DISABLED: ChipStatus = chip("off", "Disabled");
 
-/** A download client whose queue cider cannot read. */
+/** A service cider asks again and again that gives no answer now. */
 export const NOT_ANSWERING: ChipStatus = chip("failed", "Not answering");
 
 /** The chip of a download client: whether cider reads its queue, else its health. */

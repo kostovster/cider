@@ -210,6 +210,39 @@ async fn a_form_that_never_comes_names_the_lines() {
 }
 
 #[tokio::test]
+async fn a_text_that_is_none_is_asked_for_again_and_then_given_up() {
+    let script = scripted::documentary(&["I see the lamp.", "Whatever."]);
+    let piece = &Draft::new(SubtitleLanguage::Spanish).missing(&script)[0];
+    let endless = "sí ".repeat(1_000);
+    for none in ["[suspira]", "-", " / ", endless.as_str()] {
+        let answered = |good_from: usize| {
+            let none = none.to_owned();
+            Scripted::with_texts(move |line, turn| match line {
+                "2" if turn < good_from => none.clone(),
+                "2" => "Da igual.".to_owned(),
+                _ => "Veo la lámpara.".to_owned(),
+            })
+        };
+        let said = say(&answered(1), &script, SubtitleLanguage::Spanish, piece)
+            .await
+            .expect("the second answer has both lines");
+        let mut draft = Draft::new(SubtitleLanguage::Spanish);
+        draft.take(said);
+        assert_eq!(vec!["Veo la lámpara.", "Da igual."], shown(&draft, &script));
+
+        let error = say(
+            &answered(usize::MAX),
+            &script,
+            SubtitleLanguage::Spanish,
+            piece,
+        )
+        .await
+        .expect_err("the second line never comes");
+        assert!(matches!(error, TranslateError::Form { .. }), "{error:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_address_that_fails_is_not_asked_again_here() {
     let script = counted(16);
     let model = Scripted::new(|_question, _turn| Err(ModelError::AuthFailed));

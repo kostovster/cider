@@ -25,12 +25,6 @@ pub struct Paths<'landing> {
     pub destination: &'landing Path,
 }
 
-impl Paths<'_> {
-    pub async fn stage_and_commit(self) -> Result<(), FileOpError> {
-        fs::staging::stage_and_commit(self.source, self.destination).await
-    }
-}
-
 // Whom the library row at an existing destination records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DestinationRecord {
@@ -313,11 +307,23 @@ where
     .await
 }
 
+// Put the source under its free name. What cider made of an earlier video of that
+// name goes first: a stop right after the placing, and a scan before the
+// download's next pass, would record the new file beside it for good.
+pub async fn place(
+    storage: &Storage,
+    media: MediaType,
+    paths: Paths<'_>,
+) -> Result<(), FileOpError> {
+    let earlier = vec![paths.destination.to_path_buf()];
+    drop_subtitles_of(storage, media, earlier, paths.destination).await;
+    fs::staging::stage_and_commit(paths.source, paths.destination).await
+}
+
 // The subtitles cider made of the files a landing replaces and of whatever
 // lay at its destination before, taken away while the row still tells of the
 // old file: a stop then leaves a film without subtitles, never one with
 // another's. A file recorded where it lies replaces nothing and keeps its own.
-// Best-effort: a subtitle that stays never stops an import.
 pub async fn drop_replaced_subtitles<Row>(
     storage: &Storage,
     media: MediaType,
@@ -331,9 +337,18 @@ pub async fn drop_replaced_subtitles<Row>(
         .map(|row| PathBuf::from(row.path()))
         .chain((paths.source != paths.destination).then(|| paths.destination.to_path_buf()))
         .collect();
-    if videos.is_empty() {
-        return;
+    if !videos.is_empty() {
+        drop_subtitles_of(storage, media, videos, paths.destination).await;
     }
+}
+
+// Best-effort: a subtitle that stays never stops an import.
+async fn drop_subtitles_of(
+    storage: &Storage,
+    media: MediaType,
+    videos: Vec<PathBuf>,
+    destination: &Path,
+) {
     let dropped = match storage.root_folders().paths_for(media).await {
         Ok(roots) => fs::own_subtitles::drop_own_subtitles(roots, videos)
             .await
@@ -341,7 +356,7 @@ pub async fn drop_replaced_subtitles<Row>(
         Err(err) => Err(err.into()),
     };
     if let Err(err) = dropped {
-        tracing::warn!(destination = %paths.destination.display(), error = %err, "a subtitle cider made of a replaced video stays");
+        tracing::warn!(destination = %destination.display(), error = %err, "a subtitle cider made of a replaced video stays");
     }
 }
 
