@@ -1,4 +1,5 @@
-//! The credential probes the metadata, Plex and Jellyfin settings routes run.
+//! The credential probes the metadata, Plex and Jellyfin settings routes run,
+//! and the Test of the subtitle settings.
 
 use std::time::Duration;
 
@@ -8,8 +9,10 @@ use cider_api::{CredentialProbe, ProbeError, SubtitleSample};
 use cider_core::MediaType;
 use cider_http::egress::EgressRefused;
 use cider_http::error::HttpError;
+use cider_import::subtitles::translate::{self, TranslateError};
 use cider_mediaserver::{JellyfinError, PlexError, PlexSection};
 use cider_metadata::{MetadataError, MovieMetadataProviderCore};
+use cider_models::ModelError;
 use cider_search::AdapterCache;
 use cider_storage::{
     JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate, WorkOrder,
@@ -17,6 +20,7 @@ use cider_storage::{
 
 use crate::adapters;
 use crate::config::{CiderdConfig, JellyfinBlock, MetadataConfig, PlexBlock};
+use crate::model_turn::ModelTurn;
 
 const PLEX_PROBE_DEADLINE: Duration = Duration::from_secs(20);
 
@@ -31,23 +35,45 @@ const PLEX_UNREACHABLE: &str = "Could not reach a Plex server at this address. \
 const PLEX_REJECTED: &str = "Plex refused the request. Check the address and the token.";
 const PLEX_LISTING_UNREADABLE: &str = "Plex answered, but cider could not read its library list.";
 
-/// Probes candidate provider, Plex and Jellyfin credentials against the live
-/// services, without storing anything.
+// Longer than a loaded model takes for a few short sentences, and under the API's request timeout.
+const SUBTITLES_PROBE_DEADLINE: Duration = Duration::from_secs(25);
+
+const MODELS_UNUSABLE: &str = "cider cannot use this address or API key. Enter both again.";
+const MODELS_UNREACHABLE: &str = "Could not reach a model server at this address. \
+     Check the address and that the server runs.";
+const MODELS_BUSY: &str = "The server could not run the model just now. If other programs use \
+     its graphics card, test again when it is free.";
+const MODELS_TIMED_OUT: &str = "The models did not answer in time. If they are still starting, \
+     test again.";
+const MODELS_KEY_REFUSED: &str = "The server did not accept this API key.";
+const MODELS_KEY_WANTED: &str = "The server asks for an API key.";
+const MODELS_REDIRECTED: &str = "This address redirects. Use the server's own address, or \
+     https:// if the server redirects there.";
+const NO_MODEL_SERVER: &str = "Nothing at this address answers like an OpenAI-style server. \
+     The address usually ends in /v1.";
+const NO_TRANSLATION: &str = "The model answered, but not with a translation. \
+     Check the translating model's name.";
+
+/// Probes candidate provider, Plex, Jellyfin and subtitle settings against the
+/// live services, without storing anything.
 pub struct Prober {
     config: CiderdConfig,
     adapter_cache: AdapterCache,
+    models: ModelTurn,
     #[cfg(test)]
     jellyfin_probe_deadline: Option<Duration>,
     plex_probe_deadline: Duration,
 }
 
 impl Prober {
-    /// A prober dialling through `adapter_cache`'s egress policy.
+    /// A prober dialling through `adapter_cache`'s egress policy, whose Test of
+    /// the subtitles goes before the work on them at `models`.
     #[must_use]
-    pub fn new(config: CiderdConfig, adapter_cache: AdapterCache) -> Self {
+    pub fn new(config: CiderdConfig, adapter_cache: AdapterCache, models: ModelTurn) -> Self {
         Self {
             config,
             adapter_cache,
+            models,
             #[cfg(test)]
             jellyfin_probe_deadline: None,
             plex_probe_deadline: PLEX_PROBE_DEADLINE,
@@ -115,6 +141,92 @@ impl Prober {
             None => client,
         };
         client.check().await.map_err(map_jellyfin_probe)
+    }
+
+    async fn sample_subtitles(&self, order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError> {
+        let unlisted = |failure: ModelError| models_failure(&failure.into(), order, None);
+        let client =
+            adapters::build_models(order, self.adapter_cache.policy()).map_err(unlisted)?;
+        let offered = client.models().await.map_err(unlisted)?;
+        if let Some(missing) = order
+            .listening_model
+            .as_ref()
+            .filter(|name| !offered.contains(name))
+        {
+            return Err(ProbeError::new(format!(
+                "The server has no model called \"{missing}\"."
+            )));
+        }
+        self.models
+            .for_a_test(translate::sample(&client, &order.languages))
+            .await
+            .map(|sentences| {
+                sentences
+                    .into_iter()
+                    .map(|(language, text)| SubtitleSample {
+                        language: language.into(),
+                        text,
+                    })
+                    .collect()
+            })
+            .map_err(|failure| models_failure(&failure, order, Some(&order.translating_model)))
+    }
+}
+
+// Models that say nothing until `deadline` did not answer in time.
+async fn within<F>(deadline: Duration, work: F) -> Result<F::Output, ModelError>
+where
+    F: Future,
+{
+    tokio::time::timeout(deadline, work)
+        .await
+        .map_err(|_elapsed| ModelError::Unreachable {
+            source: HttpError::Timeout,
+        })
+}
+
+/// Why the models of `order` failed, as the sentence the operator reads: never
+/// a status, a response body or an error chain. An egress refusal reads as the
+/// guard's own text.
+///
+/// `asked` names the model that was asked; `None` when the server was asked for
+/// its list of models, or not at all.
+pub fn models_failure(
+    failure: &TranslateError,
+    order: &WorkOrder,
+    asked: Option<&str>,
+) -> ProbeError {
+    match failure {
+        TranslateError::Model(failure) => model_error(failure, order, asked),
+        TranslateError::Form { .. } | TranslateError::Story(_) => ProbeError::new(NO_TRANSLATION),
+    }
+}
+
+fn model_error(failure: &ModelError, order: &WorkOrder, asked: Option<&str>) -> ProbeError {
+    match failure {
+        ModelError::EgressRefused { source } => egress_failure(source),
+        ModelError::Build { .. } => ProbeError::new(MODELS_UNUSABLE),
+        ModelError::Unreachable { source } => ProbeError::new(match source {
+            HttpError::Timeout => MODELS_TIMED_OUT,
+            HttpError::Upstream { .. } => MODELS_BUSY,
+            HttpError::Connect(_)
+            | HttpError::Decode(_)
+            | HttpError::BodyTooLarge { .. }
+            | HttpError::EgressRefused(_) => MODELS_UNREACHABLE,
+        }),
+        ModelError::AuthFailed if order.api_key.is_some() => ProbeError::new(MODELS_KEY_REFUSED),
+        ModelError::AuthFailed => ProbeError::new(MODELS_KEY_WANTED),
+        ModelError::NotFound | ModelError::Refused { .. } => asked.map_or_else(
+            || ProbeError::new(NO_MODEL_SERVER),
+            |model| {
+                ProbeError::new(format!(
+                    "The server refused the model \"{model}\". Check its name."
+                ))
+            },
+        ),
+        ModelError::NotAModelServer { .. } => ProbeError::new(NO_MODEL_SERVER),
+        ModelError::Redirected => ProbeError::new(MODELS_REDIRECTED),
+        ModelError::CutOff => ProbeError::new(NO_TRANSLATION),
     }
 }
 
@@ -274,8 +386,9 @@ impl CredentialProbe for Prober {
     }
 
     async fn probe_subtitles(&self, order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError> {
-        // Asks nobody until the translating part of the import crate is there.
-        cider_api::NoopProbe.probe_subtitles(order).await
+        within(SUBTITLES_PROBE_DEADLINE, self.sample_subtitles(order))
+            .await
+            .unwrap_or_else(|silence| Err(models_failure(&silence.into(), order, None)))
     }
 }
 

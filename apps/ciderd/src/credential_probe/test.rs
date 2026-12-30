@@ -1,21 +1,33 @@
+use std::collections::BTreeSet;
+use std::future::pending;
+use std::pin::pin;
 use std::time::{Duration, Instant};
 
-use cider_api::CredentialProbe;
+use cider_api::{CredentialProbe, SubtitleLanguageView, SubtitleSample};
 use cider_common::config::SecretString;
 use cider_common::settings_validation::{
-    EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL, egress_block_reason,
+    EgressPolicy, JELLYFIN_URL_LABEL, MODELS_URL_LABEL, PLEX_URL_LABEL, egress_block_reason,
 };
+use cider_core::SubtitleLanguage;
 use cider_http::egress::EgressGuard;
 use cider_http::error::MAX_RESPONSE_BODY_BYTES;
 use cider_mediaserver::{JELLYFIN_PROBE_DEADLINE, JellyfinError, PlexError};
 use cider_search::AdapterCache;
-use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
+use cider_storage::{
+    JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate, SubtitleChoices, WorkOrder,
+};
 use cider_test_support::mocks::{JELLYFIN_API_KEY, jellyfin_mock};
+use futures_util::FutureExt as _;
+use serde_json::{Value, json};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use super::{PLEX_PROBE_DEADLINE, Prober, map_jellyfin_probe, map_plex_probe};
+use super::{
+    PLEX_PROBE_DEADLINE, Prober, SUBTITLES_PROBE_DEADLINE, map_jellyfin_probe, map_plex_probe,
+    models_failure, within,
+};
 use crate::config::{CiderdConfig, MetadataConfig, TmdbBlock};
+use crate::model_turn::ModelTurn;
 
 fn metadata_settings(tmdb_api_key: Option<&str>) -> MetadataSettingsUpdate {
     MetadataSettingsUpdate {
@@ -66,6 +78,7 @@ fn rig(base: &str) -> Rig {
         probe: Prober::new(
             config.clone(),
             AdapterCache::with_policy(EgressPolicy::new(true)),
+            ModelTurn::default(),
         ),
         config,
     }
@@ -265,6 +278,7 @@ async fn plex_probe_passes_the_egress_guard_message_through() {
     let refusing = Prober::new(
         rig.config.clone(),
         AdapterCache::with_policy(EgressPolicy::new(false)),
+        ModelTurn::default(),
     );
     let url = "http://127.0.0.1:32400";
     let err = refusing
@@ -493,6 +507,7 @@ async fn plex_sections_pass_the_egress_guard_message_through() {
     let refusing = Prober::new(
         rig.config.clone(),
         AdapterCache::with_policy(EgressPolicy::new(false)),
+        ModelTurn::default(),
     );
     let url = "http://127.0.0.1:32400";
     let err = refusing
@@ -701,6 +716,7 @@ async fn jellyfin_probe_passes_the_egress_guard_message_through() {
     let refusing = Prober::new(
         rig.config.clone(),
         AdapterCache::with_policy(EgressPolicy::new(false)),
+        ModelTurn::default(),
     );
     let url = "http://127.0.0.1:8096";
     let err = refusing
@@ -828,5 +844,273 @@ async fn the_redirect_sentence_mentions_https() {
     assert!(
         detail.contains("or use https:// if the server redirects there"),
         "the sentence must suggest https://: {detail}"
+    );
+}
+
+const TRANSLATING: &str = "translategemma-27b";
+const LISTENING: &str = "whisper-large-v3";
+
+fn work_order(url: &str) -> WorkOrder {
+    with_choices(url, |choices| choices)
+}
+
+fn with_choices<F>(url: &str, change: F) -> WorkOrder
+where
+    F: FnOnce(SubtitleChoices) -> SubtitleChoices,
+{
+    change(SubtitleChoices {
+        make_subtitles: false,
+        languages: BTreeSet::from([SubtitleLanguage::Spanish, SubtitleLanguage::Bulgarian]),
+        url: Some(url.to_owned()),
+        api_key: None,
+        translating_model: Some(TRANSLATING.to_owned()),
+        listening_model: Some(LISTENING.to_owned()),
+    })
+    .work_order()
+    .expect("the choices name every part")
+}
+
+fn listing() -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_json(json!({ "data": [{ "id": TRANSLATING }, { "id": LISTENING }] }))
+}
+
+fn answer(content: &str, finish_reason: &str) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({
+        "choices": [{ "finish_reason": finish_reason, "message": { "content": content } }],
+    }))
+}
+
+fn sentences() -> Value {
+    json!({ "es": "¿Me echaste de menos?", "bg": "Липсвах ли ти?" })
+}
+
+async fn model_server(listing: ResponseTemplate, answer: ResponseTemplate) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(listing)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(answer)
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn subtitles_detail(order: &WorkOrder) -> String {
+    rig("http://127.0.0.1:1")
+        .probe
+        .probe_subtitles(order)
+        .await
+        .expect_err("the Test must fail")
+        .message()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn a_test_of_the_subtitles_says_one_sentence_in_each_language() {
+    let server = model_server(listing(), answer(&sentences().to_string(), "stop")).await;
+
+    let said = rig("http://127.0.0.1:1")
+        .probe
+        .probe_subtitles(&work_order(&format!("{}/v1", server.uri())))
+        .await
+        .expect("the models answer");
+
+    assert_eq!(
+        vec![
+            SubtitleSample {
+                language: SubtitleLanguageView::Es,
+                text: "¿Me echaste de menos?".to_owned(),
+            },
+            SubtitleSample {
+                language: SubtitleLanguageView::Bg,
+                text: "Липсвах ли ти?".to_owned(),
+            },
+        ],
+        said,
+    );
+}
+
+#[tokio::test]
+async fn a_test_of_the_subtitles_goes_before_the_piece_under_way() {
+    let server = model_server(listing(), answer(&sentences().to_string(), "stop")).await;
+    let turn = ModelTurn::default();
+    let mut piece = pin!(turn.for_a_piece(pending::<()>()));
+    assert_eq!(None, piece.as_mut().now_or_never(), "a piece is under way");
+    let probe = Prober::new(
+        CiderdConfig::default(),
+        AdapterCache::with_policy(EgressPolicy::new(true)),
+        turn.clone(),
+    );
+
+    let order = work_order(&format!("{}/v1", server.uri()));
+    let (tested, piece) = tokio::join!(probe.probe_subtitles(&order), piece);
+
+    assert!(tested.is_ok(), "the Test ran: {tested:?}");
+    assert_eq!(None, piece, "the piece was cut");
+}
+
+#[tokio::test]
+async fn each_failure_of_the_models_has_its_sentence() {
+    const BUSY: &str = "The server could not run the model just now. If other programs use its \
+        graphics card, test again when it is free.";
+    const NO_MODEL_SERVER: &str = "Nothing at this address answers like an OpenAI-style server. \
+        The address usually ends in /v1.";
+    const REFUSED: &str = "The server refused the model \"translategemma-27b\". Check its name.";
+    const NO_TRANSLATION: &str =
+        "The model answered, but not with a translation. Check the translating model's name.";
+    const REDIRECTED: &str = "This address redirects. Use the server's own address, or https:// \
+        if the server redirects there.";
+
+    let status = ResponseTemplate::new;
+    let html = || status(200).set_body_string("<html>welcome</html>");
+    let good = || answer(&sentences().to_string(), "stop");
+    for (case, listing, answer, expected) in [
+        (
+            "no key",
+            status(401),
+            good(),
+            "The server asks for an API key.",
+        ),
+        ("404 for the list", status(404), good(), NO_MODEL_SERVER),
+        ("400 for the list", status(400), good(), NO_MODEL_SERVER),
+        ("a page of HTML", html(), good(), NO_MODEL_SERVER),
+        ("a redirect", status(302), good(), REDIRECTED),
+        ("500 for the list", status(500), good(), BUSY),
+        ("408 for the answer", listing(), status(408), BUSY),
+        ("429 for the answer", listing(), status(429), BUSY),
+        ("503 for the answer", listing(), status(503), BUSY),
+        ("404 for the answer", listing(), status(404), REFUSED),
+        ("400 for the answer", listing(), status(400), REFUSED),
+        (
+            "a cut answer",
+            listing(),
+            answer("{\"es\"", "length"),
+            NO_TRANSLATION,
+        ),
+        (
+            "no translation",
+            listing(),
+            answer("Hello!", "stop"),
+            NO_TRANSLATION,
+        ),
+    ] {
+        let server = model_server(listing, answer).await;
+        let detail = subtitles_detail(&work_order(&format!("{}/v1", server.uri()))).await;
+        assert_eq!(expected, detail, "{case}");
+    }
+}
+
+#[tokio::test]
+async fn a_refused_key_reads_otherwise_than_a_missing_one() {
+    let server = model_server(ResponseTemplate::new(401), listing()).await;
+    let order = with_choices(&format!("{}/v1", server.uri()), |choices| SubtitleChoices {
+        api_key: Some("wrong-key".to_owned()),
+        ..choices
+    });
+    assert_eq!(
+        "The server did not accept this API key.",
+        subtitles_detail(&order).await,
+    );
+}
+
+#[tokio::test]
+async fn a_listening_model_the_server_lacks_is_named_before_anything_is_asked() {
+    let server = MockServer::builder().start().await;
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .respond_with(listing())
+        .mount(&server)
+        .await;
+    let order = with_choices(&format!("{}/v1", server.uri()), |choices| SubtitleChoices {
+        listening_model: Some("whisper-tiny".to_owned()),
+        ..choices
+    });
+    assert_eq!(
+        "The server has no model called \"whisper-tiny\".",
+        subtitles_detail(&order).await,
+    );
+    assert_eq!(
+        1,
+        server
+            .received_requests()
+            .await
+            .expect("request recording is on")
+            .len(),
+        "only the list was asked for",
+    );
+}
+
+#[tokio::test]
+async fn an_address_the_models_cannot_be_asked_at_has_its_sentence() {
+    let unusable = "cider cannot use this address or API key. Enter both again.";
+    let bad_key = with_choices("http://127.0.0.1:1/v1", |choices| SubtitleChoices {
+        api_key: Some("line\nbreak".to_owned()),
+        ..choices
+    });
+    for (order, expected) in [
+        (
+            work_order("http://127.0.0.1:1/v1"),
+            "Could not reach a model server at this address. Check the address and that the \
+             server runs.",
+        ),
+        (work_order("data:text/plain,models"), unusable),
+        (bad_key, unusable),
+    ] {
+        assert_eq!(expected, subtitles_detail(&order).await, "{order:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_guard_s_refusal_of_the_models_is_the_local_network_s_only_where_the_switch_lifts_it() {
+    for (url, local) in [
+        ("http://192.168.1.10:8086/v1", true),
+        ("http://169.254.169.254/v1", false),
+    ] {
+        let refusing = Prober::new(
+            CiderdConfig::default(),
+            AdapterCache::with_policy(EgressPolicy::new(false)),
+            ModelTurn::default(),
+        );
+        let err = refusing
+            .probe_subtitles(&work_order(url))
+            .await
+            .expect_err("the guard refuses the address");
+        assert_eq!(
+            (egress_block_reason(url, false, MODELS_URL_LABEL), local),
+            (Some(err.message().to_owned()), err.is_local_network()),
+            "{url}",
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_test_nobody_answers_ends_at_its_limit_with_its_sentence() {
+    // `REQUEST_TIMEOUT_SECS` in cider-api's `router.rs`, restated: past it the
+    // operator would read the API's timeout and not this sentence.
+    let api_request_timeout = Duration::from_secs(30);
+    let started = tokio::time::Instant::now();
+
+    let silence = within(SUBTITLES_PROBE_DEADLINE, pending::<()>())
+        .await
+        .expect_err("nobody answers");
+
+    let waited = started.elapsed();
+    assert!(
+        SUBTITLES_PROBE_DEADLINE <= waited && waited < api_request_timeout,
+        "the Test gave up after {waited:?}",
+    );
+    assert_eq!(
+        "The models did not answer in time. If they are still starting, test again.",
+        models_failure(
+            &silence.into(),
+            &work_order("http://192.168.1.10:8086/v1"),
+            None,
+        )
+        .message(),
     );
 }
