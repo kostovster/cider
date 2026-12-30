@@ -5,19 +5,20 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::roots::ReachableRoots;
-use super::{self as fs, FileOpError, leftover};
+use super::{self as fs, FileOpError, leftover, own_subtitles};
+use crate::subtitles::SubtitleName;
 
 const SUBTITLE_EXTENSIONS: [&str; 8] = ["srt", "ass", "ssa", "sub", "idx", "vtt", "sup", "smi"];
 
 /// Settle the subtitles named after the video `from` against the video `to`.
 ///
-/// `<from stem>.<rest>` moves beside `to` as `<to stem>.<rest>` when that name
-/// is free, is deleted when the file of that name holds its bytes, and stays
-/// otherwise; `true` when none stays.
+/// `<from stem>.<rest>` becomes `<to stem>.<rest>` beside `to` when that name is
+/// free, goes when it holds the same bytes, else stays; `true` when none stays.
+/// One cider made counts only at exactly `from`'s stem, while no video of it stands.
 ///
 /// # Errors
 /// `OutsideLibrary` for a subtitle or destination outside the roots; the first
-/// move or delete that fails. The subtitles settled before it stay settled.
+/// move or delete that fails, what was settled before it staying settled.
 pub async fn move_subtitles(
     roots: Vec<PathBuf>,
     from: PathBuf,
@@ -48,11 +49,18 @@ fn move_subtitles_blocking(
     let roots = ReachableRoots::resolve_blocking(roots);
     match std::fs::read_dir(folder) {
         Ok(entries) => {
+            let is_bereft = !own_subtitles::video_stands_blocking(from)?;
             let mut settled = true;
             for entry in entries {
                 let entry = entry.map_err(|err| FileOpError::from_io(folder, err))?;
                 let name = entry.file_name();
-                let Some(rest) = name.to_str().and_then(|name| subtitle_suffix(name, stem)) else {
+                let Some(rest) = name
+                    .to_str()
+                    .filter(|name| {
+                        SubtitleName::parse(name).is_none_or(|own| is_bereft && own.stem() == stem)
+                    })
+                    .and_then(|name| subtitle_suffix(name, stem))
+                else {
                     continue;
                 };
                 let path = entry.path();

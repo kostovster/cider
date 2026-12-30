@@ -1,5 +1,5 @@
 import { queryOptions, useQueries, useQuery } from "@tanstack/react-query";
-import { Download, RadioTower, Rss, Send, Tv, type LucideIcon } from "lucide-react";
+import { Captions, Download, RadioTower, Rss, Send, Tv, type LucideIcon } from "lucide-react";
 
 import { api } from "@/lib/api";
 import type { WebhooksSettingsView } from "@/lib/api";
@@ -27,7 +27,7 @@ const CAPTION = "Cloud-metadata addresses stay blocked either way.";
 const ALLOW_CONFIRM = {
   title: "Allow local-network addresses?",
   description:
-    "Indexers, download clients, Plex and Jellyfin will be able to reach private and loopback addresses (192.168.x.x, 10.x.x.x, localhost); webhooks your network, but not this machine. Only turn this on if those services run on your own network.",
+    "Indexers, download clients, Plex, Jellyfin and the subtitle models will be able to reach private and loopback addresses (192.168.x.x, 10.x.x.x, localhost); webhooks your network, but not this machine. Only turn this on if those services run on your own network.",
   confirmLabel: "Allow",
 };
 
@@ -45,6 +45,7 @@ const LIST_NAMES = [
   "the download clients",
   "the Plex settings",
   "the Jellyfin settings",
+  "the subtitle settings",
   "the webhooks",
 ] as const;
 
@@ -60,6 +61,7 @@ function blockConfirm(connections: readonly LocalConnection[] | undefined) {
     ...connections.flatMap((connection) => (connection.kind === "slskd" ? [connection.name] : [])),
     count("plex") > 0 ? "Plex" : null,
     count("jellyfin") > 0 ? "Jellyfin" : null,
+    count("models") > 0 ? "the subtitle models" : null,
     count("webhook") > 0 ? counted(count("webhook"), "webhook") : null,
   ].filter((part) => part !== null);
   const total = connections.length;
@@ -78,23 +80,30 @@ function useLocalConnections(): BandQuery<LocalConnection[]> & { unread: string 
       queries.downloadClients(),
       queries.plexSettings(),
       queries.jellyfinSettings(),
+      queries.subtitleSettings(),
       queryOptions({
         queryKey: queryKeys.webhooks(),
         queryFn: ({ signal }) => api.listWebhooks(signal),
       }),
     ],
-    combine: ([indexers, downloadClients, plex, jellyfin, webhooks]) => {
-      const all = [indexers, downloadClients, plex, jellyfin, webhooks];
+    combine: ([indexers, downloadClients, plex, jellyfin, subtitles, webhooks]) => {
+      const all = [indexers, downloadClients, plex, jellyfin, subtitles, webhooks];
       const failed = all.filter((query) => query.isError);
       const unread = formatList(LIST_NAMES.filter((_, index) => all[index]?.isError ?? false));
       return {
         data:
-          indexers.data && downloadClients.data && plex.data && jellyfin.data && webhooks.data
+          indexers.data &&
+          downloadClients.data &&
+          plex.data &&
+          jellyfin.data &&
+          subtitles.data &&
+          webhooks.data
             ? localNetworkConnections({
                 indexers: indexers.data,
                 downloadClients: downloadClients.data,
                 plexUrl: plex.data.url ?? null,
                 jellyfinUrl: jellyfin.data.url ?? null,
+                modelsUrl: subtitles.data.url ?? null,
                 webhooks: webhooks.data,
               })
             : undefined,
@@ -125,6 +134,8 @@ function connectionIcon(connection: LocalConnection): LucideIcon {
     case "plex":
     case "jellyfin":
       return Tv;
+    case "models":
+      return Captions;
     case "webhook":
       return Send;
     default:
@@ -138,6 +149,8 @@ function connectionName(connection: LocalConnection): string {
       return "Plex";
     case "jellyfin":
       return "Jellyfin";
+    case "models":
+      return "Subtitle models";
     case "webhook":
       return `Webhook ${connection.name}`;
     case "indexer":
@@ -159,6 +172,7 @@ function connectionRole(connection: LocalConnection): string | null {
       return "Download client";
     case "plex":
     case "jellyfin":
+    case "models":
     case "webhook":
       return null;
     default:

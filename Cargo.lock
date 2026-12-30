@@ -584,14 +584,12 @@ dependencies = [
  "async-trait",
  "bytes",
  "cider-common",
- "cider-core",
  "cider-http",
  "reqwest",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
- "url",
  "wiremock",
 ]
 

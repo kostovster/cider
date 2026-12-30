@@ -411,16 +411,17 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
     plan.moves.len()
 }
 
-// The moved files can trade names, so a subtitle cider made of one could end up
-// beside another.
+// The moved files can trade names, and a name one takes can have been another
+// video's before, so a subtitle cider made could end up beside a file it is not
+// of. The record can still fail: cider makes a text again, a wrong one stays.
 async fn drop_own_subtitles(plan: &SeriesPlan) {
-    let moving = plan
+    let names = plan
         .moves
         .iter()
-        .map(|each| each.source().to_path_buf())
+        .flat_map(|each| [each.source().to_path_buf(), each.destination.clone()])
         .collect();
-    if let Err(err) = fs::own_subtitles::drop_own_subtitles(plan.roots.clone(), moving).await {
-        tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file leaves a subtitle cider made of a file it moves");
+    if let Err(err) = fs::own_subtitles::drop_own_subtitles(plan.roots.clone(), names).await {
+        tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file leaves a subtitle cider made under a name a file leaves or takes");
     }
 }
 

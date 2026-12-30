@@ -2,17 +2,13 @@
 
 use std::time::Duration;
 
-use super::rows::{At, SpokenRow};
+use super::rows::{self, At, SpokenRow};
 
 #[cfg(test)]
 mod test;
 
 // The usual limit for one subtitle.
 const LONGEST: Duration = Duration::from_secs(7);
-// A translation runs longer than its English.
-const LINGER: Duration = Duration::from_millis(1_500);
-// Two frames, so that a change of row is seen.
-const GAP: Duration = Duration::from_millis(80);
 // The most characters in one line.
 const LINE: usize = 42;
 /// The most characters in the two lines of a row.
@@ -37,11 +33,9 @@ impl SpokenRow<'_> {
     pub fn until(self) -> At {
         let start = Duration::from(self.row().start());
         let end = Duration::from(self.row().end());
-        let lingering = end + LINGER;
-        let before_next = self
-            .next_start()
-            .map_or(lingering, |next| Duration::from(next).saturating_sub(GAP));
-        let until = end.max(lingering.min(before_next)).min(start + LONGEST);
+        let until = end
+            .max(rows::lingering(self.row().end(), self.next_start()))
+            .min(start + LONGEST);
         // Only a row at the very end of the 49 days a time can name has none for its last moment.
         At::try_from(until).unwrap_or_else(|_past_every_time| self.row().end())
     }

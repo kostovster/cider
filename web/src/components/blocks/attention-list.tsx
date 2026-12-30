@@ -1,4 +1,5 @@
 import {
+  Captions,
   CirclePlus,
   CircleX,
   Clock,
@@ -23,6 +24,7 @@ const ICONS: Record<AttentionKind, LucideIcon> = {
   setup_gaps: CirclePlus,
   scan_waiting: FolderSearch,
   source_sitting_out: Rss,
+  subtitles_not_answering: Captions,
   review_pending: FolderSearch,
   grabs_stuck: Clock,
   hardlinks_unavailable: Link2,

@@ -8,7 +8,6 @@ license.workspace = true
 publish = false
 
 [dependencies]
-cider-core = { path = "../cider-core" }
 cider-common = { path = "../cider-common" }
 cider-http = { path = "../cider-http" }
 async-trait = { workspace = true }
@@ -17,7 +16,6 @@ reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-url = { workspace = true }
 
 [dev-dependencies]
 # `test_util` for the open egress guard and the refusal the tests' clients meet.

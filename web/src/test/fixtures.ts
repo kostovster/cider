@@ -31,6 +31,9 @@ import type {
   SetupStatusView,
   SkippedSourceView,
   StuckGrabView,
+  SubtitleLanguageView,
+  SubtitleSettingsView,
+  SubtitlesView,
   TitleDayView,
   TrackFileAggregateView,
   TrackView,
@@ -102,6 +105,71 @@ export function makeJellyfinSettings(
     updated_at: null,
     ...overrides,
   };
+}
+
+/** The subtitle settings of an installation that never saved them. */
+export function makeSubtitleSettings(
+  overrides: Partial<SubtitleSettingsView> = {},
+): SubtitleSettingsView {
+  return {
+    make_subtitles: false,
+    languages: [],
+    url: null,
+    has_api_key: false,
+    translating_model: null,
+    listening_model: null,
+    updated_at: null,
+    ...overrides,
+  };
+}
+
+/** The settings of a cider that makes Spanish and Bulgarian subtitles, its models on the home network. */
+export const SAVED_SUBTITLES: SubtitleSettingsView = {
+  make_subtitles: true,
+  languages: ["es", "bg"],
+  url: "http://192.168.1.10:8086/v1",
+  has_api_key: true,
+  translating_model: "translategemma-27b",
+  listening_model: "whisper-large-v3",
+  updated_at: 1_798_625_000,
+};
+
+/** How many titles lack a language, `fromSound` of them with their English in the sound alone. */
+export function lacking(
+  language: SubtitleLanguageView,
+  count: number,
+  fromSound = 14,
+): SubtitlesView["languages"][number] {
+  return { language, lacking: count, from_text: count - fromSound, from_sound: fromSound };
+}
+
+/** A library of 131 videos, all looked at, before any subtitle was made. */
+export function makeSubtitles(overrides: Partial<SubtitlesView> = {}): SubtitlesView {
+  return {
+    tools_missing: false,
+    videos: 131,
+    looked: 131,
+    languages: [lacking("en", 14), lacking("es", 105), lacking("de", 110), lacking("bg", 126)],
+    made: 0,
+    models: null,
+    now: null,
+    ...overrides,
+  };
+}
+
+/** The same library with 43 subtitles made for `SAVED_SUBTITLES` and an episode in the making. */
+export function makeSubtitlesWorking(overrides: Partial<SubtitlesView> = {}): SubtitlesView {
+  return makeSubtitles({
+    languages: [lacking("en", 14), lacking("es", 84), lacking("de", 110), lacking("bg", 104)],
+    made: 43,
+    models: { state: "answering" },
+    now: {
+      media_type: "tv",
+      title: "Harbor Lights S01E03",
+      stage: { stage: "translating", language: "bg", done: 480, total: 1085 },
+    },
+    ...overrides,
+  });
 }
 
 export const EMPTY_ROOT_FOLDER = {
@@ -722,6 +790,7 @@ export function makeHomeView(overrides: Partial<HomeView> = {}): HomeView {
       root_folders_unusable: [],
       setup_gaps: [],
       source_sitting_out: [],
+      subtitles_not_answering: null,
       review_pending: null,
       scan_waiting: null,
       grabs_stuck: null,

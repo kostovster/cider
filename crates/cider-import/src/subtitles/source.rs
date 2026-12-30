@@ -91,7 +91,10 @@ pub async fn english(
             }
             // A picture without captions is no source at all.
             Err(NoEnglish::None) => {}
-            Err(why) => missed = why,
+            Err(why) => {
+                tracing::debug!(video = %video.display(), source = ?text, error = ?why, "a source of a video's English is passed over");
+                missed = why;
+            }
         }
     }
     match tracks.english_sound().filter(|_track| listening) {
@@ -122,6 +125,7 @@ pub fn heard(segments: Vec<Spoken>) -> Option<Rows> {
     Rows::try_new(cues, Origin::Heard)
 }
 
+#[derive(Debug)]
 enum Text {
     Track(u32),
     File(PathBuf),

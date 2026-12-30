@@ -3,9 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 
-use cider_models::{ModelError, Question, Translator};
+use cider_models::{AnswerForm, ModelError, Question, Translator};
 use serde::de::Error as _;
-use serde_json::{Error as JsonError, Map, Value, json};
+use serde_json::Error as JsonError;
 use tracing::debug;
 
 use crate::subtitles::rows;
@@ -93,7 +93,7 @@ where
     while let Some(keys) = waiting.pop() {
         let question = Question {
             prompt: prompt(keys),
-            schema: schema(keys, limits.text_chars),
+            form: form(keys, limits.text_chars),
             answer_tokens: limits
                 .tokens_at_least
                 .max(keys.iter().map(|_key| limits.tokens_per_text).sum()),
@@ -135,25 +135,15 @@ where
     }
 }
 
-fn schema<K>(keys: &[K], text_chars: Option<u32>) -> Value
+fn form<K>(keys: &[K], most_chars: Option<u32>) -> AnswerForm
 where
     K: Display,
 {
-    let text = text_chars.map_or_else(
-        || json!({"type": "string"}),
-        |chars| json!({"type": "string", "maxLength": chars}),
-    );
-    let names: Vec<String> = keys.iter().map(ToString::to_string).collect();
-    let texts: Map<String, Value> = names
-        .iter()
-        .map(|name| (name.clone(), text.clone()))
-        .collect();
-    json!({
-        "type": "object",
-        "required": names,
-        "properties": texts,
-        "additionalProperties": false,
-    })
+    AnswerForm::Fields(
+        keys.iter()
+            .map(|key| (key.to_string(), AnswerForm::Text { most_chars }))
+            .collect(),
+    )
 }
 
 fn read<K>(answer: &str, keys: &[K]) -> Result<BTreeMap<K, String>, JsonError>

@@ -134,6 +134,20 @@ export const SETTINGS_REGISTRY = [
     keywords: ["tags", "metadata", "artist", "musicbrainz", "plex", "id3"],
   },
   {
+    id: "library.subtitles",
+    label: "Subtitles",
+    page: "library",
+    anchor: "subtitles",
+    keywords: ["srt", "translate", "translation", "captions", "language", "whisper", "ffmpeg"],
+  },
+  {
+    id: "library.subtitles-models",
+    label: "Subtitle models",
+    page: "library",
+    anchor: "subtitles",
+    keywords: ["llm", "api key", "openai"],
+  },
+  {
     id: "library.browse-roots",
     label: "Browse roots",
     page: "library",

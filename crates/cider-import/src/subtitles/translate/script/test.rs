@@ -46,11 +46,37 @@ async fn a_long_film_is_read_in_parts_each_with_the_story_so_far() {
     assert!(
         prompts[2].starts_with(&format!(
             "The text is the dialogue of Harbor Lights (2020), one subtitle a row. {}\n",
-            story_so_far(1),
+            story_so_far(0),
         )),
-        "the speakers are asked for with the whole story",
+        "the speakers are asked for with the story up to the end of their part",
     );
     assert_eq!(3, prompts.len(), "each question goes out once");
+}
+
+#[tokio::test]
+async fn who_speaks_is_asked_with_the_story_of_the_part_the_piece_begins_in() {
+    // Parts of 41 rows, pieces of 40: the second piece begins in the last row of the first part.
+    let texts = vec![format!("{}.", "a".repeat(570)); 160];
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    let mut script = Script::new(scripted::rows(&texts), scripted::cast());
+    let model = Scripted::new(|question, turn| {
+        Ok(if scripted::is_about_the_story(question) {
+            scripted::story(&format!("Story {turn}."), &[])
+        } else {
+            scripted::texts(question, |_row| "Mara > Tom".to_owned())
+        })
+    });
+    scripted::read_whole(&model, &mut script, 4).await;
+
+    let stories: Vec<Option<usize>> = model.prompts()[4..]
+        .iter()
+        .map(|prompt| (0..4).find(|part| prompt.contains(&format!(" Story {part}.\n"))))
+        .collect();
+    assert_eq!(
+        vec![Some(0), Some(0), Some(1), Some(2)],
+        stories,
+        "the pieces from row 1, 41, 81 and 121; the last part's story is nobody's",
+    );
 }
 
 #[tokio::test]
@@ -299,6 +325,17 @@ async fn speakers_are_asked_in_strands_and_a_strand_s_first_piece_stands_alone()
         ],
         firsts,
     );
+    for question in &model.asked()[1..] {
+        let listed: Vec<&str> = scripted::listed(&question.prompt)
+            .into_iter()
+            .filter_map(|row| Some(row.split_once('|')?.0))
+            .collect();
+        assert_eq!(
+            listed,
+            scripted::keys(question),
+            "the rows are answered in their order, past row 100 too",
+        );
+    }
     for prompt in &prompts[1..=4] {
         assert!(!prompt.contains("The rows just before"), "{prompt}");
     }

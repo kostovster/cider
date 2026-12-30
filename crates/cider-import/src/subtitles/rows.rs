@@ -29,6 +29,13 @@ const HEARD_CHARS_PER_SECOND: u32 = 13;
 const HEARD_MOMENT: Duration = Duration::from_millis(400);
 const HEARD_SHORTEST: Duration = Duration::from_secs(1);
 const HEARD_LONGEST: Duration = Duration::from_secs(7);
+// What a heard row lasts at least once its start was moved.
+const HEARD_REST: Duration = Duration::from_millis(200);
+
+// A translation runs longer than its English.
+const LINGER: Duration = Duration::from_millis(1_500);
+// Two frames, so that a change of row is seen.
+const GAP: Duration = Duration::from_millis(80);
 
 /// A time from the start of the video, in milliseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -137,6 +144,19 @@ impl Row {
     pub fn written(&self) -> String {
         self.lines.join(SHOWN_BREAK)
     }
+
+    // Lets the row that starts at `before` stand for its second, as far as this one keeps a second itself.
+    fn give_way(&mut self, before: At, next: Option<At>) {
+        let start = (Duration::from(before) + HEARD_SHORTEST + GAP)
+            .min(lingering(self.end, next).saturating_sub(HEARD_SHORTEST));
+        // Only a row at the very end of the 49 days a time can name has nowhere to go.
+        if let (Ok(start), Ok(end)) = (At::try_from(start), At::try_from(start + HEARD_REST))
+            && self.start < start
+        {
+            self.start = start;
+            self.end = self.end.max(end);
+        }
+    }
 }
 
 /// The place of a row in its video, counted from 1.
@@ -191,7 +211,8 @@ impl Rows {
     ///
     /// Tags leave the lines. A cue without a line of text, or whose end is not
     /// after its start, makes no row. A row that was [heard](Origin::Heard)
-    /// starts only as long before its end as its text needs.
+    /// starts only as long before its end as its text needs, and later still
+    /// where the one before it would stand for less than a second.
     #[must_use]
     pub fn try_new(cues: Vec<Cue>, origin: Origin) -> Option<Self> {
         let mut rows: Vec<Row> = cues
@@ -199,6 +220,11 @@ impl Rows {
             .filter_map(|cue| Row::from_cue(cue, origin))
             .collect();
         rows.sort_by_key(Row::start);
+        if matches!(origin, Origin::Heard) {
+            space_out(&mut rows);
+            // A row in which nothing is said stays, and one that moved can start after it now.
+            rows.sort_by_key(Row::start);
+        }
         rows.iter()
             .any(|row| !row.said.is_empty())
             .then_some(Self(rows))
@@ -213,9 +239,8 @@ impl Rows {
     /// The rows in which something is said, each with its place among
     /// [all](Self::all).
     pub fn spoken(&self) -> impl Iterator<Item = SpokenRow<'_>> + use<'_> {
-        let spoken = (1..)
-            .map(RowNumber)
-            .zip(&self.0)
+        let spoken = self
+            .numbered()
             .filter(|(_number, row)| !row.said.is_empty());
         let next_starts = spoken
             .clone()
@@ -225,6 +250,10 @@ impl Rows {
         spoken
             .zip(next_starts)
             .map(|((number, row), next)| SpokenRow { number, row, next })
+    }
+
+    pub(super) fn numbered(&self) -> impl Iterator<Item = (RowNumber, &Row)> + Clone + use<'_> {
+        (1..).map(RowNumber).zip(self.all())
     }
 }
 
@@ -360,6 +389,30 @@ fn is_speaker_name(name: &str) -> bool {
 
 pub fn folded(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// How long a row can stay past its `end`: a little, where the `next` one
+/// leaves the time. It lies before `end` when the next one starts by then.
+pub fn lingering(end: At, next: Option<At>) -> Duration {
+    let lingering = Duration::from(end) + LINGER;
+    next.map_or(lingering, |next| {
+        lingering.min(Duration::from(next).saturating_sub(GAP))
+    })
+}
+
+// Goes over the spoken rows in the order of time: a listening model cuts short answers into rows of a third of a second.
+fn space_out(rows: &mut [Row]) {
+    let mut spoken = rows
+        .iter_mut()
+        .filter(|row| !row.said.is_empty())
+        .peekable();
+    let mut before = None;
+    while let Some(row) = spoken.next() {
+        if let Some(before) = before {
+            row.give_way(before, spoken.peek().map(|next| next.start));
+        }
+        before = Some(row.start);
+    }
 }
 
 fn time_to_say(said: &[String]) -> Duration {

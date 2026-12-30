@@ -95,6 +95,9 @@ impl MediaTools {
         })
         .await;
         found
+            .inspect_err(|err| {
+                tracing::debug!(error = %err, "the programs that read videos could not be looked for");
+            })
             .ok()
             .flatten()
             .map(|(ffprobe, ffmpeg)| Self { ffprobe, ffmpeg })

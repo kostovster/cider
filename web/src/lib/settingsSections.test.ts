@@ -99,6 +99,7 @@ describe("SECTION_ANCHORS", () => {
       "root-folders",
       "browse-roots",
       "library-scan",
+      "subtitles",
       "cleanup",
     ]);
   });
