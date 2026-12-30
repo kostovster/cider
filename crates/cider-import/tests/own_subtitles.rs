@@ -27,10 +27,13 @@ pub mod common;
 
 const BY_HAND: GrabbedBy = GrabbedBy::Operator { episode_id: None };
 const LENGTH: Duration = Duration::from_mins(100);
+const LONGER: Duration = Duration::from_mins(130);
 const OWN: &str = "cider.bg.srt";
 const SOMEONE_S: &str = "de.srt";
 const CIDER_S_TEXT: &str = "cider's of the held file";
 const SOMEONE_S_TEXT: &str = "somebody's";
+// What a video deleted by hand left under a name until the next sweep.
+const LONG_GONE_TEXT: &str = "cider's of a file long gone";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -176,12 +179,16 @@ impl Title {
     }
 
     async fn record(&self, video: &Path, height: Height) {
+        self.record_as(video, height.tier()).await;
+    }
+
+    async fn record_as(&self, video: &Path, tier: QualityTier) {
         let path = video.display().to_string();
         match self.kind {
             Kind::Movie => {
                 self.storage
                     .movie_files()
-                    .insert(&movie_file(self.leaf, path, 10, height.tier(), at(1)))
+                    .insert(&movie_file(self.leaf, path, 10, tier, at(1)))
                     .await
                     .expect("the movie's row");
             }
@@ -189,7 +196,7 @@ impl Title {
                 let row = self
                     .storage
                     .episode_files()
-                    .create(&episode_file(path, 10, Some(height.tier()), None, at(1)))
+                    .create(&episode_file(path, 10, Some(tier), None, at(1)))
                     .await
                     .expect("the episode's row");
                 self.storage
@@ -261,9 +268,9 @@ impl Title {
 
     // The library scan's adoption of the file at `path`.
     async fn adopt(&self, path: &Path) {
-        let (bus, _dispatcher) = common::quiet_bus();
         match self.kind {
             Kind::Movie => {
+                let (bus, _dispatcher) = common::quiet_bus();
                 let movie = self
                     .storage
                     .movies()
@@ -278,20 +285,31 @@ impl Title {
                     .expect("the movie's file is adopted");
             }
             Kind::Episode => {
-                let series = self
-                    .storage
-                    .series()
-                    .by_id(self.id)
-                    .await
-                    .expect("the series reads")
-                    .expect("the series");
                 let folder = path.parent().expect("the file's folder");
-                TvImportPipeline::new(&self.storage, &bus, &[], AdoptionLock::default())
-                    .adopt_in_place(&series, folder, &[path.to_path_buf()], at(200))
-                    .await
-                    .expect("the episode's file is adopted");
+                self.adopt_episodes(folder, &[path.to_path_buf()]).await;
             }
         }
+    }
+
+    async fn adopt_episodes(&self, folder: &Path, files: &[PathBuf]) {
+        let (bus, _dispatcher) = common::quiet_bus();
+        let series = self
+            .storage
+            .series()
+            .by_id(self.id)
+            .await
+            .expect("the series reads")
+            .expect("the series");
+        TvImportPipeline::new(&self.storage, &bus, &[], AdoptionLock::default())
+            .adopt_in_place(&series, folder, files, at(200))
+            .await
+            .expect("the episodes' files are adopted");
+    }
+
+    async fn sweep(&self) {
+        cider_import::cleanup_orphan_tmps(self.library.path(), self.roots(), Duration::ZERO)
+            .await
+            .expect("the sweep");
     }
 
     async fn recorded(&self) -> Vec<PathBuf> {
@@ -370,7 +388,7 @@ async fn a_name_that_was_used_before_starts_without_its_old_subtitles() {
         for is_placed in [false, true] {
             let title = Title::seed(kind).await;
             let video = title.folder().join(kind.name(Height::P1080));
-            put(&video.with_extension(OWN), "cider's of a file long gone");
+            put(&video.with_extension(OWN), LONG_GONE_TEXT);
             if is_placed {
                 put_video(&video, "new");
             }
@@ -603,6 +621,280 @@ async fn a_renamed_film_keeps_them() {
             "{kind:?}",
         );
     }
+}
+
+#[tokio::test]
+async fn a_better_copy_the_scan_puts_under_a_used_name_starts_without_its_old_subtitles() {
+    for kind in KINDS {
+        let (title, _video) = Title::holding(kind, Height::P720).await;
+        let found = title
+            .folder()
+            .join(format!("{}.mkv", kind.release(Height::P1080)));
+        put_video(&found, "found");
+        let landed = title.folder().join(kind.name(Height::P1080));
+        put(&landed.with_extension(OWN), LONG_GONE_TEXT);
+
+        title.adopt(&found).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "found"),
+                beside(&landed, SOMEONE_S)
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+// The name the kept file takes is one a file long gone left a subtitle under,
+// or its deleted copy's own.
+#[tokio::test]
+async fn a_film_renamed_onto_a_used_name_keeps_its_own_subtitles_alone() {
+    for kind in KINDS {
+        let release = kind.release(Height::P1080);
+        for copy in [
+            format!("{release}.copy.mkv").as_str(),
+            kind.name(Height::P1080),
+        ] {
+            let title = Title::seed(kind).await;
+            let held = title.folder().join(format!("{release}.mkv"));
+            put_video(&held, "held");
+            title.record(&held, Height::P1080).await;
+            put(&held.with_extension(OWN), CIDER_S_TEXT);
+            let copy = title.folder().join(copy);
+            put_video(&copy, "copy");
+            let renamed = title.folder().join(kind.name(Height::P1080));
+            put(&renamed.with_extension(OWN), LONG_GONE_TEXT);
+
+            title.adopt(&copy).await;
+
+            assert_eq!(
+                BTreeMap::from([
+                    file(kind.name(Height::P1080), "held"),
+                    beside(&renamed, OWN)
+                ]),
+                below(&title.folder()),
+                "{kind:?}, its copy at {}",
+                copy.display(),
+            );
+        }
+    }
+}
+
+// Another cut, found outside the title's folder, moves into it.
+#[tokio::test]
+async fn another_cut_moved_onto_a_used_name_keeps_its_own_subtitles_alone() {
+    for kind in KINDS {
+        let (title, video) = Title::holding(kind, Height::P720).await;
+        let release = kind.release(Height::P1080);
+        let loose = title
+            .library
+            .path()
+            .join(format!("{release}/{release}.mkv"));
+        put_longer(&loose, "another cut");
+        put(&loose.with_extension(OWN), "cider's of the other cut");
+        let landed = title.folder().join(kind.name(Height::P1080));
+        put(&landed.with_extension(OWN), LONG_GONE_TEXT);
+
+        title.adopt(&loose).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P720), "held"),
+                beside(&video, OWN),
+                beside(&video, SOMEONE_S),
+                file(kind.name(Height::P1080), "another cut"),
+                file(&named(&landed, OWN), "cider's of the other cut"),
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+// The new episode of a second folder follows its settled neighbour into the
+// series' folder.
+#[tokio::test]
+async fn an_episode_that_follows_onto_a_used_name_keeps_its_own_subtitles_alone() {
+    let title = Title::seed(Kind::Episode).await;
+    let ids = seed_season(&title.storage, title.id, 2, &[None, None]).await;
+    let season = title.library.path().join("Northbound/Season 02");
+    let held = season.join("Northbound - S02E01 WEBDL-1080p.mkv");
+    put_video(&held, "held");
+    record_grabbed(&title, &held, "Northbound.S02E01.1080p.WEB-DL", ids[0]).await;
+    let landed = season.join("Northbound - S02E02 WEBDL-1080p.mkv");
+    put(&landed.with_extension(OWN), LONG_GONE_TEXT);
+    let second = title.library.path().join("Northbound (copy)");
+    let copy = second.join("Season 2/Northbound.S02E01.1080p.WEB-DL.mkv");
+    put_video(&copy, "copy");
+    let new = second.join("Season 2/Northbound.S02E02.1080p.WEB-DL.mkv");
+    put_video(&new, "new");
+    put(&new.with_extension(OWN), CIDER_S_TEXT);
+
+    title.adopt_episodes(&second, &[copy, new]).await;
+
+    assert_eq!(
+        (
+            false,
+            BTreeMap::from([
+                file("Northbound - S02E01 WEBDL-1080p.mkv", "held"),
+                file("Northbound - S02E02 WEBDL-1080p.mkv", "new"),
+                beside(&landed, OWN),
+            ]),
+        ),
+        (second.exists(), below(&season)),
+    );
+}
+
+// The folder the better copy leaves holds a subtitle of a video gone from it,
+// which has the very name the copy takes.
+#[tokio::test]
+async fn a_left_folder_s_orphaned_subtitles_never_come_to_the_moved_film() {
+    for kind in KINDS {
+        let (title, _video) = Title::holding(kind, Height::P720).await;
+        let left = title.library.path().join(kind.release(Height::P1080));
+        let found = left.join(format!("{}.mkv", kind.release(Height::P1080)));
+        put_video(&found, "found");
+        put(
+            &left.join(kind.name(Height::P1080)).with_extension(OWN),
+            LONG_GONE_TEXT,
+        );
+        let landed = title.folder().join(kind.name(Height::P1080));
+
+        title.adopt(&found).await;
+
+        assert_eq!(
+            (
+                false,
+                BTreeMap::from([
+                    file(kind.name(Height::P1080), "found"),
+                    beside(&landed, SOMEONE_S)
+                ]),
+            ),
+            (left.exists(), below(&title.folder())),
+            "{kind:?}",
+        );
+    }
+}
+
+// Files lying directly in the library folder have no folder of their title to
+// move into.
+#[tokio::test]
+async fn a_better_copy_that_stays_where_it_lies_keeps_its_own_subtitles() {
+    for kind in KINDS {
+        let title = Title::seed(kind).await;
+        let root = title.library.path();
+        let video = root.join(kind.name(Height::P720));
+        put_video(&video, "held");
+        title.record(&video, Height::P720).await;
+        put(&video.with_extension(OWN), "cider's of the old copy");
+        let found = root.join(format!("{}.mkv", kind.release(Height::P1080)));
+        put_video(&found, "found");
+        put(&found.with_extension(OWN), CIDER_S_TEXT);
+
+        title.adopt(&found).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(&format!("{}.mkv", kind.release(Height::P1080)), "found"),
+                beside(&found, OWN),
+            ]),
+            below(root),
+            "{kind:?}",
+        );
+    }
+}
+
+// `X.mkv` is replaced; `X.Extended.mkv`, of a tier the profile does not rank,
+// stays beside it.
+#[tokio::test]
+async fn a_standing_film_of_a_longer_stem_keeps_its_own_subtitles() {
+    for kind in KINDS {
+        let (title, video) = Title::holding(kind, Height::P720).await;
+        let longer = video.with_extension("Extended.mkv");
+        put_video(&longer, "extended");
+        title.record_as(&longer, QualityTier::Unknown).await;
+        put(&longer.with_extension(OWN), CIDER_S_TEXT);
+        let landed = title.folder().join(kind.name(Height::P1080));
+
+        title
+            .import(Height::P1080, GrabbedBy::Cider)
+            .await
+            .expect("the better copy lands");
+        title.sweep().await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "new"),
+                beside(&landed, SOMEONE_S),
+                file(&named(&video, "Extended.mkv"), "extended"),
+                beside(&longer, OWN),
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+// The scan deletes `X.mkv`, a copy of the kept film; `X.mp4`, another cut,
+// stands.
+#[tokio::test]
+async fn a_standing_film_of_the_same_stem_keeps_its_own_subtitles() {
+    for kind in KINDS {
+        let title = Title::seed(kind).await;
+        let kept = title.folder().join(kind.name(Height::P1080));
+        put_video(&kept, "held");
+        title.record(&kept, Height::P1080).await;
+        let copy = title
+            .folder()
+            .join(format!("{}.mkv", kind.release(Height::P1080)));
+        put_video(&copy, "copy");
+        let twin = copy.with_extension("mp4");
+        put_longer(&twin, "another cut");
+        title.record_as(&twin, QualityTier::Unknown).await;
+        put(&twin.with_extension(OWN), CIDER_S_TEXT);
+        put(&twin.with_extension(SOMEONE_S), SOMEONE_S_TEXT);
+
+        title.adopt(&copy).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "held"),
+                beside(&kept, SOMEONE_S),
+                file(
+                    &format!("{}.mp4", kind.release(Height::P1080)),
+                    "another cut"
+                ),
+                beside(&twin, OWN),
+            ]),
+            below(&title.folder()),
+            "{kind:?}: somebody's follows the deleted copy as before, cider's own stays",
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_episode_re_filed_onto_a_used_name_starts_without_its_old_subtitles() {
+    let title = Title::seed(Kind::Episode).await;
+    let titles = [Some("Paper Lanterns"), Some("Low Tide")];
+    let ids = seed_season(&title.storage, title.id, 2, &titles).await;
+    let folder = title.library.path().join("Northbound/Season 02");
+    let video = folder.join("Northbound - S02E01 - Paper Lanterns WEBDL-1080p.mkv");
+    let release = "Northbound.S02E01.Low.Tide.1080p.WEB-DL.x264-GRP";
+    put(&video, release);
+    put(&video.with_extension(OWN), CIDER_S_TEXT);
+    record_grabbed(&title, &video, release, ids[0]).await;
+    let name = "Northbound - S02E02 - Low Tide WEBDL-1080p.mkv";
+    put(&folder.join(name).with_extension(OWN), LONG_GONE_TEXT);
+
+    let summary = refile::run(&title.storage, &[], &AdoptionLock::default(), at(300)).await;
+
+    assert_eq!(
+        (1, BTreeMap::from([file(name, release)])),
+        (summary.moved, below(&folder)),
+        "{summary:?}",
+    );
 }
 
 #[tokio::test]
@@ -859,8 +1151,17 @@ fn put(path: &Path, text: &str) {
 
 // A film's length in its header, told apart by the bytes behind it.
 fn put_video(path: &Path, tag: &str) {
+    put_lasting(LENGTH, path, tag);
+}
+
+// Another cut than `put_video`'s.
+fn put_longer(path: &Path, tag: &str) {
+    put_lasting(LONGER, path, tag);
+}
+
+fn put_lasting(length: Duration, path: &Path, tag: &str) {
     std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
-    let mut bytes = media_files::mkv(LENGTH).expect("a video's bytes");
+    let mut bytes = media_files::mkv(length).expect("a video's bytes");
     bytes.extend_from_slice(tag.as_bytes());
     std::fs::write(path, bytes).expect("write");
 }
@@ -885,13 +1186,16 @@ fn beside(video: &Path, ending: &str) -> (String, String) {
 
 // Every file of the folder with its text, a video's the bytes behind its header.
 fn below(folder: &Path) -> BTreeMap<String, String> {
-    let header = media_files::mkv(LENGTH).expect("a video's bytes");
+    let headers = [LENGTH, LONGER].map(|length| media_files::mkv(length).expect("a video's bytes"));
     std::fs::read_dir(folder)
         .expect("the folder lists")
         .map(|entry| {
             let entry = entry.expect("an entry");
             let bytes = std::fs::read(entry.path()).expect("the file reads");
-            let text = bytes.strip_prefix(header.as_slice()).unwrap_or(&bytes);
+            let text = headers
+                .iter()
+                .find_map(|header| bytes.strip_prefix(header.as_slice()))
+                .unwrap_or(&bytes);
             (
                 entry.file_name().into_string().expect("a name in UTF-8"),
                 String::from_utf8(text.to_vec()).expect("a text"),
