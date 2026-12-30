@@ -42,7 +42,7 @@ jiff = { workspace = true, features = ["tz-system", "tzdb-zoneinfo"] }
 clap = { workspace = true }
 # `setrlimit`, the address-space bound of the audio fingerprint's child
 # process; a safe call, so cider needs no `unsafe` `pre_exec`.
-rustix = { version = "1", default-features = false, features = ["process", "std"] }
+rustix = { workspace = true, features = ["process", "std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 # The private folder `ciderd rejudge-plan` copies the database into.
