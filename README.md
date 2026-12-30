@@ -57,9 +57,9 @@ It is one program with one web address and one database, in a <measure: image si
 
 ### Subtitles where there are none
 
-- cider can make the subtitles your movies and episodes lack, in English, Spanish, German and Bulgarian. It takes the English from the video, a text track, captions in the picture or, if need be, the spoken words, and has it translated.
+- cider can make the subtitles your movies and episodes lack, in English, Spanish, German and Bulgarian. It takes the English from the video, or from an English subtitle file beside it, and has it translated; if there is no text, it can go by the spoken words.
 - Two models do the work, one that translates and one that listens, on a server you name: your own at home, or a hosted one ([what you need](#subtitles)). It is off until you switch it on.
-- Subtitles you already have are never touched. cider's own lie beside the video as `Movie (2020).cider.es.srt`, so you always see which are whose, and Plex and Jellyfin show them like any other.
+- Subtitles you already have are never touched. cider's own lie beside the video as `Movie (2020).cider.es.srt`, so you always see which are whose, and Plex shows them like any other. We have not tried them in Jellyfin.
 - They are good enough to follow a movie, not the work of a professional. Judged strictly, line by line and without knowing whose they were, about 12 lines in 100 of two episodes in Bulgarian had a mistake; of the official subtitles, 3 to 4 did.
 
 ### Made for a household
@@ -106,7 +106,7 @@ Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do o
 - **The library scan deletes duplicates for good.** Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other, with no trash folder. Make a backup or a snapshot before you add your folders.
 - It downloads and plays nothing itself: you need at least one of the download programs above, and Plex, Jellyfin or another player to enjoy the result.
 - **It replaces movies and episodes with better copies.** While "Allow upgrades" is on in a quality profile, cider searches once a day for a better copy of each movie and episode below the quality you set there, and deletes the file it replaces. Switch it off to keep your files as they are. An episode you hold as an AVI, WMV, TS, M2TS or MOV file is left alone, because cider cannot read how long it is, and so is a movie in such a file whose runtime cider does not know. For music there is no such search.
-- **It deletes the subtitles it made when their video goes,** without asking: when the movie or episode is deleted, replaced by a better copy or gone from the folder. A text timed for one file does not fit another, and cider makes it again. It knows its own by the `.cider.` in their name; any other subtitle file is left alone.
+- **It deletes the subtitles it made when their video goes,** without asking: when the movie or episode is deleted, replaced by a better copy or gone from the folder. A text timed for one file does not fit another, and cider makes it again. It knows its own by their name alone, such as `Movie (2020).cider.es.srt`: one you corrected by hand goes too, unless you give it another name. Any other subtitle file is left alone.
 - Music can be FLAC, ALAC, WAV, MP3, AAC, Ogg Vorbis or Opus. Album and track information comes from [MusicBrainz](https://musicbrainz.org). The first scan of a large library takes its time, since MusicBrainz answers one question a second.
 - Household requests are for movies and TV shows, not for music.
 
@@ -151,7 +151,7 @@ Open `http://<your server>:8080`, create your account with the token from the lo
 
 ### Subtitles
 
-Only if you want cider to make them. You need a server that runs the models; cider brings everything else in its Docker image. Then switch on "Make subtitles" in Settings, Library, tick the languages, enter the address and the names of the models, and press Test: it shows one short sentence in each language.
+Only if you want cider to make them. You need a server that runs the models; cider brings everything else in its Docker image. Then switch on "Make subtitles" in Settings, Library, tick the languages, enter the address and the names of the models, and press Test: it shows one short sentence in each language. Test waits 25 seconds; if the server is still loading the model by then, press it again.
 
 **The server.** Any server that speaks OpenAI's interface can be entered: a list of its models (`/models`), an answer in a given form (`/chat/completions` with a JSON schema) and, for listening, lines with their times (`/audio/transcriptions`). Both models stand behind one address, which usually ends in `/v1`. This is the one we tested; others may work, but we have not tried them:
 
@@ -171,9 +171,9 @@ What to set on the server:
 
 **What it costs.** <measure: minutes for an hour of film, first language> for an hour of film in the first language and <measure: minutes, each further language> in each further one, on the server above. cider goes through the library by itself, one title at a time, the newest first, so a large library takes days. On the disk a subtitle is a small text file, well under 1 MB.
 
-**What is sent where.** The whole dialogue of each title goes to the address you enter, and for a title without English text its sound as well, one MP3 of at most 24 MB for anything up to three hours. With a server of your own nothing of it leaves your house; with a hosted one, that company gets it. cider also asks TMDB once for the characters of each title, because a translation needs to know whether a man or a woman speaks.
+**What is sent where.** For each title it translates, cider sends the whole dialogue to the address you enter, with the title, its short description and the names of its characters; for a title without English text it sends the sound first, one MP3 of at most 24 MB for anything up to three hours. With a server of your own nothing of it leaves your house; with a hosted one, that company gets it. The characters come from TMDB, which cider asks for each title, because a translation needs to know whether a man or a woman speaks.
 
-**What it cannot do.** It reads MKV and MP4 files, translates from English only, and makes no other languages than these four. Subtitles that are only pictures count as subtitles, but cannot be translated.
+**What it cannot do.** It reads MKV and MP4 files, translates from English only, and makes no other languages than these four. A subtitle track made of pictures, as on a Blu-ray, counts as a subtitle, but cider cannot translate from it.
 
 ### Back up and upgrade
 
