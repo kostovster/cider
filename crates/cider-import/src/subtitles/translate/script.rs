@@ -148,7 +148,7 @@ impl Script {
                 };
                 said.into_iter()
                     .zip(addresses)
-                    .map(|((key, english), address)| (key, Line { english, address }))
+                    .map(|((key, english), address)| (key, Line::new(english, address, sentence)))
                     .collect::<Vec<_>>()
             })
             .collect()

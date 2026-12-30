@@ -3,13 +3,15 @@
 use std::collections::BTreeMap;
 
 use cider_core::SubtitleLanguage;
-use cider_models::Translator;
+use cider_models::{ModelError, Translator};
 use serde::{Deserialize, Serialize};
 
 use crate::subtitles::rows;
 use crate::subtitles::shown::{self, Shown};
 
 use super::TranslateError;
+use super::address::Form;
+use super::checks::{self, Lack};
 use super::divide;
 use super::fill::{self, Limits};
 use super::lines::{self, Key, Line, Piece, Sentence};
@@ -116,9 +118,52 @@ impl Draft {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     texts: Texts,
+    doubts: Vec<Doubt>,
 }
 
-/// `piece` of `script` in `language`. English is not translated.
+impl Said {
+    /// What a program can still see wrong in it.
+    #[must_use]
+    pub fn doubts(&self) -> &[Doubt] {
+        &self.doubts
+    }
+}
+
+/// A line that stands as it is though something seems wrong with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Doubt {
+    pub key: Key,
+    pub about: DoubtAbout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoubtAbout {
+    /// It fits the English of a line beside it better.
+    Slipped,
+    /// It holds none of the numbers of its English.
+    Number,
+    TooShort,
+    /// It holds letters or words of another language.
+    Foreign,
+    /// It has another form of address than its people use.
+    Address,
+    /// It cannot be read in its time.
+    TooLong,
+}
+
+impl From<Lack> for DoubtAbout {
+    fn from(lack: Lack) -> Self {
+        match lack {
+            Lack::Number => Self::Number,
+            Lack::Length => Self::TooShort,
+            Lack::Language => Self::Foreign,
+        }
+    }
+}
+
+/// `piece` of `script` in `language`. What a program can see wrong is asked for
+/// again once; what is left is among the doubts and fails nothing. English is
+/// not translated.
 ///
 /// # Errors
 /// What the model failed with; [`TranslateError::Form`] when it never gave a
@@ -138,7 +183,16 @@ pub async fn say(
         language,
         lines: script.lines_of(piece),
     };
-    request.translated().await.map(|texts| Said { texts })
+    let texts = request.translated().await?;
+    let texts = request.without_slips(texts).await?;
+    let texts = request.with_what_lacked(texts).await?;
+    let texts = request.in_the_form(Form::Familiar, texts).await?;
+    let texts = request.in_the_form(Form::Polite, texts).await?;
+    let texts = request.shortened(texts).await?;
+    Ok(Said {
+        doubts: request.doubts(&texts),
+        texts,
+    })
 }
 
 // A piece on its way into one language.
@@ -155,6 +209,110 @@ impl Request<'_> {
         })
         .await
         .map(tidied)
+    }
+
+    async fn without_slips(&self, texts: Texts) -> Result<Texts, ModelError> {
+        let slips = self.slipped(&texts).len();
+        if slips == 0 {
+            return Ok(texts);
+        }
+        let keys = self.keys();
+        let (first, second) = keys.split_at(keys.len() / 2);
+        let mut again = texts.clone();
+        again.extend(self.asked_again(first, |keys| self.prompt(keys)).await?);
+        again.extend(self.asked_again(second, |keys| self.prompt(keys)).await?);
+        Ok(if self.slipped(&again).len() < slips {
+            again
+        } else {
+            texts
+        })
+    }
+
+    async fn with_what_lacked(&self, texts: Texts) -> Result<Texts, ModelError> {
+        self.mended(
+            texts,
+            |line, text| self.lack(line, text).is_some(),
+            |keys, _texts| self.prompt(keys),
+            |line, _old, new| self.lack(line, new).is_none(),
+        )
+        .await
+    }
+
+    async fn in_the_form(&self, form: Form, texts: Texts) -> Result<Texts, ModelError> {
+        let notes = format!(
+            " The speaker addresses the listener {}.",
+            form.described(self.language)
+        );
+        self.mended(
+            texts,
+            |line, text| line.form() == Some(form) && self.breaks_form(line, text),
+            |keys, _texts| {
+                let lines = self.listed(keys, |key, line| format!("{key}|{}", line.english));
+                prompts::translate(self.language, &notes, &lines)
+            },
+            |line, _old, new| !self.breaks_form(line, new) && self.lack(line, new).is_none(),
+        )
+        .await
+    }
+
+    async fn shortened(&self, texts: Texts) -> Result<Texts, ModelError> {
+        self.mended(
+            texts,
+            Line::is_too_long,
+            |keys, texts| {
+                let lines = self.listed(keys, |key, line| {
+                    let text = texts.get(key).map_or("", String::as_str);
+                    format!("{key} | {} | {} | {text}", line.room, line.english)
+                });
+                prompts::shorten(self.language, &lines)
+            },
+            |_line, old, new| {
+                let (old, new) = (old.chars().count(), new.chars().count());
+                old < 2 * new && new < old
+            },
+        )
+        .await
+    }
+
+    // The lines whose text has a fault are asked for once more, each new text is taken only when it is better.
+    async fn mended<F, P, B>(
+        &self,
+        mut texts: Texts,
+        has_the_fault: F,
+        prompt: P,
+        is_better: B,
+    ) -> Result<Texts, ModelError>
+    where
+        F: Fn(&Line, &str) -> bool + Send,
+        P: Fn(&[Key], &Texts) -> String + Send + Sync,
+        B: Fn(&Line, &str, &str) -> bool + Send,
+    {
+        let faulty: Vec<Key> = self
+            .with_texts(&texts)
+            .filter(|(_key, line, text)| has_the_fault(line, text))
+            .map(|(key, _line, _text)| key)
+            .collect();
+        let again = self
+            .asked_again(&faulty, |keys| prompt(keys, &texts))
+            .await?;
+        for (key, new) in again {
+            if let (Some(line), Some(text)) = (self.lines.get(&key), texts.get_mut(&key))
+                && is_better(line, text, &new)
+            {
+                *text = new;
+            }
+        }
+        Ok(texts)
+    }
+
+    // The new texts of these lines, without those the model never gave.
+    async fn asked_again<P>(&self, keys: &[Key], prompt: P) -> Result<Texts, ModelError>
+    where
+        P: Fn(&[Key]) -> String + Send + Sync,
+    {
+        fill::texts(self.model, keys, TRANSLATION_LIMITS, prompt)
+            .await
+            .map(tidied)
     }
 
     // The way of asking the whole piece is told in every part of it.
@@ -177,6 +335,52 @@ impl Request<'_> {
             .filter_map(|key| self.lines.get(key).map(|line| listed(key, line)))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn doubts(&self, texts: &Texts) -> Vec<Doubt> {
+        let slipped = self.slipped(texts);
+        self.with_texts(texts)
+            .flat_map(|(key, line, text)| {
+                [
+                    slipped.contains(&key).then_some(DoubtAbout::Slipped),
+                    self.lack(line, text).map(DoubtAbout::from),
+                    self.breaks_form(line, text).then_some(DoubtAbout::Address),
+                    line.is_too_long(text).then_some(DoubtAbout::TooLong),
+                ]
+                .into_iter()
+                .flatten()
+                .map(move |about| Doubt { key, about })
+            })
+            .collect()
+    }
+
+    fn slipped(&self, texts: &Texts) -> Vec<Key> {
+        let (keys, (english, texts)): (Vec<Key>, (Vec<&str>, Vec<&str>)) = self
+            .with_texts(texts)
+            .map(|(key, line, text)| (key, (line.english.as_str(), text)))
+            .unzip();
+        checks::slipped(&english, &texts)
+            .into_iter()
+            .map(|at| keys[at])
+            .collect()
+    }
+
+    fn lack(&self, line: &Line, text: &str) -> Option<Lack> {
+        checks::lack(&line.english, text, self.language)
+    }
+
+    fn breaks_form(&self, line: &Line, text: &str) -> bool {
+        line.form()
+            .is_some_and(|form| checks::breaks_form(text, form, self.language))
+    }
+
+    fn with_texts<'texts>(
+        &'texts self,
+        texts: &'texts Texts,
+    ) -> impl Iterator<Item = (Key, &'texts Line, &'texts str)> {
+        self.lines
+            .iter()
+            .filter_map(|(key, line)| Some((*key, line, texts.get(key)?.as_str())))
     }
 
     fn keys(&self) -> Vec<Key> {

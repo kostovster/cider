@@ -5,6 +5,7 @@ use cider_core::SubtitleLanguage;
 const STORY: &str = include_str!("prompts/story.txt");
 const SPEAKERS: &str = include_str!("prompts/speakers.txt");
 const TRANSLATE: &str = include_str!("prompts/translate.txt");
+const SHORTEN: &str = include_str!("prompts/shorten.txt");
 const SAMPLE: &str = include_str!("prompts/sample.txt");
 
 /// Asks for the story up to and with one part of a script, and who talks to
@@ -76,6 +77,18 @@ pub fn translate(language: SubtitleLanguage, notes: &str, lines: &str) -> String
             ("language", language.name()),
             ("code", locale(language)),
             ("notes", notes),
+            ("lines", lines),
+        ],
+    )
+}
+
+/// Asks for `lines`, which are in `language` already, in fewer characters.
+pub fn shorten(language: SubtitleLanguage, lines: &str) -> String {
+    filled(
+        SHORTEN,
+        &[
+            ("language", language.name()),
+            ("code", locale(language)),
             ("lines", lines),
         ],
     )

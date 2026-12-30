@@ -23,7 +23,7 @@ mod scripted;
 mod test;
 
 pub use self::cast::Cast;
-pub use self::draft::{Draft, Said, say};
+pub use self::draft::{Doubt, DoubtAbout, Draft, Said, say};
 pub use self::lines::{Key, Piece};
 pub use self::script::{About, Learned, Part, Script, read};
 

@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::subtitles::rows::{RowNumber, Rows, SpokenRow};
 
-use super::address::Address;
+use super::address::{Address, Form};
 
 const PIECE_ROWS: usize = 40;
 const SENTENCE_ROWS: usize = 4;
@@ -23,6 +23,10 @@ const CLOSING_SIGNS: [char; 5] = ['"', '”', '’', '\'', ')'];
 const NAME_CHARS: RangeInclusive<usize> = 2..=25;
 const NAME_SIGNS: [char; 5] = [' ', '_', '.', '\'', '’'];
 const REMARK_SIGNS: [char; 2] = [' ', ','];
+
+// A line is asked for shorter once it is a tenth over its room, and never one this short.
+const TENTHS_OF_ROOM: usize = 11;
+const ALWAYS_SHORT_ENOUGH: usize = 14;
 
 /// The name of a line in a request: the row it begins in, and which of the
 /// row's speakers says it when there are several. Shown as `12` or `12b`.
@@ -230,6 +234,41 @@ where
 pub struct Line {
     pub english: String,
     pub address: Option<Address>,
+    /// The characters a viewer can read while its rows stay.
+    pub room: usize,
+    longest: usize,
+}
+
+impl Line {
+    /// One of the lines of `sentence`; several speakers share its room by what
+    /// they say.
+    pub fn new(english: String, address: Option<Address>, sentence: &Sentence<'_>) -> Self {
+        let room: usize = sentence.rows().map(SpokenRow::room).sum();
+        let (own, all) = match sentence.first.row().said() {
+            [_one_speaker] => (1, 1),
+            several => (
+                english.chars().count(),
+                several.iter().map(|said| said.chars().count()).sum(),
+            ),
+        };
+        let tenths = |tenths: usize| (room * own * tenths).checked_div(all * 10).unwrap_or(room);
+        Self {
+            english,
+            address,
+            room: tenths(10),
+            longest: tenths(TENTHS_OF_ROOM).max(ALWAYS_SHORT_ENOUGH),
+        }
+    }
+
+    /// The form of address its people use, where it is known.
+    pub fn form(&self) -> Option<Form> {
+        self.address.and_then(Address::form)
+    }
+
+    /// Whether `text` cannot be read while the line's rows stay.
+    pub fn is_too_long(&self, text: &str) -> bool {
+        self.longest < text.chars().count()
+    }
 }
 
 fn is_whole(text: &str) -> bool {

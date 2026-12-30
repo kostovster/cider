@@ -15,6 +15,11 @@ const LINGER: Duration = Duration::from_millis(1_500);
 const GAP: Duration = Duration::from_millis(80);
 /// The most characters in one line.
 const LINE: usize = 42;
+/// The most characters in the two lines of a row.
+pub const TWO_LINES: usize = 2 * LINE;
+const LEAST_ROOM: usize = 16;
+// Characters a second, the pace the trial was judged at.
+const PACE: u32 = 22;
 const LINE_BREAK: &str = "\n";
 const SPEAKER: &str = "- ";
 /// The signs after which a sentence is best broken.
@@ -39,6 +44,15 @@ impl SpokenRow<'_> {
         let until = end.max(lingering.min(before_next)).min(start + LONGEST);
         // Only a row at the very end of the 49 days a time can name has none for its last moment.
         At::try_from(until).unwrap_or_else(|_past_every_time| self.row().end())
+    }
+
+    /// The characters a viewer can read while the row stays.
+    pub fn room(self) -> usize {
+        let stays = Duration::from(self.until()).abs_diff(self.row().start().into());
+        // A second for each character.
+        let characters = stays * PACE;
+        usize::try_from(characters.as_secs())
+            .map_or(TWO_LINES, |room| room.clamp(LEAST_ROOM, TWO_LINES))
     }
 }
 

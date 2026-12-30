@@ -29,6 +29,27 @@ impl Form {
         }
     }
 
+    /// How a request asks for this form in `language`.
+    pub const fn described(self, language: SubtitleLanguage) -> &'static str {
+        match (language, self) {
+            (SubtitleLanguage::English, _) => "with you",
+            (SubtitleLanguage::Spanish, Self::Familiar) => {
+                "informally: use tú (te, ti, tu), never usted"
+            }
+            (SubtitleLanguage::Spanish, Self::Polite) => "formally: use usted (le, su), never tú",
+            (SubtitleLanguage::German, Self::Familiar) => {
+                "informally: use du (dich, dir, dein), never Sie"
+            }
+            (SubtitleLanguage::German, Self::Polite) => "formally: use Sie (Ihnen, Ihr), never du",
+            (SubtitleLanguage::Bulgarian, Self::Familiar) => {
+                "informally: use ти (те, теб, твой, and verbs in the second person singular), never Вие"
+            }
+            (SubtitleLanguage::Bulgarian, Self::Polite) => {
+                "formally: use Вие (ви, вас, ваш, and verbs in the second person plural), never ти"
+            }
+        }
+    }
+
     const fn manner(self) -> &'static str {
         match self {
             Self::Familiar => "informal",
@@ -63,6 +84,10 @@ impl Address {
             listener,
             form,
         })
+    }
+
+    pub const fn form(self) -> Option<Form> {
+        self.form
     }
 
     /// The note in a request for `language`: `a woman speaks to a man,
