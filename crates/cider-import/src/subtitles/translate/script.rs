@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use cider_models::{AnswerForm, ModelError, Question, Translator};
 use serde::{Deserialize, Serialize};
 
-use crate::subtitles::rows::{Row, RowNumber, Rows, SpokenRow};
+use crate::subtitles::rows::{RowNumber, Rows, SpokenRow};
 use crate::subtitles::shown::{self, Shown};
 
 use super::TranslateError;
@@ -106,13 +106,15 @@ impl Script {
             return Vec::new();
         }
         let parts = self.parts();
-        parts.get(self.told.parts).map_or_else(
+        let read = self.told.stories.len();
+        parts.get(read).map_or_else(
             || self.unread_pieces(at_once),
-            |text| {
+            |part| {
                 vec![Part(Asked::Story(StoryPart {
-                    number: self.told.parts + 1,
+                    number: read + 1,
                     of: parts.len(),
-                    text: text.clone(),
+                    last: part.last,
+                    text: part.text.clone(),
                 }))]
             },
         )
@@ -207,24 +209,26 @@ impl Script {
         }
     }
 
-    // The whole text in parts a request can hold, a row a line.
-    fn parts(&self) -> Vec<String> {
-        let mut parts: Vec<Vec<String>> = Vec::new();
+    fn parts(&self) -> Vec<TextPart> {
+        let mut parts: Vec<TextPart> = Vec::new();
         let mut filled = 0;
-        for text in self.rows.all().iter().map(Row::written) {
+        for (number, row) in self.rows.numbered() {
+            let text = row.written();
             let length = text.chars().count();
             match parts.last_mut() {
                 Some(part) if filled + length <= PART_CHARS => {
-                    part.push(text);
+                    part.last = number;
+                    part.text.push('\n');
+                    part.text.push_str(&text);
                     filled += length + 1;
                 }
                 _ => {
-                    parts.push(vec![text]);
+                    parts.push(TextPart { last: number, text });
                     filled = length + 1;
                 }
             }
         }
-        parts.iter().map(|part| part.join("\n")).collect()
+        parts
     }
 
     fn story_question(&self, about: &About, part: &StoryPart) -> Question {
@@ -233,7 +237,7 @@ impl Script {
                 name: &about.name,
                 about: about.overview.as_deref().unwrap_or_default(),
                 cast: &self.cast.introduced(),
-                so_far: &self.told.story,
+                so_far: self.told.story_so_far(),
                 part: part.number,
                 parts: part.of,
                 text: &part.text,
@@ -278,7 +282,7 @@ impl Script {
             .collect();
         prompts::Speakers {
             name: &about.name,
-            story: &self.told.story,
+            story: self.told.story_at(piece.first()),
             cast: &self.cast.introduced(),
             before: &self.told_before(piece).join("\n"),
             after: &after.join(" "),
@@ -319,6 +323,13 @@ struct StoryPart {
     // From 1.
     number: usize,
     of: usize,
+    last: RowNumber,
+    text: String,
+}
+
+// As much of the text as a request can hold, a row a line.
+struct TextPart {
+    last: RowNumber,
     text: String,
 }
 
@@ -328,7 +339,7 @@ pub struct Learned(Answered);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Answered {
-    Story { parts: usize, told: StoryTold },
+    Story { until: RowNumber, told: StoryTold },
     Speakers(BTreeMap<RowNumber, String>),
 }
 
@@ -357,8 +368,8 @@ pub async fn read(
     part: &Part,
 ) -> Result<Learned, TranslateError> {
     let answered = match &part.0 {
-        Asked::Story(part) => {
-            let question = script.story_question(about, part);
+        Asked::Story(asked) => {
+            let question = script.story_question(about, asked);
             let told = fill::answer(model, &question, |answer| serde_json::from_str(answer))
                 .await
                 .map_err(|error| match error {
@@ -367,7 +378,7 @@ pub async fn read(
                     Unanswered::Form(error) => TranslateError::Story(error),
                 })?;
             Answered::Story {
-                parts: part.number,
+                until: asked.last,
                 told,
             }
         }
@@ -386,9 +397,9 @@ pub async fn read(
 // What the model said about the people.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Told {
-    // How many parts of the text the story covers.
-    parts: usize,
-    story: String,
+    // Up to the end of each part of the text, by the last row of the part: the last story of a film can tell of
+    // nothing but the song over its closing credits.
+    stories: BTreeMap<RowNumber, String>,
     // By who speaks, then by who is spoken to.
     forms: BTreeMap<String, BTreeMap<String, Form>>,
     // As the answer had it, `one > to` for each speaker of the row.
@@ -398,9 +409,9 @@ struct Told {
 impl Told {
     fn learn(&mut self, learned: Learned) {
         match learned.0 {
-            Answered::Story { parts, told } => {
-                self.parts = parts;
-                self.story = told.story.chars().take(STORY_CHARS).collect();
+            Answered::Story { until, told } => {
+                let story = told.story.chars().take(STORY_CHARS).collect();
+                self.stories.insert(until, story);
                 // Within one answer the last form of two people counts, over the whole title the first one.
                 let forms: BTreeMap<(String, String), Form> = told
                     .pairs
@@ -414,6 +425,19 @@ impl Told {
             }
             Answered::Speakers(speakers) => self.speakers.extend(speakers),
         }
+    }
+
+    // Empty before the first part is read.
+    fn story_so_far(&self) -> &str {
+        self.stories.values().next_back().map_or("", String::as_str)
+    }
+
+    // The story of the part `row` lies in.
+    fn story_at(&self, row: RowNumber) -> &str {
+        self.stories
+            .range(row..)
+            .next()
+            .map_or("", |(_until, story)| story)
     }
 
     fn form(&self, speaker: &str, listener: &str) -> Option<Form> {

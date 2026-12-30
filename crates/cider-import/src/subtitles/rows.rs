@@ -213,9 +213,8 @@ impl Rows {
     /// The rows in which something is said, each with its place among
     /// [all](Self::all).
     pub fn spoken(&self) -> impl Iterator<Item = SpokenRow<'_>> + use<'_> {
-        let spoken = (1..)
-            .map(RowNumber)
-            .zip(&self.0)
+        let spoken = self
+            .numbered()
             .filter(|(_number, row)| !row.said.is_empty());
         let next_starts = spoken
             .clone()
@@ -225,6 +224,10 @@ impl Rows {
         spoken
             .zip(next_starts)
             .map(|((number, row), next)| SpokenRow { number, row, next })
+    }
+
+    pub(super) fn numbered(&self) -> impl Iterator<Item = (RowNumber, &Row)> + Clone + use<'_> {
+        (1..).map(RowNumber).zip(self.all())
     }
 }
 

@@ -129,6 +129,10 @@ impl Piece {
         pieces.into_iter().map(|(piece, _filled)| piece).collect()
     }
 
+    pub(super) const fn first(&self) -> RowNumber {
+        self.first
+    }
+
     pub(super) fn rows<'rows>(
         &self,
         rows: &'rows Rows,
