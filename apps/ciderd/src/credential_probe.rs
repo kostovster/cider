@@ -4,14 +4,16 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_api::config_routes::plex_settings::{PlexSectionKind, PlexSectionView};
-use cider_api::{CredentialProbe, ProbeError};
+use cider_api::{CredentialProbe, ProbeError, SubtitleSample};
 use cider_core::MediaType;
 use cider_http::egress::EgressRefused;
 use cider_http::error::HttpError;
 use cider_mediaserver::{JellyfinError, PlexError, PlexSection};
 use cider_metadata::{MetadataError, MovieMetadataProviderCore};
 use cider_search::AdapterCache;
-use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
+use cider_storage::{
+    JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate, WorkOrder,
+};
 
 use crate::adapters;
 use crate::config::{CiderdConfig, JellyfinBlock, MetadataConfig, PlexBlock};
@@ -269,6 +271,11 @@ impl CredentialProbe for Prober {
             .await
             .map_err(map_plex_listing)?;
         Ok(sections.into_iter().map(to_section_view).collect())
+    }
+
+    async fn probe_subtitles(&self, order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError> {
+        // Asks nobody until the translating part of the import crate is there.
+        cider_api::NoopProbe.probe_subtitles(order).await
     }
 }
 

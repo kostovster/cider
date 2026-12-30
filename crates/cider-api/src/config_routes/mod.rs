@@ -21,6 +21,7 @@ pub mod security_status;
 pub mod settings;
 pub mod setup_status;
 mod slskd;
+pub mod subtitle_settings;
 pub mod view;
 pub mod webhooks;
 pub mod webhooks_settings;
@@ -47,6 +48,7 @@ pub(crate) fn operator_routes() -> OperatorRoutes {
         .merge(metadata_settings::operator_routes())
         .merge(plex_settings::operator_routes())
         .merge(jellyfin_settings::operator_routes())
+        .merge(subtitle_settings::operator_routes())
         .merge(security_status::operator_routes())
         .merge(webhooks_settings::operator_routes())
         .merge(reconcile_settings::operator_routes())
@@ -153,6 +155,13 @@ impl crate::credential_probe::CredentialProbe for RefusingProbe {
         &self,
         _settings: &cider_storage::PlexSettingsUpdate,
     ) -> Result<Vec<plex_settings::PlexSectionView>, ProbeError> {
+        Err(ProbeError::new(PROBE_REFUSED))
+    }
+
+    async fn probe_subtitles(
+        &self,
+        _order: &cider_storage::WorkOrder,
+    ) -> Result<Vec<subtitle_settings::SubtitleSample>, ProbeError> {
         Err(ProbeError::new(PROBE_REFUSED))
     }
 }

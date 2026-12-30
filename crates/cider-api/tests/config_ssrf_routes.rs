@@ -145,7 +145,20 @@ fn requests_naming(url: &str) -> Vec<(&'static str, &'static str, Value)> {
             "/api/jellyfin-settings/test",
             json!({ "url": url, "api_key": "k" }),
         ),
+        ("PUT", "/api/subtitle-settings", subtitles_body(url)),
+        ("POST", "/api/subtitle-settings/test", subtitles_body(url)),
     ]
+}
+
+fn subtitles_body(url: &str) -> Value {
+    json!({
+        "make_subtitles": true,
+        "languages": ["es"],
+        "url": url,
+        "api_key": "k",
+        "translating_model": "translategemma-27b",
+        "listening_model": null,
+    })
 }
 
 #[tokio::test]
