@@ -106,7 +106,7 @@ Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do o
 - **The library scan deletes duplicates for good.** Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other, with no trash folder. Make a backup or a snapshot before you add your folders.
 - It downloads and plays nothing itself: you need at least one of the download programs above, and Plex, Jellyfin or another player to enjoy the result.
 - **It replaces movies and episodes with better copies.** While "Allow upgrades" is on in a quality profile, cider searches once a day for a better copy of each movie and episode below the quality you set there, and deletes the file it replaces. Switch it off to keep your files as they are. An episode you hold as an AVI, WMV, TS, M2TS or MOV file is left alone, because cider cannot read how long it is, and so is a movie in such a file whose runtime cider does not know. For music there is no such search.
-- **It deletes the subtitles it made when their video goes,** without asking: when the movie or episode is deleted, replaced by a better copy or gone from the folder. A text timed for one file does not fit another, and cider makes it again. It knows its own by their name alone, such as `Movie (2020).cider.es.srt`: one you corrected by hand goes too, unless you give it another name. Any other subtitle file is left alone.
+- **It deletes the subtitles it made when their video goes,** without asking: when the movie or episode is deleted, replaced by a better copy or gone from the folder. A text timed for one file does not fit another, and cider makes it again. It knows its own by their name alone, such as `Movie (2020).cider.es.srt`: one you corrected by hand goes too, unless you rename it, for example to `Movie (2020).es.srt`. Any other subtitle file is left alone.
 - Music can be FLAC, ALAC, WAV, MP3, AAC, Ogg Vorbis or Opus. Album and track information comes from [MusicBrainz](https://musicbrainz.org). The first scan of a large library takes its time, since MusicBrainz answers one question a second.
 - Household requests are for movies and TV shows, not for music.
 
@@ -173,7 +173,7 @@ What to set on the server:
 
 **What is sent where.** For each title it translates, cider sends the whole dialogue to the address you enter, with the title, its short description and the names of its characters; for a title without English text it sends the sound first, one MP3 of at most 24 MB for anything up to three hours. With a server of your own nothing of it leaves your house; with a hosted one, that company gets it. The characters come from TMDB, which cider asks for each title, because a translation needs to know whether a man or a woman speaks.
 
-**What it cannot do.** It reads MKV and MP4 files, translates from English only, and makes no other languages than these four. A subtitle track made of pictures, as on a Blu-ray, counts as a subtitle, but cider cannot translate from it.
+**What it cannot do.** It reads MKV and MP4 files, translates from English only, and makes no other languages than these four. It sees a subtitle file of yours only when the name says the language, as in `Movie (2020).en.srt`; beside a plain `Movie (2020).srt` it makes its own. A subtitle track made of pictures, as on a Blu-ray, counts as a subtitle, but cider cannot translate from it.
 
 ### Back up and upgrade
 
