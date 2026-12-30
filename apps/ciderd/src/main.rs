@@ -20,10 +20,6 @@ mod library_scan;
 mod library_scan_pipeline;
 mod loops;
 mod media_length;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the Test of the settings and the loop take it")
-)]
 mod model_turn;
 mod movies;
 mod music;
@@ -71,6 +67,7 @@ use crate::apikey::ApiKeyCommand;
 use crate::config::CiderdConfig;
 use crate::fingerprint::Request as FingerprintRequest;
 use crate::media_length::Request as MediaLengthRequest;
+use crate::model_turn::ModelTurn;
 use crate::movies::MovieCollaborators;
 use crate::shared_parts::SharedParts;
 use crate::stopping::{AwaitedTasks, StopSignal};
@@ -434,10 +431,12 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         });
 
     // The credential probes the metadata, Plex and Jellyfin settings routes run
-    // before they store a row; a save that passes restarts cider.
+    // before they store a row; a save that passes restarts cider. The Test of
+    // the subtitle settings among them stores nothing.
     let probe: Arc<dyn cider_api::CredentialProbe> = Arc::new(credential_probe::Prober::new(
         cfg.clone(),
         shared.adapter_cache.clone(),
+        ModelTurn::default(),
     ));
 
     // Request-orchestration collaborators: the composite port the
