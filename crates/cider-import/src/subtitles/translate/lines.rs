@@ -79,7 +79,6 @@ impl<'de> Deserialize<'de> for Key {
     }
 }
 
-/// One of the speakers of a row, in their order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Voice {
     A,
