@@ -3,8 +3,12 @@
 mod look;
 mod media;
 mod rows;
+mod shown;
 mod source;
 mod srt;
 mod tracks;
+// Public as a module: its items read under its name (`translate::read`,
+// `translate::say`, `translate::sample`).
+pub mod translate;
 
 pub use rows::{At, Cue, Origin, Rows};
