@@ -13,6 +13,8 @@ use thiserror::Error;
 
 mod client;
 
+pub use client::{ModelsClient, ModelsConfig};
+
 /// One request to the translating model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
