@@ -41,6 +41,9 @@ pub mod service;
 pub mod settle;
 // The scan's reader of a title's sidecar ids; its path is the scan's name for them.
 pub mod sidecar;
+// Public as a module: its items read under its name (`subtitles::Rows`,
+// `subtitles::translate`).
+pub mod subtitles;
 pub mod tv;
 mod weigh;
 
