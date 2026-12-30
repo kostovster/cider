@@ -219,7 +219,8 @@ impl<'pool> SubtitleWorkRepo<'pool> {
     }
 
     /// Record what a look at `video` found, the first one or another. What was at
-    /// hand for it is forgotten and its wait ends. `false` when no such file is
+    /// hand for it is forgotten, its wait ends, and it is untold when it has a
+    /// subtitle of cider's own that no look knew. `false` when no such file is
     /// recorded at this path any more.
     ///
     /// Ids and paths are given out again, so a file that took both over is not
@@ -242,15 +243,20 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         sqlx::query!(
             "INSERT INTO subtitle_work
                  (movie_file_id, episode_file_id, seen, in_file, english, beside, english_beside,
-                  own)
-             SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9
+                  own, told)
+             SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, json_array_length(?9) = 0
               WHERE EXISTS (SELECT 1 FROM movie_files WHERE id = ?1 AND path = ?3)
                  OR EXISTS (SELECT 1 FROM episode_files WHERE id = ?2 AND path = ?3)
              ON CONFLICT DO UPDATE
                 SET seen = excluded.seen, in_file = excluded.in_file, english = excluded.english,
                     beside = excluded.beside, english_beside = excluded.english_beside,
                     own = excluded.own, failures = 0, next_at = 0, script = NULL,
-                    draft_language = NULL, draft = NULL",
+                    draft_language = NULL, draft = NULL,
+                    told = CASE WHEN EXISTS (SELECT value FROM json_each(excluded.own)
+                                             EXCEPT
+                                             SELECT value
+                                               FROM json_each(COALESCE(subtitle_work.own, '[]')))
+                                THEN 0 ELSE told END",
             movie_id,
             episode_id,
             video.path,
@@ -295,8 +301,8 @@ impl<'pool> SubtitleWorkRepo<'pool> {
     }
 
     /// Record what lies beside a video whose last look did not fail. An English
-    /// text that is new there ends its wait; the same listing as before writes
-    /// nothing.
+    /// text that is new there ends its wait, and a new subtitle of cider's own
+    /// makes it untold; the same listing as before writes nothing.
     ///
     /// # Errors
     /// [`StorageError::Query`] on a query failure.
@@ -310,7 +316,11 @@ impl<'pool> SubtitleWorkRepo<'pool> {
             "UPDATE subtitle_work
                 SET beside = ?2, english_beside = ?3, own = ?4,
                     failures = CASE WHEN ?3 = 1 AND english_beside = 0 THEN 0 ELSE failures END,
-                    next_at = CASE WHEN ?3 = 1 AND english_beside = 0 THEN 0 ELSE next_at END
+                    next_at = CASE WHEN ?3 = 1 AND english_beside = 0 THEN 0 ELSE next_at END,
+                    told = CASE WHEN EXISTS (SELECT value FROM json_each(?4)
+                                             EXCEPT
+                                             SELECT value FROM json_each(subtitle_work.own))
+                                THEN 0 ELSE told END
               WHERE id = ?1 AND (beside, english_beside, own) IS NOT (?2, ?3, ?4)",
             id,
             beside.others,

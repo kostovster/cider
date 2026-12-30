@@ -45,7 +45,7 @@ impl Addresses {
     /// Note that the models did not answer at `now` when asked for `title`.
     pub fn models_failed(&mut self, title: i64, now: Instant) -> Unanswered {
         let in_a_row = match self.drew_the_last {
-            Some(drew) if drew.title == title => drew.in_a_row.saturating_add(1),
+            Some(drew) if drew.title == title => drew.in_a_row + 1,
             Some(_) | None => 1,
         };
         self.drew_the_last = Some(Drew { title, in_a_row });

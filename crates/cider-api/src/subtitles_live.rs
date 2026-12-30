@@ -157,12 +157,13 @@ pub enum SubtitleStageView {
     },
 }
 
-/// What the making of subtitles last said of itself, and the wish that it goes
-/// on at once. Clones share both.
+/// What the making of subtitles last said of itself, the wish that it goes on at
+/// once and the word that its settings were saved. Clones share all three.
 #[derive(Debug, Clone, Default)]
 pub struct SubtitlesLive {
     at_work: Arc<Mutex<AtWork>>,
     wanted: Arc<Notify>,
+    saved: Arc<Notify>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -182,6 +183,17 @@ impl SubtitlesLive {
     /// Wait until the work is asked to go on.
     pub async fn woken(&self) {
         self.wanted.notified().await;
+    }
+
+    /// Say that the settings were saved, so what is done by the ones before them
+    /// ends. Words given before anyone waits for one collapse into one.
+    pub fn settings_saved(&self) {
+        self.saved.notify_one();
+    }
+
+    /// Wait until the settings are saved.
+    pub async fn saved(&self) {
+        self.saved.notified().await;
     }
 
     /// Record whether `ffmpeg` or `ffprobe` is not on this machine.
@@ -285,6 +297,25 @@ mod test {
         assert_eq!(
             (Some(()), None),
             (live.woken().now_or_never(), live.woken().now_or_never()),
+        );
+    }
+
+    #[test]
+    fn a_save_and_a_visit_are_told_apart() {
+        let live = SubtitlesLive::default();
+        let clone = live.clone();
+        live.wake();
+        let after_a_visit = clone.saved().now_or_never();
+        live.settings_saved();
+
+        assert_eq!(
+            (None, Some(()), None, Some(())),
+            (
+                after_a_visit,
+                clone.saved().now_or_never(),
+                clone.saved().now_or_never(),
+                clone.woken().now_or_never(),
+            ),
         );
     }
 

@@ -204,7 +204,7 @@ pub async fn update_subtitle_settings(
         .subtitle_settings()
         .put(&choices, Timestamp::now().as_second())
         .await?;
-    live.wake();
+    live.settings_saved();
     Ok(Json(stored.into()))
 }
 

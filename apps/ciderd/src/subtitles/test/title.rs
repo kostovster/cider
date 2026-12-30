@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use cider_api::SubtitleModelsView;
 use cider_common::base_url::BaseUrl;
-use cider_core::SubtitleLanguage::{English, Spanish};
+use cider_core::SubtitleLanguage::{self, English, Spanish};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_storage::{SubtitleChoices, Video};
 use cider_test_support::freeze_clock;
@@ -209,6 +209,40 @@ async fn sound_is_heard_only_with_a_listening_model() {
 }
 
 #[tokio::test]
+async fn more_rows_than_a_subtitle_has_charge_their_title() {
+    let log = crate::acquire::shared::test::capture();
+    let library = Library::new().await;
+    let film = library.film("Lanterns Without End", 10).await;
+    film.lists(&[PICTURE, ENGLISH_SOUND]);
+    film.answers("mp3.out", "the sound of the film");
+    library
+        .store(SubtitleChoices {
+            listening_model: Some(LISTENING_MODEL.to_owned()),
+            ..library.choices(&[English])
+        })
+        .await;
+    library.models.answers_with(|_asked| {
+        let segments: Vec<Value> = (0..20_001)
+            .map(|at| json!({"start": at, "end": at + 1, "text": "Yes."}))
+            .collect();
+        Some(ResponseTemplate::new(200).set_body_json(json!({"segments": segments})))
+    });
+
+    until_rest(&mut library.work()).await;
+
+    assert_eq!(Vec::<String>::new(), film.subtitles());
+    assert_eq!(None, library.task().await, "the title waits");
+    assert!(
+        log.has_line_with(&[
+            "Lanterns Without End",
+            "more than 20000 rows",
+            "could not be made",
+        ]),
+        "the log says why",
+    );
+}
+
+#[tokio::test]
 async fn a_documentary_is_translated_without_a_cast() {
     let tmdb = tmdb(200, &json!({"cast": []})).await;
     let library = Library::new().await.with_tmdb(tmdb.provider());
@@ -226,11 +260,7 @@ async fn a_documentary_is_translated_without_a_cast() {
 
 #[tokio::test]
 async fn two_characters_are_read_of_before_a_word_is_translated() {
-    let cast = json!({"cast": [
-        {"character": "Ada", "gender": 1, "order": 0},
-        {"character": "Ben", "gender": 2, "order": 1},
-    ]});
-    let tmdb = tmdb(200, &cast).await;
+    let tmdb = tmdb(200, &ada_and_ben()).await;
     let library = Library::new().await.with_tmdb(tmdb.provider());
     let film = library.film("Harbor Lights", 10).await;
     library.choose(&[Spanish]).await;
@@ -255,6 +285,28 @@ async fn two_characters_are_read_of_before_a_word_is_translated() {
         "the title is told with its year and what it is about: {}",
         asked[0].prompt,
     );
+}
+
+#[tokio::test]
+async fn a_language_ticked_while_the_english_is_read_has_the_characters_too() {
+    let tmdb = tmdb(200, &ada_and_ben()).await;
+    let library = Library::new().await.with_tmdb(tmdb.provider());
+    let film = library.film("Harbor Lights", 10).await;
+    film.lists(&[PICTURE, ENGLISH_SOUND]);
+    film.answers("mp3.out", "the sound of the film");
+    let choices = |languages: &[SubtitleLanguage]| SubtitleChoices {
+        listening_model: Some(LISTENING_MODEL.to_owned()),
+        ..library.choices(languages)
+    };
+    library.store(choices(&[English])).await;
+    let mut work = library.work();
+    rounds_until(&mut work, || library.models.asked().len() == 1).await;
+
+    library.store(choices(&[English, Spanish])).await;
+    until_rest(&mut work).await;
+
+    assert_eq!(["cider.en.srt", "cider.es.srt"], *film.subtitles());
+    assert_eq!(1, library.models.asked_for(STORY).len());
 }
 
 #[tokio::test]
@@ -382,6 +434,13 @@ impl Library {
         })
         .await;
     }
+}
+
+fn ada_and_ben() -> Value {
+    json!({"cast": [
+        {"character": "Ada", "gender": 1, "order": 0},
+        {"character": "Ben", "gender": 2, "order": 1},
+    ]})
 }
 
 struct Tmdb(MockServer);

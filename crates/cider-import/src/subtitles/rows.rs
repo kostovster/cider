@@ -23,6 +23,8 @@ const SOUNDS: [(char, char); 2] = [('[', ']'), ('(', ')')];
 const NAME_MIN_CHARS: usize = 3;
 const NAME_PUNCTUATION: [char; 4] = [' ', '.', '\'', '’'];
 const MOST_SPEAKERS: usize = 4;
+// A film has one to three thousand. A track made to hold hundreds of thousands would take the models for days.
+const MOST_ROWS: usize = 20_000;
 
 // What a heard row needs before its end: this many characters a second and a moment more, within limits.
 const HEARD_CHARS_PER_SECOND: u32 = 13;
@@ -197,7 +199,17 @@ impl<'rows> SpokenRow<'rows> {
     }
 }
 
-/// The rows of one video in the order of time, at least one of them spoken.
+/// Why the cues of a video make no rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum NoRows {
+    #[error("the English of the video holds no spoken line")]
+    Silent,
+    #[error("the English of the video has more than {MOST_ROWS} rows, so it is no subtitle")]
+    TooMany,
+}
+
+/// The rows of one video in the order of time, at most 20,000 and at least one
+/// of them spoken.
 ///
 /// # Wire format
 /// `[[start, end, [line, …]], …]`, the times in milliseconds. A text that is
@@ -206,15 +218,20 @@ impl<'rows> SpokenRow<'rows> {
 pub struct Rows(Vec<Row>);
 
 impl Rows {
-    /// The rows of `cues`, which can come in any order; [`None`] when nothing
-    /// is said in them.
+    /// The rows of `cues`, which can come in any order.
     ///
     /// Tags leave the lines. A cue without a line of text, or whose end is not
     /// after its start, makes no row. A row that was [heard](Origin::Heard)
     /// starts only as long before its end as its text needs, and later still
     /// where the one before it would stand for less than a second.
-    #[must_use]
-    pub fn try_new(cues: Vec<Cue>, origin: Origin) -> Option<Self> {
+    ///
+    /// # Errors
+    /// [`NoRows`] when nothing is said in the cues, or there are more than
+    /// 20,000 of them.
+    pub fn try_new(cues: Vec<Cue>, origin: Origin) -> Result<Self, NoRows> {
+        if MOST_ROWS < cues.len() {
+            return Err(NoRows::TooMany);
+        }
         let mut rows: Vec<Row> = cues
             .into_iter()
             .filter_map(|cue| Row::from_cue(cue, origin))
@@ -228,6 +245,7 @@ impl Rows {
         rows.iter()
             .any(|row| !row.said.is_empty())
             .then_some(Self(rows))
+            .ok_or(NoRows::Silent)
     }
 
     /// Every row, those in which nothing is said included.
@@ -282,6 +300,7 @@ impl<'de> Deserialize<'de> for Rows {
             .collect();
         // A row the rules would change or drop today would move the numbers of all after it.
         Self::try_new(cues, Origin::Written)
+            .ok()
             .filter(|rows| {
                 rows.0
                     .iter()
