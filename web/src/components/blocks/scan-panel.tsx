@@ -110,7 +110,11 @@ interface Progress {
   figure: string;
 }
 
-function ProgressRow({
+/**
+ * A card's row for a piece of work: its tile and title, the bar with its figure while
+ * `progress` is known, and `children` under them.
+ */
+export function ProgressRow({
   icon,
   title,
   mono = false,
@@ -196,7 +200,8 @@ function NamingProgress({ naming }: { naming: NamingView }) {
   );
 }
 
-function Spinner({ className }: { className: string }) {
+/** The turning ring of a card whose work goes on. */
+export function Spinner({ className }: { className: string }) {
   return (
     <span
       aria-hidden

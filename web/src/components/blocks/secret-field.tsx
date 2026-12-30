@@ -62,7 +62,7 @@ export function SecretField({
   const showRevealed = revealed && revealable;
   return (
     <div className={cn("flex flex-col gap-1.5", className)}>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <Label htmlFor={inputId}>{label}</Label>
         {hasSecret ? <StatusChip status={SECRET_SET} /> : null}
         {labelAction ? <span className="ml-auto flex">{labelAction}</span> : null}
