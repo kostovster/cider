@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE subtitle_work SET draft_language = ?2, draft = ?3 WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5717cc2b23afcbc4b954b7ac63245a64a50d223b7c3b9f0583a1192f46b6bad0"
+}

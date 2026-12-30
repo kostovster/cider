@@ -24,6 +24,7 @@ mod request_approvals;
 mod scan_review;
 mod searches;
 mod settings;
+mod subtitles;
 mod tracks;
 mod users;
 

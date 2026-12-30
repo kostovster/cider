@@ -3,12 +3,14 @@
 //! A stored value that does not fit its domain type yields
 //! [`StorageError::MalformedData`].
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use url::Url;
 
 use cider_core::MbId;
 use cider_core::TvdbId;
-use cider_core::{ImdbId, LanguageCode, QualityTier, TmdbId};
+use cider_core::{ImdbId, LanguageCode, QualityTier, SubtitleLanguage, TmdbId};
 
 use crate::error::StorageError;
 
@@ -175,6 +177,32 @@ pub(super) fn str_to_quality_opt(
     value
         .map(|stored| str_to_quality(&stored, table))
         .transpose()
+}
+
+/// Decode the code of a subtitle language.
+///
+/// # Errors
+/// [`StorageError::MalformedData`] if it is no language cider makes subtitles in.
+pub(super) fn str_to_subtitle_language(
+    stored: &str,
+    column: &str,
+) -> Result<SubtitleLanguage, StorageError> {
+    SubtitleLanguage::from_code(stored).ok_or_else(|| {
+        StorageError::MalformedData(format!("{column}: no subtitle language {stored:?}"))
+    })
+}
+
+/// Decode a JSON array of subtitle-language codes.
+///
+/// # Errors
+/// [`StorageError::MalformedData`] if the text is no such array or names a
+/// language cider makes no subtitles in.
+pub(super) fn str_to_subtitle_languages(
+    stored: &str,
+    column: &str,
+) -> Result<BTreeSet<SubtitleLanguage>, StorageError> {
+    serde_json::from_str(stored)
+        .map_err(|e| StorageError::MalformedData(format!("{column}: {stored:?}: {e}")))
 }
 
 /// Encode an optional `u16` (year, runtime) as the i64 stored in its column.

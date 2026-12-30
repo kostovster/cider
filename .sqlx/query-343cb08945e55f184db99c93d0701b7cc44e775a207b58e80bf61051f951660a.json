@@ -1,0 +1,81 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT s.title AS \"title!: String\", s.year, s.overview, s.tvdb_id AS \"tvdb_id!: i64\",\n                      season.number AS \"season!: i64\",\n                      json_group_array(e.number ORDER BY e.number) AS \"episodes!: String\"\n                 FROM episode_file_episodes link\n                 JOIN episodes e ON e.id = link.episode_id\n                 JOIN seasons season ON season.id = e.season_id\n                 JOIN series s ON s.id = e.series_id\n                WHERE link.episode_file_id = ?1\n                GROUP BY s.id, season.id\n                ORDER BY season.number\n                LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "title!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "year",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "year"
+          }
+        }
+      },
+      {
+        "name": "overview",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "overview"
+          }
+        }
+      },
+      {
+        "name": "tvdb_id!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "series",
+            "name": "tvdb_id"
+          }
+        }
+      },
+      {
+        "name": "season!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "seasons",
+            "name": "number"
+          }
+        }
+      },
+      {
+        "name": "episodes!: String",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "343cb08945e55f184db99c93d0701b7cc44e775a207b58e80bf61051f951660a"
+}
