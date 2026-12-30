@@ -6,17 +6,17 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use cider_api::test_util::{now, seed_admin_key, send};
-use cider_api::{Hardlinks, RouterDeps, ScanLive, build_router};
+use cider_api::{Hardlinks, RouterDeps, ScanLive, SubtitlesLive, build_router};
 use cider_core::{
     DownloadClientKind, GrabStatus, GrabTargetKind, IndexerAuth, MediaType, QualityTier,
-    TrackerKind,
+    SubtitleLanguage, TrackerKind,
 };
 use cider_storage::test_util::{self, Placement, TestStorage, seed_title, storage};
 use cider_storage::{
     GrabTarget, IndexerSearchOutcome, Judge, NewDownloadClient, NewEpisode, NewEpisodeFile,
     NewEpisodeImport, NewGrab, NewIndexer, NewMovieFile, NewMovieImport, NewScanReviewItem,
     NewSeason, NewTrackFile, ProbeReport, ProbeVerdict, Prober, ReviewMedia, ReviewStatus, ScanEnd,
-    SearchDial, SearchOutcomeKind, SourceCause, Storage,
+    SearchDial, SearchOutcomeKind, SourceCause, Storage, SubtitleChoices,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -28,6 +28,7 @@ struct Harness {
     storage: Storage,
     hardlinks: Hardlinks,
     scan_live: ScanLive,
+    subtitles_live: SubtitlesLive,
     _dir: TempDir,
 }
 
@@ -35,9 +36,11 @@ async fn harness() -> Harness {
     let TestStorage { storage, dir } = storage().await;
     let hardlinks = Hardlinks::default();
     let scan_live = ScanLive::default();
+    let subtitles_live = SubtitlesLive::default();
     let (router, _token) = build_router(RouterDeps {
         hardlinks: hardlinks.clone(),
         scan_live: scan_live.clone(),
+        subtitles_live: subtitles_live.clone(),
         ..RouterDeps::for_tests(storage.clone())
     });
     Harness {
@@ -45,6 +48,7 @@ async fn harness() -> Harness {
         storage,
         hardlinks,
         scan_live,
+        subtitles_live,
         _dir: dir,
     }
 }
@@ -181,6 +185,7 @@ async fn a_fresh_installation_needs_only_what_is_not_set_up() {
                     "root_folders_unusable": [],
                     "setup_gaps": ["root_folder", "tmdb_api_key", "download_client", "indexer"],
                     "source_sitting_out": [],
+                    "subtitles_not_answering": null,
                     "review_pending": null,
                     "scan_waiting": null,
                     "grabs_stuck": null,
@@ -203,6 +208,56 @@ async fn a_fresh_installation_needs_only_what_is_not_set_up() {
         ),
         (status, body),
         "nothing holds but what is not set up, nothing arrived and every total is zero",
+    );
+}
+
+#[tokio::test]
+async fn silent_models_show_after_five_minutes_and_only_while_the_switch_is_on() {
+    const FIVE_MINUTES: i64 = 5 * 60;
+
+    let h = harness().await;
+    let bearer = h.admin_bearer().await;
+    let choices = |make_subtitles| SubtitleChoices {
+        make_subtitles,
+        languages: BTreeSet::from([SubtitleLanguage::Spanish]),
+        url: Some("https://models.example.com/v1".to_owned()),
+        api_key: None,
+        translating_model: Some("translategemma-27b".to_owned()),
+        listening_model: None,
+    };
+    let long_ago = now() - FIVE_MINUTES;
+    // A margin that a slow run does not use up.
+    let lately = long_ago + 60;
+    let silent = || Err("The models did not answer in time.".to_owned());
+
+    let mut shown = Vec::new();
+    for (make_subtitles, answer, at) in [
+        (true, silent(), long_ago),
+        (false, silent(), long_ago),
+        (true, silent(), lately),
+        (true, Ok(()), long_ago),
+    ] {
+        h.storage
+            .subtitle_settings()
+            .put(&choices(make_subtitles), at)
+            .await
+            .expect("save the settings");
+        h.subtitles_live.forget_models();
+        h.subtitles_live
+            .note_models(answer, Timestamp::from_second(at).expect("time"));
+        let (_status, body) = h.get("/api/home", Some(&bearer)).await;
+        shown.push(body["attention"]["subtitles_not_answering"].clone());
+    }
+
+    assert_eq!(
+        vec![
+            json!({ "since": long_ago }),
+            Value::Null,
+            Value::Null,
+            Value::Null,
+        ],
+        shown,
+        "silent and on, silent and off, silent for four minutes, answering",
     );
 }
 

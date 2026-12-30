@@ -1,7 +1,7 @@
 //! What subtitles a video has, in its file and beside it.
 
 use std::collections::BTreeSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
@@ -130,34 +130,34 @@ async fn of_video(video: &Path) -> Result<Beside, FileOpError> {
     .await
 }
 
-// The names in a folder: of everything but folders, and of its regular files.
+// The stems of the videos in a folder, and the names of its regular files.
+#[derive(Default)]
 struct Folder {
-    names: Vec<OsString>,
-    files: Vec<OsString>,
+    videos: Vec<String>,
+    files: Vec<String>,
 }
 
 impl Folder {
     fn read_blocking(folder: &Path) -> Result<Self, FileOpError> {
         let unread = |err| FileOpError::from_io(folder, err);
-        let mut read = Self {
-            names: Vec::new(),
-            files: Vec::new(),
-        };
+        let mut read = Self::default();
         for entry in std::fs::read_dir(folder).map_err(unread)? {
             let entry = entry.map_err(unread)?;
             let kind = entry.file_type().map_err(unread)?;
-            if kind.is_file() {
-                read.files.push(entry.file_name());
-            }
+            let name = entry.file_name();
             if !kind.is_dir() {
-                read.names.push(entry.file_name());
+                read.videos
+                    .extend(own_subtitles::video_stem(&name).map(str::to_owned));
+            }
+            if kind.is_file() {
+                read.files.extend(name.into_string());
             }
         }
         Ok(read)
     }
 
     fn subtitles_of(&self, stem: &str) -> Beside {
-        let files = || self.files.iter().filter_map(|name| name.to_str());
+        let files = || self.files.iter().map(String::as_str);
         let own = files()
             .filter_map(SubtitleName::parse)
             .filter(|own| own.stem() == stem)
@@ -177,9 +177,9 @@ impl Folder {
     // The stem of the video the subtitle file `name` is of: of several that open
     // the name, the longest.
     fn video_of(&self, name: &str) -> Option<&str> {
-        self.names
+        self.videos
             .iter()
-            .filter_map(|video| own_subtitles::video_stem(video))
+            .map(String::as_str)
             .filter(|stem| subtitles::subtitle_suffix(name, stem).is_some())
             .max_by_key(|stem| stem.len())
     }

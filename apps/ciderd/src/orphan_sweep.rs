@@ -1,10 +1,6 @@
 //! Startup and periodic sweep of orphaned import `.tmp` files and of the
 //! subtitles cider made whose video is gone.
 //!
-//! An interrupted or SIGKILLed import can strand a staged `.tmp.<pid>.<rand>`
-//! file under a library root, and a video deleted or renamed outside cider
-//! leaves cider's own subtitles behind.
-//!
 //! A root that cannot be read (an unmounted separate-filesystem root is a real
 //! state here) is logged and skipped, never treated as "everything under it is an
 //! orphan" and never allowed to abort startup.

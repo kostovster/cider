@@ -1,0 +1,5 @@
+The text is the dialogue of {name}, one subtitle a row. {story}
+{cast}{before}{after}
+Say for every row who speaks and to whom, as 'speaker > listener', with the names exactly as in the list above; 'several' when more than one person is spoken to, 'unknown' when it cannot be told or the person is not in the list. In a row with two speakers write both, with ' / ' between them. Names in square brackets tell who speaks; a name spoken in a row is usually the listener; questions and answers go to and fro.
+
+{rows}

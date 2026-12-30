@@ -2810,6 +2810,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/subtitle-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the subtitle settings. The API key is exposed as a presence flag only. */
+        get: operations["get_subtitle_settings"];
+        /**
+         * Overwrite the subtitle settings, which apply at once. The API key follows
+         *     the omit-keeps-stored merge.
+         * @description The models are not asked: a save succeeds while they are away. Switched off,
+         *     a half-filled row is stored as it is.
+         */
+        put: operations["update_subtitle_settings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subtitle-settings/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Have the models translate one short sentence into each language of the
+         *     supplied settings WITHOUT persisting them, whatever the switch says.
+         * @description The API key follows the same omit-keeps-stored merge as the PUT. The verdict
+         *     is a `200` body, not an HTTP error. With no address, translating model or
+         *     language the verdict is `unhealthy` and names the first that is missing.
+         */
+        post: operations["test_subtitle_settings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/subtitles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read how far the library's videos have subtitles and what is in the making.
+         * @description It also has cider look at the videos it has not seen yet, so the counts come
+         *     up while the switch is still off.
+         */
+        get: operations["get_subtitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -3917,6 +3984,7 @@ export interface components {
              *     challenge parks is never listed.
              */
             source_sitting_out: components["schemas"]["SittingOutSourceView"][];
+            subtitles_not_answering: null | components["schemas"]["SubtitlesSilentView"];
             titles_got_nothing: null | components["schemas"]["TitlesGotNothingView"];
         };
         /**
@@ -8167,6 +8235,142 @@ export interface components {
             /** @description Delivery endpoint URL. */
             url: string;
         };
+        /** @description How many of the videos looked at lack one language. */
+        SubtitleLanguageCountView: {
+            /**
+             * Format: int32
+             * @description Of them, the ones whose English is in the sound alone.
+             */
+            from_sound: number;
+            /**
+             * Format: int32
+             * @description Of them, the ones with an English text to translate.
+             */
+            from_text: number;
+            /** Format: int32 */
+            lacking: number;
+            language: components["schemas"]["SubtitleLanguageView"];
+        };
+        /**
+         * @description A language cider makes subtitles in.
+         * @enum {string}
+         */
+        SubtitleLanguageView: "en" | "es" | "de" | "bg";
+        /** @description Whether the models answered when last asked. */
+        SubtitleModelsView: {
+            /** @enum {string} */
+            state: "answering";
+        } | {
+            /** @description Why, as a sentence for the operator. */
+            reason: string;
+            /**
+             * Format: int64
+             * @description When the first unanswered request was made, Unix seconds.
+             */
+            since: number;
+            /** @enum {string} */
+            state: "not_answering";
+        };
+        /** @description One short sentence as the translating model says it. */
+        SubtitleSample: {
+            language: components["schemas"]["SubtitleLanguageView"];
+            text: string;
+        };
+        /**
+         * @description The subtitle settings as the UI reads them. The API key is reduced to a
+         *     presence flag; it never appears in a response.
+         */
+        SubtitleSettingsView: {
+            /** @description Whether an API key is stored. */
+            has_api_key: boolean;
+            /** @description The languages chosen, each once. */
+            languages: components["schemas"]["SubtitleLanguageView"][];
+            /**
+             * @description Name of the model that writes down speech; with `None` a title whose
+             *     English is in its sound alone gets no subtitles.
+             */
+            listening_model?: string | null;
+            /**
+             * @description Whether cider writes the missing subtitles beside its movies and
+             *     episodes.
+             */
+            make_subtitles: boolean;
+            /** @description Name of the model that translates, or `None` when unconfigured. */
+            translating_model?: string | null;
+            /**
+             * Format: int64
+             * @description Last write time, Unix seconds, or `None` when never edited.
+             */
+            updated_at?: number | null;
+            /** @description Base URL of the models, with its path, or `None` when unconfigured. */
+            url?: string | null;
+        };
+        /** @description What is done for the title in the making. */
+        SubtitleStageView: {
+            /** @enum {string} */
+            stage: "reading";
+        } | {
+            /** @enum {string} */
+            stage: "listening";
+        } | {
+            /** @description Lines translated so far. */
+            done: number;
+            language: components["schemas"]["SubtitleLanguageView"];
+            /** @enum {string} */
+            stage: "translating";
+            /** @description Lines in all. */
+            total: number;
+        };
+        /** @description Result of a Test of the subtitle settings. */
+        SubtitleTestResult: {
+            /** @description Human-readable detail on a non-healthy Test, or `null`. */
+            detail: string | null;
+            /** @description The sentence in each language asked for; empty on a non-healthy Test. */
+            sentences: components["schemas"]["SubtitleSample"][];
+            status: components["schemas"]["ProbeStatus"];
+        };
+        /** @description The title whose subtitles are in the making. */
+        SubtitlesNow: {
+            media_type: components["schemas"]["LibraryMediaView"];
+            stage: components["schemas"]["SubtitleStageView"];
+            /** @description A movie's title, or a series' with the episode's number. */
+            title: string;
+        };
+        /** @description The models that make subtitles do not answer. */
+        SubtitlesSilentView: {
+            /**
+             * Format: int64
+             * @description When the first unanswered request was made, Unix seconds.
+             */
+            since: number;
+        };
+        /** @description How far the library's videos have subtitles, and what is in the making. */
+        SubtitlesView: {
+            /** @description Every language once, whether it is chosen or not. */
+            languages: components["schemas"]["SubtitleLanguageCountView"][];
+            /**
+             * Format: int32
+             * @description Of them, the ones cider looked at, a look that failed included.
+             */
+            looked: number;
+            /**
+             * Format: int32
+             * @description The subtitle files cider made that stand beside them.
+             */
+            made: number;
+            models: null | components["schemas"]["SubtitleModelsView"];
+            now: null | components["schemas"]["SubtitlesNow"];
+            /**
+             * @description Whether `ffmpeg` or `ffprobe` is not on this machine; nothing is read or
+             *     made until both are.
+             */
+            tools_missing: boolean;
+            /**
+             * Format: int32
+             * @description The movie and episode files of the library.
+             */
+            videos: number;
+        };
         /** @description The result of a `test` delivery, rendered for the operator. */
         TestResult: {
             /** @description `"delivered"`, `"rejected"`, or `"exhausted"`. */
@@ -8729,6 +8933,37 @@ export interface components {
             name?: string | null;
             /** @description New delivery URL (re-validated), or absent to leave unchanged. */
             url?: string | null;
+        };
+        /**
+         * @description The `PUT /api/subtitle-settings` and `POST /api/subtitle-settings/test`
+         *     body, the whole row.
+         *
+         *     Every field but `api_key` is required, and a stray key is a 400. A blank
+         *     text counts as `null`. The API key is a tri-state secret: omitted or blank
+         *     keeps the stored key, `null` clears it, a value sets it.
+         */
+        UpdateSubtitleSettingsRequest: {
+            /** @description New API key, `null` to clear, or omitted to keep the stored one. */
+            api_key?: string | null;
+            /** @description The languages to make. */
+            languages: components["schemas"]["SubtitleLanguageView"][];
+            /**
+             * @description Name of the model that writes down speech, or `null` to skip the titles
+             *     whose English is in their sound alone.
+             */
+            listening_model: string | null;
+            /**
+             * @description Whether cider makes subtitles; `true` needs a URL, a translating model
+             *     and a language.
+             */
+            make_subtitles: boolean;
+            /** @description Name of the model that translates, or `null`. */
+            translating_model: string | null;
+            /**
+             * @description Base URL of an OpenAI-style server, which usually ends in `/v1`, or
+             *     `null` for unconfigured. Validated when present.
+             */
+            url: string | null;
         };
         /**
          * @description `PATCH /api/users/{id}` request body — every field optional; only the present
@@ -15440,6 +15675,108 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SetupStatusView"];
+                };
+            };
+        };
+    };
+    get_subtitle_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current subtitle settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleSettingsView"];
+                };
+            };
+        };
+    };
+    update_subtitle_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSubtitleSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The stored settings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleSettingsView"];
+                };
+            };
+            /** @description A field failed validation, or the switch is on and a part it needs is missing */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    test_subtitle_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSubtitleSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The verdict, with the sentences of a healthy one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitleTestResult"];
+                };
+            };
+            /** @description The request body, URL or API key was malformed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_subtitles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The counts per language and the work */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubtitlesView"];
                 };
             };
         };
