@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stands in for ffmpeg where a test cannot run it. It finds the video through
+# its standard input and prints what a test wrote beside it:
+# `<video>.captions.out` when it is asked for the captions in the picture,
+# `<video>.mp3.out` for sound, else `<video>.srt.out`; without that file it
+# fails. While `<video>.hangs` lies there it writes its process id into it and
+# answers nothing; into a `<video>.asked` that lies there it writes each
+# argument it was given, one a line.
+video=$(readlink /proc/self/fd/0)
+[ ! -e "$video.asked" ] || printf '%s\n' "$@" >> "$video.asked"
+if [ -e "$video.hangs" ]; then
+  echo $$ > "$video.hangs"
+  exec sleep 120
+fi
+case " $* " in
+  *" lavfi "*) exec cat -- "$video.captions.out" ;;
+  *" libmp3lame "*) exec cat -- "$video.mp3.out" ;;
+  *) exec cat -- "$video.srt.out" ;;
+esac

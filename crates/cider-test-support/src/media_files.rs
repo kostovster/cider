@@ -1,9 +1,10 @@
 //! Minimal media files: containers whose stated length a length reader can
-//! read, audio a decoder can read, and tagged audio files.
+//! read, audio a decoder can read, and tagged audio files; and the stand-ins for
+//! the programs that read them.
 
 use std::fs;
 use std::num::TryFromIntError;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use lofty::config::WriteOptions;
@@ -41,6 +42,8 @@ pub const LENGTH_CHILD: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/fixtures/media-length-child.sh"
 );
+
+const MEDIA_TOOLS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/media-tools");
 
 const TIMESCALE_PER_SECOND: u32 = 1_000;
 const NOTES_PER_SECOND: u32 = 5;
@@ -144,6 +147,18 @@ impl LengthAnswer {
         };
         format!("length={said}")
     }
+}
+
+/// The folder of the stand-ins for `ffprobe` and `ffmpeg`.
+///
+/// Asked about `<video>` they print `<video>.ffprobe.json`,
+/// `<video>.frames.json`, `<video>.srt.out`, `<video>.captions.out` or
+/// `<video>.mp3.out`, and fail where that file is missing. While
+/// `<video>.hangs` lies there they write their process id into it and give no
+/// answer; a `<video>.asked` that lies there gets each of their arguments.
+#[must_use]
+pub fn media_tools() -> PathBuf {
+    PathBuf::from(MEDIA_TOOLS)
 }
 
 /// An MP4 file whose one track is an audio track `length` long.
