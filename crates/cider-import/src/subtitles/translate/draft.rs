@@ -18,6 +18,9 @@ use super::lines::{self, Key, Line, Piece, Sentence};
 use super::prompts;
 use super::script::Script;
 
+#[cfg(test)]
+mod test;
+
 const TRANSLATION_LIMITS: Limits = Limits {
     tokens_at_least: 600,
     tokens_per_text: 85,
