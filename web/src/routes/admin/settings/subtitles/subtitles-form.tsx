@@ -11,8 +11,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import type { SubtitleSample, SubtitlesView } from "@/lib/api";
-import { connectionChip, type ConnectionCheck } from "@/lib/status/connections";
-import type { ChipStatus } from "@/lib/status/chip";
 import { checkAsksForHome } from "@/routes/admin/settings/connection-check";
 import { CheckReason } from "@/routes/admin/settings/connection-rows";
 import {
@@ -26,11 +24,6 @@ import type {
   SubtitlesControl,
   SubtitlesEdit,
 } from "@/routes/admin/settings/subtitles/useSubtitlesForm";
-
-/** The chip of what is known of the models; `undefined` while nothing is. */
-export function modelsChip(check: ConnectionCheck): ChipStatus | undefined {
-  return check.state === "unset" ? undefined : connectionChip(check, "server");
-}
 
 function FieldError({ control, name }: { control: SubtitlesControl; name: keyof FormValues }) {
   const message = useFormState({ control, name }).errors[name]?.message;
@@ -196,8 +189,7 @@ function Sentences({ sentences }: { sentences: readonly SubtitleSample[] }) {
 }
 
 function TestLine({ edit, phone }: { edit: SubtitlesEdit; phone: boolean }) {
-  const { check, tested, testing } = edit;
-  const chip = modelsChip(check);
+  const { check, chip, tested, testing } = edit;
   const asksForHome = checkAsksForHome(check);
   return (
     <div className="flex flex-col gap-3">

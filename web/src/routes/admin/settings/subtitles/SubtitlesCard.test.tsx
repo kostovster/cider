@@ -142,6 +142,13 @@ describe("SubtitlesCard", () => {
       "Languages and models Spanish and Bulgarian · 192.168.1.10:8086Edit",
     );
     expect(screen.queryByRole("checkbox", { name: "Spanish" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Edit Languages and models" }));
+    expect(await screen.findByText("105 titles lack it")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Making subtitles"),
+      "cider makes nothing before the switch is saved",
+    ).toBeNull();
   });
 
   it("counts what a tick would make", async () => {

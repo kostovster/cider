@@ -23,7 +23,6 @@ import {
   LanguageFields,
   MakeSwitch,
   ModelFields,
-  modelsChip,
 } from "@/routes/admin/settings/subtitles/subtitles-form";
 import { WorkRows, WorkTrouble } from "@/routes/admin/settings/subtitles/subtitles-work";
 import {
@@ -111,12 +110,11 @@ function ModelsPane({
   pane: EditPane;
   hasKey: boolean;
 }) {
-  const chip = modelsChip(edit.check);
   return (
     <EditPaneRow
       icon={Captions}
       title="Languages and models"
-      {...(chip === undefined ? {} : { chip })}
+      {...(edit.chip === undefined ? {} : { chip: edit.chip })}
       facts={<PaneFacts control={edit.control} />}
       reason={rowReason(edit.check, pane)}
       pane={pane}

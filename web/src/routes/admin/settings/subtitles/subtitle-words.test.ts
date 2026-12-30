@@ -86,7 +86,7 @@ describe("planWords", () => {
   ])("$name", ({ count, fromSound, listening, expected }) => {
     const view = makeSubtitles({ languages: [lacking("es", count, fromSound)] });
     const plan = planWords(view, ["es"], listening);
-    expect(`${plan?.lead} ${plan?.rest}`.trim()).toBe(expected);
+    expect([plan?.lead, plan?.rest].join(" ").trim()).toBe(expected);
   });
 
   it("counts a title without English text once, however many languages lack it", () => {

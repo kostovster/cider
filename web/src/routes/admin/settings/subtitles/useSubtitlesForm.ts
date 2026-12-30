@@ -15,7 +15,7 @@ import { runProbe } from "@/lib/normalizeProbe";
 import { queries } from "@/lib/queries";
 import { queryKeys } from "@/lib/queryKeys";
 import { applySecret } from "@/lib/secret";
-import type { ConnectionCheck } from "@/lib/status/connections";
+import { connectionChip, type ConnectionCheck } from "@/lib/status/connections";
 import {
   saveOrAsk,
   standingError,
@@ -154,6 +154,8 @@ export function useSubtitlesForm(pane: EditPane | null) {
       pane?.close();
     },
   });
+  const check =
+    connection.check.state === "unset" ? servedCheck(work.data?.models ?? null) : connection.check;
   const { form, submit } = settingsForm;
   const test = () => {
     // Fire-and-forget is safe: a failed probe is the verdict it shows.
@@ -179,10 +181,8 @@ export function useSubtitlesForm(pane: EditPane | null) {
         pane?.openPane();
       }
     },
-    check:
-      connection.check.state === "unset"
-        ? servedCheck(work.data?.models ?? null)
-        : connection.check,
+    check,
+    chip: check.state === "unset" ? undefined : connectionChip(check, "server"),
     tested: connection.latest,
     testing: connection.testing,
     test,
