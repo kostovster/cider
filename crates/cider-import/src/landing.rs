@@ -295,16 +295,54 @@ where
     Ok(found)
 }
 
+// The old file lay under the new row meanwhile, so cider may have made
+// subtitles of it that say they are the new one's.
 pub async fn finish<Row>(
     storage: &Storage,
     media: MediaType,
     paths: Paths<'_>,
     recorded: Row,
-) -> Result<Row, ImportError> {
-    land_over(storage, media, paths, |_size_bytes| {
-        std::future::ready(Ok(recorded))
+) -> Result<Row, ImportError>
+where
+    Row: VideoRow,
+{
+    land_over(storage, media, paths, |_size_bytes| async move {
+        drop_replaced_subtitles::<Row>(storage, media, &[], paths).await;
+        Ok(recorded)
     })
     .await
+}
+
+// The subtitles cider made of the files a landing replaces and of whatever
+// lay at its destination before, taken away while the row still tells of the
+// old file: a stop then leaves a film without subtitles, never one with
+// another's. A file recorded where it lies replaces nothing and keeps its own.
+// Best-effort: a subtitle that stays never stops an import.
+pub async fn drop_replaced_subtitles<Row>(
+    storage: &Storage,
+    media: MediaType,
+    superseded: &[Row],
+    paths: Paths<'_>,
+) where
+    Row: VideoRow,
+{
+    let videos: Vec<PathBuf> = superseded
+        .iter()
+        .map(|row| PathBuf::from(row.path()))
+        .chain((paths.source != paths.destination).then(|| paths.destination.to_path_buf()))
+        .collect();
+    if videos.is_empty() {
+        return;
+    }
+    let dropped = match storage.root_folders().paths_for(media).await {
+        Ok(roots) => fs::own_subtitles::drop_own_subtitles(roots, videos)
+            .await
+            .map_err(ImportError::from),
+        Err(err) => Err(err.into()),
+    };
+    if let Err(err) = dropped {
+        tracing::warn!(destination = %paths.destination.display(), error = %err, "a subtitle cider made of a replaced video stays");
+    }
 }
 
 async fn written_at(path: &Path) -> Result<SystemTime, ImportError> {

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stands in for ffprobe where a test cannot run it. It finds the video through
+# its standard input and prints what a test wrote beside it:
+# `<video>.frames.json` when it is asked for frames, else `<video>.ffprobe.json`;
+# without that file it fails. While `<video>.hangs` lies there it writes its
+# process id into it and answers nothing; into a `<video>.asked` that lies there
+# it writes each argument it was given, one a line.
+video=$(readlink /proc/self/fd/0)
+[ ! -e "$video.asked" ] || printf '%s\n' "$@" >> "$video.asked"
+if [ -e "$video.hangs" ]; then
+  echo $$ > "$video.hangs"
+  exec sleep 120
+fi
+case " $* " in
+  *" -read_intervals "*) exec cat -- "$video.frames.json" ;;
+  *) exec cat -- "$video.ffprobe.json" ;;
+esac

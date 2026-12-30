@@ -679,6 +679,13 @@ impl<'a> TvImportPipeline<'a> {
         request: &LandRequest<'_>,
         size_bytes: u64,
     ) -> Result<RecordedEpisodeImport, ImportError> {
+        landing::drop_replaced_subtitles(
+            self.storage,
+            MediaType::Tv,
+            &request.supersession.superseded,
+            request.at.paths,
+        )
+        .await;
         let destination = request.at.paths.destination;
         let settled = request.supersession.settled(destination);
         let unlinked: Vec<EpisodeUnlink> = request
