@@ -238,7 +238,7 @@ pub struct ApiState {
     /// with a `503`, mirroring `request_ops`.
     pub browse: Option<Arc<dyn BrowseProvider>>,
     /// The credential probes the metadata, Plex and Jellyfin settings PUT and
-    /// `/test` handlers run.
+    /// `/test` handlers run, and the Test of the subtitle settings.
     pub probe: Arc<dyn CredentialProbe>,
     /// Read-only secret posture surfaced by `GET /api/security-status`.
     pub security_status: SecurityStatus,
