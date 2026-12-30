@@ -112,7 +112,8 @@ pub struct UpdateSubtitleSettingsRequest {
     pub listening_model: Option<String>,
 }
 
-/// One short sentence as the translating model says it.
+/// One short sentence: the English one is cider's own, any other the
+/// translating model's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct SubtitleSample {
     pub language: SubtitleLanguageView,
@@ -204,6 +205,7 @@ pub async fn update_subtitle_settings(
 
 /// Have the models translate one short sentence into each language of the
 /// supplied settings WITHOUT persisting them, whatever the switch says.
+/// The English one is the sentence itself.
 ///
 /// The API key follows the same omit-keeps-stored merge as the PUT. The verdict
 /// is a `200` body, not an HTTP error. With no address, translating model or

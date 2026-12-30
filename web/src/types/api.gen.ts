@@ -2845,6 +2845,7 @@ export interface paths {
         /**
          * Have the models translate one short sentence into each language of the
          *     supplied settings WITHOUT persisting them, whatever the switch says.
+         *     The English one is the sentence itself.
          * @description The API key follows the same omit-keeps-stored merge as the PUT. The verdict
          *     is a `200` body, not an HTTP error. With no address, translating model or
          *     language the verdict is `unhealthy` and names the first that is missing.
@@ -8271,7 +8272,10 @@ export interface components {
             /** @enum {string} */
             state: "not_answering";
         };
-        /** @description One short sentence as the translating model says it. */
+        /**
+         * @description One short sentence: the English one is cider's own, any other the
+         *     translating model's.
+         */
         SubtitleSample: {
             language: components["schemas"]["SubtitleLanguageView"];
             text: string;

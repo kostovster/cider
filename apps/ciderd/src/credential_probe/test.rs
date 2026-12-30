@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::future::pending;
+use std::net::SocketAddr;
 use std::pin::pin;
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ use cider_storage::{
 use cider_test_support::mocks::{JELLYFIN_API_KEY, jellyfin_mock};
 use futures_util::FutureExt as _;
 use serde_json::{Value, json};
+use tokio::net::{TcpSocket, TcpStream};
 use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1019,29 +1021,72 @@ async fn a_refused_key_reads_otherwise_than_a_missing_one() {
 }
 
 #[tokio::test]
-async fn a_listening_model_the_server_lacks_is_named_before_anything_is_asked() {
-    let server = MockServer::builder().start().await;
-    Mock::given(method("GET"))
-        .and(path("/v1/models"))
-        .respond_with(listing())
-        .mount(&server)
-        .await;
-    let order = with_choices(&format!("{}/v1", server.uri()), |choices| SubtitleChoices {
-        listening_model: Some("whisper-tiny".to_owned()),
-        ..choices
-    });
+async fn a_model_the_server_lacks_is_named_before_anything_is_asked() {
+    for (language, translating, listening, missing) in [
+        (
+            SubtitleLanguage::Spanish,
+            TRANSLATING,
+            "whisper-tiny",
+            "whisper-tiny",
+        ),
+        // Nothing is translated here, so no sentence would show that it is missing.
+        (
+            SubtitleLanguage::English,
+            "translategemma-12b",
+            LISTENING,
+            "translategemma-12b",
+        ),
+    ] {
+        let server = MockServer::builder().start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(listing())
+            .mount(&server)
+            .await;
+        let order = with_choices(&format!("{}/v1", server.uri()), |choices| SubtitleChoices {
+            languages: BTreeSet::from([language]),
+            translating_model: Some(translating.to_owned()),
+            listening_model: Some(listening.to_owned()),
+            ..choices
+        });
+        assert_eq!(
+            format!("The server has no model called \"{missing}\"."),
+            subtitles_detail(&order).await,
+        );
+        assert_eq!(
+            1,
+            server
+                .received_requests()
+                .await
+                .expect("request recording is on")
+                .len(),
+            "only the list was asked for",
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_machine_that_takes_no_connection_is_unreachable_and_not_slow() {
+    // A listener whose queue is full drops whoever comes next, as a machine that is switched off does.
+    let socket = TcpSocket::new_v4().expect("a socket");
+    socket
+        .bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .expect("a free port");
+    let listener = socket.listen(1).expect("a listener");
+    let at = listener.local_addr().expect("its address");
+    let mut queue = Vec::new();
+    while let Ok(waiting) =
+        tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(at)).await
+    {
+        queue.push(waiting.expect("a place in the queue"));
+    }
+
     assert_eq!(
-        "The server has no model called \"whisper-tiny\".",
-        subtitles_detail(&order).await,
-    );
-    assert_eq!(
-        1,
-        server
-            .received_requests()
-            .await
-            .expect("request recording is on")
-            .len(),
-        "only the list was asked for",
+        "Could not reach a model server at this address. Check the address and that the server \
+         runs.",
+        subtitles_detail(&work_order(&format!("http://{at}/v1"))).await,
+        "{} connections wait",
+        queue.len(),
     );
 }
 

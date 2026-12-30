@@ -10841,7 +10841,7 @@
         ]
       },
       "SubtitleSample": {
-        "description": "One short sentence as the translating model says it.",
+        "description": "One short sentence: the English one is cider's own, any other the\ntranslating model's.",
         "properties": {
           "language": {
             "$ref": "#/components/schemas/SubtitleLanguageView"
@@ -19598,7 +19598,7 @@
             "description": "The request body, URL or API key was malformed"
           }
         },
-        "summary": "Have the models translate one short sentence into each language of the\nsupplied settings WITHOUT persisting them, whatever the switch says.",
+        "summary": "Have the models translate one short sentence into each language of the\nsupplied settings WITHOUT persisting them, whatever the switch says.\nThe English one is the sentence itself.",
         "tags": [
           "subtitles"
         ]

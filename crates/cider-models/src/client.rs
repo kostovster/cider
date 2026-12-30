@@ -35,6 +35,7 @@ const ANSWER_NAME: &str = "answer";
 // The end of an answer the model finished by itself.
 const FINISHED: &str = "stop";
 const NO_ANSWER: &str = "no text in choices[0].message.content";
+const NO_CONNECTION: &str = "no connection in time";
 
 const SOUND_FILE_NAME: &str = "sound.mp3";
 const SOUND_TYPE: &str = "audio/mpeg";
@@ -290,7 +291,21 @@ fn hearing_form(listening_model: &str, mp3: Bytes) -> Result<Form, ModelError> {
 }
 
 async fn read(request: RequestBuilder) -> Result<Vec<u8>, HttpError> {
-    error::read_body_capped(error::send_ok(request).await?).await
+    let response = error::send(request).await.map_err(unanswered)?;
+    if response.status().is_success() {
+        error::read_body_capped(response).await
+    } else {
+        Err(error::map_response(response).await)
+    }
+}
+
+// `HttpError` calls both a timeout: a machine that takes no connection and a model that thinks for too long.
+fn unanswered(failure: reqwest::Error) -> HttpError {
+    let is_unconnected = failure.is_connect();
+    match HttpError::from(failure) {
+        HttpError::Timeout if is_unconnected => HttpError::Connect(NO_CONNECTION.to_owned()),
+        other => other,
+    }
 }
 
 fn decode<T>(body: &[u8]) -> Result<T, ModelError>

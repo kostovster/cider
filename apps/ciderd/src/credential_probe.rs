@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cider_api::config_routes::plex_settings::{PlexSectionKind, PlexSectionView};
 use cider_api::{CredentialProbe, ProbeError, SubtitleSample};
-use cider_core::MediaType;
+use cider_core::{MediaType, SubtitleLanguage};
 use cider_http::egress::EgressRefused;
 use cider_http::error::HttpError;
 use cider_import::subtitles::translate::{self, TranslateError};
@@ -148,10 +148,16 @@ impl Prober {
         let client =
             adapters::build_models(order, self.adapter_cache.policy()).map_err(unlisted)?;
         let offered = client.models().await.map_err(unlisted)?;
+        // Its sentences show that the translating model is there; English alone asks it for none.
+        let is_unasked = order
+            .languages
+            .iter()
+            .all(|language| matches!(language, SubtitleLanguage::English));
         if let Some(missing) = order
             .listening_model
-            .as_ref()
-            .filter(|name| !offered.contains(name))
+            .iter()
+            .chain(is_unasked.then_some(&order.translating_model))
+            .find(|name| !offered.contains(name))
         {
             return Err(ProbeError::new(format!(
                 "The server has no model called \"{missing}\"."
@@ -173,7 +179,6 @@ impl Prober {
     }
 }
 
-// Models that say nothing until `deadline` did not answer in time.
 async fn within<F>(deadline: Duration, work: F) -> Result<F::Output, ModelError>
 where
     F: Future,

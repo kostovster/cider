@@ -109,12 +109,12 @@ pub trait CredentialProbe: Send + Sync {
         settings: &PlexSettingsUpdate,
     ) -> Result<Vec<PlexSectionView>, ProbeError>;
 
-    /// One short sentence in each language of `order`, as its translating model
-    /// says it.
+    /// One short sentence in each language of `order`: the English one is
+    /// cider's own, the others are the translating model's.
     ///
     /// # Errors
     /// [`ProbeError`] carrying the plain-language Test sentence when the server
-    /// lacks the listening model of `order`, or a request to it fails.
+    /// lacks a model of `order`, or a request to it fails.
     async fn probe_subtitles(&self, order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError>;
 }
 
