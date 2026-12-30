@@ -25,11 +25,17 @@ cider-events = { path = "../cider-events" }
 cider-metadata = { path = "../cider-metadata" }
 cider-download = { path = "../cider-download" }
 cider-mediaserver = { path = "../cider-mediaserver" }
+cider-models = { path = "../cider-models" }
 
 async-trait = { workspace = true }
+bytes = { workspace = true }
 jiff = { workspace = true }
 lofty = { workspace = true }
 rustfft = { workspace = true }
+# `prlimit`, the address-space bound of the media programs' child processes.
+rustix = { workspace = true, features = ["process", "std"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
 symphonia = { workspace = true }
 thiserror = { workspace = true }
@@ -48,7 +54,6 @@ cider-http = { path = "../cider-http", features = ["test-util"] }
 cider-storage = { path = "../cider-storage", features = ["test-util"] }
 cider-test-support = { path = "../cider-test-support" }
 proptest = { workspace = true }
-serde_json = { workspace = true }
 sqlx = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }

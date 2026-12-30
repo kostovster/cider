@@ -41,12 +41,16 @@ pub mod service;
 pub mod settle;
 // The scan's reader of a title's sidecar ids; its path is the scan's name for them.
 pub mod sidecar;
+// Public as a module: its items read under its name (`subtitles::Rows`,
+// `subtitles::translate`).
+pub mod subtitles;
 pub mod tv;
 mod weigh;
 
 pub use error::{CopyRefusal, ImportError};
 pub use fs::FileOpError;
 pub use fs::orphans::{OrphanSweepReport, cleanup_orphan_tmps};
+pub use fs::own_subtitles::{drop_orphaned_subtitles, drop_own_subtitles, write_own_subtitle};
 pub use fs::probe::{HardlinkProbe, probe_hardlink};
 pub use music::{
     AlbumIdentity, AlbumMatchHint, AlbumRescanSummary, LandedTrack, MATCHER_VERSION,

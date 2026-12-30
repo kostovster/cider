@@ -14,8 +14,15 @@ import type {
   RootFolderHardlinkView,
   RootFolderView,
   ScanStatusView,
+  SubtitleSettingsView,
+  SubtitlesView,
 } from "@/lib/api";
-import { EMPTY_ROOT_FOLDER, makeHomeView } from "@/test/fixtures";
+import {
+  EMPTY_ROOT_FOLDER,
+  makeHomeView,
+  makeSubtitles,
+  makeSubtitleSettings,
+} from "@/test/fixtures";
 import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
 import { makeLibraryLayout } from "@/test/mockups/library-layout";
 
@@ -26,6 +33,8 @@ export interface LibraryMockup {
   readonly scan: ScanStatusView;
   readonly settings: LibrarySettingsView;
   readonly layout: LibraryLayoutView;
+  readonly subtitleSettings: SubtitleSettingsView;
+  readonly subtitles: SubtitlesView;
   readonly cleanup: CleanupSettingsView;
   readonly runs: CleanupRunView[];
   readonly manualRun: ManualCleanupRun;
@@ -211,6 +220,8 @@ export function makeLibraryMockup(now: Date): LibraryMockup {
     scan: makeLastScan(),
     settings: { tidy_music_folders: false, tag_music_files: false, updated_at: null },
     layout: makeLibraryLayout(),
+    subtitleSettings: makeSubtitleSettings(),
+    subtitles: makeSubtitles(),
     cleanup: makeCleanupPolicy(),
     runs: makeCleanupRuns(now),
     manualRun: { state: "idle" },
@@ -230,6 +241,8 @@ export function libraryHandlers(mockup: LibraryMockup): RequestHandler[] {
     http.get("/api/library/scan", json(mockup.scan)),
     http.get("/api/library-settings", json(mockup.settings)),
     http.get("/api/library/layout", json(mockup.layout)),
+    http.get("/api/subtitle-settings", json(mockup.subtitleSettings)),
+    http.get("/api/subtitles", json(mockup.subtitles)),
     http.get("/api/cleanup", json(mockup.cleanup)),
     http.get("/api/cleanup/runs", json(mockup.runs)),
     http.get("/api/cleanup/run", json(mockup.manualRun)),

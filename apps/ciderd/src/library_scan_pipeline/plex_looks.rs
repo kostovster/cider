@@ -10,6 +10,7 @@ use cider_storage::{DueLook, LooksDue, PlexLook, Storage, StorageError};
 use jiff::{SignedDuration, Timestamp};
 use tokio::time::Instant;
 
+use crate::again_in;
 use crate::stopping::StopSignal;
 
 use self::covers::Sharpened;
@@ -31,13 +32,7 @@ const SETTLES_IN: SignedDuration = SignedDuration::from_mins(10);
 const VOTES_COME_IN: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 const SOON: SignedDuration = SignedDuration::from_hours(1);
-// After a look that left something open, or at an album that changed lately, whose entry Plex may still split or make anew.
-const LOOKED_AT_AGAIN_IN: [SignedDuration; 4] = [
-    SOON,
-    SignedDuration::from_hours(6),
-    SignedDuration::from_hours(24),
-    SignedDuration::from_hours(7 * 24),
-];
+// Plex may still split or make anew the entry of an album that changed lately.
 const CHANGED_LATELY: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 // Finds an entry Plex made anew for another reason, and asks again for covers that were not there.
@@ -343,11 +338,7 @@ fn looked_at_again_in(album: &DueLook, settled: bool, now: Timestamp) -> SignedD
     if settled && album.changed_at + CHANGED_LATELY <= now {
         return A_MONTH;
     }
-    usize::try_from(album.asked)
-        .ok()
-        .and_then(|asked| LOOKED_AT_AGAIN_IN.get(asked))
-        .copied()
-        .unwrap_or(A_MONTH)
+    again_in::again_in(album.asked)
 }
 
 fn shown_names(genres: &[Genre]) -> Vec<String> {

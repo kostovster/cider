@@ -39,6 +39,10 @@ pub const INDEXER_URL_LABEL: &str = "indexer url";
 /// The [`validate_egress_url`] label for a download-client base URL.
 pub const DOWNLOAD_CLIENT_URL_LABEL: &str = "download-client url";
 
+/// The [`validate_egress_url`] label for the URL of the models that make
+/// subtitles.
+pub const MODELS_URL_LABEL: &str = "models url";
+
 /// The [`refuse_url_credentials`] fix for a Plex server URL.
 pub const PLEX_URL_CREDENTIALS_FIX: &str = "put the Plex token in the Plex token field instead";
 
@@ -53,6 +57,10 @@ pub const INDEXER_URL_CREDENTIALS_FIX: &str =
 /// The [`refuse_url_credentials`] fix for a download-client base URL.
 pub const DOWNLOAD_CLIENT_URL_CREDENTIALS_FIX: &str =
     "set the client's credentials under Auth instead";
+
+/// The [`refuse_url_credentials`] fix for the URL of the models that make
+/// subtitles.
+pub const MODELS_URL_CREDENTIALS_FIX: &str = "put the models' API key in the API key field instead";
 
 // Memory ordering for the one independent flag `EgressPolicy` holds. No other
 // state's visibility rides on it, and a reader that races a flip guards with the
@@ -253,6 +261,24 @@ pub fn validate_jellyfin_api_key(key: &str) -> Result<(), CiderError> {
         return Err(CiderError::BadRequest(JELLYFIN_API_KEY_SHAPE.to_owned()));
     }
     Ok(())
+}
+
+/// What an API key of the models that make subtitles is refused with when no
+/// request header can carry it.
+pub const MODELS_API_KEY_SHAPE: &str =
+    "paste the models' API key exactly as the server shows it, with no spaces";
+
+/// Reject an API key of the models unless it is non-empty and every character
+/// is visible ASCII (`!` to `~`).
+///
+/// # Errors
+/// [`CiderError::BadRequest`] reading [`MODELS_API_KEY_SHAPE`].
+pub fn validate_models_api_key(key: &str) -> Result<(), CiderError> {
+    if !key.is_empty() && key.chars().all(|c| c.is_ascii_graphic()) {
+        Ok(())
+    } else {
+        Err(CiderError::BadRequest(MODELS_API_KEY_SHAPE.to_owned()))
+    }
 }
 
 /// Reject a base URL that is not a safe `http(s)` egress target.

@@ -12,6 +12,7 @@ members = [
     "crates/cider-indexers",
     "crates/cider-mediaserver",
     "crates/cider-metadata",
+    "crates/cider-models",
     "crates/cider-parser",
     "crates/cider-requests",
     "crates/cider-search",
@@ -21,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.76.0"
+version = "0.77.0"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/kostovster/cider"
@@ -73,6 +74,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "gzi
 rust-embed = { version = "8", default-features = false, features = ["interpolate-folder-path"] }
 # The FFT of cider-import's audio fingerprint; scalar only.
 rustfft = { version = "6.4", default-features = false }
+rustix = { version = "1", default-features = false }
 sha2 = { version = "0.11", default-features = false }
 sqlx = { version = "0.9.1", default-features = false, features = ["sqlite-bundled", "macros", "migrate", "runtime-tokio"] }
 serde = { version = "1", default-features = false, features = ["derive"] }

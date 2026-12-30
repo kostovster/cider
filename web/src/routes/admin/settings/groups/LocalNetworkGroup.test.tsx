@@ -7,7 +7,12 @@ import { Toaster } from "sonner";
 import type { WebhooksSettingsView } from "@/lib/api";
 import { server } from "@/test/server";
 import { renderWithProviders } from "@/test/render";
-import { apiError, makeJellyfinSettings } from "@/test/fixtures";
+import {
+  apiError,
+  makeJellyfinSettings,
+  makeSubtitleSettings,
+  SAVED_SUBTITLES,
+} from "@/test/fixtures";
 import { stubDesktop } from "@/test/music";
 import { LocalNetworkGroup } from "@/routes/admin/settings/groups/LocalNetworkGroup";
 
@@ -56,6 +61,7 @@ interface Lists {
   downloadClients?: string[];
   plexUrl?: string | null;
   jellyfinUrl?: string | null;
+  modelsUrl?: string | null;
   webhooks?: string[];
 }
 
@@ -64,6 +70,7 @@ function serveLists({
   downloadClients = [],
   plexUrl = null,
   jellyfinUrl = null,
+  modelsUrl = null,
   webhooks = [],
 }: Lists = {}): { gets: string[] } {
   const reads = { gets: [] as string[] };
@@ -93,6 +100,10 @@ function serveLists({
       return HttpResponse.json(
         makeJellyfinSettings({ url: jellyfinUrl, has_api_key: jellyfinUrl !== null }),
       );
+    }),
+    http.get("/api/subtitle-settings", () => {
+      reads.gets.push("subtitle-settings");
+      return HttpResponse.json(makeSubtitleSettings({ url: modelsUrl }));
     }),
     http.get("/api/webhooks", () => {
       reads.gets.push("webhooks");
@@ -232,23 +243,23 @@ describe("LocalNetworkGroup", () => {
         HttpResponse.json({ url: "http://127.0.0.1:32400", has_token: true }),
       ),
       http.get("/api/jellyfin-settings", () => HttpResponse.json(makeJellyfinSettings())),
+      http.get("/api/subtitle-settings", () => HttpResponse.json(SAVED_SUBTITLES)),
       http.get("/api/webhooks", () =>
         HttpResponse.json([{ id: 1, name: "enhance-album", url: "http://10.0.4.80:7982/hook" }]),
       ),
     );
     renderGroup();
 
-    const section = await screen.findByRole("region", { name: "Connections that use it 4" });
-    expect(
-      within(section)
-        .getAllByRole("listitem")
-        .map((row) => row.textContent),
-    ).toEqual([
+    const section = await screen.findByRole("region", { name: "Connections that use it 5" });
+    const rows = within(section).getAllByRole("listitem");
+    expect(rows.map((row) => row.textContent)).toEqual([
       "qBittorrent Download client · localhost:8082This machine",
       "slskd Download client · 127.0.0.1:5030This machine",
       "Plex 127.0.0.1:32400This machine",
+      "Subtitle models 192.168.1.10:8086Your network",
       "Webhook enhance-album 10.0.4.80:7982Your network",
     ]);
+    expect(rows[3]?.querySelector("svg")).toHaveClass("lucide-captions");
     expect(within(section).getByText("Turned off, these stop working.")).toBeInTheDocument();
   });
 
@@ -299,6 +310,7 @@ describe("LocalNetworkGroup", () => {
       ),
       http.get("/api/plex-settings", () => HttpResponse.json({ url: null, has_token: false })),
       http.get("/api/jellyfin-settings", () => HttpResponse.json(makeJellyfinSettings())),
+      http.get("/api/subtitle-settings", () => HttpResponse.json(makeSubtitleSettings())),
       http.get("/api/webhooks", () => HttpResponse.json([])),
     );
     renderGroup();
@@ -350,12 +362,13 @@ describe("LocalNetworkGroup", () => {
     serveLists();
     server.use(
       http.get("/api/indexers", () => apiError(500, "internal", "boom")),
+      http.get("/api/subtitle-settings", () => apiError(500, "internal", "boom")),
       http.get("/api/webhooks", () => apiError(500, "internal", "boom")),
     );
     renderGroup();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Couldn't read the indexers and the webhooks.",
+      "Couldn't read the indexers, the subtitle settings and the webhooks.",
     );
   });
 
@@ -395,7 +408,7 @@ describe("LocalNetworkGroup", () => {
     await user.click(toggle);
     const dialog = await confirmDialog("Allow local-network addresses?");
     expect(dialog).toHaveTextContent(
-      "Indexers, download clients, Plex and Jellyfin will be able to reach private and loopback addresses (192.168.x.x, 10.x.x.x, localhost); webhooks your network, but not this machine.",
+      "Indexers, download clients, Plex, Jellyfin and the subtitle models will be able to reach private and loopback addresses (192.168.x.x, 10.x.x.x, localhost); webhooks your network, but not this machine.",
     );
     expect(backend.puts).toHaveLength(0);
 
@@ -506,20 +519,21 @@ describe("LocalNetworkGroup", () => {
     );
   });
 
-  it("the confirm names Jellyfin and webhooks beside Plex", async () => {
+  it("the confirm names Jellyfin, the subtitle models and webhooks beside Plex", async () => {
     serveSettings({ allow_private: true });
     serveLists({
       plexUrl: "http://plex.lan:32400",
       jellyfinUrl: "http://10.0.0.30:8096/jellyfin",
+      modelsUrl: "http://10.0.0.31:8086/v1",
       webhooks: ["http://[fd00::5]/hook"],
     });
     const user = userEvent.setup();
     renderGroup();
 
-    await screen.findByRole("region", { name: "Connections that use it 3" });
+    await screen.findByRole("region", { name: "Connections that use it 4" });
     await user.click(await loaded(true));
     expect(await confirmDialog("Block local-network addresses?")).toHaveTextContent(
-      "At least 3 of your connections use local-network addresses and will stop working: Plex, Jellyfin, 1 webhook.",
+      "At least 4 of your connections use local-network addresses and will stop working: Plex, Jellyfin, the subtitle models, 1 webhook.",
     );
   });
 

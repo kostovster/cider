@@ -20,6 +20,8 @@ const CMD_TEST_E2E: &str = "test:e2e";
 const CMD_TEST_MIGRATION: &str = "test:migration";
 // Every `#[ignore]`d `cider-import` lib test — the ones a parallel run cannot measure honestly.
 const CMD_TEST_SERIAL: &str = "test:serial";
+// The tests that run the real `ffprobe` and `ffmpeg`.
+const CMD_TEST_MEDIA: &str = "test:media";
 const CMD_TEST_ALL: &str = "test:all";
 const CMD_OPENAPI_GEN: &str = "openapi:gen";
 const CMD_OPENAPI_CHECK: &str = "openapi:check";
@@ -92,6 +94,16 @@ fn main() -> ExitCode {
             "migrate::test",
         ]),
         CMD_TEST_SERIAL => run_serial(),
+        CMD_TEST_MEDIA => run(&[
+            "test",
+            "-p",
+            "cider-import",
+            "--test",
+            "media_tools",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ]),
         CMD_TEST_ALL => run_all(),
         CMD_OPENAPI_GEN => openapi_gen(),
         CMD_LINT_GREP => run_scripts(LINT_GREP_SCRIPTS),
@@ -121,6 +133,9 @@ fn print_help() {
     println!("  {CMD_TEST_MIGRATION:<18} sqlx forward + round-trip against a fresh SQLite");
     println!(
         "  {CMD_TEST_SERIAL:<18} Serialized subscriber-capture + starvation tests: cider-import then ciderd"
+    );
+    println!(
+        "  {CMD_TEST_MEDIA:<18} The media tests over the real ffprobe and ffmpeg; not part of {CMD_TEST_ALL}, which needs neither"
     );
     println!("  {CMD_TEST_ALL:<18} Run all stages in order, fail-fast");
     println!();
@@ -204,6 +219,10 @@ const DEP_RULES: &[(&str, Option<&[&str]>)] = &[
         Some(&["cider-core", "cider-common", "cider-http"]),
     ),
     (
+        "cider-models",
+        Some(&["cider-core", "cider-common", "cider-http"]),
+    ),
+    (
         "cider-search",
         Some(&[
             "cider-core",
@@ -230,6 +249,7 @@ const DEP_RULES: &[(&str, Option<&[&str]>)] = &[
             "cider-download",
             "cider-metadata",
             "cider-mediaserver",
+            "cider-models",
         ]),
     ),
     (

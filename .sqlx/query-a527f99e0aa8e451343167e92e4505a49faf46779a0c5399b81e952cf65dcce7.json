@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO subtitle_work\n                 (movie_file_id, episode_file_id, seen, in_file, english, beside, english_beside,\n                  own, told)\n             SELECT ?1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, json_array_length(?9) = 0\n              WHERE EXISTS (SELECT 1 FROM movie_files WHERE id = ?1 AND path = ?3)\n                 OR EXISTS (SELECT 1 FROM episode_files WHERE id = ?2 AND path = ?3)\n             ON CONFLICT DO UPDATE\n                SET seen = excluded.seen, in_file = excluded.in_file, english = excluded.english,\n                    beside = excluded.beside, english_beside = excluded.english_beside,\n                    own = excluded.own, failures = 0, next_at = 0, script = NULL,\n                    draft_language = NULL, draft = NULL,\n                    told = CASE WHEN EXISTS (SELECT value FROM json_each(excluded.own)\n                                             EXCEPT\n                                             SELECT value\n                                               FROM json_each(COALESCE(subtitle_work.own, '[]')))\n                                THEN 0 ELSE told END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "a527f99e0aa8e451343167e92e4505a49faf46779a0c5399b81e952cf65dcce7"
+}

@@ -337,6 +337,7 @@ where
             debug_assert!(recorded, "a settle that relocates nothing is never refused");
             kept_path.to_path_buf()
         };
+        self.disk.drop_orphaned_subtitles(file).await;
         if self.disk.subtitles_follow(file, &kept_at).await {
             self.disk.prune(&[file]).await;
         }
@@ -379,6 +380,7 @@ where
             _ => None,
         };
         Ok(if let Some(target) = target {
+            self.disk.drop_own_subtitles(&target.path).await;
             self.disk
                 .stage(file, &target)
                 .await
@@ -423,6 +425,7 @@ where
             landing: &landing,
             replaced,
         };
+        self.disk.drop_own_subtitles(replaced_path).await;
         if self.record(claim, change, &settled).await? {
             self.finish_replacement(file, replaced_path, &at, staged)
                 .await;

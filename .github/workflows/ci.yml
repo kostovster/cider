@@ -77,11 +77,11 @@ jobs:
         if: ${{ always() }}
         run: df -h / && du -sh target
 
-  # The `#[ignore]`d tests, which need a machine of their own and one test at a
-  # time: they measure real thread time (how long blocking work denied a 5 ms
+  # The serialized `#[ignore]`d tests, which need a machine of their own and one test
+  # at a time: they measure real thread time (how long blocking work denied a 5 ms
   # ticker its executor) or install a thread-local tracing subscriber. Both are
   # broken by a parallel neighbour, not by the code under test. The `rust` job's
-  # `--all-targets` run never schedules them, so this is the only thing that does.
+  # `--all-targets` run never schedules them, so only this job runs them.
   serial-tests:
     name: serial-tests
     runs-on: ubuntu-24.04
@@ -96,6 +96,20 @@ jobs:
         run: sudo mount -o remount,size=6G /dev/shm && df -h /dev/shm
       - name: Serialized tests (starvation + subscriber capture)
         run: cargo xtask test:serial
+
+  # The two media programs exactly as the image carries them, tried on made-up videos.
+  media-tools:
+    name: media-tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Build ffmpeg and ffprobe
+        run: docker build --target media-tools --output type=local,dest=target/media-tools .
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      - name: Read made-up videos with them
+        run: CIDER_MEDIA_TOOLS="$PWD/target/media-tools/bin" cargo xtask test:media
 
   checks:
     name: checks
@@ -164,8 +178,9 @@ jobs:
       - name: OpenAPI freshness
         run: cargo xtask openapi:check
 
-  # cargo-deny's advisory check alone, so an advisory with no fix yet reds this
-  # job and nothing else; `checks` runs the other three cargo-deny checks.
+  # What the outside world can turn red with no change of ours: an advisory, with or
+  # without a fix, and a newer point release of the ffmpeg the image is built from.
+  # It reds this job and nothing else; `checks` runs the other three cargo-deny checks.
   advisories:
     name: advisories
     runs-on: ubuntu-24.04
@@ -180,6 +195,9 @@ jobs:
           tool: cargo-deny@0.19
       - name: cargo-deny (advisories)
         run: cargo deny check advisories
+      - name: ffmpeg is the newest of its line
+        if: ${{ always() }}
+        run: ./scripts/check-ffmpeg-version.sh
 
   web:
     name: web

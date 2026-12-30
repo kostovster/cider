@@ -30,8 +30,8 @@ Open http://localhost:5173. Changes to the web interface show at once; the progr
 |---|---|
 | `crates/cider-core`, `cider-parser` | The domain types and the release-name parser: no I/O |
 | `crates/cider-storage` | The SQLite database, its migrations and every query |
-| `crates/cider-indexers`, `cider-download`, `cider-metadata`, `cider-mediaserver` | One adapter per outside service |
-| `crates/cider-search`, `cider-import`, `cider-requests` | The work itself: search and scoring, importing and the library, the request page |
+| `crates/cider-indexers`, `cider-download`, `cider-metadata`, `cider-mediaserver`, `cider-models` | One adapter per kind of outside service; `cider-models` speaks to the server that translates and listens for the subtitles |
+| `crates/cider-search`, `cider-import`, `cider-requests` | The work itself: search and scoring, importing, the library and its subtitles, the request page |
 | `crates/cider-api` | The REST API, the WebSocket and the embedded web interface |
 | `apps/ciderd` | The program: configuration, wiring and the background loops |
 | `web/` | The web interface: React, TypeScript, Tailwind CSS |
@@ -52,6 +52,14 @@ cargo xtask openapi:check
 ```
 
 CI runs these and a few more on every pull request. While you work, `cargo test -p <crate>` is enough.
+
+None of them needs `ffmpeg`. If you change how cider reads the tracks, the text or the sound of a video, run the tests over the real programs as well, with the `ffmpeg` and `ffprobe` on your PATH or, as CI does, with the ones the image carries:
+
+```bash
+cargo xtask test:media
+docker build --target media-tools --output type=local,dest=target/media-tools .   # the image's own
+CIDER_MEDIA_TOOLS="$PWD/target/media-tools/bin" cargo xtask test:media
+```
 
 ## Rules the checks enforce
 
@@ -77,7 +85,7 @@ CI runs these and a few more on every pull request. While you work, `cargo test 
 - A fix comes with a test that fails without it, a new feature with tests of what it does.
 - Unit tests stand beside the code, tests of a whole crate in its `tests/` folder, and tests of the running program in `apps/ciderd/tests/`.
 - A release name the parser gets wrong goes into `crates/cider-parser/tests/corpus/`.
-- Indexers, download programs and metadata services are replaced by a mock HTTP server, never contacted.
+- Indexers, download programs, metadata services and model servers are replaced by a mock HTTP server, never contacted.
 
 ## The pull request
 

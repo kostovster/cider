@@ -226,7 +226,8 @@ function QuorumBox({ control, settings }: { control: FormControl; settings: Clea
   );
 }
 
-function PhoneGroup({
+/** A titled group of a phone settings page, `count` at its heading's end. */
+export function PhoneGroup({
   label,
   count,
   children,

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM subtitle_work WHERE id = ?1) AS \"there!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "there!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "14fbe2352882b5f580cd11efcb554dde07e41be0ef1dc94a8a42d552858b386d"
+}

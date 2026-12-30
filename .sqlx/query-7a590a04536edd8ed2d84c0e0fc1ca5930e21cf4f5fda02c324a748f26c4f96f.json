@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: i64\", movie_file_id IS NOT NULL AS \"is_movie!: bool\"\n                 FROM subtitle_work WHERE told = 0 AND id IS NOT ?1 ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "subtitle_work",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "is_movie!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "7a590a04536edd8ed2d84c0e0fc1ca5930e21cf4f5fda02c324a748f26c4f96f"
+}

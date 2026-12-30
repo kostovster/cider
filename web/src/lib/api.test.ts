@@ -535,6 +535,16 @@ const REQUESTS: Record<keyof typeof api, ClientRequest> = {
     () => api.updateLibrarySettings(ANY_BODY),
     `PUT /api/library-settings ${ANY_BODY_SENT}`,
   ],
+  getSubtitleSettings: [() => api.getSubtitleSettings(signal), "GET /api/subtitle-settings"],
+  updateSubtitleSettings: [
+    () => api.updateSubtitleSettings(ANY_BODY),
+    `PUT /api/subtitle-settings ${ANY_BODY_SENT}`,
+  ],
+  testSubtitleSettings: [
+    () => api.testSubtitleSettings(ANY_BODY),
+    `POST /api/subtitle-settings/test ${ANY_BODY_SENT}`,
+  ],
+  getSubtitles: [() => api.getSubtitles(signal), "GET /api/subtitles"],
 
   getReconcileSettings: [() => api.getReconcileSettings(signal), "GET /api/reconcile-settings"],
   updateReconcileSettings: [

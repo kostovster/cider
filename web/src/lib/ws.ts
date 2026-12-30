@@ -8,6 +8,7 @@ import type {
   MissingSearchProgress,
   QueueItemView,
   ScanStatusView,
+  SubtitlesView,
 } from "@/lib/api";
 import { LIBRARY_MEDIA, libraryMediaOf } from "@/lib/libraryMedia";
 import { forgetInLookups, REMOVED_KIND } from "@/lib/lookups";
@@ -18,6 +19,7 @@ const EVENT_QUEUE_UPDATE = "queue.update";
 const EVENT_LIBRARY_UPDATE = "library.update";
 const ACTION_REMOVED = "removed";
 const EVENT_SCAN_PROGRESS = "scan.progress";
+const EVENT_SUBTITLES_PROGRESS = "subtitles.progress";
 const EVENT_MISSING_SEARCH_PROGRESS = "missing_search.progress";
 const RECONNECT_BASE_MS = 1000;
 const RECONNECT_MAX_MS = 30000;
@@ -53,6 +55,7 @@ type ServerEvent =
   | { kind: "queue"; items: QueueItemView[] }
   | { kind: "library"; change: LibraryChange }
   | { kind: "scan"; progress: ScanProgress }
+  | { kind: "subtitles"; view: SubtitlesView }
   | { kind: "missingSearch"; progress: MissingSearchProgress };
 
 const COUNT = z.number().int().nonnegative();
@@ -106,6 +109,13 @@ function parseServerEvent(raw: unknown): ServerEvent | null {
     event.payload !== null
   ) {
     return { kind: "scan", progress: event.payload as ScanProgress };
+  }
+  if (
+    event.type === EVENT_SUBTITLES_PROGRESS &&
+    typeof event.payload === "object" &&
+    event.payload !== null
+  ) {
+    return { kind: "subtitles", view: event.payload as SubtitlesView };
   }
   /* eslint-enable @typescript-eslint/consistent-type-assertions */
   if (event.type === EVENT_MISSING_SEARCH_PROGRESS) {
@@ -208,6 +218,7 @@ function catchUp(queryClient: QueryClient): void {
   // invalidateQueries never rejects: a failed read lands in its query's error state.
   void invalidateLibrary(queryClient, ...LIBRARY_MEDIA);
   void queryClient.invalidateQueries({ queryKey: queryKeys.scanStatus() });
+  void queryClient.invalidateQueries({ queryKey: queryKeys.subtitles() });
   // The server tells a new socket of a search of everything missing that still runs, and
   // nothing of one that has ended.
   const search = queryClient.getQueryData<MissingSearchProgress>(queryKeys.missingSearch());
@@ -271,6 +282,8 @@ export function useQueueSocket(enabled = true): QueueItemView[] | null {
           applyLibraryChange(queryClient, parsed.change);
         } else if (parsed.kind === "scan") {
           applyScanProgress(queryClient, parsed.progress);
+        } else if (parsed.kind === "subtitles") {
+          queryClient.setQueryData(queryKeys.subtitles(), parsed.view);
         } else {
           applyMissingSearchProgress(queryClient, parsed.progress);
         }

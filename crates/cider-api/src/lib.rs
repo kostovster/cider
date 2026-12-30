@@ -41,6 +41,7 @@ pub mod search_routes;
 pub mod series_routes;
 pub mod spa;
 pub mod state;
+mod subtitles_live;
 #[cfg(feature = "test-util")]
 pub mod test_util;
 pub mod time;
@@ -77,6 +78,9 @@ pub use config_routes::reconcile_settings::{
 };
 pub use config_routes::security_status::{PepperStatusView, SecurityStatusView};
 pub use config_routes::setup_status::SetupStatusView;
+pub use config_routes::subtitle_settings::{
+    SubtitleSample, SubtitleSettingsView, SubtitleTestResult, UpdateSubtitleSettingsRequest,
+};
 pub use config_routes::webhooks_settings::{UpdateWebhooksSettingsRequest, WebhooksSettingsView};
 pub use credential_probe::{CredentialProbe, NoopProbe, ProbeError};
 pub use hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};
@@ -97,6 +101,10 @@ pub use series_routes::{
 };
 pub use spa::spa_embedded;
 pub use state::{ApiKeyVerifier, ApiState, SecurityStatus};
+pub use subtitles_live::{
+    SubtitleLanguageCountView, SubtitleLanguageView, SubtitleModelsView, SubtitleStageView,
+    SubtitlesLive, SubtitlesNow, SubtitlesView,
+};
 pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{EventHub, ScanProgressPayload, ServerEvent};

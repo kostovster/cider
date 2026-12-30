@@ -14,6 +14,7 @@ import { LIBRARY_MEDIA } from "@/lib/libraryMedia";
 import { queryKeys } from "@/lib/queryKeys";
 import { invalidateLibrary, useQueueSocket } from "@/lib/ws";
 import { DUNE } from "@/test/add-title";
+import { makeSubtitles, makeSubtitlesWorking } from "@/test/fixtures";
 
 interface StubSocket {
   close: ReturnType<typeof vi.fn>;
@@ -455,6 +456,18 @@ describe("useQueueSocket", () => {
     expect(result.current).toBeNull();
     expect(invalidate).not.toHaveBeenCalled();
   });
+
+  it("shows a subtitles.progress frame as the counts just read, lists untouched", () => {
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    queryClient.setQueryData(queryKeys.subtitles(), makeSubtitles());
+    renderSocket();
+
+    deliver({ type: "subtitles.progress", payload: makeSubtitlesWorking() });
+
+    expect(queryClient.getQueryData(queryKeys.subtitles())).toEqual(makeSubtitlesWorking());
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it("writes a missing_search.progress frame to the run's query data, lists untouched", () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     renderSocket();
@@ -514,7 +527,7 @@ describe("useQueueSocket", () => {
       });
     };
 
-    it("has what the page shows of the library and the scan read again, once, where a first one reads nothing", async () => {
+    it("has what the page shows of the library, the scan and the subtitles read again, once, where a first one reads nothing", async () => {
       const shown = {
         artists: queryKeys.artists(),
         home: queryKeys.home(),
@@ -522,6 +535,7 @@ describe("useQueueSocket", () => {
         releases: queryKeys.releasePicker.movie(4),
         scan: queryKeys.scanStatus(),
         series: queryKeys.seriesList(),
+        subtitles: queryKeys.subtitles(),
       };
       const reads: string[] = [];
       renderHook(
@@ -556,6 +570,7 @@ describe("useQueueSocket", () => {
         "movies",
         "scan",
         "series",
+        "subtitles",
       ]);
     });
 
@@ -630,6 +645,8 @@ describe("invalidateLibrary", () => {
     "scan-status",
     "security-status",
     "setup-status",
+    "subtitle-settings",
+    "subtitles", // the loop's own frame moves it
     "user-keys",
     "users",
     "version",

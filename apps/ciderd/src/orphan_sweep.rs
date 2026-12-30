@@ -1,13 +1,11 @@
-//! Startup and periodic sweep of orphaned import `.tmp` files.
-//!
-//! An interrupted or SIGKILLed import can strand a staged `.tmp.<pid>.<rand>`
-//! file under a library root.
+//! Startup and periodic sweep of orphaned import `.tmp` files and of the
+//! subtitles cider made whose video is gone.
 //!
 //! A root that cannot be read (an unmounted separate-filesystem root is a real
 //! state here) is logged and skipped, never treated as "everything under it is an
 //! orphan" and never allowed to abort startup.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cider_import::cleanup_orphan_tmps;
@@ -20,14 +18,16 @@ pub struct OrphanSweepSummary {
     pub removed: usize,
     /// Total bytes reclaimed.
     pub bytes_reclaimed: u64,
+    /// Subtitles cider made removed across all roots, their video gone.
+    pub subtitles_removed: usize,
     /// Roots read and swept.
     pub roots_swept: usize,
     /// Roots skipped because they could not be read (unmounted / permission).
     pub roots_skipped: usize,
 }
 
-/// Sweep every configured root folder once, removing orphaned `.tmp` files older
-/// than `older_than`.
+/// Sweep every configured root folder once, removing orphaned `.tmp` files and
+/// cider's own subtitles without a video, each older than `older_than`.
 ///
 /// Never fails: an unreadable root is warned and skipped (fail closed — a missing
 /// mount must not be mistaken for "everything here is an orphan"), and a
@@ -41,19 +41,22 @@ pub async fn sweep_all_roots(storage: &Storage, older_than: Duration) -> OrphanS
             return OrphanSweepSummary::default();
         }
     };
+    let paths: Vec<PathBuf> = roots.iter().map(|root| PathBuf::from(&root.path)).collect();
     let mut summary = OrphanSweepSummary::default();
     for root in &roots {
-        match cleanup_orphan_tmps(Path::new(&root.path), older_than).await {
+        match cleanup_orphan_tmps(Path::new(&root.path), paths.clone(), older_than).await {
             Ok(report) => {
                 summary.removed += report.removed;
                 summary.bytes_reclaimed += report.bytes_reclaimed;
+                summary.subtitles_removed += report.subtitles_removed;
                 summary.roots_swept += 1;
-                if report.removed > 0 {
+                if 0 < report.removed || 0 < report.subtitles_removed {
                     tracing::info!(
                         root = %root.path,
                         removed = report.removed,
                         bytes = report.bytes_reclaimed,
-                        "orphan sweep: reclaimed orphaned .tmp files",
+                        subtitles_removed = report.subtitles_removed,
+                        "orphan sweep: removed orphaned .tmp files and subtitles cider made of videos that are gone",
                     );
                 }
             }
@@ -89,6 +92,7 @@ pub async fn run(storage: Storage) {
             tracing::info!(
                 removed = summary.removed,
                 bytes = summary.bytes_reclaimed,
+                subtitles_removed = summary.subtitles_removed,
                 roots_swept = summary.roots_swept,
                 roots_skipped = summary.roots_skipped,
                 "periodic orphan sweep pass complete",

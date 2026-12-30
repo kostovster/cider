@@ -44,6 +44,7 @@ export const ATTENTION_ORDER = [
   "setup_gaps",
   "scan_waiting",
   "source_sitting_out",
+  "subtitles_not_answering",
   "review_pending",
   "grabs_stuck",
   "hardlinks_unavailable",
@@ -61,6 +62,7 @@ export const ATTENTION_ROUTES = {
   root_folders_unusable: settingsHref("library", "root-folders"),
   scan_waiting: SETTING_ROUTE,
   source_sitting_out: settingsHref("sources", "indexers"),
+  subtitles_not_answering: settingsHref("library", "subtitles"),
   review_pending: SCAN_REVIEW_PATH,
   grabs_stuck: downloadsPath({ part: "downloading" }),
   hardlinks_unavailable: settingsHref("library", "root-folders"),
@@ -247,6 +249,23 @@ function sourceSittingOut(sources: AttentionView["source_sitting_out"]): Attenti
   return sources.map(sourceRow);
 }
 
+function subtitlesNotAnswering(silent: AttentionView["subtitles_not_answering"]): AttentionItem[] {
+  return silent === null
+    ? []
+    : [
+        {
+          kind: "subtitles_not_answering",
+          key: "subtitles_not_answering",
+          to: ATTENTION_ROUTES.subtitles_not_answering,
+          title: "Subtitles",
+          status: NOT_ANSWERING,
+          detail: `since ${atTime({ at: silent.since })}`,
+          action: "Open",
+          summary: "subtitles",
+        },
+      ];
+}
+
 function reviewPending(review: AttentionView["review_pending"]): AttentionItem[] {
   if (!review) {
     return [];
@@ -378,6 +397,7 @@ const CONDITIONS: { readonly [K in AttentionKind]: Condition<AttentionView[K]> }
   setup_gaps: { place: "needs_you", rows: setupGaps },
   scan_waiting: { place: "needs_you", rows: scanWaiting },
   source_sitting_out: { place: "needs_you", rows: sourceSittingOut },
+  subtitles_not_answering: { place: "needs_you", rows: subtitlesNotAnswering },
   review_pending: { place: "needs_you", rows: reviewPending },
   grabs_stuck: { place: "needs_you", rows: grabsStuck },
   hardlinks_unavailable: { place: "needs_you", rows: hardlinksUnavailable },

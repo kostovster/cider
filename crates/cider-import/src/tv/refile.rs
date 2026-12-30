@@ -359,6 +359,7 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
             return 0;
         }
     };
+    drop_own_subtitles(plan).await;
     let pending = match fs::moves::stage_moves(plan.roots.clone(), staging.moves).await {
         Ok(pending) => pending,
         Err(err) => {
@@ -408,6 +409,21 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
     }
     delete_old_names(plan).await;
     plan.moves.len()
+}
+
+// The moved files can trade names, and a name one takes can have been another
+// video's before, so a subtitle cider made could end up beside a file it is not
+// of, and stay there after a stop once the first file has its new name. What
+// follows can still fail: cider makes a text again, a wrong one stays.
+async fn drop_own_subtitles(plan: &SeriesPlan) {
+    let names = plan
+        .moves
+        .iter()
+        .flat_map(|each| [each.source().to_path_buf(), each.destination.clone()])
+        .collect();
+    if let Err(err) = fs::own_subtitles::drop_own_subtitles(plan.roots.clone(), names).await {
+        tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file leaves a subtitle cider made under a name a file leaves or takes");
+    }
 }
 
 // Each file's recorded size against the file at `path`; a disagreement is a

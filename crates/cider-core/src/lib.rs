@@ -9,6 +9,7 @@ mod audio_codec;
 mod audio_format;
 mod availability;
 mod candidate_ref;
+mod cast;
 mod cleanup;
 mod disc_folder;
 mod download_client_kind;
@@ -43,6 +44,7 @@ mod similarity;
 mod soulseek_match;
 mod source;
 mod source_signals;
+mod subtitle;
 mod title_agreement;
 mod title_decoration;
 mod tracker_kind;
@@ -53,6 +55,7 @@ pub use audio_codec::AudioCodec;
 pub use audio_format::AudioFormat;
 pub use availability::{MovieRelease, ReleaseDate, ReleaseDates, SearchOpening};
 pub use candidate_ref::{CandidateRef, CandidateRefError, MusicRef};
+pub use cast::{CastMember, Sex};
 pub use cleanup::WatchQuorumRule;
 pub use disc_folder::{disc_folder_number, medium_folder_number, part_number};
 pub use download_client_kind::{DownloadClientAuthKind, DownloadClientKind, ReleaseUrlKind};
@@ -121,6 +124,9 @@ pub use similarity::{
 pub use soulseek_match::SoulseekMatch;
 pub use source::Source;
 pub use source_signals::SourceSignals;
+pub use subtitle::{
+    EnglishSource, Stamp, StampError, SubtitleLanguage, SubtitlesBeside, SubtitlesInFile,
+};
 pub use title_agreement::{
     FileTitle, QUALIFIER_DASHES, SlotTitle, album_titles_agree, cut_group_names_a_version_beyond,
     fold_to_base_letters, names_a_guest_beyond, names_a_version_beyond, normalise_for_match,

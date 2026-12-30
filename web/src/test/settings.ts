@@ -26,6 +26,7 @@ import {
   NO_INDEXER_USE,
   makeHomeView,
   makeJellyfinSettings,
+  makeSubtitleSettings,
 } from "@/test/fixtures";
 import { HOME_MOCKUP_ATTENTION } from "@/test/mockups/home";
 import { METADATA_PROFILES_MOCKUP, QUALITY_PROFILES_MOCKUP } from "@/test/quality-servers";
@@ -476,6 +477,7 @@ export function settingsHandlers(mockup: SettingsMockup): RequestHandler[] {
     http.get("/api/root-folders", json(mockup.roots)),
     http.get("/api/plex-settings", json(mockup.plex)),
     http.get("/api/jellyfin-settings", json(makeJellyfinSettings())),
+    http.get("/api/subtitle-settings", json(makeSubtitleSettings())),
     http.get("/api/metadata-settings", json(mockup.metadata)),
     http.get("/api/quality-profiles", json(mockup.qualityProfiles)),
     http.get("/api/metadata-profiles", json(mockup.metadataProfiles)),

@@ -72,6 +72,16 @@ export const queries = {
       queryKey: queryKeys.librarySettings(),
       queryFn: ({ signal }) => api.getLibrarySettings(signal),
     }),
+  subtitleSettings: () =>
+    queryOptions({
+      queryKey: queryKeys.subtitleSettings(),
+      queryFn: ({ signal }) => api.getSubtitleSettings(signal),
+    }),
+  subtitles: () =>
+    queryOptions({
+      queryKey: queryKeys.subtitles(),
+      queryFn: ({ signal }) => api.getSubtitles(signal),
+    }),
   plexSettings: () =>
     queryOptions({
       queryKey: queryKeys.plexSettings(),

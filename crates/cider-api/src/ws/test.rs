@@ -7,8 +7,13 @@ use super::{
 use cider_search::{QueueItemView, QueueStateView};
 
 use crate::client_queues::ClientQueue;
+use crate::library_media::LibraryMediaView;
 use crate::scan_live::NamingView;
 use crate::search_missing::SearchMissingSummary;
+use crate::subtitles_live::{
+    SubtitleLanguageCountView, SubtitleLanguageView, SubtitleModelsView, SubtitleStageView,
+    SubtitlesNow, SubtitlesView,
+};
 
 fn sample_item() -> QueueItemView {
     QueueItemView {
@@ -184,6 +189,74 @@ fn publish_scan_progress_does_not_touch_the_queue_cache() {
     let hub = EventHub::new();
     hub.publish_scan_progress(sample_progress());
     assert_eq!(None, hub.client_queues().items());
+}
+
+#[test]
+fn a_subtitles_frame_carries_what_the_route_serves_and_is_not_replayed() {
+    let hub = EventHub::new();
+    let mut frames = hub.subscribe();
+    hub.publish_subtitles(SubtitlesView {
+        tools_missing: false,
+        videos: 131,
+        looked: 40,
+        languages: vec![SubtitleLanguageCountView {
+            language: SubtitleLanguageView::Bg,
+            lacking: 38,
+            from_text: 30,
+            from_sound: 5,
+        }],
+        made: 2,
+        models: Some(SubtitleModelsView::NotAnswering {
+            since: 1_798_625_000,
+            reason: "The models did not answer in time.".to_owned(),
+        }),
+        now: Some(SubtitlesNow {
+            media_type: LibraryMediaView::Tv,
+            title: "Harbor Lights S01E03".to_owned(),
+            stage: SubtitleStageView::Translating {
+                language: SubtitleLanguageView::Bg,
+                done: 480,
+                total: 1085,
+            },
+        }),
+    });
+
+    let frame = frames.try_recv().expect("an open socket is sent the frame");
+    assert_eq!(
+        serde_json::json!({
+            "type": "subtitles.progress",
+            "payload": {
+                "tools_missing": false,
+                "videos": 131,
+                "looked": 40,
+                "languages": [
+                    { "language": "bg", "lacking": 38, "from_text": 30, "from_sound": 5 },
+                ],
+                "made": 2,
+                "models": {
+                    "state": "not_answering",
+                    "since": 1_798_625_000,
+                    "reason": "The models did not answer in time.",
+                },
+                "now": {
+                    "media_type": "tv",
+                    "title": "Harbor Lights S01E03",
+                    "stage": {
+                        "stage": "translating",
+                        "language": "bg",
+                        "done": 480,
+                        "total": 1085,
+                    },
+                },
+            },
+        }),
+        serde_json::to_value(&frame).expect("the frame serialises"),
+    );
+    assert_eq!(
+        Vec::<ServerEvent>::new(),
+        joining_frames(&hub),
+        "a joining socket reads the route",
+    );
 }
 
 #[test]

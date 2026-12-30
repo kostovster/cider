@@ -17,6 +17,7 @@ import { PlexCleanup } from "@/routes/admin/settings/sections/PlexCleanup";
 import { Quality } from "@/routes/admin/settings/sections/Quality";
 import { Sources } from "@/routes/admin/settings/sections/Sources";
 import { UsersAccess } from "@/routes/admin/settings/sections/UsersAccess";
+import { SubtitlesPage } from "@/routes/admin/settings/subtitles/SubtitlesCard";
 import { UserPage } from "@/routes/admin/settings/users/UserPage";
 
 // Settings paths, kept as deep links into the section and group that replaced them.
@@ -45,6 +46,7 @@ export function SettingsRoutes() {
         <Route path="library" element={<MediaStorage />} />
         <Route path="library/root-folders/:id" element={<RootFolderPage />} />
         <Route path="library/scan" element={<LibraryScanPage />} />
+        <Route path="library/subtitles" element={<SubtitlesPage />} />
         <Route path="library/cleanup" element={<CleanupPage />} />
         <Route path="library/browse-roots" element={<BrowseRootsPage />} />
         <Route path="plex" element={<PlexCleanup />} />

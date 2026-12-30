@@ -25,6 +25,7 @@ pub(crate) mod links;
 pub(crate) mod moves;
 pub(crate) mod names;
 pub(crate) mod orphans;
+pub(crate) mod own_subtitles;
 pub(crate) mod probe;
 pub(crate) mod prune;
 mod roots;

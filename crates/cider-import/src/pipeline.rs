@@ -530,7 +530,7 @@ impl<'a> ImportPipeline<'a> {
     }
 
     async fn land_file(&self, landing: &Landing<'_>) -> Result<Landed, ImportError> {
-        match landing.at.paths.stage_and_commit().await {
+        match landing::place(self.storage, MediaType::Movies, landing.at.paths).await {
             Ok(()) => self.record_landed(landing).await.map(Landed::Recorded),
             Err(FileOpError::DestinationExists { .. }) => match self.collision(landing.at).await? {
                 Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
@@ -734,6 +734,13 @@ impl<'a> ImportPipeline<'a> {
         landing: &Landing<'_>,
         size_bytes: u64,
     ) -> Result<RecordedMovieImport, ImportError> {
+        landing::drop_replaced_subtitles(
+            self.storage,
+            MediaType::Movies,
+            &landing.supersession.superseded,
+            landing.at.paths,
+        )
+        .await;
         let destination = landing.at.paths.destination;
         let settled = landing.supersession.settled(destination);
         let import = NewMovieImport {

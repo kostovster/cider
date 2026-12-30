@@ -23,6 +23,7 @@
 //! boots the binary against that same tempdir.
 
 use std::io::{self, Read as _};
+use std::iter;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -52,6 +53,7 @@ pub struct HarnessBuilder {
     tempdir: TempDir,
     db_path: PathBuf,
     extra_toml: String,
+    programs: Option<PathBuf>,
 }
 
 impl HarnessBuilder {
@@ -63,6 +65,7 @@ impl HarnessBuilder {
             tempdir,
             db_path,
             extra_toml: String::new(),
+            programs: None,
         })
     }
 
@@ -91,6 +94,14 @@ impl HarnessBuilder {
         self
     }
 
+    /// Let the binary look for the programs it runs in `folder` before the
+    /// folders of the test's own `PATH`.
+    #[must_use]
+    pub fn programs_in(mut self, folder: PathBuf) -> Self {
+        self.programs = Some(folder);
+        self
+    }
+
     /// Spawn the binary against the seeded tempdir and poll `/health`.
     ///
     /// # Errors
@@ -115,6 +126,15 @@ impl HarnessBuilder {
             // Ensure the OS reaps the child if the test panics between spawn and
             // shutdown.
             .kill_on_drop(true);
+
+        if let Some(folder) = self.programs {
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            let folders = iter::once(folder).chain(std::env::split_paths(&inherited));
+            cmd.env(
+                "PATH",
+                std::env::join_paths(folders).map_err(io::Error::other)?,
+            );
+        }
 
         let mut child = spawn_after_exec(&mut cmd)?;
         let deadline = Instant::now() + Duration::from_millis(READY_TIMEOUT_MS);

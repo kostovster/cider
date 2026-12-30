@@ -13,7 +13,7 @@ It finds them on torrent sites, Usenet and Soulseek, checks what arrives, and ke
 
 cider looks after large music libraries first, and movies and TV shows with the same care. Point it at the folders you already have and it works out what is in them. Tell it what is missing and it searches your sources, sends the download to your download program, checks the files that come back, and files them under the right name. Your household gets its own page to ask for a movie or a show.
 
-It is one program with one web address and one database, in a 60 MB Docker image.
+It is one program with one web address and one database, in an 80 MB Docker image.
 
 ## See it work
 
@@ -54,6 +54,13 @@ It is one program with one web address and one database, in a 60 MB Docker image
 - cider checks a release's name before taking it: trailers, films with another name, releases carrying another film's IMDb id, disc images and 3D copies are refused. Until a movie is out digitally or on disc, cinema recordings are passed over.
 - Seasons are searched as packs or as single episodes, whichever fits what you already have.
 - When a movie is not downloading, its page says why in plain words and when the next search runs.
+
+### Subtitles where there are none
+
+- cider can make the subtitles your movies and episodes lack, in English, Spanish, German and Bulgarian. It takes the English from the video, or from an English subtitle file beside it, and has it translated; if there is no text, it can go by the spoken words.
+- Two models do the work, one that translates and one that listens, on a server you name: your own at home, or a hosted one ([what you need](#subtitles)). It is off until you switch it on.
+- Subtitles you already have are never changed or written over. cider's own lie beside the video as `Movie (2020).cider.es.srt`, so you always see which are whose, and Plex shows them like any other. We have not tried them in Jellyfin.
+- They are good enough to follow a movie, not the work of a professional. Judged strictly, line by line and without knowing whose they were, about 12 lines in 100 of two episodes in Bulgarian had a mistake; of the official subtitles, 3 to 4 did.
 
 ### Made for a household
 
@@ -99,6 +106,7 @@ Sonarr, Radarr, Lidarr, Prowlarr and Seerr are five good programs that each do o
 - **The library scan deletes duplicates for good.** Where it finds two copies of the same track, movie or episode, it keeps the better one and deletes the other, with no trash folder. Make a backup or a snapshot before you add your folders.
 - It downloads and plays nothing itself: you need at least one of the download programs above, and Plex, Jellyfin or another player to enjoy the result.
 - **It replaces movies and episodes with better copies.** While "Allow upgrades" is on in a quality profile, cider searches once a day for a better copy of each movie and episode below the quality you set there, and deletes the file it replaces. Switch it off to keep your files as they are. An episode you hold as an AVI, WMV, TS, M2TS or MOV file is left alone, because cider cannot read how long it is, and so is a movie in such a file whose runtime cider does not know. For music there is no such search.
+- **It deletes the subtitles it made when their video goes,** without asking: when the movie or episode is deleted, replaced by a better copy or gone from the folder. A text timed for one file does not fit another, and cider makes it again. It knows its own by their name alone, such as `Movie (2020).cider.es.srt`: one you corrected by hand goes too, unless you rename it, for example to `Movie (2020).es.srt`. Any other subtitle file stays, and takes the new name when a better copy comes.
 - Music can be FLAC, ALAC, WAV, MP3, AAC, Ogg Vorbis or Opus. Album and track information comes from [MusicBrainz](https://musicbrainz.org). The first scan of a large library takes its time, since MusicBrainz answers one question a second.
 - Household requests are for movies and TV shows, not for music.
 
@@ -141,6 +149,32 @@ Open `http://<your server>:8080`, create your account with the token from the lo
 
 [`docker-compose.example.yml`](docker-compose.example.yml) explains every line, including what to set behind a reverse proxy. Without that setting, the login cookie is not marked https-only, and a few wrong passwords from one person can briefly lock everyone out.
 
+### Subtitles
+
+Only if you want cider to make them. You need a server that runs the models; cider brings everything else in its Docker image. Then switch on "Make subtitles" in Settings, Library, tick the languages, enter the address and the names of the models, and press Test: it shows one short sentence in each language you ticked. Then press Save. Test waits 25 seconds; if the server is still loading the model by then, press it again.
+
+**The server.** Any server that speaks OpenAI's interface can be entered: a list of its models (`/models`), an answer in a given form (`/chat/completions` with a JSON schema) and, for listening, lines with their times (`/audio/transcriptions`). Both models stand behind one address, which usually ends in `/v1`. This is the one we tested; others may work, but we have not tried them:
+
+| | Model | Program | On the graphics card |
+|---|---|---|---|
+| Translating model | TranslateGemma 27B, in a 4-bit form (a 15 GB file) | [llama.cpp](https://github.com/ggml-org/llama.cpp) | 16.5 GB |
+| Listening model | Whisper large-v3 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | about 4 GB |
+
+[llama-swap](https://github.com/mostlygeek/llama-swap) puts the two behind one address and loads the one that is asked for. In cider the fields then read, for example, `http://192.168.1.10:8086/v1`, `translategemma-27b` and `whisper-large-v3`: the names are the ones your server gives them. Without a listening model, cider skips the titles that have no English text.
+
+What to set on the server:
+
+- **Temperature 0.** cider sends none, since some hosted services refuse it.
+- **Four requests at once**, if it can. cider sends up to four, and with llama.cpp that was three times as fast as one after the other; a server that takes one answers them in turn.
+- **Enough room for the text.** A piece to translate is about 1,500 tokens long and its answer up to 3,400; the question what happens in a long stretch of a movie takes about 11,000 with its answer.
+- **For TranslateGemma, the plain Gemma chat template.** The one inside the model takes only one fixed form of request.
+
+**What it costs.** On the server above, an hour of film takes 10 to 25 minutes in the first language and 6 to 12 in each further one: the more is said, the longer. cider goes through the library by itself, one title at a time, the newest first, so a large library takes days. On the disk a subtitle is a small text file, well under 1 MB.
+
+**What is sent where.** For each title it translates, cider sends the whole dialogue to the address you enter, with the title, its short description and the names of its characters; for a title without English text it sends the sound first, one MP3 of at most 24 MB for anything up to three hours. With a server of your own nothing of it leaves your house; with a hosted one, that company gets it. The characters come from TMDB, which cider asks for each title, because a translation needs to know whether a man or a woman speaks.
+
+**What it cannot do.** It reads MKV, MP4, M4V and MOV files, translates from English only, and makes no other languages than these four. It sees a subtitle file of yours only when the name says the language, as in `Movie (2020).en.srt`; beside a plain `Movie (2020).srt` it makes its own. A subtitle track made of pictures, as on a Blu-ray, counts as a subtitle, but cider cannot translate from it.
+
 ### Back up and upgrade
 
 Stop cider and back up the whole data folder: beside the database it holds the keys that unlock your stored passwords. To upgrade, read [`CHANGELOG.md`](CHANGELOG.md) from your version up, then:
@@ -167,7 +201,7 @@ mkdir -p ./data
 ./target/release/ciderd --data-dir ./data
 ```
 
-It then listens on `http://127.0.0.1:8080`. `docker build -t cider .` builds the image with nothing but Docker installed. [`examples/`](examples) holds a config file, a systemd unit, and nginx and Cloudflare Tunnel configurations.
+It then listens on `http://127.0.0.1:8080`. `docker build -t cider .` builds the image with nothing but Docker installed. Only for subtitles, a cider without Docker needs `ffmpeg` and `ffprobe` on the machine, beside `ciderd` or on the PATH; the image brings its own, built from source. [`examples/`](examples) holds a config file, a systemd unit, and nginx and Cloudflare Tunnel configurations.
 
 How the code is organized, how to check a change and what a pull request needs: see [CONTRIBUTING.md](CONTRIBUTING.md). Report a security problem privately, as [SECURITY.md](SECURITY.md) says.
 
@@ -176,6 +210,8 @@ How the code is organized, how to check a change and what a pull request needs: 
 Copyright (C) 2026 Ivan Kostov
 
 cider is free software under the [GNU General Public License, version 3](LICENSE). It comes with no warranty.
+
+The Docker image also holds two programs of the [FFmpeg](https://ffmpeg.org) project, `ffmpeg` and `ffprobe`, under the GNU Lesser General Public License, version 2.1 or later. They contain [LAME](https://lame.sourceforge.io), under the GNU Library General Public License, version 2 or later, and [zlib](https://zlib.net), under the zlib license. Their license texts lie in the image under `/usr/share/licenses`, and their source code is attached to each [release](https://github.com/kostovster/cider/releases).
 
 Film and TV information comes from [TMDB](https://www.themoviedb.org), music information from [MusicBrainz](https://musicbrainz.org), covers from the [Cover Art Archive](https://coverartarchive.org), and artist pictures and biographies from Wikidata, Wikimedia Commons and Wikipedia. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
