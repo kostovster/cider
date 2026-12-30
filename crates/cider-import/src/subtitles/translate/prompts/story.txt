@@ -1,0 +1,7 @@
+{name}. {about}
+{cast}{so_far}
+The English subtitles, part {part} of {parts}; names in square brackets tell who speaks:
+
+{text}
+
+Answer as JSON. story: what has happened from the beginning to the end of this part, in at most five sentences. pairs: the characters who talk to each other in this part, the most important first, at most 20 pairs, and whether they would use the familiar form of address (family, friends, lovers, criminals among themselves, a master to his people) or the polite one (servants to their masters, soldiers to officers, strangers, officials), as in French tu and vous.

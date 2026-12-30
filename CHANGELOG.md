@@ -13,6 +13,42 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.77.0
+
+This version runs migration 0143: take the snapshot above first. It adds two tables, one for the settings of the subtitles and an empty one for the work on them, and changes no data. Nothing else to do: the new switch is off.
+
+**If you run cider without Docker** and want subtitles, install `ffmpeg` and `ffprobe`, beside `ciderd` or on the PATH. The Docker image brings its own two, and is <measure: image size after, MB> MB now instead of <measure: image size of v0.76.0, MB> MB.
+
+**To go back to v0.76.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced, moved or deleted a file since, keep your database instead and take the migration out of it:
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-rollback'"
+sqlite3 -bail ./data/cider.db "BEGIN; DROP TABLE subtitle_work; DROP TABLE subtitle_settings; DELETE FROM _sqlx_migrations WHERE version = 143; COMMIT;"
+```
+
+The subtitles cider made stay in your folders either way, and v0.76.0 does not know them as its own: it passes them on to a better copy of the movie, where the times no longer fit, and leaves them behind when you delete the movie. So remove them all before you start it. Without `-delete` at the end the command only lists them:
+
+```bash
+find /path/to/media -type f -regextype posix-extended -regex '.*\.cider\.(en|es|de|bg)\.srt' -delete
+```
+
+Then start the v0.76.0 image.
+
+- **New: cider makes the subtitles your movies and episodes lack,** in English, Spanish, German and Bulgarian: "Make subtitles" in Settings, Library. It takes the English from the video and has a model translate it. It is off until you turn it on, and then needs a server that runs the models; the [README](README.md#subtitles) says which one we tested, what to set on it and what to expect of the result.
+  - You tick the languages and enter the address, the key if the server asks for one, and the names of the models. Test shows one sentence in each language. For a server at home, cider asks once to allow your home network.
+  - cider goes through your library by itself, one title at a time, the newest first, and a new download is next in line. A title that has a language already, in the file or in a subtitle file beside it, gets nothing in it; subtitles that hold only the foreign parts of a movie do not count.
+  - The English comes from the first of these a title has: a text track, somebody's English subtitle file beside the video, captions in the picture, the spoken words. The last needs a listening model; without one, cider skips such titles. English itself is written only when you tick it and the title has none.
+  - Each subtitle is a new file beside the video, `Movie (2020).cider.es.srt`. The word `cider` in the name marks it as cider's; no other file is ever written over or changed. Plex and Jellyfin are asked to look once per title.
+  - cider deletes its own subtitles without asking when their video goes: deleted, replaced by a better copy, or gone from the folder. When cider renames a video, they go along. Turned off, or with a language no longer ticked, cider makes nothing more, and what is made stays.
+  - On the server we tested, an hour of film takes <measure: minutes, first language> for the first language and <measure: minutes, each further language> for each further one. The card in Settings shows how many titles lack each language, what is being made and how much is left.
+  - The whole dialogue of each title goes to the address you enter; for a title without English text its sound goes there too, one MP3 of at most 24 MB for anything up to three hours. cider also asks TMDB once per title for its characters.
+  - It reads MKV and MP4 files. Others count as lacking and get nothing.
+  - While the server does not answer, everything waits and goes on by itself; after five minutes Home says so. A title that cannot be done is tried again after an hour, then ever more rarely, and holds no other up.
+- **The Docker image holds `ffmpeg` and `ffprobe`,** built from source with only what subtitles need and without any network access of their own. Their source code and that of the two libraries in them, zlib and LAME, is attached to the release, and the license texts lie in the image.
+- **If you use scripts:** `GET` and `PUT /api/subtitle-settings` read and set the switch, the languages, the address, the key and the models; the key is never answered, only whether there is one. `POST /api/subtitle-settings/test` tries settings without storing them, and `GET /api/subtitles` says how many titles lack each language, what is being made now and whether the models answer. The same comes as a new frame `subtitles.progress` on `/ws`. `GET /api/home` carries `subtitles_not_answering`, `null` or since when.
+- **If a program reads cider's log:** it names each subtitle made and each one removed with its video, a title without any English, and when the models stop answering and when they are back.
+
 ## v0.76.0
 
 This version runs migrations 0140, 0141 and 0142: take the snapshot above first. They add three columns for the names in your songs, four to the albums for their genres, and a column and an empty table for what cider writes into Plex. They change no data. Nothing else to do: both new switches are off.
