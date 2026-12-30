@@ -77,17 +77,21 @@ RUN while read -r name version _; do \
         && tar -xf "/archives/$name-$version".tar.* -C "/src/$name" --strip-components=1 \
         || exit 1; \
     done < /archives/media-tools-sources.txt
+# The programs read files from strangers, so all three are built hardened (ffmpeg by its
+# --toolchain). _FORTIFY_SOURCE needs optimised code, and LAME by itself builds without.
+ENV LIBRARY_CFLAGS="-O3 -fstack-protector-strong -D_FORTIFY_SOURCE=2"
 RUN cd /src/zlib \
-    && ./configure --static --prefix=/deps \
+    && CFLAGS="$LIBRARY_CFLAGS" ./configure --static --prefix=/deps \
     && make -j"$(nproc)" install
 RUN cd /src/lame \
-    && ./configure --disable-shared --disable-frontend --prefix=/deps \
+    && CFLAGS="$LIBRARY_CFLAGS" ./configure --disable-shared --disable-frontend --prefix=/deps \
     && make -j"$(nproc)" install
 # Only what reads the tracks, the text, the captions and the sound of a video, and
 # no network protocol. Without --enable-gpl and --enable-nonfree the programs stay
 # LGPL-2.1-or-later.
 RUN cd /src/ffmpeg \
-    && ./configure --disable-everything --disable-autodetect --disable-network \
+    && ./configure --toolchain=hardened \
+        --disable-everything --disable-autodetect --disable-network \
         --disable-doc --disable-debug --disable-ffplay --enable-static --disable-shared \
         --extra-cflags=-I/deps/include --extra-ldflags=-L/deps/lib \
         --enable-zlib --enable-libmp3lame \
