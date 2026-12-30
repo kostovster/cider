@@ -282,7 +282,7 @@ fn plain_rows() -> serde_json::Value {
 
 async fn rows_of(video: &Path) -> serde_json::Value {
     match subtitles::english(&tools().await, video, false).await {
-        Ok(English::Rows(rows)) => serde_json::to_value(rows).expect("rows write"),
+        Ok(English::Text { rows, .. }) => serde_json::to_value(rows).expect("rows write"),
         other => panic!("expected the rows of {}: {other:?}", video.display()),
     }
 }

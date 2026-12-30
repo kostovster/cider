@@ -14,9 +14,35 @@ use crate::fs::FileOpError;
 /// The English of a video.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum English {
-    Rows(Rows),
+    Text {
+        rows: Rows,
+        source: TextSource,
+    },
     /// An MP3 of its sound, still to be heard.
     Sound(Bytes),
+}
+
+/// Where the text of a video's English was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextSource {
+    /// A track of the video.
+    Track,
+    /// A file beside the video.
+    File,
+    /// The captions in its picture.
+    Captions,
+}
+
+impl TextSource {
+    /// One word for it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Track => "track",
+            Self::File => "file",
+            Self::Captions => "captions",
+        }
+    }
 }
 
 /// Why a video gives no English.
@@ -57,7 +83,12 @@ pub async fn english(
     let mut missed = NoEnglish::None;
     for text in texts {
         match text.rows(tools, video, tracks.length()).await {
-            Ok(rows) => return Ok(English::Rows(rows)),
+            Ok(rows) => {
+                return Ok(English::Text {
+                    rows,
+                    source: text.source(),
+                });
+            }
             // A picture without captions is no source at all.
             Err(NoEnglish::None) => {}
             Err(why) => missed = why,
@@ -98,6 +129,14 @@ enum Text {
 }
 
 impl Text {
+    const fn source(&self) -> TextSource {
+        match self {
+            Self::Track(_) => TextSource::Track,
+            Self::File(_) => TextSource::File,
+            Self::Captions => TextSource::Captions,
+        }
+    }
+
     async fn rows(
         &self,
         tools: &MediaTools,
