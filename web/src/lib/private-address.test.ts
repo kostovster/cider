@@ -20,6 +20,7 @@ function reachOf(url: string | null): string | null {
     downloadClients: [],
     plexUrl: url,
     jellyfinUrl: null,
+    modelsUrl: null,
     webhooks: [],
   });
   return connection?.reach ?? null;
@@ -130,6 +131,7 @@ describe("localNetworkConnections", () => {
         ],
         plexUrl: "http://127.0.0.1:32400",
         jellyfinUrl: "https://jellyfin.example.com",
+        modelsUrl: "http://192.168.1.10:8086/v1",
         webhooks: [{ name: "enhance-album", url: "http://10.0.4.80:7982/hook" }],
       }),
     ).toEqual([
@@ -161,6 +163,7 @@ describe("localNetworkConnections", () => {
         reach: "machine",
       },
       { kind: "plex", address: "127.0.0.1:32400", reach: "machine" },
+      { kind: "models", address: "192.168.1.10:8086", reach: "network" },
       { kind: "webhook", name: "enhance-album", address: "10.0.4.80:7982", reach: "network" },
     ]);
   });
@@ -172,6 +175,7 @@ describe("localNetworkConnections", () => {
         downloadClients: [],
         plexUrl: null,
         jellyfinUrl: "http://nas.local:8096/jellyfin",
+        modelsUrl: null,
         webhooks: [],
       }),
     ).toEqual([{ kind: "jellyfin", address: "nas.local:8096", reach: "network" }]);
@@ -191,6 +195,7 @@ describe("localNetworkConnections", () => {
         downloadClients: [],
         plexUrl: null,
         jellyfinUrl: null,
+        modelsUrl: "https://models.example.com/v1",
         webhooks: [{ name: "notify", url: "https://hooks.example.com/cider" }],
       }),
     ).toEqual([]);
