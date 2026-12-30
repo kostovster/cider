@@ -195,6 +195,66 @@ fn a_short_heard_row_keeps_its_start() {
 }
 
 #[test]
+fn a_short_heard_row_borrows_time_from_the_next() {
+    // Each row says a word, so it needs one second and never starts sooner.
+    for (heard, spaced, what) in [
+        (
+            &[(1_000, 1_300), (1_300, 4_000)][..],
+            &[(1_000, 1_300), (3_000, 4_000)][..],
+            "a row that starts late enough by itself stays",
+        ),
+        (
+            &[(1_000, 1_300), (1_300, 2_200)],
+            &[(1_000, 1_300), (2_080, 2_280)],
+            "the next one starts when a second and two frames are over",
+        ),
+        (
+            &[(1_000, 1_300), (1_300, 1_500)],
+            &[(1_000, 1_300), (2_000, 2_200)],
+            "it keeps a second until 1.5 seconds after its own end",
+        ),
+        (
+            &[(1_000, 1_300), (1_300, 1_600), (2_600, 3_600)],
+            &[(1_000, 1_300), (1_520, 1_720), (2_600, 3_600)],
+            "it keeps a second until just before the one after it",
+        ),
+        (
+            &[(1_000, 1_300), (1_300, 1_600), (1_900, 2_800)],
+            &[(1_000, 1_300), (1_300, 1_600), (2_380, 2_800)],
+            "no row starts sooner than it did, and the one after gives way to it in its turn",
+        ),
+    ] {
+        assert_eq!(times(spaced), times_of(heard, Origin::Heard), "{what}");
+        assert_eq!(times(heard), times_of(heard, Origin::Written), "as written");
+    }
+}
+
+#[test]
+fn a_heard_sound_stays_where_it_is_when_a_row_gives_way() {
+    let rows = Rows::try_new(
+        vec![
+            cue(1_000, 1_300, &["Yes."]),
+            cue(1_300, 2_200, &["No."]),
+            cue(1_500, 2_500, &["[thunder]"]),
+        ],
+        Origin::Heard,
+    )
+    .expect("something is said");
+    assert_eq!(
+        vec![
+            (At(1_000), "Yes.".to_owned()),
+            (At(1_500), "[thunder]".to_owned()),
+            (At(2_080), "No.".to_owned()),
+        ],
+        rows.all()
+            .iter()
+            .map(|row| (row.start(), row.written()))
+            .collect::<Vec<_>>(),
+        "the rows are in the order of time again",
+    );
+}
+
+#[test]
 fn a_time_is_a_duration_in_whole_milliseconds() {
     assert_eq!(Duration::from_millis(1_234), Duration::from(At(1_234)));
     assert_eq!(
@@ -324,6 +384,25 @@ fn times_of_only_row(text: &str, start: u32, origin: Origin) -> (At, At) {
         [row] => (row.start(), row.end()),
         others => panic!("one cue makes one row: {others:?}"),
     }
+}
+
+fn times_of(cues: &[(u32, u32)], origin: Origin) -> Vec<(At, At)> {
+    let cues = cues
+        .iter()
+        .map(|(start, end)| cue(*start, *end, &["Yes."]))
+        .collect();
+    Rows::try_new(cues, origin)
+        .expect("something is said")
+        .all()
+        .iter()
+        .map(|row| (row.start(), row.end()))
+        .collect()
+}
+
+fn times(rows: &[(u32, u32)]) -> Vec<(At, At)> {
+    rows.iter()
+        .map(|(start, end)| (At(*start), At(*end)))
+        .collect()
 }
 
 fn to_strs(texts: &[String]) -> Vec<&str> {
