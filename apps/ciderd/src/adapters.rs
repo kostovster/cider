@@ -1,17 +1,22 @@
-//! The clients cider reaches its metadata providers, media servers and webhook
-//! subscribers through, each built from its config.
+//! The clients cider reaches its metadata providers, media servers, webhook
+//! subscribers and subtitle models through, each built from its config.
 
 use std::sync::Arc;
 
 use cider_common::base_url::BaseUrl;
-use cider_common::settings_validation::{EgressPolicy, JELLYFIN_URL_LABEL, PLEX_URL_LABEL};
+use cider_common::config::SecretString;
+use cider_common::settings_validation::{
+    EgressPolicy, JELLYFIN_URL_LABEL, MODELS_URL_LABEL, PLEX_URL_LABEL,
+};
 use cider_events::{BusConfig, EventBus};
+use cider_http::egress::EgressGuard;
 use cider_mediaserver::{JellyfinClient, JellyfinConfig, PlexClient, PlexConfig, PlexSections};
 use cider_metadata::musicbrainz::{MusicBrainzConfig, MusicBrainzProvider};
 use cider_metadata::tmdb::{TmdbConfig, TmdbProvider};
 use cider_metadata::wikimedia::{WikimediaClient, WikimediaConfig};
 use cider_metadata::{MusicMetadataProviderCore, SeriesMetadataProviderCore};
-use cider_storage::Storage;
+use cider_models::{ModelError, ModelsClient, ModelsConfig};
+use cider_storage::{Storage, WorkOrder};
 
 use crate::config::{JellyfinBlock, MusicBrainzBlock, PlexBlock, TmdbBlock};
 
@@ -196,6 +201,27 @@ pub fn build_jellyfin(
     JellyfinClient::create(jellyfin_config, limiter, cider_http::retry::DEFAULT_POLICY)
         .map(Some)
         .map_err(|err| format!("build jellyfin client: {err}"))
+}
+
+/// Build the client of the models `order` names. Every request it makes is
+/// judged by `egress`, a live handle.
+///
+/// # Errors
+/// [`ModelError::Build`] when the address is malformed, the key cannot go in a
+/// request header or the client fails to build.
+pub fn build_models(order: &WorkOrder, egress: EgressPolicy) -> Result<ModelsClient, ModelError> {
+    BaseUrl::parse(&order.url)
+        .map_err(|source| ModelError::Build {
+            source: Box::new(source),
+        })
+        .and_then(|url| {
+            ModelsClient::create(ModelsConfig {
+                url,
+                api_key: order.api_key.clone().map(SecretString::new),
+                translating_model: order.translating_model.clone(),
+                egress: EgressGuard::for_policy(egress, MODELS_URL_LABEL),
+            })
+        })
 }
 
 // The only legitimate `http` use is a local mirror or the test wiremock server on `127.0.0.1` / `localhost`.
