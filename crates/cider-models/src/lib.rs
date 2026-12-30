@@ -8,19 +8,19 @@ use std::time::Duration;
 use async_trait::async_trait;
 use cider_http::egress::EgressRefused;
 use cider_http::error::HttpError;
-use serde_json::Value;
 use thiserror::Error;
 
 mod client;
+mod form;
 
 pub use client::{ModelsClient, ModelsConfig};
+pub use form::AnswerForm;
 
 /// One request to the translating model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
     pub prompt: String,
-    /// The JSON schema the answer follows.
-    pub schema: Value,
+    pub form: AnswerForm,
     /// The longest answer to wait for, in the model's tokens.
     pub answer_tokens: u32,
 }
@@ -28,7 +28,7 @@ pub struct Question {
 /// A model that answers questions in writing.
 #[async_trait]
 pub trait Translator: Send + Sync {
-    /// The model's answer, a text in the form `question.schema` names.
+    /// The model's answer, a JSON text in the question's form.
     async fn answer(&self, question: &Question) -> Result<String, ModelError>;
 }
 

@@ -13,11 +13,10 @@ use cider_http::error::{self, HttpError};
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, RequestBuilder, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
-use crate::{ModelError, Question, Spoken, Translator};
+use crate::{AnswerForm, ModelError, Question, Spoken, Translator};
 
 // The first answer may wait for the server to load its model, behind another program's work.
 const ANSWER_LIMIT: Duration = Duration::from_mins(15);
@@ -131,16 +130,26 @@ impl ModelsClient {
             .and_then(|body| decode(&body))
     }
 
-    fn completion_request(&self, question: &Question) -> Value {
-        json!({
-            "model": self.translating_model,
-            "messages": [{"role": ROLE_USER, "content": question.prompt}],
-            "max_tokens": question.answer_tokens,
-            "response_format": {
-                "type": ANSWER_FORMAT,
-                "json_schema": {"name": ANSWER_NAME, "strict": true, "schema": question.schema},
+    fn completion_request<'question>(
+        &'question self,
+        question: &'question Question,
+    ) -> CompletionRequest<'question> {
+        CompletionRequest {
+            model: &self.translating_model,
+            messages: [UserMessage {
+                role: ROLE_USER,
+                content: &question.prompt,
+            }],
+            max_tokens: question.answer_tokens,
+            response_format: ResponseFormat {
+                kind: ANSWER_FORMAT,
+                json_schema: NamedSchema {
+                    name: ANSWER_NAME,
+                    strict: true,
+                    schema: &question.form,
+                },
             },
-        })
+        }
     }
 }
 
@@ -156,6 +165,34 @@ impl Translator for ModelsClient {
             .await
             .and_then(Completion::text)
     }
+}
+
+#[derive(Serialize)]
+struct CompletionRequest<'question> {
+    model: &'question str,
+    messages: [UserMessage<'question>; 1],
+    max_tokens: u32,
+    response_format: ResponseFormat<'question>,
+}
+
+#[derive(Serialize)]
+struct UserMessage<'question> {
+    role: &'static str,
+    content: &'question str,
+}
+
+#[derive(Serialize)]
+struct ResponseFormat<'question> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    json_schema: NamedSchema<'question>,
+}
+
+#[derive(Serialize)]
+struct NamedSchema<'question> {
+    name: &'static str,
+    strict: bool,
+    schema: &'question AnswerForm,
 }
 
 #[derive(Deserialize)]

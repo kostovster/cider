@@ -1,6 +1,5 @@
 use cider_core::SubtitleLanguage;
 use cider_models::{ModelError, Question};
-use serde_json::Value;
 
 use crate::subtitles::translate::TranslateError;
 use crate::subtitles::translate::scripted::{self, Scripted};
@@ -26,7 +25,7 @@ const STORY_PROMPT: &str = "\
     address (family, friends, lovers, criminals among themselves, a master to his people) or \
     the polite one (servants to their masters, soldiers to officers, strangers, officials), \
     as in French tu and vous.";
-const STORY_SCHEMA: &str = r#"{"type":"object","required":["story","pairs"],"properties":{"story":{"type":"string"},"pairs":{"type":"array","maxItems":20,"items":{"type":"object","required":["one","to","form"],"properties":{"one":{"enum":["Mara","Tom","Captain Vale","The Voice"]},"to":{"enum":["Mara","Tom","Captain Vale","The Voice"]},"form":{"enum":["familiar","polite"]}},"additionalProperties":false}}},"additionalProperties":false}"#;
+const STORY_SCHEMA: &str = r#"{"type":"object","properties":{"story":{"type":"string"},"pairs":{"type":"array","maxItems":20,"items":{"type":"object","properties":{"one":{"enum":["Mara","Tom","Captain Vale","The Voice"]},"to":{"enum":["Mara","Tom","Captain Vale","The Voice"]},"form":{"enum":["familiar","polite"]}},"required":["one","to","form"],"additionalProperties":false}}},"required":["story","pairs"],"additionalProperties":false}"#;
 const SPEAKERS_PROMPT: &str = "\
     The text is the dialogue of Harbor Lights (2020), one subtitle a row. A lamp is lost.\n\
     The characters: Mara (woman), Tom (man), Captain Vale (man), The Voice (?).\n\
@@ -39,7 +38,7 @@ const SPEAKERS_PROMPT: &str = "\
     \n\
     1|[Mara] Where is / the lamp?\n\
     2|- On the pier. / - [sighs] Thanks.";
-const SPEAKERS_SCHEMA: &str = r#"{"type":"object","required":["1","2"],"properties":{"1":{"type":"string","maxLength":90},"2":{"type":"string","maxLength":90}},"additionalProperties":false}"#;
+const SPEAKERS_SCHEMA: &str = r#"{"type":"object","properties":{"1":{"type":"string","maxLength":90},"2":{"type":"string","maxLength":90}},"required":["1","2"],"additionalProperties":false}"#;
 const TRANSLATE_PROMPT: &str = "\
     You are a professional English (en) to Bulgarian (bg-BG) translator. Your goal is to \
     accurately convey the meaning and nuances of the original English text while adhering to \
@@ -54,7 +53,7 @@ const TRANSLATE_PROMPT: &str = "\
     1|[a woman speaks to a man, informal, with ти] Where is the lamp?\n\
     2a|[a man speaks to a woman, informal, with ти] On the pier.\n\
     2b|[a woman speaks to several people] Thanks.";
-const TRANSLATE_SCHEMA: &str = r#"{"type":"object","required":["1","2a","2b"],"properties":{"1":{"type":"string"},"2a":{"type":"string"},"2b":{"type":"string"}},"additionalProperties":false}"#;
+const TRANSLATE_SCHEMA: &str = r#"{"type":"object","properties":{"1":{"type":"string"},"2a":{"type":"string"},"2b":{"type":"string"}},"required":["1","2a","2b"],"additionalProperties":false}"#;
 const SHORTEN_PROMPT: &str = "\
     You are a professional English (en) to Bulgarian (bg-BG) translator. Your goal is to \
     accurately convey the meaning and nuances of the original English text while adhering to \
@@ -65,7 +64,7 @@ const SHORTEN_PROMPT: &str = "\
     \n\
     1 | 64 | Where is the lamp? | Къде ли може да е нашата стара лампа, която винаги \
     стоеше на прозореца горе?";
-const SHORTEN_SCHEMA: &str = r#"{"type":"object","required":["1"],"properties":{"1":{"type":"string"}},"additionalProperties":false}"#;
+const SHORTEN_SCHEMA: &str = r#"{"type":"object","properties":{"1":{"type":"string"}},"required":["1"],"additionalProperties":false}"#;
 
 #[tokio::test]
 async fn the_requests_are_the_proven_ones() {
@@ -103,10 +102,13 @@ async fn the_requests_are_the_proven_ones() {
     scripted::read_whole(&model, &mut script, 4).await;
     let (draft, doubts) = scripted::translated(&model, &script, SubtitleLanguage::Bulgarian).await;
 
-    let asked: Vec<(String, Value, u32)> = model
+    let asked: Vec<(String, String, u32)> = model
         .asked()
         .into_iter()
-        .map(|question| (question.prompt, question.schema, question.answer_tokens))
+        .map(|question| {
+            let schema = serde_json::to_string(&question.form).expect("a form serializes");
+            (question.prompt, schema, question.answer_tokens)
+        })
         .collect();
     let expected = [
         (STORY_PROMPT, STORY_SCHEMA, 3_000),
@@ -114,10 +116,7 @@ async fn the_requests_are_the_proven_ones() {
         (TRANSLATE_PROMPT, TRANSLATE_SCHEMA, 600),
         (SHORTEN_PROMPT, SHORTEN_SCHEMA, 600),
     ]
-    .map(|(prompt, schema, tokens)| {
-        let schema = serde_json::from_str(schema).expect("a schema is JSON");
-        (prompt.to_owned(), schema, tokens)
-    });
+    .map(|(prompt, schema, tokens)| (prompt.to_owned(), schema.to_owned(), tokens));
     for (expected, asked) in expected.iter().zip(&asked) {
         assert_eq!(expected, asked);
     }

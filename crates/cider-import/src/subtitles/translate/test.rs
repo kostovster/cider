@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cider_core::SubtitleLanguage;
-use serde_json::json;
+use cider_models::{AnswerForm, Question};
 
 use super::scripted::Scripted;
 use super::{TranslateError, sample};
@@ -26,27 +26,21 @@ async fn a_sample_asks_for_all_languages_in_one_request() {
         .await
         .expect("the model answers"),
     );
-    let asked: Vec<_> = model
-        .asked()
-        .into_iter()
-        .map(|question| (question.prompt, question.schema, question.answer_tokens))
-        .collect();
+    let text = AnswerForm::Text { most_chars: None };
     assert_eq!(
-        vec![(
-            "You are a professional translator from English. Translate the English sentence below \
-             into each of these languages: Spanish (es), Bulgarian (bg). Produce only the \
-             translations, each under the code of its language, without any additional \
-             explanations or commentary.\n\n\nDid you miss me?"
+        vec![Question {
+            prompt: "You are a professional translator from English. Translate the English \
+                     sentence below into each of these languages: Spanish (es), Bulgarian (bg). \
+                     Produce only the translations, each under the code of its language, without \
+                     any additional explanations or commentary.\n\n\nDid you miss me?"
                 .to_owned(),
-            json!({
-                "type": "object",
-                "required": ["es", "bg"],
-                "properties": {"es": {"type": "string"}, "bg": {"type": "string"}},
-                "additionalProperties": false,
-            }),
-            200,
-        )],
-        asked,
+            form: AnswerForm::Fields(vec![
+                ("es".to_owned(), text.clone()),
+                ("bg".to_owned(), text),
+            ]),
+            answer_tokens: 200,
+        }],
+        model.asked(),
     );
 }
 

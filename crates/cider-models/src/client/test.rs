@@ -13,13 +13,14 @@ use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use super::{ModelsClient, ModelsConfig};
-use crate::{ModelError, Question, Spoken, Translator as _};
+use crate::{AnswerForm, ModelError, Question, Spoken, Translator as _};
 
 const API_KEY: &str = "sk-made-up-0123456789";
 const TRANSLATING: &str = "translating-model";
 const LISTENING: &str = "listening-model";
 const REFUSAL: &str = "this address is refused";
 const HTML: &str = "<!doctype html><title>Harbor Lights</title>";
+const TEXT: AnswerForm = AnswerForm::Text { most_chars: None };
 
 #[tokio::test]
 async fn the_models_are_listed_by_name() {
@@ -44,23 +45,49 @@ async fn the_answer_is_asked_for_in_the_given_form_without_a_temperature() {
         .expect("the model answers");
 
     assert_eq!("{\"1\": \"Hola\"}", answer);
-    let request = the_request(&server).await;
     assert_eq!(
-        json!({
-            "model": TRANSLATING,
-            "messages": [{"role": "user", "content": "1|Hello"}],
-            "max_tokens": 600,
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "answer",
-                    "strict": true,
-                    "schema": {"type": "object", "properties": {"1": {"type": "string"}}},
-                },
-            },
-        }),
-        request.body_json::<Value>().expect("the request is JSON"),
+        [
+            r#"{"model":"translating-model","messages":[{"role":"user","content":"1|Hello"}],"#,
+            r#""max_tokens":600,"response_format":{"type":"json_schema","json_schema":"#,
+            r#"{"name":"answer","strict":true,"schema":{"type":"object","properties":"#,
+            r#"{"1":{"type":"string"}},"required":["1"],"additionalProperties":false}}}}"#,
+        ]
+        .concat(),
+        the_body(&server).await,
     );
+}
+
+#[tokio::test]
+async fn the_fields_are_asked_for_in_their_order() {
+    let lines = ["98", "99", "100", "101"];
+    let pairs = AnswerForm::List {
+        each: Box::new(texts(&["one", "to", "form"])),
+        most: 20,
+    };
+    let story = AnswerForm::Fields(vec![
+        ("story".to_owned(), TEXT),
+        ("pairs".to_owned(), pairs),
+    ]);
+    for (form, names) in [
+        (texts(&lines), &lines[..]),
+        (story, &["story", "pairs", "one", "to", "form"]),
+    ] {
+        let server = answering(&completion("stop", &json!("{}"))).await;
+        client(&server)
+            .answer(&Question { form, ..question() })
+            .await
+            .expect("the model answers");
+
+        let body = the_body(&server).await;
+        let places: Vec<Option<usize>> = names
+            .iter()
+            .map(|name| body.find(&format!("\"{name}\":{{")))
+            .collect();
+        assert!(
+            places.iter().all(Option::is_some) && places.is_sorted(),
+            "the fields {names:?} stand in this order: {body}",
+        );
+    }
 }
 
 #[tokio::test]
@@ -416,9 +443,18 @@ fn config(url: &str) -> ModelsConfig {
 fn question() -> Question {
     Question {
         prompt: "1|Hello".to_owned(),
-        schema: json!({"type": "object", "properties": {"1": {"type": "string"}}}),
+        form: texts(&["1"]),
         answer_tokens: 600,
     }
+}
+
+fn texts(names: &[&str]) -> AnswerForm {
+    AnswerForm::Fields(
+        names
+            .iter()
+            .map(|name| ((*name).to_owned(), TEXT))
+            .collect(),
+    )
 }
 
 async fn received(server: &MockServer) -> Vec<Request> {
@@ -432,6 +468,10 @@ async fn the_request(server: &MockServer) -> Request {
     let mut requests = received(server).await;
     assert_eq!(1, requests.len(), "one request, never repeated");
     requests.remove(0)
+}
+
+async fn the_body(server: &MockServer) -> String {
+    String::from_utf8(the_request(server).await.body).expect("the request is text")
 }
 
 fn boundary(request: &Request) -> &str {

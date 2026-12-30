@@ -1,5 +1,7 @@
 //! Who speaks to whom in a line, and the form of address between them.
 
+use std::fmt::{self, Display};
+
 use cider_core::{Sex, SubtitleLanguage};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +57,13 @@ impl Form {
             Self::Familiar => "informal",
             Self::Polite => "formal",
         }
+    }
+}
+
+/// As an answer names it.
+impl Display for Form {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.serialize(f)
     }
 }
 
