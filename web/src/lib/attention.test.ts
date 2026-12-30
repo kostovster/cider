@@ -98,16 +98,18 @@ const EVERY_CONDITION: Attention = {
   root_folders_unusable: [GONE_ROOT],
   setup_gaps: ["indexer"],
   scan_waiting: SCAN,
+  subtitles_not_answering: { since: today(3, 5) },
 };
 
 describe("needsYou", () => {
-  it("lists the eight conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
+  it("lists the nine conditions the operator acts on, one row each, in ATTENTION_ORDER", () => {
     expect(rows(EVERY_CONDITION).map((item) => item.kind)).toEqual([
       "clients_not_answering",
       "root_folders_unusable",
       "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
+      "subtitles_not_answering",
       "review_pending",
       "grabs_stuck",
       "hardlinks_unavailable",
@@ -137,9 +139,21 @@ describe("needsYou", () => {
       "indexer",
       "library scan",
       "RuTracker login",
+      "subtitles",
       "5 folders",
       "3 stuck grabs",
       "1 root copying",
+    ]);
+  });
+
+  it("says since when the subtitle models are silent, leading to their settings", () => {
+    const item = only({ subtitles_not_answering: { since: today(7, 56) } });
+    expect([item.title, item.status?.tone, line(item), item.action, item.to]).toEqual([
+      "Subtitles",
+      "failed",
+      "Not answering · since 07:56",
+      "Open",
+      "/admin/settings/library#subtitles",
     ]);
   });
 
@@ -457,6 +471,7 @@ describe("ATTENTION_ORDER", () => {
       "setup_gaps",
       "scan_waiting",
       "source_sitting_out",
+      "subtitles_not_answering",
       "review_pending",
       "grabs_stuck",
       "hardlinks_unavailable",

@@ -44,6 +44,7 @@ export const HOME_MOCKUP_ATTENTION: HomeView["attention"] = {
       timeouts_in_a_row: 12,
     },
   ],
+  subtitles_not_answering: null,
   review_pending: {
     count: 5,
     labels: ["Mushroom Jazz", "Home", "Liquid Spirit", "Crème 2 la crème (Summertape)", "Older"],

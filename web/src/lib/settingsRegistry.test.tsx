@@ -129,6 +129,17 @@ describe("searchSettings", () => {
     },
   );
 
+  it.each([
+    ["subtitles", "library.subtitles"],
+    ["translation", "library.subtitles"],
+    ["whisper", "library.subtitles"],
+    ["ffmpeg", "library.subtitles"],
+    ["subtitle api key", "library.subtitles-models"],
+    ["llm", "library.subtitles-models"],
+  ])("finds the subtitles by %j", (query, id) => {
+    expect(ids(searchSettings(query, 6))).toContain(id);
+  });
+
   it("matches the words in any order, whatever the punctuation of either side", () => {
     expect(ids(searchSettings("signing secret api key"))).toEqual(["network.api-key-secret"]);
     expect(ids(searchSettings("auto approve"))).toEqual(["access.auto-approve"]);

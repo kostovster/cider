@@ -70,6 +70,12 @@ type UpdateLibrarySettingsRequest = Schemas["UpdateLibrarySettingsRequest"];
 export type LibraryLayoutView = Schemas["LibraryLayoutView"];
 export type StayReasonView = Schemas["StayReasonView"];
 export type LeftOutReason = Schemas["LeftOutReason"];
+export type SubtitleSettingsView = Schemas["SubtitleSettingsView"];
+export type UpdateSubtitleSettingsRequest = Schemas["UpdateSubtitleSettingsRequest"];
+export type SubtitleSample = Schemas["SubtitleSample"];
+/** How far the library's videos have subtitles, and what is in the making. */
+export type SubtitlesView = Schemas["SubtitlesView"];
+export type SubtitleLanguageView = Schemas["SubtitleLanguageView"];
 export type MetadataSettingsView = Schemas["MetadataSettingsView"];
 export type UpdateMetadataSettingsRequest = Schemas["UpdateMetadataSettingsRequest"];
 export type JellyfinSettingsView = Schemas["JellyfinSettingsView"];
@@ -904,6 +910,20 @@ export const api = {
   },
   updateLibrarySettings(body: UpdateLibrarySettingsRequest) {
     return call("put", "/api/library-settings", { body });
+  },
+
+  getSubtitleSettings(signal?: AbortSignal) {
+    return call("get", "/api/subtitle-settings", { signal });
+  },
+  updateSubtitleSettings(body: UpdateSubtitleSettingsRequest) {
+    return call("put", "/api/subtitle-settings", { body });
+  },
+  testSubtitleSettings(body: UpdateSubtitleSettingsRequest) {
+    return call("post", "/api/subtitle-settings/test", { body });
+  },
+  /** Reads how far the subtitles are; it also has cider look at the videos it has not seen yet. */
+  getSubtitles(signal?: AbortSignal) {
+    return call("get", "/api/subtitles", { signal });
   },
 
   getReconcileSettings(signal?: AbortSignal) {

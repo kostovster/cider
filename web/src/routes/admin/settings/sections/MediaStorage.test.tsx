@@ -27,12 +27,13 @@ describe("Library section from lg", () => {
     vi.unstubAllGlobals();
   });
 
-  it("puts root folders, the scan and cleanup first and Advanced at the foot, with no index", async () => {
+  it("puts root folders, the scan, the subtitles and cleanup first and Advanced at the foot, with no index", async () => {
     renderWithProviders(<MediaStorage />, ["/admin/settings/library"]);
 
     const groups = [
       ["root-folders", /^Root folders/],
       ["library-scan", /^Library scan$/],
+      ["subtitles", /^Subtitles$/],
       ["cleanup", /^Watched-media cleanup$/],
       ["browse-roots", /^Advanced$/],
     ] as const;
@@ -160,7 +161,7 @@ describe("Library section below lg", () => {
     vi.useRealTimers();
   });
 
-  it("lists the roots, the scan with Review, the cleanup and Advanced as rows pushing their pages", async () => {
+  it("lists the roots, the scan with Review, the subtitles, the cleanup and Advanced as rows pushing their pages", async () => {
     renderWithProviders(<MediaStorage />, ["/admin/settings/library"]);
 
     const movies = await screen.findByRole("link", { name: /\/library\/movies/ });
@@ -172,6 +173,8 @@ describe("Library section below lg", () => {
       "href",
       "/admin/library/review",
     );
+    const subtitles = await screen.findByRole("link", { name: "Make subtitles Off" });
+    expect(subtitles).toHaveAttribute("href", "/admin/settings/library/subtitles");
     const cleanup = await screen.findByRole("link", { name: /^Delete watched/ });
     expect(cleanup).toHaveAttribute("href", "/admin/settings/library/cleanup");
     expect(cleanup).toHaveTextContent("Delete watched Daily 05:00 · 3 of 5 accounts");

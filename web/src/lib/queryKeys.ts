@@ -1,7 +1,7 @@
 import type { CalendarRange, DayShow } from "@/lib/api";
 
-/** A connection Settings › Media servers probes. */
-export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz";
+/** A connection the settings test: a media server, a metadata source or the subtitle models. */
+export type ConnectionTarget = "plex" | "jellyfin" | "tmdb" | "musicbrainz" | "models";
 
 export const queryKeys = {
   me: () => ["me"] as const,
@@ -37,6 +37,8 @@ export const queryKeys = {
   setupStatus: () => ["setup-status"] as const,
   scanStatus: () => ["scan-status"] as const,
   librarySettings: () => ["library-settings"] as const,
+  subtitleSettings: () => ["subtitle-settings"] as const,
+  subtitles: () => ["subtitles"] as const,
   scanReview: () => ["scan-review"] as const,
   scanReviewItem: (id: number) => ["scan-review", id, "row"] as const,
   scanReviewFiles: (id: number) => ["scan-review", id, "files"] as const,
