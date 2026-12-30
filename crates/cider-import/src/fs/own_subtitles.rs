@@ -121,14 +121,18 @@ fn drop_blocking(roots: &ReachableRoots, video: &Path, bereft: Bereft) -> Result
 fn remove_blocking(subtitle: &Path) -> Result<(), FileOpError> {
     match fs::identity_blocking(subtitle)? {
         Some(standing) if standing.is_regular_file() => {
-            tracing::info!(path = %subtitle.display(), "removing a subtitle cider made: its video goes");
+            tracing::info!(path = %subtitle.display(), "removing a subtitle cider made: its video goes or has gone");
             delete::delete_blocking(subtitle)
         }
         Some(_) | None => Ok(()),
     }
 }
 
-fn video_stands_blocking(video: &Path) -> Result<bool, FileOpError> {
+/// Whether a video of exactly the stem of `video` stands in its folder.
+///
+/// # Errors
+/// The folder's or an entry's that does not read.
+pub fn video_stands_blocking(video: &Path) -> Result<bool, FileOpError> {
     let folder = video.parent().unwrap_or(video);
     let unread = |err| FileOpError::from_io(folder, err);
     std::fs::read_dir(folder)
