@@ -227,6 +227,25 @@ mod test {
         );
     }
 
+    #[tokio::test]
+    async fn a_child_meets_its_memory_bound() {
+        const WAITS_FOR_ITS_BOUND: &str = r#"until [ "$(ulimit -v)" = 1048576 ]; do :; done"#;
+        let mut command = Command::new("sh");
+        command.args(["-c", WAITS_FOR_ITS_BOUND]);
+        let bounds = Bounds {
+            time: LIMIT,
+            answer: 0,
+            memory: Some(1 << 30),
+        };
+
+        let answered = super::run(command, bounds).await;
+
+        assert!(
+            answered.is_ok(),
+            "the child reads its bound, in KiB, as its own limit: {answered:?}",
+        );
+    }
+
     fn until(done: impl Fn() -> bool) {
         let started = Instant::now();
         while !done() && started.elapsed() < Duration::from_secs(10) {
