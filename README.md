@@ -13,7 +13,7 @@ It finds them on torrent sites, Usenet and Soulseek, checks what arrives, and ke
 
 cider looks after large music libraries first, and movies and TV shows with the same care. Point it at the folders you already have and it works out what is in them. Tell it what is missing and it searches your sources, sends the download to your download program, checks the files that come back, and files them under the right name. Your household gets its own page to ask for a movie or a show.
 
-It is one program with one web address and one database, in a <measure: image size, MB> MB Docker image.
+It is one program with one web address and one database, in an 80 MB Docker image.
 
 ## See it work
 

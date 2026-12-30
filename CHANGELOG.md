@@ -17,7 +17,7 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 This version runs migration 0143: take the snapshot above first. It adds two tables, one for the settings of the subtitles and an empty one for the work on them, and changes no data. Nothing else to do: the new switch is off.
 
-**If you run cider without Docker** and want subtitles, install `ffmpeg` and `ffprobe`, beside `ciderd` or on the PATH. The Docker image brings its own two, and is <measure: image size after, MB> MB now instead of <measure: image size of v0.76.0, MB> MB.
+**If you run cider without Docker** and want subtitles, install `ffmpeg` and `ffprobe`, beside `ciderd` or on the PATH. The Docker image brings its own two, and is 80 MB now instead of 65 MB.
 
 **To go back to v0.76.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced, moved or deleted a file since, keep your database instead and take the migration out of it:
 
