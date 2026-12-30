@@ -5,14 +5,14 @@ use std::collections::BTreeMap;
 use cider_models::{AnswerForm, ModelError, Question, Translator};
 use serde::{Deserialize, Serialize};
 
-use crate::subtitles::rows::{RowNumber, Rows, SpokenRow};
+use crate::subtitles::rows::{self, RowNumber, Rows, SpokenRow};
 use crate::subtitles::shown::{self, Shown};
 
 use super::TranslateError;
 use super::address::{Address, Form, Listener};
 use super::cast::Cast;
 use super::checks;
-use super::fill::{self, Limits, Unanswered};
+use super::fill::{self, Limits, OtherForm, Unanswered};
 use super::lines::{Key, Line, Piece};
 use super::prompts;
 
@@ -349,6 +349,24 @@ struct StoryTold {
     pairs: Vec<Pair>,
 }
 
+impl StoryTold {
+    // What was asked for and no more: only the model's server holds an answer to its form.
+    fn within(self, cast: &Cast) -> Self {
+        let is_known = |name: &str| cast.names().any(|known| known == name);
+        let pairs = self
+            .pairs
+            .into_iter()
+            .filter(|pair| pair.one != pair.to && is_known(&pair.one) && is_known(&pair.to));
+        Self {
+            story: self.story.chars().take(STORY_CHARS).collect(),
+            pairs: (0..MOST_PAIRS)
+                .zip(pairs)
+                .map(|(_place, pair)| pair)
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 struct Pair {
     one: String,
@@ -370,8 +388,11 @@ pub async fn read(
     let answered = match &part.0 {
         Asked::Story(asked) => {
             let question = script.story_question(about, asked);
-            let told = fill::answer(model, &question, |answer| serde_json::from_str(answer))
+            let read =
+                |answer: &str| serde_json::from_str::<StoryTold>(answer).map_err(OtherForm::from);
+            let told = fill::answer(model, &question, read)
                 .await
+                .map(|told| told.within(&script.cast))
                 .map_err(|error| match error {
                     Unanswered::Model(error) => TranslateError::Model(error),
                     Unanswered::CutOff => TranslateError::Model(ModelError::CutOff),
@@ -384,9 +405,13 @@ pub async fn read(
         }
         Asked::Speakers(piece) => {
             let rows: Vec<RowNumber> = piece.rows(&script.rows).map(SpokenRow::number).collect();
-            fill::all_texts(model, &rows, SPEAKERS_LIMITS, |rows: &[RowNumber]| {
-                script.speakers_prompt(about, piece, rows)
-            })
+            fill::all_texts(
+                model,
+                &rows,
+                SPEAKERS_LIMITS,
+                rows::folded,
+                |rows: &[RowNumber]| script.speakers_prompt(about, piece, rows),
+            )
             .await
             .map(Answered::Speakers)?
         }
@@ -410,13 +435,11 @@ impl Told {
     fn learn(&mut self, learned: Learned) {
         match learned.0 {
             Answered::Story { until, told } => {
-                let story = told.story.chars().take(STORY_CHARS).collect();
-                self.stories.insert(until, story);
+                self.stories.insert(until, told.story);
                 // Within one answer the last form of two people counts, over the whole title the first one.
                 let forms: BTreeMap<(String, String), Form> = told
                     .pairs
                     .into_iter()
-                    .filter(|pair| pair.one != pair.to)
                     .map(|pair| ((pair.one, pair.to), pair.form))
                     .collect();
                 for ((one, to), form) in forms {

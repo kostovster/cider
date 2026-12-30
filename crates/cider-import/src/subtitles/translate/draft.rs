@@ -164,9 +164,9 @@ impl From<Lack> for DoubtAbout {
     }
 }
 
-/// `piece` of `script` in `language`. What a program can see wrong is asked for
-/// again once; what is left is among the doubts and fails nothing. English is
-/// not translated.
+/// `piece` of `script` in `language`, any but English. What a program can see
+/// wrong is asked for again once; what is left is among the doubts and fails
+/// nothing.
 ///
 /// # Errors
 /// What the model failed with; [`TranslateError::Form`] when it never gave a
@@ -180,6 +180,10 @@ pub async fn say(
     debug_assert!(
         script.is_read_for(piece),
         "who speaks to whom is known first"
+    );
+    debug_assert!(
+        !matches!(language, SubtitleLanguage::English),
+        "a script holds its English already"
     );
     let request = Request {
         model,
@@ -207,11 +211,10 @@ struct Request<'model> {
 
 impl Request<'_> {
     async fn translated(&self) -> Result<Texts, TranslateError> {
-        fill::all_texts(self.model, &self.keys(), TRANSLATION_LIMITS, |keys| {
+        fill::all_texts(self.model, &self.keys(), TRANSLATION_LIMITS, tidy, |keys| {
             self.prompt(keys)
         })
         .await
-        .map(tidied)
     }
 
     async fn without_slips(&self, texts: Texts) -> Result<Texts, ModelError> {
@@ -313,9 +316,7 @@ impl Request<'_> {
     where
         P: Fn(&[Key]) -> String + Send + Sync,
     {
-        fill::texts(self.model, keys, TRANSLATION_LIMITS, prompt)
-            .await
-            .map(tidied)
+        fill::texts(self.model, keys, TRANSLATION_LIMITS, tidy, prompt).await
     }
 
     // The way of asking the whole piece is told in every part of it.
@@ -389,13 +390,6 @@ impl Request<'_> {
     fn keys(&self) -> Vec<Key> {
         self.lines.keys().copied().collect()
     }
-}
-
-fn tidied(texts: Texts) -> Texts {
-    texts
-        .into_iter()
-        .map(|(key, text)| (key, tidy(&text)))
-        .collect()
 }
 
 // What a request shows beside a line and the model at times copies: brackets, the slash and the dash of a second speaker.
