@@ -4,6 +4,7 @@ use cider_core::SubtitleLanguage;
 
 const STORY: &str = include_str!("prompts/story.txt");
 const SPEAKERS: &str = include_str!("prompts/speakers.txt");
+const TRANSLATE: &str = include_str!("prompts/translate.txt");
 const SAMPLE: &str = include_str!("prompts/sample.txt");
 
 /// Asks for the story up to and with one part of a script, and who talks to
@@ -67,6 +68,19 @@ impl Speakers<'_> {
     }
 }
 
+/// Asks for `lines` in `language`; `notes` is what is said of them all.
+pub fn translate(language: SubtitleLanguage, notes: &str, lines: &str) -> String {
+    filled(
+        TRANSLATE,
+        &[
+            ("language", language.name()),
+            ("code", locale(language)),
+            ("notes", notes),
+            ("lines", lines),
+        ],
+    )
+}
+
 /// Asks for one sentence in each of `languages`.
 pub fn sample(languages: &[SubtitleLanguage]) -> String {
     let languages: Vec<String> = languages
@@ -91,5 +105,14 @@ fn line_if(opening: &str, text: &str) -> String {
         String::new()
     } else {
         format!("{opening}{text}\n")
+    }
+}
+
+const fn locale(language: SubtitleLanguage) -> &'static str {
+    match language {
+        SubtitleLanguage::English => "en-US",
+        SubtitleLanguage::Spanish => "es-ES",
+        SubtitleLanguage::German => "de-DE",
+        SubtitleLanguage::Bulgarian => "bg-BG",
     }
 }

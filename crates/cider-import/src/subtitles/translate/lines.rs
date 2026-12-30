@@ -1,10 +1,17 @@
 //! What one person says at a stretch, and how it is asked.
 
+use std::fmt::{self, Display, Write as _};
 use std::iter;
 use std::ops::RangeInclusive;
 use std::time::Duration;
 
+use serde::de::value::{Error as ValueError, U32Deserializer};
+use serde::de::{Error as _, IntoDeserializer as _};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
 use crate::subtitles::rows::{RowNumber, Rows, SpokenRow};
+
+use super::address::Address;
 
 const PIECE_ROWS: usize = 40;
 const SENTENCE_ROWS: usize = 4;
@@ -16,6 +23,76 @@ const CLOSING_SIGNS: [char; 5] = ['"', '”', '’', '\'', ')'];
 const NAME_CHARS: RangeInclusive<usize> = 2..=25;
 const NAME_SIGNS: [char; 5] = [' ', '_', '.', '\'', '’'];
 const REMARK_SIGNS: [char; 2] = [' ', ','];
+
+/// The name of a line in a request: the row it begins in, and which of the
+/// row's speakers says it when there are several. Shown as `12` or `12b`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key {
+    row: RowNumber,
+    voice: Option<Voice>,
+}
+
+impl Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.row.fmt(f).and_then(|()| {
+            self.voice
+                .map_or(Ok(()), |voice| f.write_char(voice.letter()))
+        })
+    }
+}
+
+impl Serialize for Key {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let shown = String::deserialize(deserializer)?;
+        let voice = Voice::ALL
+            .into_iter()
+            .find(|voice| shown.ends_with(voice.letter()));
+        let row = voice
+            .and_then(|voice| shown.strip_suffix(voice.letter()))
+            .unwrap_or(&shown);
+        row.parse::<u32>()
+            .map_err(D::Error::custom)
+            .and_then(|row| {
+                let row: U32Deserializer<ValueError> = row.into_deserializer();
+                RowNumber::deserialize(row).map_err(D::Error::custom)
+            })
+            .map(|row| Self { row, voice })
+    }
+}
+
+/// One of the speakers of a row, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Voice {
+    A,
+    B,
+    C,
+    D,
+}
+
+impl Voice {
+    const ALL: [Self; 4] = [Self::A, Self::B, Self::C, Self::D];
+
+    const fn letter(self) -> char {
+        match self {
+            Self::A => 'a',
+            Self::B => 'b',
+            Self::C => 'c',
+            Self::D => 'd',
+        }
+    }
+}
 
 /// About forty rows of a script, never cut inside a sentence.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +146,10 @@ impl Piece {
         let last = self.last;
         rows.spoken().skip_while(move |row| row.number() <= last)
     }
+
+    pub(super) fn sentences<'rows>(&self, rows: &'rows Rows) -> Vec<Sentence<'rows>> {
+        sentences(self.rows(rows))
+    }
 }
 
 /// The rows over which one speaker says one sentence, or a row of several
@@ -82,6 +163,22 @@ pub struct Sentence<'rows> {
 impl<'rows> Sentence<'rows> {
     pub fn rows(&self) -> impl Iterator<Item = SpokenRow<'rows>> {
         iter::once(self.first).chain(self.rest.iter().copied())
+    }
+
+    /// What is said in it, one line for each speaker.
+    pub fn said(&self) -> Vec<(Key, String)> {
+        let row = self.first.number();
+        match self.first.row().said() {
+            [_one_speaker] => vec![(Key { row, voice: None }, self.text())],
+            several => Voice::ALL
+                .into_iter()
+                .zip(several)
+                .map(|(voice, said)| {
+                    let voice = Some(voice);
+                    (Key { row, voice }, said.clone())
+                })
+                .collect(),
+        }
     }
 
     fn text(&self) -> String {
@@ -126,6 +223,13 @@ where
         }
     }
     sentences
+}
+
+/// A line as a request needs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Line {
+    pub english: String,
+    pub address: Option<Address>,
 }
 
 fn is_whole(text: &str) -> bool {

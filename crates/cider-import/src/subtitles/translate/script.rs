@@ -10,10 +10,11 @@ use crate::subtitles::rows::{Row, RowNumber, Rows, SpokenRow};
 use crate::subtitles::shown::{self, Shown};
 
 use super::TranslateError;
-use super::address::Form;
+use super::address::{Address, Form, Listener};
 use super::cast::Cast;
+use super::checks;
 use super::fill::{self, Limits, Unanswered};
-use super::lines::Piece;
+use super::lines::{Key, Line, Piece};
 use super::prompts;
 
 #[cfg(test)]
@@ -31,6 +32,27 @@ const SPEAKERS_LIMITS: Limits = Limits {
     tokens_per_text: 55,
     text_chars: Some(90),
 };
+
+// How an answer says who speaks to whom.
+const BETWEEN_VOICES: &str = " / ";
+const SPEAKS_TO: &str = " > ";
+const SEVERAL: &str = "several";
+
+// Who is called one of these is addressed politely.
+const POLITE_WORDS: [&str; 12] = [
+    "sir",
+    "ma'am",
+    "maam",
+    "madam",
+    "my lord",
+    "my lady",
+    "your grace",
+    "your honour",
+    "your honor",
+    "your excellency",
+    "your majesty",
+    "your highness",
+];
 
 /// What a title is called in a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +124,36 @@ impl Script {
         self.told.learn(learned);
     }
 
+    pub(super) const fn rows(&self) -> &Rows {
+        &self.rows
+    }
+
+    // Whether it is known who speaks to whom in `piece`, or nobody has to ask.
+    pub(super) fn is_read_for(&self, piece: &Piece) -> bool {
+        !self.cast.is_dialogue() || self.knows_speakers_of(piece)
+    }
+
+    // What is said in `piece`, with what is known of who says it to whom.
+    pub(super) fn lines_of(&self, piece: &Piece) -> BTreeMap<Key, Line> {
+        piece
+            .sentences(&self.rows)
+            .iter()
+            .flat_map(|sentence| {
+                let said = sentence.said();
+                let told = sentence.rows().flat_map(|row| self.addresses(row));
+                let addresses: Vec<Option<Address>> = if said.len() == 1 {
+                    vec![told.flatten().next()]
+                } else {
+                    told.collect()
+                };
+                said.into_iter()
+                    .zip(addresses)
+                    .map(|((key, english), address)| (key, Line { english, address }))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
     // Each piece wants the one before it, so every strand goes on for itself.
     fn unread_pieces(&self, strands: usize) -> Vec<Part> {
         let pieces = Piece::all(&self.rows);
@@ -116,6 +168,44 @@ impl Script {
         piece
             .rows(&self.rows)
             .all(|row| self.told.speakers.contains_key(&row.number()))
+    }
+
+    // One for each speaker of the row, nothing known when the answer names another number of them.
+    fn addresses(&self, row: SpokenRow<'_>) -> Vec<Option<Address>> {
+        let said = row.row().said();
+        let voices: Vec<&str> = self
+            .told
+            .speakers
+            .get(&row.number())
+            .map(|voices| voices.split(BETWEEN_VOICES).collect())
+            .unwrap_or_default();
+        if voices.len() == said.len() {
+            voices
+                .into_iter()
+                .zip(said)
+                .map(|(voice, said)| self.address(voice, said))
+                .collect()
+        } else {
+            vec![None; said.len()]
+        }
+    }
+
+    fn address(&self, voice: &str, said: &str) -> Option<Address> {
+        let (speaker, listener) = voice
+            .split_once(SPEAKS_TO)
+            .map_or(("", ""), |(speaker, listener)| {
+                (speaker.trim(), listener.trim())
+            });
+        let sex = self.cast.sex_of(speaker);
+        if listener == SEVERAL {
+            Address::try_new(sex, Some(Listener::Several), None)
+        } else {
+            let form = self
+                .told
+                .form(speaker, listener)
+                .or_else(|| is_polite(said).then_some(Form::Polite));
+            Address::try_new(sex, self.cast.sex_of(listener).map(Listener::One), form)
+        }
     }
 
     // The whole text in parts a request can hold, a row a line.
@@ -331,4 +421,32 @@ impl Told {
             Answered::Speakers(speakers) => self.speakers.extend(speakers),
         }
     }
+
+    fn form(&self, speaker: &str, listener: &str) -> Option<Form> {
+        self.form_between(speaker, listener)
+            .or_else(|| self.form_between(listener, speaker))
+            .or_else(|| self.form_of_everybody_with(listener))
+            .or_else(|| self.form_of_everybody_with(speaker))
+    }
+
+    fn form_between(&self, speaker: &str, listener: &str) -> Option<Form> {
+        self.forms.get(speaker)?.get(listener).copied()
+    }
+
+    // The one form in every pair that names this person.
+    fn form_of_everybody_with(&self, name: &str) -> Option<Form> {
+        let mut forms = self
+            .forms
+            .iter()
+            .flat_map(|(one, listeners)| listeners.iter().map(move |(to, form)| (one, to, *form)))
+            .filter(|(one, to, _form)| *one == name || *to == name)
+            .map(|(_one, _to, form)| form);
+        let first = forms.next()?;
+        forms.all(|form| form == first).then_some(first)
+    }
+}
+
+fn is_polite(said: &str) -> bool {
+    let said = said.to_lowercase();
+    POLITE_WORDS.iter().any(|words| checks::holds(&said, words))
 }

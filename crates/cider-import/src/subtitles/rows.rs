@@ -319,7 +319,7 @@ fn without_all<const PAIRS: usize>(text: &str, pairs: [(char, char); PAIRS]) -> 
 }
 
 // Everything from an opening sign to its closing one goes but the ends of lines; a sign without its other end is text.
-fn without(text: &str, (opening, closing): (char, char)) -> String {
+pub fn without(text: &str, (opening, closing): (char, char)) -> String {
     text.split_inclusive(closing)
         .flat_map(|part| {
             let (kept, gone) = part
