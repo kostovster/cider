@@ -78,6 +78,9 @@ pub use config_routes::reconcile_settings::{
 };
 pub use config_routes::security_status::{PepperStatusView, SecurityStatusView};
 pub use config_routes::setup_status::SetupStatusView;
+pub use config_routes::subtitle_settings::{
+    SubtitleSample, SubtitleSettingsView, SubtitleTestResult, UpdateSubtitleSettingsRequest,
+};
 pub use config_routes::webhooks_settings::{UpdateWebhooksSettingsRequest, WebhooksSettingsView};
 pub use credential_probe::{CredentialProbe, NoopProbe, ProbeError};
 pub use hardlinks::{HardlinkCheck, HardlinkVerdict, Hardlinks};

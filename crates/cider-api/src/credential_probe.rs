@@ -1,11 +1,14 @@
 //! The credential probes the metadata, Plex and Jellyfin settings routes run
-//! before they store a row.
+//! before they store a row, and the Test of the subtitle settings.
 
 use async_trait::async_trait;
 use cider_common::error::CiderError;
-use cider_storage::{JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate};
+use cider_storage::{
+    JellyfinSettingsUpdate, MetadataSettingsUpdate, PlexSettingsUpdate, WorkOrder,
+};
 
 use crate::config_routes::plex_settings::PlexSectionView;
+use crate::config_routes::subtitle_settings::SubtitleSample;
 
 /// A candidate credential failed its live authentication probe. It never
 /// carries the credential value.
@@ -67,8 +70,8 @@ impl From<ProbeError> for CiderError {
     }
 }
 
-/// Probes candidate metadata, Plex and Jellyfin credentials against the live
-/// services, persisting nothing.
+/// Probes candidate metadata, Plex, Jellyfin and subtitle settings against the
+/// live services, persisting nothing.
 ///
 /// Every method receives the already-merged (omit-keeps-stored), decrypted
 /// settings. The MusicBrainz leg has no credential, so a metadata probe with no
@@ -105,6 +108,14 @@ pub trait CredentialProbe: Send + Sync {
         &self,
         settings: &PlexSettingsUpdate,
     ) -> Result<Vec<PlexSectionView>, ProbeError>;
+
+    /// One short sentence in each language of `order`, as its translating model
+    /// says it.
+    ///
+    /// # Errors
+    /// [`ProbeError`] carrying the plain-language Test sentence when the server
+    /// lacks the listening model of `order`, or a request to it fails.
+    async fn probe_subtitles(&self, order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError>;
 }
 
 /// A prober that probes nothing: every call succeeds.
@@ -128,6 +139,10 @@ impl CredentialProbe for NoopProbe {
         &self,
         _settings: &PlexSettingsUpdate,
     ) -> Result<Vec<PlexSectionView>, ProbeError> {
+        Ok(Vec::new())
+    }
+
+    async fn probe_subtitles(&self, _order: &WorkOrder) -> Result<Vec<SubtitleSample>, ProbeError> {
         Ok(Vec::new())
     }
 }

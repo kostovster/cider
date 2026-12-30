@@ -16,7 +16,7 @@ pub enum Form {
 impl Form {
     pub const ALL: [Self; 2] = [Self::Familiar, Self::Polite];
 
-    /// The word by which `language` shows this form; English knows one form.
+    // English knows one form.
     const fn pronoun(self, language: SubtitleLanguage) -> &'static str {
         match (language, self) {
             (SubtitleLanguage::English, _) => "you",

@@ -1752,6 +1752,17 @@
             },
             "type": "array"
           },
+          "subtitles_not_answering": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SubtitlesSilentView",
+                "description": "The models that make subtitles, once they gave no answer for five\nminutes while cider makes subtitles."
+              }
+            ]
+          },
           "titles_got_nothing": {
             "oneOf": [
               {
@@ -1769,6 +1780,7 @@
           "root_folders_unusable",
           "setup_gaps",
           "source_sitting_out",
+          "subtitles_not_answering",
           "review_pending",
           "scan_waiting",
           "grabs_stuck",
@@ -10742,6 +10754,357 @@
         ],
         "type": "object"
       },
+      "SubtitleLanguageCountView": {
+        "description": "How many of the videos looked at lack one language.",
+        "properties": {
+          "from_sound": {
+            "description": "Of them, the ones whose English is in the sound alone.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "from_text": {
+            "description": "Of them, the ones with an English text to translate.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lacking": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "language": {
+            "$ref": "#/components/schemas/SubtitleLanguageView"
+          }
+        },
+        "required": [
+          "language",
+          "lacking",
+          "from_text",
+          "from_sound"
+        ],
+        "type": "object"
+      },
+      "SubtitleLanguageView": {
+        "description": "A language cider makes subtitles in.",
+        "enum": [
+          "en",
+          "es",
+          "de",
+          "bg"
+        ],
+        "type": "string"
+      },
+      "SubtitleModelsView": {
+        "description": "Whether the models answered when last asked.",
+        "oneOf": [
+          {
+            "properties": {
+              "state": {
+                "enum": [
+                  "answering"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "reason": {
+                "description": "Why, as a sentence for the operator.",
+                "type": "string"
+              },
+              "since": {
+                "description": "When the first unanswered request was made, Unix seconds.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "state": {
+                "enum": [
+                  "not_answering"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "since",
+              "reason",
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SubtitleSample": {
+        "description": "One short sentence as the translating model says it.",
+        "properties": {
+          "language": {
+            "$ref": "#/components/schemas/SubtitleLanguageView"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "language",
+          "text"
+        ],
+        "type": "object"
+      },
+      "SubtitleSettingsView": {
+        "description": "The subtitle settings as the UI reads them. The API key is reduced to a\npresence flag; it never appears in a response.",
+        "properties": {
+          "has_api_key": {
+            "description": "Whether an API key is stored.",
+            "type": "boolean"
+          },
+          "languages": {
+            "description": "The languages chosen, each once.",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleLanguageView"
+            },
+            "type": "array"
+          },
+          "listening_model": {
+            "description": "Name of the model that writes down speech; with `None` a title whose\nEnglish is in its sound alone gets no subtitles.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "make_subtitles": {
+            "description": "Whether cider writes the missing subtitles beside its movies and\nepisodes.",
+            "type": "boolean"
+          },
+          "translating_model": {
+            "description": "Name of the model that translates, or `None` when unconfigured.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_at": {
+            "description": "Last write time, Unix seconds, or `None` when never edited.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Base URL of the models, with its path, or `None` when unconfigured.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "make_subtitles",
+          "languages",
+          "has_api_key"
+        ],
+        "type": "object"
+      },
+      "SubtitleStageView": {
+        "description": "What is done for the title in the making.",
+        "oneOf": [
+          {
+            "description": "Its English text is taken out and read.",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "reading"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Its English is written down from its sound.",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "listening"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "done": {
+                "description": "Lines translated so far.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "language": {
+                "$ref": "#/components/schemas/SubtitleLanguageView"
+              },
+              "stage": {
+                "enum": [
+                  "translating"
+                ],
+                "type": "string"
+              },
+              "total": {
+                "description": "Lines in all.",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "language",
+              "done",
+              "total",
+              "stage"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "SubtitleTestResult": {
+        "description": "Result of a Test of the subtitle settings.",
+        "properties": {
+          "detail": {
+            "description": "Human-readable detail on a non-healthy Test, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sentences": {
+            "description": "The sentence in each language asked for; empty on a non-healthy Test.",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleSample"
+            },
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProbeStatus"
+          }
+        },
+        "required": [
+          "status",
+          "detail",
+          "sentences"
+        ],
+        "type": "object"
+      },
+      "SubtitlesNow": {
+        "description": "The title whose subtitles are in the making.",
+        "properties": {
+          "media_type": {
+            "$ref": "#/components/schemas/LibraryMediaView"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/SubtitleStageView"
+          },
+          "title": {
+            "description": "A movie's title, or a series' with the episode's number.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "media_type",
+          "title",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "SubtitlesSilentView": {
+        "description": "The models that make subtitles do not answer.",
+        "properties": {
+          "since": {
+            "description": "When the first unanswered request was made, Unix seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "since"
+        ],
+        "type": "object"
+      },
+      "SubtitlesView": {
+        "description": "How far the library's videos have subtitles, and what is in the making.",
+        "properties": {
+          "languages": {
+            "description": "Every language once, whether it is chosen or not.",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleLanguageCountView"
+            },
+            "type": "array"
+          },
+          "looked": {
+            "description": "Of them, the ones cider looked at, a look that failed included.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "made": {
+            "description": "The subtitle files cider made that stand beside them.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "models": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SubtitleModelsView",
+                "description": "Whether the models answered when last asked; `null` while nothing is\nknown of the saved address."
+              }
+            ]
+          },
+          "now": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SubtitlesNow",
+                "description": "What is in the making; `null` while nothing is."
+              }
+            ]
+          },
+          "tools_missing": {
+            "description": "Whether `ffmpeg` or `ffprobe` is not on this machine; nothing is read or\nmade until both are.",
+            "type": "boolean"
+          },
+          "videos": {
+            "description": "The movie and episode files of the library.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tools_missing",
+          "videos",
+          "looked",
+          "languages",
+          "made",
+          "models",
+          "now"
+        ],
+        "type": "object"
+      },
       "TestResult": {
         "description": "The result of a `test` delivery, rendered for the operator.",
         "properties": {
@@ -11742,6 +12105,60 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "UpdateSubtitleSettingsRequest": {
+        "additionalProperties": false,
+        "description": "The `PUT /api/subtitle-settings` and `POST /api/subtitle-settings/test`\nbody, the whole row.\n\nEvery field but `api_key` is required, and a stray key is a 400. A blank\ntext counts as `null`. The API key is a tri-state secret: omitted or blank\nkeeps the stored key, `null` clears it, a value sets it.",
+        "properties": {
+          "api_key": {
+            "description": "New API key, `null` to clear, or omitted to keep the stored one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "languages": {
+            "description": "The languages to make.",
+            "items": {
+              "$ref": "#/components/schemas/SubtitleLanguageView"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "listening_model": {
+            "description": "Name of the model that writes down speech, or `null` to skip the titles\nwhose English is in their sound alone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "make_subtitles": {
+            "description": "Whether cider makes subtitles; `true` needs a URL, a translating model\nand a language.",
+            "type": "boolean"
+          },
+          "translating_model": {
+            "description": "Name of the model that translates, or `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "description": "Base URL of an OpenAI-style server, which usually ends in `/v1`, or\n`null` for unconfigured. Validated when present.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "make_subtitles",
+          "languages",
+          "url",
+          "translating_model",
+          "listening_model"
+        ],
         "type": "object"
       },
       "UpdateUserRequest": {
@@ -19091,6 +19508,117 @@
         "summary": "Latch the wizard as complete on finish or explicit dismiss.",
         "tags": [
           "setup"
+        ]
+      }
+    },
+    "/api/subtitle-settings": {
+      "get": {
+        "operationId": "get_subtitle_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleSettingsView"
+                }
+              }
+            },
+            "description": "The current subtitle settings"
+          }
+        },
+        "summary": "Read the subtitle settings. The API key is exposed as a presence flag only.",
+        "tags": [
+          "subtitles"
+        ]
+      },
+      "put": {
+        "description": "The models are not asked: a save succeeds while they are away. Switched off,\na half-filled row is stored as it is.",
+        "operationId": "update_subtitle_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubtitleSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleSettingsView"
+                }
+              }
+            },
+            "description": "The stored settings"
+          },
+          "400": {
+            "description": "A field failed validation, or the switch is on and a part it needs is missing"
+          }
+        },
+        "summary": "Overwrite the subtitle settings, which apply at once. The API key follows\nthe omit-keeps-stored merge.",
+        "tags": [
+          "subtitles"
+        ]
+      }
+    },
+    "/api/subtitle-settings/test": {
+      "post": {
+        "description": "The API key follows the same omit-keeps-stored merge as the PUT. The verdict\nis a `200` body, not an HTTP error. With no address, translating model or\nlanguage the verdict is `unhealthy` and names the first that is missing.",
+        "operationId": "test_subtitle_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubtitleSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitleTestResult"
+                }
+              }
+            },
+            "description": "The verdict, with the sentences of a healthy one"
+          },
+          "400": {
+            "description": "The request body, URL or API key was malformed"
+          }
+        },
+        "summary": "Have the models translate one short sentence into each language of the\nsupplied settings WITHOUT persisting them, whatever the switch says.",
+        "tags": [
+          "subtitles"
+        ]
+      }
+    },
+    "/api/subtitles": {
+      "get": {
+        "description": "It also has cider look at the videos it has not seen yet, so the counts come\nup while the switch is still off.",
+        "operationId": "get_subtitles",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubtitlesView"
+                }
+              }
+            },
+            "description": "The counts per language and the work"
+          }
+        },
+        "summary": "Read how far the library's videos have subtitles and what is in the making.",
+        "tags": [
+          "subtitles"
         ]
       }
     },
