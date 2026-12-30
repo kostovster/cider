@@ -109,7 +109,7 @@ impl MediaTools {
             :stream_disposition=forced,hearing_impaired,comment,visual_impaired,attached_pic\
             :stream_tags=language,title";
         let args = ["-v", "error", "-show_entries", ENTRIES, "-of", "json"];
-        let args = args.into_iter().chain(READ);
+        let args = args.into_iter().chain(READ).collect();
         let video = Opened::open(video).await?;
         let answer = ask(&self.ffprobe, args, video, SHORT, MOST_LISTED).await?;
         Tracks::parse(&answer).map_err(MediaError::Answer)
@@ -129,7 +129,7 @@ impl MediaTools {
             "-of",
             "json",
         ];
-        let args = args.into_iter().chain(READ);
+        let args = args.into_iter().chain(READ).collect();
         let video = Opened::open(video).await?;
         let answer = ask(&self.ffprobe, args, video, SHORT, MOST_LISTED).await?;
         serde_json::from_slice::<Pictures>(&answer)
@@ -163,7 +163,7 @@ impl MediaTools {
         index: u32,
     ) -> Result<String, MediaError> {
         let track = format!("0:{index}");
-        let input = READ.into_iter().chain(["-map", &track]);
+        let input = READ.into_iter().chain(["-map", &track]).collect();
         self.written(file, limit, input).await
     }
 
@@ -176,21 +176,18 @@ impl MediaTools {
         let graph = format!("movie=filename={VIDEO}:dec_threads={DECODER_THREADS}[out0+subcc]");
         let video = Opened::open(video).await?;
         let limit = video.long(length);
-        let input = ["-f", "lavfi", "-i", &graph, "-map", "0:s:0"];
+        let input = vec!["-f", "lavfi", "-i", &graph, "-map", "0:s:0"];
         self.written(video, limit, input).await
     }
 
-    async fn written<'arg, Input>(
+    async fn written(
         &self,
         file: Opened,
         limit: Duration,
-        input: Input,
-    ) -> Result<String, MediaError>
-    where
-        Input: IntoIterator<Item = &'arg str>,
-    {
+        input: Vec<&str>,
+    ) -> Result<String, MediaError> {
         let output = ["-c:s", "srt", "-f", "srt", "pipe:1"];
-        let args = QUIETLY.into_iter().chain(input).chain(output);
+        let args = QUIETLY.into_iter().chain(input).chain(output).collect();
         ask(&self.ffmpeg, args, file, limit, MOST_TEXT)
             .await
             .map(|text| String::from_utf8_lossy(&text).into_owned())
@@ -221,7 +218,8 @@ impl MediaTools {
             .chain(mix)
             .chain(["-ar", "16000", "-c:a", "libmp3lame", "-b:a", &rate])
             .chain(["-map_metadata", "-1", "-write_xing", "0"])
-            .chain(["-id3v2_version", "0", "-f", "mp3", "pipe:1"]);
+            .chain(["-id3v2_version", "0", "-f", "mp3", "pipe:1"])
+            .collect();
         ask(&self.ffmpeg, args, video, limit, MOST_SOUND).await
     }
 }
@@ -281,17 +279,15 @@ impl Pictures {
     }
 }
 
-// What `program` writes about `file` within `limit`: at most `most` bytes.
-async fn ask<'arg, Args>(
+// What `program` writes about `file` within `limit`: at most `most` bytes. Its arguments come in a list, since a
+// future that holds a chain of borrowed ones cannot move between threads.
+async fn ask(
     program: &Path,
-    args: Args,
+    args: Vec<&str>,
     file: Opened,
     limit: Duration,
     most: u64,
-) -> Result<Vec<u8>, MediaError>
-where
-    Args: IntoIterator<Item = &'arg str>,
-{
+) -> Result<Vec<u8>, MediaError> {
     let mut command = Command::new(program);
     command.env_clear().args(args).stdin(Stdio::from(file.file));
     let bounds = Bounds {

@@ -5,7 +5,7 @@ use cider_models::Spoken;
 use cider_test_support::media_files;
 use tempfile::TempDir;
 
-use super::{English, NoEnglish, english, heard};
+use super::{English, NoEnglish, TextSource, english, heard};
 use crate::subtitles::media::MediaTools;
 use crate::subtitles::rows::Row;
 
@@ -27,7 +27,10 @@ async fn plain_text_goes_before_text_for_the_deaf() {
 
     let found = film.english(true).await.expect("the film's text");
 
-    assert_eq!("The boat leaves at nine.", first_line(found));
+    assert_eq!(
+        (TextSource::Track, "The boat leaves at nine.".to_owned()),
+        first_line(found)
+    );
     let asked = film.read("asked");
     assert_eq!(
         (true, false),
@@ -51,11 +54,17 @@ async fn a_silent_source_gives_way_to_the_next() {
     film.answer("mp3.out", "sound");
 
     let found = film.english(true).await.expect("the text beside");
-    assert_eq!("From beside.", first_line(found));
+    assert_eq!(
+        (TextSource::File, "From beside.".to_owned()),
+        first_line(found)
+    );
 
     std::fs::remove_file(beside).expect("the text beside goes");
     let found = film.english(true).await.expect("the captions");
-    assert_eq!("From the picture.", first_line(found));
+    assert_eq!(
+        (TextSource::Captions, "From the picture.".to_owned()),
+        first_line(found)
+    );
 
     film.answer("captions.out", SILENT);
     let found = film.english(true).await.expect("the sound");
@@ -173,13 +182,15 @@ fn says(text: &str) -> String {
     format!("1\n00:00:01,000 --> 00:00:03,000\n{text}\n")
 }
 
-fn first_line(found: English) -> String {
+fn first_line(found: English) -> (TextSource, String) {
     match found {
-        English::Rows(rows) => rows
-            .all()
-            .first()
-            .map(Row::written)
-            .expect("rows hold one at least"),
+        English::Text { rows, source } => (
+            source,
+            rows.all()
+                .first()
+                .map(Row::written)
+                .expect("rows hold one at least"),
+        ),
         English::Sound(_) => panic!("expected a text, got sound"),
     }
 }

@@ -2,6 +2,7 @@
 
 mod acquire;
 mod adapters;
+mod again_in;
 mod apikey;
 mod art_backfill;
 mod boot_overlay;
@@ -33,6 +34,7 @@ mod search_budget;
 mod shared_parts;
 mod soulseek_reconnect;
 mod stopping;
+mod subtitles;
 mod tv;
 
 use std::net::{IpAddr, SocketAddr};
@@ -71,6 +73,7 @@ use crate::model_turn::ModelTurn;
 use crate::movies::MovieCollaborators;
 use crate::shared_parts::SharedParts;
 use crate::stopping::{AwaitedTasks, StopSignal};
+use crate::subtitles::SubtitleMaker;
 use crate::tv::TvCollaborators;
 
 const SERVICE_NAME: &str = "ciderd";
@@ -323,6 +326,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     let hardlinks = Hardlinks::default();
     let scan_live = ScanLive::default();
     let subtitles_live = SubtitlesLive::default();
+    let model_turn = ModelTurn::default();
     let restart = cider_api::RestartTrigger::new();
     // The `library.update` publish port the loops tell open pages through, over
     // the `/ws` hub: a broadcast sender, of which the router keeps its own clone.
@@ -436,7 +440,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     let probe: Arc<dyn cider_api::CredentialProbe> = Arc::new(credential_probe::Prober::new(
         cfg.clone(),
         shared.adapter_cache.clone(),
-        ModelTurn::default(),
+        model_turn.clone(),
     ));
 
     // Request-orchestration collaborators: the composite port the
@@ -515,7 +519,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         events: events.clone(),
         hardlinks: hardlinks.clone(),
         scan_live: scan_live.clone(),
-        subtitles_live,
+        subtitles_live: subtitles_live.clone(),
         folder_judge: shared.folder_judge.clone(),
         adapter_cache: shared.adapter_cache.clone(),
         movies: movie_library,
@@ -526,7 +530,7 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         artists: artist_library,
         adoptions: shared.adoptions.clone(),
         event_bus: Arc::clone(&shared.events),
-        egress,
+        egress: egress.clone(),
         trust,
         artwork,
         request_ops,
@@ -566,6 +570,21 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
         cleanup_engine,
     );
     loops::start_scan(&mut awaited, &shared, &events, scan_live, scan_pipeline);
+    loops::start_subtitles(
+        &mut awaited,
+        SubtitleMaker {
+            storage: shared.storage.clone(),
+            hub: events,
+            live: subtitles_live,
+            turn: model_turn,
+            egress,
+            adoptions: shared.adoptions.clone(),
+            notifiers: shared.notifiers(),
+            tmdb,
+            stop: shared.stop.clone(),
+            program_folders: program_folders(),
+        },
+    );
     boot_passes::start(
         &mut awaited,
         tv_collaborators.as_ref(),
@@ -606,6 +625,18 @@ async fn serve(mut cfg: CiderdConfig, trust: TrustConfig, config_path: PathBuf) 
     shared.storage.close().await;
     tracing::info!("ciderd stopped");
     Ok(stop)
+}
+
+// Where `ffprobe` and `ffmpeg` may lie: beside the running binary, then on the `PATH`.
+fn program_folders() -> Vec<PathBuf> {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|binary| binary.parent().map(PathBuf::from));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    beside
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .collect()
 }
 
 async fn serve_until_stopped(
