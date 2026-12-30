@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use cider_core::{EnglishSource, Stamp, SubtitleLanguage, SubtitlesBeside, SubtitlesInFile};
+use cider_core::{
+    EnglishSource, MediaType, Stamp, SubtitleLanguage, SubtitlesBeside, SubtitlesInFile, TmdbId,
+    TvdbId,
+};
 use jiff::Timestamp;
 
 use crate::error::StorageError;
@@ -82,6 +85,28 @@ pub struct SubtitleTask {
 pub struct StoredDraft {
     pub language: SubtitleLanguage,
     pub text: String,
+}
+
+/// What a video shows, as the library records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubtitleTitle {
+    Movie {
+        title: String,
+        year: Option<u16>,
+        overview: Option<String>,
+        tmdb_id: TmdbId,
+    },
+    Episode {
+        series: String,
+        /// The year the series first aired.
+        year: Option<u16>,
+        /// What the series is about.
+        overview: Option<String>,
+        tvdb_id: TvdbId,
+        season: u16,
+        /// Every episode of that season the file holds, by number.
+        episodes: Vec<u16>,
+    },
 }
 
 /// How many videos lack one language.
@@ -406,6 +431,18 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         .map_err(StorageError::from)
     }
 
+    /// What `file` shows; `None` when it is not recorded, or holds no episode.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] or [`StorageError::Json`] on a decode
+    /// failure, or [`StorageError::Query`] on a query failure.
+    pub async fn title(&self, file: VideoFile) -> Result<Option<SubtitleTitle>, StorageError> {
+        match file {
+            VideoFile::Movie(id) => self.movie_title(id).await,
+            VideoFile::Episode(id) => self.episode_title(id).await,
+        }
+    }
+
     /// Keep `script` as what the subtitles of the video are made from.
     ///
     /// # Errors
@@ -502,6 +539,96 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         .await
         .map(|done| 0 < done.rows_affected())
         .map_err(StorageError::from)
+    }
+
+    /// The work, `but` apart, with a subtitle written since the media servers were
+    /// last told of its video, and which library that is in.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn untold(&self, but: Option<i64>) -> Result<Vec<(i64, MediaType)>, StorageError> {
+        sqlx::query!(
+            r#"SELECT id AS "id!: i64", movie_file_id IS NOT NULL AS "is_movie!: bool"
+                 FROM subtitle_work WHERE told = 0 AND id IS NOT ?1 ORDER BY id"#,
+            but,
+        )
+        .fetch_all(self.pool.read())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    let media = if row.is_movie {
+                        MediaType::Movies
+                    } else {
+                        MediaType::Tv
+                    };
+                    (row.id, media)
+                })
+                .collect()
+        })
+        .map_err(StorageError::from)
+    }
+
+    /// Record that the media servers were told of the video.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn told(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query!("UPDATE subtitle_work SET told = 1 WHERE id = ?1", id)
+            .execute(self.pool.write())
+            .await
+            .map(|_done| ())
+            .map_err(StorageError::from)
+    }
+
+    async fn movie_title(&self, file_id: i64) -> Result<Option<SubtitleTitle>, StorageError> {
+        sqlx::query!(
+            "SELECT m.title, m.year, m.overview, m.tmdb_id
+               FROM movie_files f JOIN movies m ON m.id = f.movie_id
+              WHERE f.id = ?1",
+            file_id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?
+        .map(|row| {
+            Ok(SubtitleTitle::Movie {
+                title: row.title,
+                year: convert::i64_to_u16_opt(row.year, "year")?,
+                overview: row.overview,
+                tmdb_id: convert::i64_to_tmdb(row.tmdb_id)?,
+            })
+        })
+        .transpose()
+    }
+
+    async fn episode_title(&self, file_id: i64) -> Result<Option<SubtitleTitle>, StorageError> {
+        sqlx::query!(
+            r#"SELECT s.title AS "title!: String", s.year, s.overview, s.tvdb_id AS "tvdb_id!: i64",
+                      season.number AS "season!: i64",
+                      json_group_array(e.number ORDER BY e.number) AS "episodes!: String"
+                 FROM episode_file_episodes link
+                 JOIN episodes e ON e.id = link.episode_id
+                 JOIN seasons season ON season.id = e.season_id
+                 JOIN series s ON s.id = e.series_id
+                WHERE link.episode_file_id = ?1
+                GROUP BY s.id, season.id
+                ORDER BY season.number
+                LIMIT 1"#,
+            file_id,
+        )
+        .fetch_optional(self.pool.read())
+        .await?
+        .map(|row| {
+            Ok(SubtitleTitle::Episode {
+                series: row.title,
+                year: convert::i64_to_u16_opt(row.year, "year")?,
+                overview: row.overview,
+                tvdb_id: convert::i64_to_tvdb(row.tvdb_id)?,
+                season: convert::i64_to_u16(row.season, "season")?,
+                episodes: serde_json::from_str(&row.episodes)?,
+            })
+        })
+        .transpose()
     }
 
     async fn languages(&self) -> Result<Vec<LanguageCount>, StorageError> {

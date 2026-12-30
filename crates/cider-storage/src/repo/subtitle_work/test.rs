@@ -1,15 +1,19 @@
 use std::collections::BTreeSet;
 
 use cider_core::SubtitleLanguage::{self, Bulgarian, English, German, Spanish};
-use cider_core::{EnglishSource, MediaType, QualityTier, Stamp, SubtitlesBeside, SubtitlesInFile};
+use cider_core::{
+    EnglishSource, MediaType, QualityTier, Stamp, SubtitlesBeside, SubtitlesInFile, TmdbId, TvdbId,
+};
 use tempfile::TempDir;
 
 use crate::Storage;
 use crate::error::StorageError;
+use crate::repo::{NewEpisode, NewSeason};
 use crate::test_util::{self, Placement, TestStorage, at, storage};
 
 use super::{
-    LanguageCount, LookedVideo, StoredDraft, SubtitleCounts, SubtitleTask, Video, VideoFile,
+    LanguageCount, LookedVideo, StoredDraft, SubtitleCounts, SubtitleTask, SubtitleTitle, Video,
+    VideoFile,
 };
 
 const SEEN: Stamp = Stamp::new(4_700_000_000, 1_700_000_000);
@@ -609,6 +613,113 @@ async fn a_deleted_file_takes_its_work_and_a_late_save_finds_nothing() {
 }
 
 #[tokio::test]
+async fn a_written_subtitle_is_untold_until_the_servers_are_asked() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let film_id = library.look(&film, &[], None).await;
+    let episode = library.episode_file("Northbound S01E01", 10).await;
+    let episode_id = library.look(&episode, &[], None).await;
+    let untold = async |but| work.untold(but).await.expect("the untold work reads");
+
+    let at_first = untold(None).await;
+    for id in [film_id, episode_id] {
+        assert!(
+            work.finish_language(id, &nothing_beside(), false)
+                .await
+                .expect("the finished language is stored"),
+        );
+    }
+    let written = (untold(None).await, untold(Some(film_id)).await);
+    work.told(film_id).await.expect("the film is told");
+    assert!(
+        work.record_look(&episode, SEEN, &in_file(&[], None), &nothing_beside())
+            .await
+            .expect("another look is stored"),
+    );
+
+    assert_eq!(
+        (
+            Vec::new(),
+            (
+                vec![(film_id, MediaType::Movies), (episode_id, MediaType::Tv)],
+                vec![(episode_id, MediaType::Tv)],
+            ),
+            vec![(episode_id, MediaType::Tv)],
+        ),
+        (at_first, written, untold(None).await),
+        "each is untold until it is told, another look at it included",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_film_s_title_is_its_movie_s() {
+    let library = Library::new().await;
+    // A movie without a file, so that the file's id is not its movie's.
+    library.movie(1, "Paper Lanterns").await;
+    let film = library.film(2, "Harbor Lights", 10).await;
+    sqlx::query("UPDATE movies SET year = 1998, overview = 'A keeper stays.' WHERE tmdb_id = 2")
+        .execute(library.storage.pool().write())
+        .await
+        .expect("the movie is described");
+
+    assert_eq!(
+        Some(SubtitleTitle::Movie {
+            title: "Harbor Lights".to_owned(),
+            year: Some(1998),
+            overview: Some("A keeper stays.".to_owned()),
+            tmdb_id: TmdbId::try_from(2_u32).expect("a TMDB id"),
+        }),
+        library
+            .storage
+            .subtitle_work()
+            .title(film.file)
+            .await
+            .expect("the title reads"),
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_title_of_two_episodes_names_both() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let lone = library.episode_file("Northbound S01E01", 10).await;
+    let double = library.episode_file("Northbound S02E03-E10", 10).await;
+    let episodes = library.season_of("Northbound", 2, &[10, 3, 4]).await;
+    let VideoFile::Episode(double_id) = double.file else {
+        panic!("the double episode is an episode file");
+    };
+    library
+        .storage
+        .episode_files()
+        .attach(double_id, &episodes[..2])
+        .await
+        .expect("the file backs two episodes");
+
+    assert_eq!(
+        (
+            None,
+            Some(SubtitleTitle::Episode {
+                series: "Northbound".to_owned(),
+                year: None,
+                overview: None,
+                tvdb_id: TvdbId::try_from(7_u32).expect("a TVDB id"),
+                season: 2,
+                episodes: vec![3, 10],
+            }),
+        ),
+        (
+            work.title(lone.file).await.expect("the lone file reads"),
+            work.title(double.file).await.expect("the title reads"),
+        ),
+        "a file that backs no episode has no title, one that backs two names both in order",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
 async fn stored_work_that_does_not_read_is_malformed_data() {
     let library = Library::new().await;
     let film = library.film(1, "Harbor Lights", 10).await;
@@ -652,19 +763,23 @@ impl Library {
         }
     }
 
-    async fn film(&self, tmdb: u32, title: &str, added_at: i64) -> Video {
-        let movie = self
-            .storage
+    async fn movie(&self, tmdb: u32, title: &str) -> i64 {
+        self.storage
             .movies()
             .create(&test_util::new_movie(tmdb, title, self.movies))
             .await
-            .expect("the movie is seeded");
+            .expect("the movie is seeded")
+            .id
+    }
+
+    async fn film(&self, tmdb: u32, title: &str, added_at: i64) -> Video {
+        let movie_id = self.movie(tmdb, title).await;
         let path = format!("/data/movies/{title}.mkv");
         let file = self
             .storage
             .movie_files()
             .insert(&test_util::movie_file(
-                movie.id,
+                movie_id,
                 path.clone(),
                 1,
                 QualityTier::WebDl1080p,
@@ -696,6 +811,49 @@ impl Library {
             file: VideoFile::Episode(file.id),
             path,
         }
+    }
+
+    // Season `number` of a new series, holding episodes `numbers`; answers their ids.
+    async fn season_of(&self, series: &str, number: u16, numbers: &[u16]) -> Vec<i64> {
+        let placement =
+            Placement::on_seeded_profile(&self.storage, MediaType::Tv, "/data/tv").await;
+        let series_id = self
+            .storage
+            .series()
+            .create(&test_util::new_series(7, series, placement))
+            .await
+            .expect("the series is seeded")
+            .id;
+        let season_id = self
+            .storage
+            .seasons()
+            .create(&NewSeason {
+                series_id,
+                number,
+                monitored: true,
+            })
+            .await
+            .expect("the season is seeded")
+            .id;
+        let mut ids = Vec::new();
+        for number in numbers {
+            let episode = self
+                .storage
+                .episodes()
+                .create(&NewEpisode {
+                    series_id,
+                    season_id,
+                    number: *number,
+                    absolute_number: None,
+                    title: None,
+                    aired_at: None,
+                    monitored: true,
+                })
+                .await
+                .expect("the episode is seeded");
+            ids.push(episode.id);
+        }
+        ids
     }
 
     // The next video at `NOW` with `languages` chosen.

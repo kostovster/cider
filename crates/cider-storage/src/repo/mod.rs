@@ -262,8 +262,8 @@ pub use subtitle_settings::{
     MissingPart, SubtitleChoices, SubtitleSettings, SubtitleSettingsRepo, WorkOrder,
 };
 pub use subtitle_work::{
-    LanguageCount, LookedVideo, StoredDraft, SubtitleCounts, SubtitleTask, SubtitleWorkRepo, Video,
-    VideoFile,
+    LanguageCount, LookedVideo, StoredDraft, SubtitleCounts, SubtitleTask, SubtitleTitle,
+    SubtitleWorkRepo, Video, VideoFile,
 };
 pub use title_delete::{LeftDownload, LeftDownloads};
 pub use track::{
