@@ -174,7 +174,8 @@ pub async fn get_subtitle_settings(
 /// the omit-keeps-stored merge.
 ///
 /// The models are not asked: a save succeeds while they are away. Switched off,
-/// a half-filled row is stored as it is.
+/// a half-filled row is stored as it is, and so is an address in a home network
+/// cider may not reach yet: it is refused once the switch goes on.
 #[utoipa::path(
     put, path = "/api/subtitle-settings", tag = "subtitles",
     request_body = UpdateSubtitleSettingsRequest,
@@ -189,7 +190,11 @@ pub async fn update_subtitle_settings(
     State(policy): State<WebhookPolicy>,
     body: AppJson<UpdateSubtitleSettingsRequest>,
 ) -> Result<Json<SubtitleSettingsView>, CiderError> {
-    let choices = checked_update(&storage, &policy, body.into_inner()).await?;
+    let request = body.into_inner();
+    // Nothing dials the address while the switch is off. Refused all the same, one the home
+    // network's own switch forbids since it was saved would keep this one on.
+    let allow_private = policy.allow_private() || !request.make_subtitles;
+    let choices = checked_update(&storage, allow_private, request).await?;
     if choices.make_subtitles {
         choices
             .work_order()
@@ -224,7 +229,7 @@ pub async fn test_subtitle_settings(
     State(policy): State<WebhookPolicy>,
     body: AppJson<UpdateSubtitleSettingsRequest>,
 ) -> Result<Json<SubtitleTestResult>, CiderError> {
-    let choices = checked_update(&storage, &policy, body.into_inner()).await?;
+    let choices = checked_update(&storage, policy.allow_private(), body.into_inner()).await?;
     let outcome = match choices.work_order() {
         Ok(order) => probe.probe_subtitles(&order).await,
         Err(part) => Err(ProbeError::new(asked_for(part))),
@@ -250,14 +255,14 @@ pub async fn get_subtitles(
 
 async fn checked_update(
     storage: &Storage,
-    policy: &WebhookPolicy,
+    allow_private: bool,
     request: UpdateSubtitleSettingsRequest,
 ) -> Result<SubtitleChoices, CiderError> {
     let url = filled(request.url);
     if let Some(url) = url.as_deref() {
         settings_validation::validate_egress_url(
             url,
-            policy.allow_private(),
+            allow_private,
             settings_validation::MODELS_URL_LABEL,
         )?;
         settings_validation::refuse_url_credentials(

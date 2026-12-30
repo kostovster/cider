@@ -19536,7 +19536,7 @@
         ]
       },
       "put": {
-        "description": "The models are not asked: a save succeeds while they are away. Switched off,\na half-filled row is stored as it is.",
+        "description": "The models are not asked: a save succeeds while they are away. Switched off,\na half-filled row is stored as it is, and so is an address in a home network\ncider may not reach yet: it is refused once the switch goes on.",
         "operationId": "update_subtitle_settings",
         "requestBody": {
           "content": {

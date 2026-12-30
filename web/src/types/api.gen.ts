@@ -2823,7 +2823,8 @@ export interface paths {
          * Overwrite the subtitle settings, which apply at once. The API key follows
          *     the omit-keeps-stored merge.
          * @description The models are not asked: a save succeeds while they are away. Switched off,
-         *     a half-filled row is stored as it is.
+         *     a half-filled row is stored as it is, and so is an address in a home network
+         *     cider may not reach yet: it is refused once the switch goes on.
          */
         put: operations["update_subtitle_settings"];
         post?: never;
