@@ -1,13 +1,14 @@
-//! What subtitles a video has beside it.
+//! What subtitles a video has, in its file and beside it.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use cider_core::{Stamp, SubtitleLanguage, SubtitlesBeside};
+use cider_core::{EnglishSource, Stamp, SubtitleLanguage, SubtitlesBeside, SubtitlesInFile};
 
+use super::media::{MediaError, MediaTools};
 use super::name::SubtitleName;
 use crate::fs::own_subtitles;
 use crate::fs::subtitles;
@@ -17,6 +18,23 @@ const WORD_MARK: char = '.';
 // A word of a file name that says it holds some lines of the film alone.
 const FORCED: &str = "forced";
 const TEXT_EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
+
+/// The subtitles the file `video` itself carries, and where its English can be
+/// taken from.
+///
+/// # Errors
+/// When the file does not open or a program gives no answer about it.
+pub async fn look_into(tools: &MediaTools, video: &Path) -> Result<SubtitlesInFile, MediaError> {
+    let tracks = tools.tracks(video).await?;
+    let english = if !tracks.english_texts().is_empty() {
+        Some(EnglishSource::Track)
+    } else if tracks.may_hold_captions() && tools.holds_captions(video).await? {
+        Some(EnglishSource::Captions)
+    } else {
+        tracks.english_sound().map(|_track| EnglishSource::Sound)
+    };
+    Ok(SubtitlesInFile::new(tracks.languages().clone(), english))
+}
 
 /// The size and the time of the last change of the file `video`; [`None`] when
 /// it is gone.
@@ -47,6 +65,17 @@ pub async fn beside(video: &Path) -> Result<SubtitlesBeside, FileOpError> {
             others.iter().any(Other::is_english_text),
             own,
         )
+    })
+}
+
+/// Somebody else's English texts beside `video`, by name.
+pub async fn english_texts_beside(video: &Path) -> Result<Vec<PathBuf>, FileOpError> {
+    of_video(video).await.map(|Beside { others, .. }| {
+        others
+            .into_iter()
+            .filter(Other::is_english_text)
+            .map(|other| video.with_file_name(other.name))
+            .collect()
     })
 }
 
