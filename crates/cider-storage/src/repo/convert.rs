@@ -3,6 +3,8 @@
 //! A stored value that does not fit its domain type yields
 //! [`StorageError::MalformedData`].
 
+use std::collections::BTreeSet;
+
 use jiff::Timestamp;
 use url::Url;
 
@@ -188,6 +190,19 @@ pub(super) fn str_to_subtitle_language(
     SubtitleLanguage::from_code(stored).ok_or_else(|| {
         StorageError::MalformedData(format!("{column}: no subtitle language {stored:?}"))
     })
+}
+
+/// Decode a JSON array of subtitle-language codes.
+///
+/// # Errors
+/// [`StorageError::MalformedData`] if the text is no such array or names a
+/// language cider makes no subtitles in.
+pub(super) fn str_to_subtitle_languages(
+    stored: &str,
+    column: &str,
+) -> Result<BTreeSet<SubtitleLanguage>, StorageError> {
+    serde_json::from_str(stored)
+        .map_err(|e| StorageError::MalformedData(format!("{column}: {stored:?}: {e}")))
 }
 
 /// Encode an optional `u16` (year, runtime) as the i64 stored in its column.

@@ -8,9 +8,13 @@ use crate::Storage;
 use crate::error::StorageError;
 use crate::test_util::{self, Placement, TestStorage, at, storage};
 
-use super::{LanguageCount, LookedVideo, SubtitleCounts, Video, VideoFile};
+use super::{
+    LanguageCount, LookedVideo, StoredDraft, SubtitleCounts, SubtitleTask, Video, VideoFile,
+};
 
 const SEEN: Stamp = Stamp::new(4_700_000_000, 1_700_000_000);
+const NOW: i64 = 100;
+const LATER: i64 = 101;
 
 #[tokio::test]
 async fn a_new_video_is_not_looked_at_until_its_look_is_recorded() {
@@ -261,6 +265,375 @@ async fn someone_s_english_file_counts_as_text() {
     library.storage.close().await;
 }
 
+#[tokio::test]
+async fn a_changed_file_forgets_its_script_and_its_draft() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let id = library.begun(&film, &[English]).await;
+    let begun = SubtitleTask {
+        id,
+        video: film.clone(),
+        seen: SEEN,
+        held: BTreeSet::from([English]),
+        failures: 1,
+        script: Some("the script".to_owned()),
+        draft: Some(draft(Spanish)),
+    };
+    assert_eq!(Some(begun.clone()), library.next(&[Spanish], false).await);
+    let changed = Stamp::new(4_800_000_000, 1_700_000_500);
+
+    assert!(
+        library
+            .storage
+            .subtitle_work()
+            .record_look(
+                &film,
+                changed,
+                &in_file(&[], Some(EnglishSource::Captions)),
+                &nothing_beside(),
+            )
+            .await
+            .expect("the second look is stored"),
+    );
+
+    assert_eq!(
+        Some(SubtitleTask {
+            seen: changed,
+            failures: 0,
+            script: None,
+            draft: None,
+            ..begun
+        }),
+        library.next(&[Spanish], false).await,
+        "the work keeps its id and nothing of the file before",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_start_over_forgets_what_is_at_hand_and_keeps_the_failures() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let id = library.begun(&film, &[English]).await;
+
+    assert!(
+        library
+            .storage
+            .subtitle_work()
+            .start_over(id)
+            .await
+            .expect("the start over is stored"),
+    );
+
+    assert_eq!(
+        Some(SubtitleTask {
+            id,
+            video: film,
+            seen: SEEN,
+            held: BTreeSet::from([English]),
+            failures: 1,
+            script: None,
+            draft: None,
+        }),
+        library.next(&[Spanish], false).await,
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_new_english_file_ends_the_wait() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let id = library.look(&film, &[], Some(EnglishSource::Sound)).await;
+    let work = library.storage.subtitle_work();
+    let others = |languages: &[SubtitleLanguage], english_text| {
+        SubtitlesBeside::new(
+            languages.iter().copied().collect(),
+            english_text,
+            BTreeSet::new(),
+        )
+    };
+    assert!(work.wait(id, at(LATER)).await.expect("the wait is stored"));
+
+    for (beside, failures) in [
+        (others(&[German], false), None),
+        (others(&[German], true), Some(0)),
+    ] {
+        assert!(
+            work.record_beside(id, &beside)
+                .await
+                .expect("the listing is stored"),
+        );
+        assert_eq!(
+            failures,
+            library
+                .next(&[Spanish], true)
+                .await
+                .map(|task| task.failures),
+            "beside the film lie {beside:?}",
+        );
+    }
+
+    assert!(work.wait(id, at(LATER)).await.expect("the wait is stored"));
+    assert!(
+        work.record_beside(id, &others(&[German, Bulgarian], true))
+            .await
+            .expect("the listing is stored"),
+    );
+    assert_eq!(
+        None,
+        library.next(&[Spanish], true).await,
+        "an English file that lay there already ends no wait",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn the_newest_video_comes_first_and_a_begun_language_before_it() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let old = library.film(1, "Harbor Lights", 10).await;
+    let new = library.episode_file("Northbound S01E01", 30).await;
+    let between = library.film(2, "Paper Lanterns", 20).await;
+    let track = Some(EnglishSource::Track);
+    let old_id = library.look(&old, &[], track).await;
+    let new_id = library.look(&new, &[], track).await;
+    library.look(&between, &[], track).await;
+
+    let mut order = vec![library.next_video().await];
+    assert!(
+        work.save_draft(old_id, &draft(Spanish))
+            .await
+            .expect("the draft is stored"),
+    );
+    order.push(library.next_video().await);
+    for id in [old_id, new_id] {
+        assert!(work.wait(id, at(LATER)).await.expect("the wait is stored"));
+        order.push(library.next_video().await);
+    }
+
+    assert_eq!(
+        vec![Some(new.clone()), Some(old), Some(new), Some(between)],
+        order,
+        "at first; with a draft of the old film; while that waits; while the episode does too",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_video_with_sound_alone_waits_for_a_listening_model() {
+    let library = Library::new().await;
+    let silent = library.film(1, "Harbor Lights", 20).await;
+    library.look(&silent, &[], None).await;
+    let spoken = library.film(2, "Paper Lanterns", 10).await;
+    let id = library.look(&spoken, &[], Some(EnglishSource::Sound)).await;
+    let next = async |listening| {
+        library
+            .next(&[Spanish], listening)
+            .await
+            .map(|task| task.id)
+    };
+
+    let without_a_script = [next(false).await, next(true).await];
+    assert!(
+        library
+            .storage
+            .subtitle_work()
+            .save_script(id, "the script")
+            .await
+            .expect("the script is stored"),
+    );
+    let with_one = next(false).await;
+
+    assert_eq!(
+        ([None, Some(id)], Some(id)),
+        (without_a_script, with_one),
+        "what was heard already needs no model that listens, and a film without any English is \
+         never next",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_video_that_waits_is_passed_over_until_its_time() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let old = library.film(1, "Harbor Lights", 10).await;
+    let old_id = library.look(&old, &[], Some(EnglishSource::Track)).await;
+    let new = library.film(2, "Paper Lanterns", 20).await;
+    let new_id = library.look(&new, &[], Some(EnglishSource::Track)).await;
+    for next_at in [at(500), at(1_000)] {
+        assert!(
+            work.wait(new_id, next_at)
+                .await
+                .expect("the wait is stored")
+        );
+    }
+
+    let mut order = Vec::new();
+    for now in [999, 1_000] {
+        let task = work
+            .next(at(now), &BTreeSet::from([Spanish]), false)
+            .await
+            .expect("the next video reads")
+            .expect("a video is due");
+        order.push((task.id, task.failures));
+    }
+
+    assert_eq!(vec![(old_id, 0), (new_id, 2)], order);
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_video_with_every_chosen_language_is_never_next() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let id = library
+        .look(&film, &[Spanish], Some(EnglishSource::Track))
+        .await;
+    let beside = SubtitlesBeside::new(BTreeSet::from([German]), false, BTreeSet::from([Bulgarian]));
+    assert!(
+        library
+            .storage
+            .subtitle_work()
+            .record_beside(id, &beside)
+            .await
+            .expect("the listing is stored"),
+    );
+    for chosen in [&[][..], &[English], &[Spanish], &[German], &[Bulgarian]] {
+        assert_eq!(None, library.next(chosen, true).await, "{chosen:?} chosen");
+    }
+    assert_eq!(None, library.next(&SubtitleLanguage::ALL, true).await);
+
+    assert!(
+        library
+            .storage
+            .subtitle_work()
+            .record_beside(id, &nothing_beside())
+            .await
+            .expect("the listing is stored"),
+    );
+
+    assert_eq!(
+        Some(BTreeSet::from([English, Spanish])),
+        library
+            .next(&[Spanish, Bulgarian], true)
+            .await
+            .map(|task| task.held),
+        "one that lacks a chosen language is next, with what it holds",
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn the_last_language_takes_the_script_with_it() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let id = library.begun(&film, &[English]).await;
+    let begun = library
+        .next(&[Spanish, German], false)
+        .await
+        .expect("the film is next");
+
+    for (own, keeps_script, script) in [
+        (vec![Spanish], true, begun.script.clone()),
+        (vec![Spanish, German], false, None),
+    ] {
+        let beside = SubtitlesBeside::new(BTreeSet::new(), false, own.iter().copied().collect());
+        assert!(
+            library
+                .storage
+                .subtitle_work()
+                .finish_language(id, &beside, keeps_script)
+                .await
+                .expect("the finished language is stored"),
+        );
+        assert_eq!(
+            Some(SubtitleTask {
+                held: own.into_iter().chain([English]).collect(),
+                failures: 0,
+                script,
+                draft: None,
+                ..begun.clone()
+            }),
+            library.next(&SubtitleLanguage::ALL, false).await,
+            "the script stays while it is kept: {keeps_script}",
+        );
+    }
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn a_deleted_file_takes_its_work_and_a_late_save_finds_nothing() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let gone = library.film(1, "Harbor Lights", 10).await;
+    let gone_id = library.look(&gone, &[], None).await;
+    assert_eq!(
+        (true, false),
+        (
+            work.is_at(gone_id, &gone.path)
+                .await
+                .expect("the work reads"),
+            work.is_at(gone_id, "/data/movies/Harbor Lights (1998).mkv")
+                .await
+                .expect("the work reads"),
+        ),
+        "the video is where it was read, and nowhere else",
+    );
+    sqlx::query("DELETE FROM movie_files")
+        .execute(library.storage.pool().write())
+        .await
+        .expect("the file's row is deleted");
+    let new = library.film(2, "Paper Lanterns", 20).await;
+    let new_id = library.look(&new, &[], None).await;
+    assert_eq!(gone.file, new.file, "the new film took the file's id over");
+    assert_ne!(gone_id, new_id, "the work's id is never given out again");
+
+    let late = [
+        work.is_at(gone_id, &gone.path).await,
+        work.record_beside(gone_id, &nothing_beside()).await,
+        work.save_script(gone_id, "the script").await,
+        work.save_draft(gone_id, &draft(Spanish)).await,
+        work.finish_language(gone_id, &nothing_beside(), false)
+            .await,
+        work.start_over(gone_id).await,
+        work.wait(gone_id, at(LATER)).await,
+        work.record_look(&gone, SEEN, &in_file(&[], None), &nothing_beside())
+            .await,
+    ]
+    .map(|late| late.expect("the save is asked"));
+
+    assert_eq!([false; 8], late);
+    library.storage.close().await;
+}
+
+#[tokio::test]
+async fn stored_work_that_does_not_read_is_malformed_data() {
+    let library = Library::new().await;
+    let film = library.film(1, "Harbor Lights", 10).await;
+    let work = library.storage.subtitle_work();
+    for garbled in [
+        "UPDATE subtitle_work SET seen = 'yesterday'",
+        "UPDATE subtitle_work SET in_file = '[\"fr\"]'",
+        "UPDATE subtitle_work SET own = '[\"EN\"]'",
+    ] {
+        library.look(&film, &[], Some(EnglishSource::Track)).await;
+        sqlx::query(garbled)
+            .execute(library.storage.pool().write())
+            .await
+            .expect("the row is garbled");
+
+        let read = work.next(at(0), &BTreeSet::from([Spanish]), false).await;
+
+        assert!(
+            matches!(read, Err(StorageError::MalformedData(_))),
+            "after {garbled}, got {read:?}",
+        );
+    }
+    library.storage.close().await;
+}
+
 struct Library {
     storage: Storage,
     movies: Placement,
@@ -325,6 +698,35 @@ impl Library {
         }
     }
 
+    // The next video at `NOW` with `languages` chosen.
+    async fn next(&self, languages: &[SubtitleLanguage], listening: bool) -> Option<SubtitleTask> {
+        self.storage
+            .subtitle_work()
+            .next(at(NOW), &languages.iter().copied().collect(), listening)
+            .await
+            .expect("the next video reads")
+    }
+
+    async fn next_video(&self) -> Option<Video> {
+        self.next(&[Spanish], false).await.map(|task| task.video)
+    }
+
+    // A video that failed once and is due again, with a script and a Spanish draft.
+    async fn begun(&self, video: &Video, languages: &[SubtitleLanguage]) -> i64 {
+        let id = self
+            .look(video, languages, Some(EnglishSource::Track))
+            .await;
+        let work = self.storage.subtitle_work();
+        let saved = [
+            work.save_script(id, "the script").await,
+            work.save_draft(id, &draft(Spanish)).await,
+            work.wait(id, at(NOW)).await,
+        ]
+        .map(|saved| saved.expect("the work is stored"));
+        assert_eq!([true; 3], saved, "the video is there");
+        id
+    }
+
     // Records a look at `video` that found nothing beside it; answers its work's id.
     async fn look(
         &self,
@@ -355,6 +757,13 @@ fn in_file(languages: &[SubtitleLanguage], english: Option<EnglishSource>) -> Su
 
 fn nothing_beside() -> SubtitlesBeside {
     SubtitlesBeside::new(BTreeSet::new(), false, BTreeSet::new())
+}
+
+fn draft(language: SubtitleLanguage) -> StoredDraft {
+    StoredDraft {
+        language,
+        text: "the draft".to_owned(),
+    }
 }
 
 const fn lacking(

@@ -16,7 +16,7 @@ use sqlx::FromRow;
 use crate::error::StorageError;
 use crate::pool::Pool;
 
-use super::optional_secret;
+use super::{convert, optional_secret};
 
 /// What is entered on the subtitles card, stored or not.
 ///
@@ -196,7 +196,7 @@ impl<'pool> SubtitleSettingsRepo<'pool> {
         Ok(SubtitleSettings {
             choices: SubtitleChoices {
                 make_subtitles: row.make_subtitles,
-                languages: languages_of(&row.languages)?,
+                languages: convert::str_to_subtitle_languages(&row.languages, "languages")?,
                 url: row.url,
                 api_key: optional_secret::decrypt(self.encryptor, row.api_key_enc)?,
                 translating_model: row.translating_model,
@@ -216,11 +216,6 @@ struct SubtitleSettingsRow {
     translating_model: Option<String>,
     listening_model: Option<String>,
     updated_at: Option<i64>,
-}
-
-fn languages_of(stored: &str) -> Result<BTreeSet<SubtitleLanguage>, StorageError> {
-    serde_json::from_str(stored)
-        .map_err(|e| StorageError::MalformedData(format!("languages: {stored:?}: {e}")))
 }
 
 #[cfg(test)]

@@ -1,14 +1,15 @@
 //! The work on the subtitles of the library's videos: what the last look at each
-//! found, and how many lack a language.
+//! found, how many lack a language, and what is at hand to make it.
 
 use std::collections::BTreeSet;
 
 use cider_core::{EnglishSource, Stamp, SubtitleLanguage, SubtitlesBeside, SubtitlesInFile};
+use jiff::Timestamp;
 
 use crate::error::StorageError;
 use crate::pool::Pool;
 
-use super::convert::{i64_to_u32, str_to_subtitle_language};
+use super::convert;
 
 /// A recorded movie or episode file, by its id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +59,29 @@ pub struct LookedVideo {
     pub video: Video,
     /// What the file was at the last look; `None` when that look failed.
     pub seen: Option<Stamp>,
+}
+
+/// A video that lacks a language, and what is at hand to make it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubtitleTask {
+    /// The id of its work, never given to another video.
+    pub id: i64,
+    pub video: Video,
+    /// What the file was at the last look.
+    pub seen: Stamp,
+    /// The languages in the file and beside it, cider's own included.
+    pub held: BTreeSet<SubtitleLanguage>,
+    /// The failures since it last went on.
+    pub failures: u32,
+    pub script: Option<String>,
+    pub draft: Option<StoredDraft>,
+}
+
+/// A translation at hand, as the text its maker reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredDraft {
+    pub language: SubtitleLanguage,
+    pub text: String,
 }
 
 /// How many videos lack one language.
@@ -285,11 +309,199 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         .fetch_one(self.pool.read())
         .await?;
         Ok(SubtitleCounts {
-            videos: i64_to_u32(totals.videos, "videos")?,
-            looked: i64_to_u32(totals.looked, "looked")?,
-            made: i64_to_u32(totals.made, "made")?,
+            videos: convert::i64_to_u32(totals.videos, "videos")?,
+            looked: convert::i64_to_u32(totals.looked, "looked")?,
+            made: convert::i64_to_u32(totals.made, "made")?,
             languages: self.languages().await?,
         })
+    }
+
+    /// The video to work on at `now`: one that lacks one of `languages`, does not
+    /// wait, and has a script or an English to make one from, its sound only when
+    /// `listening`. A video with a draft comes first, then the newest.
+    ///
+    /// # Errors
+    /// [`StorageError::MalformedData`] when a stored stamp or language does not
+    /// read, or [`StorageError::Query`] on a query failure.
+    pub async fn next(
+        &self,
+        now: Timestamp,
+        languages: &BTreeSet<SubtitleLanguage>,
+        listening: bool,
+    ) -> Result<Option<SubtitleTask>, StorageError> {
+        let now = convert::datetime_to_unix(now);
+        let chosen = codes(languages)?;
+        sqlx::query!(
+            r#"SELECT w.id AS "id!: i64", w.movie_file_id, w.episode_file_id,
+                      COALESCE(mf.path, ef.path) AS "path!: String", w.seen AS "seen!: String",
+                      w.in_file AS "in_file!: String", w.beside AS "beside!: String",
+                      w.own AS "own!: String", w.failures, w.script, w.draft_language, w.draft
+                 FROM subtitle_work w
+                 LEFT JOIN movie_files mf ON mf.id = w.movie_file_id
+                 LEFT JOIN episode_files ef ON ef.id = w.episode_file_id
+                WHERE w.next_at <= ?1
+                  AND (w.script IS NOT NULL OR w.english_beside = 1
+                       OR w.english IN ('track', 'captions') OR (w.english = 'sound' AND ?3 = 1))
+                  AND EXISTS (SELECT 1 FROM json_each(?2) AS chosen
+                               WHERE chosen.value NOT IN
+                                     (SELECT value FROM json_each(w.in_file)
+                                      UNION ALL SELECT value FROM json_each(w.beside)
+                                      UNION ALL SELECT value FROM json_each(w.own)))
+                ORDER BY w.draft IS NULL, COALESCE(mf.added_at, ef.imported_at) DESC, w.id DESC
+                LIMIT 1"#,
+            now,
+            chosen,
+            listening,
+        )
+        .fetch_optional(self.pool.read())
+        .await?
+        .map(|row| {
+            let held = [
+                (row.in_file, "in_file"),
+                (row.beside, "beside"),
+                (row.own, "own"),
+            ]
+            .into_iter()
+            .map(|(stored, column)| convert::str_to_subtitle_languages(&stored, column))
+            .collect::<Result<Vec<_>, _>>()?;
+            Ok(SubtitleTask {
+                id: row.id,
+                video: Video {
+                    file: VideoFile::of_row(row.movie_file_id, row.episode_file_id)?,
+                    path: row.path,
+                },
+                seen: stamp(&row.seen)?,
+                held: held.into_iter().flatten().collect(),
+                failures: convert::i64_to_u32(row.failures, "failures")?,
+                script: row.script,
+                draft: row
+                    .draft_language
+                    .zip(row.draft)
+                    .map(|(language, text)| {
+                        convert::str_to_subtitle_language(&language, "draft_language")
+                            .map(|language| StoredDraft { language, text })
+                    })
+                    .transpose()?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Whether the work is still there and its video still recorded at `path`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn is_at(&self, id: i64, path: &str) -> Result<bool, StorageError> {
+        sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM subtitle_work w
+                                LEFT JOIN movie_files mf ON mf.id = w.movie_file_id
+                                LEFT JOIN episode_files ef ON ef.id = w.episode_file_id
+                               WHERE w.id = ?1 AND COALESCE(mf.path, ef.path) = ?2)
+                      AS "there!: bool""#,
+            id,
+            path,
+        )
+        .fetch_one(self.pool.read())
+        .await
+        .map_err(StorageError::from)
+    }
+
+    /// Keep `script` as what the subtitles of the video are made from.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn save_script(&self, id: i64, script: &str) -> Result<bool, StorageError> {
+        sqlx::query!(
+            "UPDATE subtitle_work SET script = ?2 WHERE id = ?1",
+            id,
+            script,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| 0 < done.rows_affected())
+        .map_err(StorageError::from)
+    }
+
+    /// Keep `draft` as the translation at hand, in place of the one before.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn save_draft(&self, id: i64, draft: &StoredDraft) -> Result<bool, StorageError> {
+        let language = draft.language.code();
+        sqlx::query!(
+            "UPDATE subtitle_work SET draft_language = ?2, draft = ?3 WHERE id = ?1",
+            id,
+            language,
+            draft.text,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| 0 < done.rows_affected())
+        .map_err(StorageError::from)
+    }
+
+    /// Record that a language of the video is done and `beside` is what lies
+    /// there now: the draft goes, the script too unless `keeps_script`, its
+    /// failures are forgotten, and the media servers are still to be told.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn finish_language(
+        &self,
+        id: i64,
+        beside: &SubtitlesBeside,
+        keeps_script: bool,
+    ) -> Result<bool, StorageError> {
+        let beside = BesideColumns::of(beside)?;
+        sqlx::query!(
+            "UPDATE subtitle_work
+                SET beside = ?2, english_beside = ?3, own = ?4, draft_language = NULL,
+                    draft = NULL, script = CASE WHEN ?5 = 1 THEN script END, failures = 0,
+                    next_at = 0, told = 0
+              WHERE id = ?1",
+            id,
+            beside.others,
+            beside.english_text,
+            beside.own,
+            keeps_script,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| 0 < done.rows_affected())
+        .map_err(StorageError::from)
+    }
+
+    /// Forget the script and the draft of the video.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn start_over(&self, id: i64) -> Result<bool, StorageError> {
+        sqlx::query!(
+            "UPDATE subtitle_work SET script = NULL, draft_language = NULL, draft = NULL
+              WHERE id = ?1",
+            id,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| 0 < done.rows_affected())
+        .map_err(StorageError::from)
+    }
+
+    /// Record one more failure of the video, which waits until `next_at`.
+    ///
+    /// # Errors
+    /// [`StorageError::Query`] on a query failure.
+    pub async fn wait(&self, id: i64, next_at: Timestamp) -> Result<bool, StorageError> {
+        let next_at = convert::datetime_to_unix(next_at);
+        sqlx::query!(
+            "UPDATE subtitle_work SET failures = failures + 1, next_at = ?2 WHERE id = ?1",
+            id,
+            next_at,
+        )
+        .execute(self.pool.write())
+        .await
+        .map(|done| 0 < done.rows_affected())
+        .map_err(StorageError::from)
     }
 
     async fn languages(&self) -> Result<Vec<LanguageCount>, StorageError> {
@@ -317,10 +529,10 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         .into_iter()
         .map(|row| {
             Ok(LanguageCount {
-                language: str_to_subtitle_language(&row.language, "language")?,
-                lacking: i64_to_u32(row.lacking, "lacking")?,
-                from_text: i64_to_u32(row.from_text, "from_text")?,
-                from_sound: i64_to_u32(row.from_sound, "from_sound")?,
+                language: convert::str_to_subtitle_language(&row.language, "language")?,
+                lacking: convert::i64_to_u32(row.lacking, "lacking")?,
+                from_text: convert::i64_to_u32(row.from_text, "from_text")?,
+                from_sound: convert::i64_to_u32(row.from_sound, "from_sound")?,
             })
         })
         .collect()
