@@ -33,6 +33,9 @@ impl Cast {
     pub fn new(members: Vec<CastMember>) -> Self {
         let mut cast: Vec<CastMember> = Vec::new();
         for CastMember { name, sex } in members {
+            if cast.len() == MOST_NAMES {
+                break;
+            }
             let name = bare_name(&name);
             if is_character(name) && cast.iter().all(|member| member.name != name) {
                 cast.push(CastMember {
@@ -41,7 +44,6 @@ impl Cast {
                 });
             }
         }
-        cast.truncate(MOST_NAMES);
         Self(cast)
     }
 

@@ -4,16 +4,16 @@ use std::collections::BTreeMap;
 use std::fmt::Display;
 
 use cider_models::{AnswerForm, ModelError, Question, Translator};
-use serde::de::Error as _;
 use serde_json::Error as JsonError;
 use tracing::debug;
-
-use crate::subtitles::rows;
 
 use super::TranslateError;
 
 // Fewer texts than this are not asked for in halves any more.
 const FEWEST_TO_HALVE: usize = 8;
+// Ten times what a line needs. Only the model's server holds an answer to its length, and a text is divided in a
+// time that grows with the square of its words.
+const MOST_CHARS: usize = 2_000;
 
 /// How long an answer and each of its texts may get.
 #[derive(Debug, Clone, Copy)]
@@ -31,7 +31,28 @@ pub enum Unanswered {
     #[error("the model's answer has no end")]
     CutOff,
     #[error("the model's answer has another form: {0}")]
-    Form(#[source] JsonError),
+    Form(#[source] OtherForm),
+}
+
+/// What of an answer is not in its form. No word of the answer is in it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum OtherForm {
+    #[error("unexpected JSON at line {line} column {column}")]
+    Json { line: usize, column: usize },
+    #[error("no text for {0}")]
+    NoText(String),
+    #[error("a text without end for {0}")]
+    TooLong(String),
+}
+
+impl From<JsonError> for OtherForm {
+    // serde's own message quotes the answer, so only the position is kept.
+    fn from(unexpected: JsonError) -> Self {
+        Self::Json {
+            line: unexpected.line(),
+            column: unexpected.column(),
+        }
+    }
 }
 
 /// The answer to `question` as `read` takes it, asked for once more when the
@@ -43,7 +64,7 @@ pub async fn answer<T, R>(
 ) -> Result<T, Unanswered>
 where
     T: Send,
-    R: Fn(&str) -> Result<T, JsonError> + Sync,
+    R: Fn(&str) -> Result<T, OtherForm> + Sync,
 {
     match answer_once(model, question, &read).await {
         Err(error @ (Unanswered::CutOff | Unanswered::Form(_))) => {
@@ -61,7 +82,7 @@ async fn answer_once<T, R>(
 ) -> Result<T, Unanswered>
 where
     T: Send,
-    R: Fn(&str) -> Result<T, JsonError> + Sync,
+    R: Fn(&str) -> Result<T, OtherForm> + Sync,
 {
     model
         .answer(question)
@@ -73,12 +94,13 @@ where
         .and_then(|answer| read(&answer).map_err(Unanswered::Form))
 }
 
-/// The texts that came for `keys`, none of them empty. `prompt` words the
-/// request for some of the keys.
+/// The texts that came for `keys`, each as `tidy` leaves it and none of them
+/// empty then. `prompt` words the request for some of the keys.
 pub async fn texts<K, P>(
     model: &dyn Translator,
     keys: &[K],
     limits: Limits,
+    tidy: fn(&str) -> String,
     prompt: P,
 ) -> Result<BTreeMap<K, String>, ModelError>
 where
@@ -98,7 +120,7 @@ where
                 .tokens_at_least
                 .max(keys.iter().map(|_key| limits.tokens_per_text).sum()),
         };
-        match answer(model, &question, |answer| read(answer, keys)).await {
+        match answer(model, &question, |answer| read(answer, keys, tidy)).await {
             Ok(came) => texts.extend(came),
             Err(Unanswered::Model(error)) => return Err(error),
             Err(error) => {
@@ -118,13 +140,14 @@ pub async fn all_texts<K, P>(
     model: &dyn Translator,
     keys: &[K],
     limits: Limits,
+    tidy: fn(&str) -> String,
     prompt: P,
 ) -> Result<BTreeMap<K, String>, TranslateError>
 where
     K: Copy + Ord + Display + Send + Sync,
     P: Fn(&[K]) -> String + Send + Sync,
 {
-    let texts = texts(model, keys, limits, prompt).await?;
+    let texts = texts(model, keys, limits, tidy, prompt).await?;
     let mut given_up = keys.iter().filter(|key| !texts.contains_key(key));
     match (given_up.next(), given_up.next_back()) {
         (None, _) => Ok(texts),
@@ -146,7 +169,11 @@ where
     )
 }
 
-fn read<K>(answer: &str, keys: &[K]) -> Result<BTreeMap<K, String>, JsonError>
+fn read<K>(
+    answer: &str,
+    keys: &[K],
+    tidy: fn(&str) -> String,
+) -> Result<BTreeMap<K, String>, OtherForm>
 where
     K: Copy + Ord + Display,
 {
@@ -155,10 +182,16 @@ where
         .map(|key| {
             answered
                 .get(&key.to_string())
-                .map(|text| rows::folded(text))
+                .map(|text| tidy(text))
                 .filter(|text| !text.is_empty())
-                .map(|text| (*key, text))
-                .ok_or_else(|| JsonError::custom(format_args!("no text for {key}")))
+                .ok_or_else(|| OtherForm::NoText(key.to_string()))
+                .and_then(|text| {
+                    if text.chars().count() <= MOST_CHARS {
+                        Ok((*key, text))
+                    } else {
+                        Err(OtherForm::TooLong(key.to_string()))
+                    }
+                })
         })
         .collect()
 }

@@ -6,7 +6,9 @@ use cider_core::SubtitleLanguage;
 use cider_models::{ModelError, Translator};
 use thiserror::Error;
 
-use self::fill::Limits;
+use crate::subtitles::rows;
+
+use self::fill::{Limits, OtherForm};
 
 mod address;
 mod cast;
@@ -43,7 +45,7 @@ pub enum TranslateError {
     #[error("the model's answer for the lines {first} to {last} never had the asked form")]
     Form { first: String, last: String },
     #[error("the model's answer about the story never had the asked form")]
-    Story(#[source] serde_json::Error),
+    Story(#[source] OtherForm),
 }
 
 /// One short sentence in each of `languages`, to see whether the model
@@ -62,9 +64,13 @@ pub async fn sample(
         .filter(|language| !matches!(language, SubtitleLanguage::English))
         .collect();
     let codes: Vec<&str> = asked.iter().map(|language| language.code()).collect();
-    let mut sentences = fill::all_texts(model, &codes, SAMPLE_LIMITS, |_codes: &[&str]| {
-        prompts::sample(&asked)
-    })
+    let mut sentences = fill::all_texts(
+        model,
+        &codes,
+        SAMPLE_LIMITS,
+        rows::folded,
+        |_codes: &[&str]| prompts::sample(&asked),
+    )
     .await?;
     sentences.insert(SubtitleLanguage::English.code(), SAMPLE_ENGLISH.to_owned());
     Ok(languages

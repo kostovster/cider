@@ -103,14 +103,16 @@ pub fn sample(languages: &[SubtitleLanguage]) -> String {
     filled(SAMPLE, &[("languages", &languages.join(", "))])
 }
 
+// In one pass over the template: a value comes from a model, a file or the film database and can look like a place.
 fn filled(template: &str, values: &[(&str, &str)]) -> String {
-    values
-        .iter()
-        .fold(template.to_owned(), |text, (name, value)| {
-            let place = format!("{{{name}}}");
-            debug_assert!(text.contains(&place), "the template has no {place}");
-            text.replace(&place, value)
-        })
+    let mut parts = template.split('{');
+    let opening = parts.next().unwrap_or_default().to_owned();
+    parts.fold(opening, |text, part| {
+        let (place, after) = part.split_once('}').unwrap_or_default();
+        let value = values.iter().find(|(name, _value)| *name == place);
+        debug_assert!(value.is_some(), "nothing goes to the place {place}");
+        text + value.map_or("", |(_name, value)| value) + after
+    })
 }
 
 fn line_if(opening: &str, text: &str) -> String {
