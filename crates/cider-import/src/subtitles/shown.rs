@@ -16,6 +16,7 @@ pub const TWO_LINES: usize = 2 * LINE;
 const LEAST_ROOM: usize = 16;
 // Characters a second, the pace the trial was judged at.
 const PACE: u32 = 22;
+const BLANK: char = ' ';
 const LINE_BREAK: &str = "\n";
 const SPEAKER: &str = "- ";
 /// The signs after which a sentence is best broken.
@@ -110,14 +111,19 @@ fn time(at: At) -> String {
     )
 }
 
+// Every blank is weighed in one pass: a track can hold a text of any length.
 fn two_lines(text: &str) -> String {
-    if text.chars().count() <= LINE {
+    let length = text.chars().count();
+    if length <= LINE {
         return text.to_owned();
     }
-    text.match_indices(' ')
-        .map(|(at, blank)| (&text[..at], &text[at + blank.len()..]))
-        .min_by_key(|(first, second)| {
-            let uneven = first.chars().count().abs_diff(second.chars().count());
+    text.char_indices()
+        .enumerate()
+        .filter(|(_before, (_at, sign))| *sign == BLANK)
+        .map(|(before, (at, blank))| (before, &text[..at], &text[at + blank.len_utf8()..]))
+        .min_by_key(|(before, first, _second)| {
+            // The blank stands in neither line.
+            let uneven = before.abs_diff(length - before - 1);
             uneven
                 + if first.ends_with(PAUSES) {
                     0
@@ -127,6 +133,6 @@ fn two_lines(text: &str) -> String {
         })
         .map_or_else(
             || text.to_owned(),
-            |(first, second)| format!("{first}{LINE_BREAK}{second}"),
+            |(_before, first, second)| format!("{first}{LINE_BREAK}{second}"),
         )
 }
