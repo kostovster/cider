@@ -13,7 +13,7 @@ const LONGEST: Duration = Duration::from_secs(7);
 const LINGER: Duration = Duration::from_millis(1_500);
 // Two frames, so that a change of row is seen.
 const GAP: Duration = Duration::from_millis(80);
-/// The most characters in one line.
+// The most characters in one line.
 const LINE: usize = 42;
 /// The most characters in the two lines of a row.
 pub const TWO_LINES: usize = 2 * LINE;
