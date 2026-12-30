@@ -5,6 +5,7 @@
 #
 # Exit 0 = the pinned version is the newest of its line, exit 1 = it is not, or
 # the list of releases did not name it.
+# Any other = the list could not be read.
 
 set -euo pipefail
 

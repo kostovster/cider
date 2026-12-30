@@ -77,11 +77,11 @@ jobs:
         if: ${{ always() }}
         run: df -h / && du -sh target
 
-  # The `#[ignore]`d tests, which need a machine of their own and one test at a
-  # time: they measure real thread time (how long blocking work denied a 5 ms
+  # The serialized `#[ignore]`d tests, which need a machine of their own and one test
+  # at a time: they measure real thread time (how long blocking work denied a 5 ms
   # ticker its executor) or install a thread-local tracing subscriber. Both are
   # broken by a parallel neighbour, not by the code under test. The `rust` job's
-  # `--all-targets` run never schedules them, so this is the only thing that does.
+  # `--all-targets` run never schedules them, so only this job runs them.
   serial-tests:
     name: serial-tests
     runs-on: ubuntu-24.04
