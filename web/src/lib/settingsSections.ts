@@ -80,7 +80,7 @@ export const SECTION_ANCHORS = {
   account: ["profile", "appearance", "sessions", "password"],
   sources: ["indexers", "soulseek"],
   downloading: ["download-clients", "after-download", "blocklist-summary"],
-  library: ["root-folders", "browse-roots", "library-scan", "cleanup"],
+  library: ["root-folders", "browse-roots", "library-scan", "subtitles", "cleanup"],
   plex: ["plex-server", "jellyfin-server", "metadata"],
   quality: ["quality-profiles", "metadata-profiles"],
   access: ["users"],
