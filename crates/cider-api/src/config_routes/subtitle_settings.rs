@@ -46,15 +46,19 @@ pub struct SubtitleSettingsView {
     /// The languages chosen, each once.
     pub languages: Vec<SubtitleLanguageView>,
     /// Base URL of the models, with its path, or `None` when unconfigured.
+    #[schema(required = true)]
     pub url: Option<String>,
     /// Whether an API key is stored.
     pub has_api_key: bool,
     /// Name of the model that translates, or `None` when unconfigured.
+    #[schema(required = true)]
     pub translating_model: Option<String>,
     /// Name of the model that writes down speech; with `None` a title whose
     /// English is in its sound alone gets no subtitles.
+    #[schema(required = true)]
     pub listening_model: Option<String>,
     /// Last write time, Unix seconds, or `None` when never edited.
+    #[schema(required = true)]
     pub updated_at: Option<i64>,
 }
 

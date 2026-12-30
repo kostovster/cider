@@ -154,8 +154,8 @@ pub struct RouterDeps {
     /// Running webhook delivery bus the `/api/webhooks` routes and
     /// `PUT /api/webhooks-settings` use.
     pub event_bus: Arc<EventBus>,
-    /// Live private-target opt-in: the webhook, indexer, download-client, Plex
-    /// and Jellyfin routes check targets against it, and
+    /// Live private-target opt-in: the webhook, indexer, download-client, Plex,
+    /// Jellyfin and subtitle settings routes check targets against it, and
     /// `PUT /api/webhooks-settings` stores into it.
     pub egress: EgressPolicy,
     /// Trusted proxies and the cookie `Secure` override.
@@ -166,7 +166,8 @@ pub struct RouterDeps {
     pub request_ops: Option<Arc<dyn RequestOps>>,
     /// Port the request-portal browse routes drive; `None` answers them `503`.
     pub browse: Option<Arc<dyn BrowseProvider>>,
-    /// Credential probes the metadata, Plex and Jellyfin settings routes run.
+    /// Credential probes the metadata, Plex, Jellyfin and subtitle settings
+    /// routes run.
     pub probe: Arc<dyn CredentialProbe>,
     /// Secret posture `GET /api/security-status` reports.
     pub security_status: SecurityStatus,

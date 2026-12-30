@@ -8289,21 +8289,21 @@ export interface components {
              * @description Name of the model that writes down speech; with `None` a title whose
              *     English is in its sound alone gets no subtitles.
              */
-            listening_model?: string | null;
+            listening_model: string | null;
             /**
              * @description Whether cider writes the missing subtitles beside its movies and
              *     episodes.
              */
             make_subtitles: boolean;
             /** @description Name of the model that translates, or `None` when unconfigured. */
-            translating_model?: string | null;
+            translating_model: string | null;
             /**
              * Format: int64
              * @description Last write time, Unix seconds, or `None` when never edited.
              */
-            updated_at?: number | null;
+            updated_at: number | null;
             /** @description Base URL of the models, with its path, or `None` when unconfigured. */
-            url?: string | null;
+            url: string | null;
         };
         /** @description What is done for the title in the making. */
         SubtitleStageView: {
