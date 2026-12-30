@@ -12,14 +12,13 @@ const SUBTITLE_EXTENSIONS: [&str; 8] = ["srt", "ass", "ssa", "sub", "idx", "vtt"
 
 /// Settle the subtitles named after the video `from` against the video `to`.
 ///
-/// `<from stem>.<rest>` moves beside `to` as `<to stem>.<rest>` when that name
-/// is free, is deleted when the file of that name holds its bytes, and stays
-/// otherwise; `true` when none stays. One cider made is named after `from` only
-/// while its stem is exactly `from`'s and no video of that stem stands.
+/// `<from stem>.<rest>` becomes `<to stem>.<rest>` beside `to` when that name is
+/// free, goes when it holds the same bytes, else stays; `true` when none stays.
+/// One cider made counts only at exactly `from`'s stem, while no video of it stands.
 ///
 /// # Errors
 /// `OutsideLibrary` for a subtitle or destination outside the roots; the first
-/// move or delete that fails. The subtitles settled before it stay settled.
+/// move or delete that fails, what was settled before it staying settled.
 pub async fn move_subtitles(
     roots: Vec<PathBuf>,
     from: PathBuf,
