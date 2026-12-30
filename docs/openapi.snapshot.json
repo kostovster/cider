@@ -10907,7 +10907,11 @@
         "required": [
           "make_subtitles",
           "languages",
-          "has_api_key"
+          "url",
+          "has_api_key",
+          "translating_model",
+          "listening_model",
+          "updated_at"
         ],
         "type": "object"
       },

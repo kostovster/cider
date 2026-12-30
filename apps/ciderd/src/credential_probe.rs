@@ -274,8 +274,8 @@ fn plex_failure(err: PlexError, not_found: &str) -> ProbeError {
     }
 }
 
-// Neither client follows a redirect, so the refused address is always the
-// server's own.
+// None of these clients follows a redirect, so the refused address is always
+// the server's own.
 fn egress_failure(refused: &EgressRefused) -> ProbeError {
     if refused.is_local() {
         ProbeError::local_network(refused.reason())
