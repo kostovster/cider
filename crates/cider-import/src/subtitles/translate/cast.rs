@@ -1,10 +1,11 @@
 //! The characters a request can name.
 
-use cider_core::CastMember;
+use cider_core::{CastMember, Sex};
 use serde::{Deserialize, Serialize};
 
 // The film in the trial with the most characters has 33; more only make a request longer.
 const MOST_NAMES: usize = 40;
+const DIALOGUE_NAMES: usize = 2;
 const REMARK: char = '(';
 const OTHER_NAME: &str = " / ";
 // What parts the names in the answers.
@@ -40,11 +41,43 @@ impl Cast {
         cast.truncate(MOST_NAMES);
         Self(cast)
     }
+
+    pub(super) fn is_dialogue(&self) -> bool {
+        DIALOGUE_NAMES <= self.0.len()
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|member| member.name.as_str())
+    }
+
+    pub(super) fn sex_of(&self, name: &str) -> Option<Sex> {
+        self.0
+            .iter()
+            .find(|member| member.name == name)
+            .and_then(|member| member.sex)
+    }
+
+    // The line of a request that names everybody.
+    pub(super) fn introduced(&self) -> String {
+        let characters: Vec<String> = self
+            .0
+            .iter()
+            .map(|member| format!("{} ({})", member.name, member.sex.map_or("?", sex_word)))
+            .collect();
+        format!("The characters: {}.\n", characters.join(", "))
+    }
 }
 
 impl From<Vec<CastMember>> for Cast {
     fn from(members: Vec<CastMember>) -> Self {
         Self::new(members)
+    }
+}
+
+pub const fn sex_word(sex: Sex) -> &'static str {
+    match sex {
+        Sex::Man => "man",
+        Sex::Woman => "woman",
     }
 }
 

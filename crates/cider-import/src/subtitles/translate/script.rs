@@ -1,26 +1,61 @@
 //! A video's English with what is known of its people.
 
-use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
-use crate::subtitles::rows::Rows;
+use cider_models::{ModelError, Question, Translator};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::subtitles::rows::{Row, RowNumber, Rows, SpokenRow};
 use crate::subtitles::shown::{self, Shown};
 
+use super::TranslateError;
+use super::address::Form;
 use super::cast::Cast;
+use super::fill::{self, Limits, Unanswered};
+use super::lines::Piece;
+use super::prompts;
 
 #[cfg(test)]
 mod test;
+
+const PART_CHARS: usize = 24_000;
+const STORY_CHARS: usize = 900;
+const STORY_TOKENS: u32 = 3_000;
+// Without a limit the model lists every pair of a large cast and comes to no end.
+const MOST_PAIRS: usize = 20;
+const ROWS_BEFORE: usize = 12;
+const ROWS_AFTER: usize = 6;
+const SPEAKERS_LIMITS: Limits = Limits {
+    tokens_at_least: 600,
+    tokens_per_text: 55,
+    text_chars: Some(90),
+};
+
+/// What a title is called in a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct About {
+    /// The name with its year, the series' for an episode.
+    pub name: String,
+    pub overview: Option<String>,
+}
 
 /// A video's English with what is known of its people.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Script {
     rows: Rows,
     cast: Cast,
+    told: Told,
 }
 
 impl Script {
     #[must_use]
-    pub const fn new(rows: Rows, cast: Cast) -> Self {
-        Self { rows, cast }
+    pub fn new(rows: Rows, cast: Cast) -> Self {
+        Self {
+            rows,
+            cast,
+            told: Told::default(),
+        }
     }
 
     /// The rows in which something is said.
@@ -38,5 +73,262 @@ impl Script {
             .filter_map(|row| Shown::of(row, row.row().said()))
             .collect();
         shown::write(&shown)
+    }
+
+    /// What can be asked about its people now, at most `at_once` questions,
+    /// which need not wait for each other. Empty once all is known, and for a
+    /// script without two people who can talk to each other.
+    #[must_use]
+    pub fn unread(&self, at_once: usize) -> Vec<Part> {
+        debug_assert!(0 < at_once, "at least one question goes out at a time");
+        if !self.cast.is_dialogue() {
+            return Vec::new();
+        }
+        let parts = self.parts();
+        parts.get(self.told.parts).map_or_else(
+            || self.unread_pieces(at_once),
+            |text| {
+                vec![Part(Asked::Story(StoryPart {
+                    number: self.told.parts + 1,
+                    of: parts.len(),
+                    text: text.clone(),
+                }))]
+            },
+        )
+    }
+
+    /// Takes up what one of the questions brought.
+    pub fn learn(&mut self, learned: Learned) {
+        self.told.learn(learned);
+    }
+
+    // Each piece wants the one before it, so every strand goes on for itself.
+    fn unread_pieces(&self, strands: usize) -> Vec<Part> {
+        let pieces = Piece::all(&self.rows);
+        pieces
+            .chunks(pieces.len().div_ceil(strands))
+            .filter_map(|strand| strand.iter().find(|piece| !self.knows_speakers_of(piece)))
+            .map(|piece| Part(Asked::Speakers(piece.clone())))
+            .collect()
+    }
+
+    fn knows_speakers_of(&self, piece: &Piece) -> bool {
+        piece
+            .rows(&self.rows)
+            .all(|row| self.told.speakers.contains_key(&row.number()))
+    }
+
+    // The whole text in parts a request can hold, a row a line.
+    fn parts(&self) -> Vec<String> {
+        let mut parts: Vec<Vec<String>> = Vec::new();
+        let mut filled = 0;
+        for text in self.rows.all().iter().map(Row::written) {
+            let length = text.chars().count();
+            match parts.last_mut() {
+                Some(part) if filled + length <= PART_CHARS => {
+                    part.push(text);
+                    filled += length + 1;
+                }
+                _ => {
+                    parts.push(vec![text]);
+                    filled = length + 1;
+                }
+            }
+        }
+        parts.iter().map(|part| part.join("\n")).collect()
+    }
+
+    fn story_question(&self, about: &About, part: &StoryPart) -> Question {
+        Question {
+            prompt: prompts::Story {
+                name: &about.name,
+                about: about.overview.as_deref().unwrap_or_default(),
+                cast: &self.cast.introduced(),
+                so_far: &self.told.story,
+                part: part.number,
+                parts: part.of,
+                text: &part.text,
+            }
+            .prompt(),
+            schema: self.story_schema(),
+            answer_tokens: STORY_TOKENS,
+        }
+    }
+
+    fn story_schema(&self) -> Value {
+        let name = json!({"enum": self.cast.names().collect::<Vec<_>>()});
+        json!({
+            "type": "object",
+            "required": ["story", "pairs"],
+            "properties": {
+                "story": {"type": "string"},
+                "pairs": {
+                    "type": "array",
+                    "maxItems": MOST_PAIRS,
+                    "items": {
+                        "type": "object",
+                        "required": ["one", "to", "form"],
+                        "properties": {
+                            "one": name,
+                            "to": name,
+                            "form": {"enum": Form::ALL},
+                        },
+                        "additionalProperties": false,
+                    },
+                },
+            },
+            "additionalProperties": false,
+        })
+    }
+
+    fn speakers_prompt(&self, about: &About, piece: &Piece, numbers: &[RowNumber]) -> String {
+        let rows: Vec<String> = piece
+            .rows(&self.rows)
+            .filter(|row| numbers.contains(&row.number()))
+            .map(|row| format!("{}|{}", row.number(), row.row().written()))
+            .collect();
+        let after: Vec<String> = piece
+            .rows_after(&self.rows)
+            .take(ROWS_AFTER)
+            .map(|row| row.row().written())
+            .collect();
+        prompts::Speakers {
+            name: &about.name,
+            story: &self.told.story,
+            cast: &self.cast.introduced(),
+            before: &self.told_before(piece).join("\n"),
+            after: &after.join(" "),
+            rows: &rows.join("\n"),
+        }
+        .prompt()
+    }
+
+    // The rows right before the piece with their speakers, none while the last of them is not known yet.
+    fn told_before(&self, piece: &Piece) -> Vec<String> {
+        let before: Vec<SpokenRow<'_>> = piece.rows_before(&self.rows).collect();
+        let mut told: Vec<String> = before
+            .iter()
+            .rev()
+            .map_while(|row| {
+                let voices = self.told.speakers.get(&row.number())?;
+                Some(format!("{}  ({voices})", row.row().written()))
+            })
+            .take(ROWS_BEFORE)
+            .collect();
+        told.reverse();
+        told
+    }
+}
+
+/// One question about the people of a script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part(Asked);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Asked {
+    Story(StoryPart),
+    Speakers(Piece),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StoryPart {
+    // From 1.
+    number: usize,
+    of: usize,
+    text: String,
+}
+
+/// The answer to one question about the people of a script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Learned(Answered);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Answered {
+    Story { parts: usize, told: StoryTold },
+    Speakers(BTreeMap<RowNumber, String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct StoryTold {
+    story: String,
+    pairs: Vec<Pair>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Pair {
+    one: String,
+    to: String,
+    form: Form,
+}
+
+/// Asks the model about one part of `script`.
+///
+/// # Errors
+/// What the model failed with; [`TranslateError::Story`] or
+/// [`TranslateError::Form`] when its answer never had the asked form.
+pub async fn read(
+    model: &dyn Translator,
+    about: &About,
+    script: &Script,
+    part: &Part,
+) -> Result<Learned, TranslateError> {
+    let answered = match &part.0 {
+        Asked::Story(part) => {
+            let question = script.story_question(about, part);
+            let told = fill::answer(model, &question, |answer| serde_json::from_str(answer))
+                .await
+                .map_err(|error| match error {
+                    Unanswered::Model(error) => TranslateError::Model(error),
+                    Unanswered::CutOff => TranslateError::Model(ModelError::CutOff),
+                    Unanswered::Form(error) => TranslateError::Story(error),
+                })?;
+            Answered::Story {
+                parts: part.number,
+                told,
+            }
+        }
+        Asked::Speakers(piece) => {
+            let rows: Vec<RowNumber> = piece.rows(&script.rows).map(SpokenRow::number).collect();
+            fill::all_texts(model, &rows, SPEAKERS_LIMITS, |rows: &[RowNumber]| {
+                script.speakers_prompt(about, piece, rows)
+            })
+            .await
+            .map(Answered::Speakers)?
+        }
+    };
+    Ok(Learned(answered))
+}
+
+// What the model said about the people.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Told {
+    // How many parts of the text the story covers.
+    parts: usize,
+    story: String,
+    // By who speaks, then by who is spoken to.
+    forms: BTreeMap<String, BTreeMap<String, Form>>,
+    // As the answer had it, `one > to` for each speaker of the row.
+    speakers: BTreeMap<RowNumber, String>,
+}
+
+impl Told {
+    fn learn(&mut self, learned: Learned) {
+        match learned.0 {
+            Answered::Story { parts, told } => {
+                self.parts = parts;
+                self.story = told.story.chars().take(STORY_CHARS).collect();
+                // Within one answer the last form of two people counts, over the whole title the first one.
+                let forms: BTreeMap<(String, String), Form> = told
+                    .pairs
+                    .into_iter()
+                    .filter(|pair| pair.one != pair.to)
+                    .map(|pair| ((pair.one, pair.to), pair.form))
+                    .collect();
+                for ((one, to), form) in forms {
+                    self.forms.entry(one).or_default().entry(to).or_insert(form);
+                }
+            }
+            Answered::Speakers(speakers) => self.speakers.extend(speakers),
+        }
     }
 }

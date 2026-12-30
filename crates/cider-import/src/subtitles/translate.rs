@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use self::fill::Limits;
 
+mod address;
 mod cast;
 mod checks;
 mod divide;
@@ -22,7 +23,7 @@ mod scripted;
 mod test;
 
 pub use self::cast::Cast;
-pub use self::script::Script;
+pub use self::script::{About, Learned, Part, Script, read};
 
 const SAMPLE_ENGLISH: &str = "Did you miss me?";
 const SAMPLE_LIMITS: Limits = Limits {
