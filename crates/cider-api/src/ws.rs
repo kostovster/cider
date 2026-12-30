@@ -13,6 +13,7 @@ use tokio::sync::broadcast;
 use crate::client_queues::{ClientQueue, ClientQueues};
 use crate::scan_live::{NamingView, ScanRootView};
 use crate::search_missing::MissingSearchProgress;
+use crate::subtitles_live::SubtitlesView;
 
 pub(crate) mod socket;
 
@@ -44,6 +45,10 @@ pub enum ServerEvent {
     /// `{"type":"missing_search.progress","payload":{…}}`.
     #[serde(rename = "missing_search.progress")]
     MissingSearchProgress(MissingSearchProgress),
+    /// How far the library's videos have subtitles and what is in the making.
+    /// Serializes as `{"type":"subtitles.progress","payload":{…}}`.
+    #[serde(rename = "subtitles.progress")]
+    SubtitlesProgress(SubtitlesView),
 }
 
 /// The `scan.progress` frame payload.
@@ -197,6 +202,13 @@ impl EventHub {
     /// receivers is a no-op, not an error.
     pub fn publish_scan_progress(&self, progress: ScanProgressPayload) {
         let _ = self.sender.send(ServerEvent::ScanProgress(progress));
+    }
+
+    /// Broadcast how far the library's videos have subtitles. Not cached: a late
+    /// joiner reads it over REST. A send with no receivers is a no-op, not an
+    /// error.
+    pub fn publish_subtitles(&self, subtitles: SubtitlesView) {
+        let _ = self.sender.send(ServerEvent::SubtitlesProgress(subtitles));
     }
 
     /// Start a search of every missing album at `progress` and broadcast it,

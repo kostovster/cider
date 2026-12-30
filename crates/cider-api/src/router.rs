@@ -52,6 +52,7 @@ use crate::scan_live::ScanLive;
 use crate::search_routes;
 use crate::series_routes::{self, SeriesLibrary};
 use crate::state::{ApiKeyVerifier, ApiState, SecurityStatus};
+use crate::subtitles_live::SubtitlesLive;
 use crate::trust::TrustConfig;
 use crate::user_routes::{
     create_user, create_user_key, delete_user, list_user_keys, list_users, revoke_user_key,
@@ -123,6 +124,9 @@ pub struct RouterDeps {
     /// The live state the scan engine records into, which the scan status and
     /// Home serve.
     pub scan_live: ScanLive,
+    /// The live state the making of subtitles records into, which the subtitle
+    /// routes and Home serve; a save of its settings wakes it.
+    pub subtitles_live: SubtitlesLive,
     /// The judge of the library folders the root-folder routes and Home ask,
     /// shared with the scan engine.
     pub folder_judge: FolderJudge,
@@ -192,6 +196,7 @@ impl RouterDeps {
             events: EventHub::new(),
             hardlinks: Hardlinks::default(),
             scan_live: ScanLive::default(),
+            subtitles_live: SubtitlesLive::default(),
             folder_judge: FolderJudge::default(),
             adapter_cache: AdapterCache::default(),
             movies: Some(Arc::new(FakeMovieLibrary::default())),
