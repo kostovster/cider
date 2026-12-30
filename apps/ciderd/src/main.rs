@@ -20,6 +20,11 @@ mod library_scan;
 mod library_scan_pipeline;
 mod loops;
 mod media_length;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the Test of the settings and the loop take it")
+)]
+mod model_turn;
 mod movies;
 mod music;
 mod orphan_sweep;
