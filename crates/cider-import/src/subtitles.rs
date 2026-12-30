@@ -2,6 +2,7 @@
 
 mod look;
 mod media;
+mod name;
 mod rows;
 mod shown;
 mod source;
@@ -11,4 +12,5 @@ mod tracks;
 // `translate::say`, `translate::sample`).
 pub mod translate;
 
+pub use name::SubtitleName;
 pub use rows::{At, Cue, Origin, Rows};
