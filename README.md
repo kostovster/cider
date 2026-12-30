@@ -169,7 +169,7 @@ What to set on the server:
 - **Enough room for the text.** A piece to translate is about 1,500 tokens long and its answer up to 3,400; the question what happens in a long stretch of a movie takes about 11,000 with its answer.
 - **For TranslateGemma, the plain Gemma chat template.** The one inside the model takes only one fixed form of request.
 
-**What it costs.** <measure: minutes for an hour of film, first language> for an hour of film in the first language and <measure: minutes, each further language> in each further one, on the server above. cider goes through the library by itself, one title at a time, the newest first, so a large library takes days. On the disk a subtitle is a small text file, well under 1 MB.
+**What it costs.** On the server above, an hour of film takes 10 to 25 minutes in the first language and 6 to 12 in each further one: the more is said, the longer. cider goes through the library by itself, one title at a time, the newest first, so a large library takes days. On the disk a subtitle is a small text file, well under 1 MB.
 
 **What is sent where.** For each title it translates, cider sends the whole dialogue to the address you enter, with the title, its short description and the names of its characters; for a title without English text it sends the sound first, one MP3 of at most 24 MB for anything up to three hours. With a server of your own nothing of it leaves your house; with a hosted one, that company gets it. The characters come from TMDB, which cider asks for each title, because a translation needs to know whether a man or a woman speaks.
 

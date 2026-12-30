@@ -218,10 +218,9 @@ impl<'pool> SubtitleWorkRepo<'pool> {
         .collect()
     }
 
-    /// Record what a look at `video` found, the first one or another. What was at
-    /// hand for it is forgotten, its wait ends, and it is untold when it has a
-    /// subtitle of cider's own that no look knew. `false` when no such file is
-    /// recorded at this path any more.
+    /// Record what a look at `video` found. What was at hand for it is forgotten,
+    /// its wait ends, and it is untold when it has a subtitle of cider's own no
+    /// look knew. `false` when no such file is recorded at this path any more.
     ///
     /// Ids and paths are given out again, so a file that took both over is not
     /// told from the one looked at.
