@@ -17,6 +17,9 @@
 #
 # The binary must be built with the web-embedded feature to serve the UI:
 #   cargo build --release -p ciderd --features web-embedded
+#
+# Subtitles need the programs ffmpeg and ffprobe on this machine, beside ciderd
+# or on the PATH; the Docker image brings its own.
 
 [Unit]
 Description=cider — single-binary *arr-stack replacement
