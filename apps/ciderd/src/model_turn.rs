@@ -34,10 +34,6 @@ impl ModelTurn {
     }
 
     /// Run `work` beside other pieces; `None` when a Test cut it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the loop that makes subtitles takes it")
-    )]
     pub async fn for_a_piece<F>(&self, work: F) -> Option<F::Output>
     where
         F: Future,

@@ -15,6 +15,7 @@ use crate::music::MusicCollaborators;
 use crate::requests::{self, RequestCollaborators};
 use crate::shared_parts::SharedParts;
 use crate::stopping::AwaitedTasks;
+use crate::subtitles::{self, SubtitleMaker};
 use crate::tv::TvCollaborators;
 use crate::{
     file_reconcile, hardlink_probe, indexer_health, orphan_sweep, queue_poll, reconcile,
@@ -90,6 +91,11 @@ pub fn start_scan(
         library_scan::run_library_scan_loop(Arc::new(engine)),
     );
     tokio::spawn(rejudge::run_review_rejudge(scan, shared.plex.clone()));
+}
+
+/// Start the making of subtitles on a task of `awaited`, whatever is configured.
+pub fn start_subtitles(awaited: &mut AwaitedTasks, maker: SubtitleMaker) {
+    awaited.spawn("subtitles", subtitles::run(maker));
 }
 
 /// Start the movie leg's loops: import, art / metadata backfill, and the
