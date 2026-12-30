@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse, ws } from "msw";
@@ -85,6 +85,10 @@ async function fillIn(user: ReturnType<typeof userEvent.setup>): Promise<void> {
   );
   await user.type(screen.getByRole("textbox", { name: "Translating model" }), "translategemma-27b");
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("SubtitlesCard", () => {
   it("shows only the switch while it is off", async () => {
@@ -289,13 +293,18 @@ describe("SubtitlesCard", () => {
         home.answer(() => HttpResponse.json(SAVED_SUBTITLES)),
       ),
     );
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     const user = userEvent.setup();
     renderWithProviders(<SubtitlesCard />);
 
     await user.click(await theSwitch());
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByRole("button", { name: "Allow home network" })).toBeInTheDocument();
+    const allow = await screen.findByRole("button", { name: "Allow home network" });
+    expect(
+      scrolled.mock.contexts.map((box) => (box as Element).contains(allow)),
+      "the question is brought out from under the save bar, once",
+    ).toEqual([true]);
   });
 
   it("shows one sentence per language after a Test", async () => {

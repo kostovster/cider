@@ -129,6 +129,7 @@ describe("workWords", () => {
       "43 made · 188 left · waits for the models",
     ],
     ["still reading the files", { now: null, looked: 40 }, "43 made · 188 left"],
+    ["the models not asked yet", { now: null, models: null }, "43 made · 188 left"],
   ] as const)("%s", (_, change, words) => {
     expect(workWords(makeSubtitlesWorking(change), 188)).toBe(words);
   });

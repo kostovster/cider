@@ -188,6 +188,11 @@ function Sentences({ sentences }: { sentences: readonly SubtitleSample[] }) {
   );
 }
 
+// The save bar lies over the foot of the screen, and with it over a box that opens there.
+function bringIntoView(box: HTMLElement | null) {
+  box?.scrollIntoView({ block: "center" });
+}
+
 function TestLine({ edit, phone }: { edit: SubtitlesEdit; phone: boolean }) {
   const { check, chip, tested, testing } = edit;
   const asksForHome = checkAsksForHome(check);
@@ -209,7 +214,9 @@ function TestLine({ edit, phone }: { edit: SubtitlesEdit; phone: boolean }) {
       </div>
       {phone && !asksForHome ? <CheckReason check={check} kind="server" /> : null}
       {tested !== undefined && asksForHome ? (
-        <HomeNetworkAsk url={tested.url} onAllowed={edit.allowed} />
+        <div ref={bringIntoView}>
+          <HomeNetworkAsk url={tested.url} onAllowed={edit.allowed} />
+        </div>
       ) : null}
       {tested !== undefined && tested.sentences.length > 0 ? (
         <Sentences sentences={tested.sentences} />

@@ -83,10 +83,12 @@ export function planWords(
 
 /** How far the work is, with why it stands still: "43 made · 188 left · waits for the models". */
 export function workWords(view: SubtitlesView, left: number): string {
+  // Before the saved models were asked for the first time, nothing in the making only means
+  // that the work is about to begin.
   const standstill =
     view.models?.state === "not_answering"
       ? " · waits for the models"
-      : view.now === null && view.looked === view.videos
+      : view.now === null && view.models !== null && view.looked === view.videos
         ? " · some are tried again later"
         : "";
   return `${formatCount(view.made)} made · ${formatCount(left)} left${standstill}`;
