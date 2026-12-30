@@ -34,6 +34,7 @@ use crate::library_state::{InFlight, LibraryStateView};
 use crate::music_routes::shelf;
 use crate::operator_routes::OperatorRoutes;
 use crate::scan_live::{RootWalk, ScanLive, ScanRootView};
+use crate::subtitles_live::{SubtitleModelsView, SubtitlesLive};
 use crate::time;
 use crate::ws::EventHub;
 
@@ -45,6 +46,8 @@ const GOT_NOTHING_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 30);
 const ARRIVED_WINDOW: SignedDuration = SignedDuration::from_hours(24 * 7);
 // A shorter run is cider waiting by itself; only a longer one is worth the operator's look on Home.
 const SITTING_OUT_ATTENTION_AFTER: SignedDuration = SignedDuration::from_hours(6);
+// A graphics card busy for a minute is no news.
+const SUBTITLES_ATTENTION_AFTER: SignedDuration = SignedDuration::from_mins(5);
 const REVIEW_LABELS: i64 = 5;
 
 /// Everything Home shows.
@@ -76,6 +79,10 @@ pub struct AttentionView {
     /// it holds, by indexer id; a source a rate limit slows down or a bot
     /// challenge parks is never listed.
     pub source_sitting_out: Vec<SittingOutSourceView>,
+    /// The models that make subtitles, once they gave no answer for five
+    /// minutes while cider makes subtitles.
+    #[schema(required = true)]
+    pub subtitles_not_answering: Option<SubtitlesSilentView>,
     /// Library scan folders waiting for a decision.
     #[schema(required = true)]
     pub review_pending: Option<ReviewPendingView>,
@@ -154,6 +161,13 @@ impl SittingOutSourceView {
             timeouts_in_a_row: streak.timeouts_in_a_row,
         })
     }
+}
+
+/// The models that make subtitles do not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct SubtitlesSilentView {
+    /// When the first unanswered request was made, Unix seconds.
+    pub since: i64,
 }
 
 /// Pending library scan review rows.
@@ -443,6 +457,7 @@ pub async fn home(
     State(hub): State<EventHub>,
     State(hardlinks): State<Hardlinks>,
     State(scan_live): State<ScanLive>,
+    State(subtitles_live): State<SubtitlesLive>,
     State(judge): State<FolderJudge>,
 ) -> Result<Json<HomeView>, CiderError> {
     let now = Timestamp::now();
@@ -461,6 +476,7 @@ pub async fn home(
         root_folders_unusable: root_folders_unusable(&root_folders),
         setup_gaps: setup_gaps(&SetupFacts::read(&storage).await?, scan_waiting.as_ref()),
         source_sitting_out: sources.listed,
+        subtitles_not_answering: subtitles_silent(&storage, &subtitles_live, now).await?,
         review_pending: review_pending(&storage).await?,
         scan_waiting,
         grabs_stuck: grabs_stuck(&storage.grab_history().stuck(stuck_before(now)).await?),
@@ -577,6 +593,27 @@ fn clients_not_answering(enabled: &[DownloadClientRecord]) -> Vec<SilentClientVi
             })
         })
         .collect()
+}
+
+async fn subtitles_silent(
+    storage: &Storage,
+    live: &SubtitlesLive,
+    now: Timestamp,
+) -> Result<Option<SubtitlesSilentView>, CiderError> {
+    match live.models() {
+        Some(SubtitleModelsView::NotAnswering { since, .. })
+            if since <= (now - SUBTITLES_ATTENTION_AFTER).as_second() =>
+        {
+            let settings = storage.subtitle_settings().get().await?;
+            Ok(settings
+                .choices
+                .make_subtitles
+                .then_some(SubtitlesSilentView { since }))
+        }
+        Some(SubtitleModelsView::NotAnswering { .. } | SubtitleModelsView::Answering) | None => {
+            Ok(None)
+        }
+    }
 }
 
 async fn review_pending(storage: &Storage) -> Result<Option<ReviewPendingView>, CiderError> {
