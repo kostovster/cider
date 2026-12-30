@@ -366,6 +366,7 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
             return 0;
         }
     };
+    drop_own_subtitles(plan).await;
     let refiles: Vec<EpisodeRefile> = plan
         .moves
         .iter()
@@ -408,6 +409,19 @@ async fn execute(storage: &Storage, plan: &SeriesPlan, at: Timestamp) -> usize {
     }
     delete_old_names(plan).await;
     plan.moves.len()
+}
+
+// The moved files can trade names, so a subtitle cider made of one could end up
+// beside another.
+async fn drop_own_subtitles(plan: &SeriesPlan) {
+    let moving = plan
+        .moves
+        .iter()
+        .map(|each| each.source().to_path_buf())
+        .collect();
+    if let Err(err) = fs::own_subtitles::drop_own_subtitles(plan.roots.clone(), moving).await {
+        tracing::warn!(series_id = plan.series_id, error = %err, "episode re-file leaves a subtitle cider made of a file it moves");
+    }
 }
 
 // Each file's recorded size against the file at `path`; a disagreement is a

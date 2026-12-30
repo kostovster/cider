@@ -1,1 +1,122 @@
-//! The English of a video, from the first source that has it.
+//! The English of a video, from the first source that holds any.
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use bytes::Bytes;
+use cider_models::Spoken;
+
+use super::media::{MediaError, MediaTools};
+use super::rows::{At, Cue, Origin, Rows};
+use super::{look, srt};
+use crate::fs::FileOpError;
+
+/// The English of a video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum English {
+    Rows(Rows),
+    /// An MP3 of its sound, still to be heard.
+    Sound(Bytes),
+}
+
+/// Why a video gives no English.
+#[derive(Debug, thiserror::Error)]
+pub enum NoEnglish {
+    #[error("no English was found in the video or beside it")]
+    None,
+    #[error("the last source of its English could not be read")]
+    Unread(#[source] MediaError),
+    #[error("the English of the video holds no spoken line")]
+    Silent,
+    #[error("the folder of the video could not be read")]
+    Folder(#[source] FileOpError),
+}
+
+/// The English of `video` from the first source that holds a spoken line: a
+/// text track, a text file beside it that cider did not make, the captions in
+/// its picture and, when `listening`, its sound.
+///
+/// # Errors
+/// What was wrong with the last source there is, or that there is none.
+pub async fn english(
+    tools: &MediaTools,
+    video: &Path,
+    listening: bool,
+) -> Result<English, NoEnglish> {
+    let tracks = tools.tracks(video).await.map_err(NoEnglish::Unread)?;
+    let files = look::english_texts_beside(video)
+        .await
+        .map_err(NoEnglish::Folder)?;
+    let texts = tracks
+        .english_texts()
+        .iter()
+        .copied()
+        .map(Text::Track)
+        .chain(files.into_iter().map(Text::File))
+        .chain(tracks.may_hold_captions().then_some(Text::Captions));
+    let mut missed = NoEnglish::None;
+    for text in texts {
+        match text.rows(tools, video, tracks.length()).await {
+            Ok(rows) => return Ok(English::Rows(rows)),
+            // A picture without captions is no source at all.
+            Err(NoEnglish::None) => {}
+            Err(why) => missed = why,
+        }
+    }
+    match tracks.english_sound().filter(|_track| listening) {
+        Some(track) => tools
+            .sound(video, track, tracks.length())
+            .await
+            .map(|sound| English::Sound(sound.into()))
+            .map_err(NoEnglish::Unread),
+        None => Err(missed),
+    }
+}
+
+/// The rows of what a listening model wrote down of a video; [`None`] when
+/// nothing is said in it.
+#[must_use]
+pub fn heard(segments: Vec<Spoken>) -> Option<Rows> {
+    let cues = segments
+        .into_iter()
+        .filter_map(|Spoken { from, until, text }| {
+            let (start, end) = (At::try_from(from).ok()?, At::try_from(until).ok()?);
+            Some(Cue {
+                start,
+                end,
+                lines: vec![text],
+            })
+        })
+        .collect();
+    Rows::try_new(cues, Origin::Heard)
+}
+
+enum Text {
+    Track(u32),
+    File(PathBuf),
+    Captions,
+}
+
+impl Text {
+    async fn rows(
+        &self,
+        tools: &MediaTools,
+        video: &Path,
+        length: Duration,
+    ) -> Result<Rows, NoEnglish> {
+        let written = match self {
+            Self::Track(index) => tools.text(video, *index, length).await,
+            Self::File(file) => tools.text_file(file).await,
+            Self::Captions => match tools.holds_captions(video).await {
+                Ok(true) => tools.captions(video, length).await,
+                Ok(false) => return Err(NoEnglish::None),
+                Err(err) => Err(err),
+            },
+        };
+        let written = written.map_err(NoEnglish::Unread)?;
+        Rows::try_new(srt::read(&written), Origin::Written).ok_or(NoEnglish::Silent)
+    }
+}
+
+#[cfg(test)]
+mod test;
