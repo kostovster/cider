@@ -482,6 +482,7 @@ name = "cider-import"
 version = "0.76.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "cider-common",
  "cider-core",
  "cider-download",
@@ -490,6 +491,7 @@ dependencies = [
  "cider-import",
  "cider-mediaserver",
  "cider-metadata",
+ "cider-models",
  "cider-parser",
  "cider-storage",
  "cider-test-support",
@@ -497,6 +499,8 @@ dependencies = [
  "lofty",
  "proptest",
  "rustfft",
+ "rustix",
+ "serde",
  "serde_json",
  "sha2 0.11.0",
  "sqlx",
@@ -569,6 +573,24 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "cider-models"
+version = "0.76.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "cider-common",
+ "cider-core",
+ "cider-http",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
  "url",
  "wiremock",
 ]
@@ -693,6 +715,7 @@ dependencies = [
  "cider-indexers",
  "cider-mediaserver",
  "cider-metadata",
+ "cider-models",
  "cider-parser",
  "cider-requests",
  "cider-search",

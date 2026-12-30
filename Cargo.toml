@@ -12,6 +12,7 @@ members = [
     "crates/cider-indexers",
     "crates/cider-mediaserver",
     "crates/cider-metadata",
+    "crates/cider-models",
     "crates/cider-parser",
     "crates/cider-requests",
     "crates/cider-search",

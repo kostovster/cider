@@ -28,6 +28,7 @@ cider-import = { path = "../../crates/cider-import" }
 cider-indexers = { path = "../../crates/cider-indexers" }
 cider-mediaserver = { path = "../../crates/cider-mediaserver" }
 cider-metadata = { path = "../../crates/cider-metadata" }
+cider-models = { path = "../../crates/cider-models" }
 cider-parser = { path = "../../crates/cider-parser" }
 cider-requests = { path = "../../crates/cider-requests" }
 cider-search = { path = "../../crates/cider-search" }

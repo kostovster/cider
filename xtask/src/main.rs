@@ -204,6 +204,10 @@ const DEP_RULES: &[(&str, Option<&[&str]>)] = &[
         Some(&["cider-core", "cider-common", "cider-http"]),
     ),
     (
+        "cider-models",
+        Some(&["cider-core", "cider-common", "cider-http"]),
+    ),
+    (
         "cider-search",
         Some(&[
             "cider-core",
@@ -230,6 +234,7 @@ const DEP_RULES: &[(&str, Option<&[&str]>)] = &[
             "cider-download",
             "cider-metadata",
             "cider-mediaserver",
+            "cider-models",
         ]),
     ),
     (
