@@ -11,12 +11,14 @@ use std::time::{Duration, SystemTime};
 
 use cider_core::{GrabTargetKind, MediaType, QualityProfile, QualityTier, SubtitleLanguage};
 use cider_import::pipeline::{ImportPipeline, MatchHint};
-use cider_import::tv::{SeriesGrab, TvImportPipeline};
-use cider_import::{AdoptionLock, FileOpError, ImportError};
+use cider_import::tv::{SeriesGrab, TvImportPipeline, refile};
+use cider_import::{AdoptionLock, FileOpError, ImportError, TitleLevel};
 use cider_storage::test_util::{
     self, Placement, TestStorage, at, episode_file, movie_file, storage,
 };
-use cider_storage::{GrabTarget, GrabbedBy, NewEpisode, NewGrab, NewSeason, Storage};
+use cider_storage::{
+    GrabTarget, GrabbedBy, NewEpisode, NewEpisodeFile, NewGrab, NewSeason, Storage,
+};
 use cider_test_support::{FakeDownloadClient, fault, media_files};
 use tempfile::TempDir;
 
@@ -169,6 +171,10 @@ impl Title {
         self.library.path().join(self.kind.folder())
     }
 
+    fn roots(&self) -> Vec<PathBuf> {
+        vec![self.library.path().to_path_buf()]
+    }
+
     async fn record(&self, video: &Path, height: Height) {
         let path = video.display().to_string();
         match self.kind {
@@ -249,6 +255,41 @@ impl Title {
                     .on_download_complete(&client, "d", Some(&grab), at(100))
                     .await
                     .map(|_outcomes| ())
+            }
+        }
+    }
+
+    // The library scan's adoption of the file at `path`.
+    async fn adopt(&self, path: &Path) {
+        let (bus, _dispatcher) = common::quiet_bus();
+        match self.kind {
+            Kind::Movie => {
+                let movie = self
+                    .storage
+                    .movies()
+                    .by_id(self.id)
+                    .await
+                    .expect("the movie reads")
+                    .expect("the movie")
+                    .movie;
+                ImportPipeline::new(&self.storage, &bus, &[], AdoptionLock::default())
+                    .adopt_in_place(&movie, path, at(200))
+                    .await
+                    .expect("the movie's file is adopted");
+            }
+            Kind::Episode => {
+                let series = self
+                    .storage
+                    .series()
+                    .by_id(self.id)
+                    .await
+                    .expect("the series reads")
+                    .expect("the series");
+                let folder = path.parent().expect("the file's folder");
+                TvImportPipeline::new(&self.storage, &bus, &[], AdoptionLock::default())
+                    .adopt_in_place(&series, folder, &[path.to_path_buf()], at(200))
+                    .await
+                    .expect("the episode's file is adopted");
             }
         }
     }
@@ -401,6 +442,97 @@ async fn a_landing_finished_after_a_stop_drops_what_the_old_film_was_given_meanw
 }
 
 #[tokio::test]
+async fn a_better_copy_the_scan_finds_starts_without_the_old_subtitles() {
+    for kind in KINDS {
+        let (title, _video) = Title::holding(kind, Height::P720).await;
+        let release = kind.release(Height::P1080);
+        let found = title.folder().join(format!("{release}.mkv"));
+        put_video(&found, "found");
+        let landed = title.folder().join(kind.name(Height::P1080));
+
+        title.adopt(&found).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "found"),
+                beside(&landed, SOMEONE_S)
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_copy_s_own_subtitles_never_come_to_the_kept_film() {
+    for kind in KINDS {
+        let (title, video) = Title::holding(kind, Height::P1080).await;
+        std::fs::remove_file(video.with_extension(OWN)).expect("the kept file has none");
+        std::fs::remove_file(video.with_extension(SOMEONE_S)).expect("nor somebody's");
+        let release = kind.release(Height::P1080);
+        let copy = title.folder().join(format!("{release}.mkv"));
+        put_video(&copy, "copy");
+        put(&copy.with_extension(OWN), "cider's of the copy");
+        put(&copy.with_extension(SOMEONE_S), SOMEONE_S_TEXT);
+
+        title.adopt(&copy).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "held"),
+                beside(&video, SOMEONE_S)
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_copy_leaves_the_subtitles_of_its_twin() {
+    for kind in KINDS {
+        let (title, video) = Title::holding(kind, Height::P1080).await;
+        let twin = video.with_extension("mp4");
+        put_video(&twin, "twin");
+
+        cider_import::delete_from_library(level(kind), title.roots(), vec![twin])
+            .await
+            .expect("the twin goes");
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "held"),
+                beside(&video, OWN),
+                beside(&video, SOMEONE_S),
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_deleted_film_takes_its_subtitles_and_its_folder() {
+    for kind in KINDS {
+        let (title, video) = Title::holding(kind, Height::P1080).await;
+        std::fs::remove_file(video.with_extension(SOMEONE_S)).expect("only cider's is left");
+
+        cider_import::delete_from_library(level(kind), title.roots(), vec![video])
+            .await
+            .expect("the file goes");
+
+        assert_eq!(
+            Vec::<PathBuf>::new(),
+            std::fs::read_dir(title.library.path())
+                .expect("the library stands")
+                .map(|entry| entry.expect("an entry").path())
+                .collect::<Vec<_>>(),
+            "{kind:?}: the title's folder went",
+        );
+    }
+}
+
+#[tokio::test]
 async fn someone_s_subtitles_follow_as_before() {
     for kind in KINDS {
         let (title, video) = Title::holding(kind, Height::P720).await;
@@ -423,6 +555,73 @@ async fn someone_s_subtitles_follow_as_before() {
             "{kind:?}",
         );
     }
+}
+
+// The kept file takes the scheme's name once its copy went.
+#[tokio::test]
+async fn a_renamed_film_keeps_them() {
+    for kind in KINDS {
+        let title = Title::seed(kind).await;
+        let release = kind.release(Height::P1080);
+        let held = title.folder().join(format!("{release}.mkv"));
+        put_video(&held, "held");
+        title.record(&held, Height::P1080).await;
+        put(&held.with_extension(OWN), CIDER_S_TEXT);
+        let copy = title.folder().join(format!("{release}.copy.mkv"));
+        put_video(&copy, "copy");
+        let renamed = title.folder().join(kind.name(Height::P1080));
+
+        title.adopt(&copy).await;
+
+        assert_eq!(
+            BTreeMap::from([
+                file(kind.name(Height::P1080), "held"),
+                beside(&renamed, OWN)
+            ]),
+            below(&title.folder()),
+            "{kind:?}",
+        );
+    }
+}
+
+#[tokio::test]
+async fn episodes_that_trade_names_at_the_re_file_keep_none() {
+    let title = Title::seed(Kind::Episode).await;
+    let titles = [Some("Paper Lanterns"), Some("Low Tide")];
+    let ids = seed_season(&title.storage, title.id, 2, &titles).await;
+    let names = [
+        "Northbound - S02E01 - Paper Lanterns WEBDL-1080p.mkv",
+        "Northbound - S02E02 - Low Tide WEBDL-1080p.mkv",
+    ];
+    let folder = title.library.path().join("Northbound/Season 02");
+    let releases = [
+        "Northbound.S02E01.Low.Tide.1080p.WEB-DL.x264-GRP",
+        "Northbound.S02E02.Paper.Lanterns.1080p.WEB-DL.x264-GRP",
+    ];
+    for ((name, release), episode) in names.iter().zip(releases).zip(ids) {
+        let video = folder.join(name);
+        put(&video, release);
+        put(
+            &video.with_extension(OWN),
+            "cider's of the file that lay here",
+        );
+        put(&video.with_extension(SOMEONE_S), SOMEONE_S_TEXT);
+        record_grabbed(&title, &video, release, episode).await;
+    }
+
+    let summary = refile::run(&title.storage, &[], &AdoptionLock::default(), at(300)).await;
+
+    assert_eq!(2, summary.moved, "the two trade places: {summary:?}");
+    let [first, second] = names.map(|name| folder.join(name));
+    assert_eq!(
+        BTreeMap::from([
+            file(names[0], releases[1]),
+            beside(&first, SOMEONE_S),
+            file(names[1], releases[0]),
+            beside(&second, SOMEONE_S),
+        ]),
+        below(&folder),
+    );
 }
 
 // The held file lies in no library folder cider knows, so its subtitles cannot
@@ -532,6 +731,10 @@ fn profile(media: MediaType) -> QualityProfile {
     )
 }
 
+const fn level(kind: Kind) -> TitleLevel {
+    TitleLevel::of_file(kind.media())
+}
+
 async fn seed_season(
     storage: &Storage,
     series_id: i64,
@@ -562,6 +765,43 @@ async fn seed_season(
         ids.push(episode.id);
     }
     ids
+}
+
+// A file `release` brought, recorded on `episode` by its number.
+async fn record_grabbed(title: &Title, video: &Path, release: &str, episode: i64) {
+    let grab = title
+        .storage
+        .grab_history()
+        .insert(&NewGrab {
+            media_target: Some(GrabTarget {
+                kind: GrabTargetKind::Series,
+                id: title.id,
+            }),
+            ..test_util::new_grab(release, release, 10)
+        })
+        .await
+        .expect("the grab");
+    let row = title
+        .storage
+        .episode_files()
+        .create(&NewEpisodeFile {
+            grab_id: Some(grab.id),
+            ..episode_file(
+                video.display().to_string(),
+                std::fs::metadata(video).expect("the file").len(),
+                Some(QualityTier::WebDl1080p),
+                None,
+                at(20),
+            )
+        })
+        .await
+        .expect("the row");
+    title
+        .storage
+        .episode_files()
+        .attach(row.id, &[episode])
+        .await
+        .expect("the episode's file");
 }
 
 // The row an earlier pass wrote for the picked copy, whose file never took the

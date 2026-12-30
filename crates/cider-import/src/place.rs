@@ -404,20 +404,25 @@ pub async fn place_one(
 
 /// Delete library files and the folders they leave empty.
 ///
-/// Every file in `paths` goes only when every one lies in one of `roots`; then
-/// each folder left holding nothing at all goes, up to the title's own folder
-/// at `level`, never a root.
+/// Every file in `paths` goes only when every one lies in one of `roots`, a
+/// video's with the subtitles cider made of it; then each folder left holding
+/// nothing at all goes, up to the title's own folder at `level`, never a root.
 ///
 /// # Errors
 /// [`FileOpError::OutsideLibrary`] before any file goes, or the first failed
-/// removal's error; a folder that cannot be removed is only logged.
+/// removal's error; a subtitle or folder that cannot be removed is only logged.
 pub async fn delete_from_library(
     level: TitleLevel,
     roots: Vec<PathBuf>,
     paths: Vec<PathBuf>,
 ) -> Result<(), FileOpError> {
     let emptied = emptied_folders(level, &roots, &paths);
-    fs::delete::delete_within_roots(roots.clone(), paths).await?;
+    fs::delete::delete_within_roots(roots.clone(), paths.clone()).await?;
+    if !matches!(level.media(), MediaType::Music)
+        && let Err(err) = fs::own_subtitles::drop_orphaned_subtitles(roots.clone(), paths).await
+    {
+        tracing::warn!(error = %err, "a subtitle cider made of a deleted video stays");
+    }
     if let Err(err) = fs::prune::prune_empty_folders(roots, emptied).await {
         tracing::warn!(error = %err, "a folder the delete emptied stays");
     }
