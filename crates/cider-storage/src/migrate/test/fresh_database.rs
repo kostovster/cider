@@ -66,6 +66,8 @@ async fn every_phase4_table_exists_after_migrate() {
         "indexer_health_settings",
         "browse_settings",
         "library_settings",
+        "subtitle_settings",
+        "subtitle_work",
     ] {
         let count: i64 =
             sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1")
@@ -91,6 +93,7 @@ async fn every_settings_table_seeds_its_singleton_row() {
         "indexer_health_settings",
         "browse_settings",
         "library_settings",
+        "subtitle_settings",
     ] {
         let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM {table} WHERE id = 1"

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE subtitle_work SET failures = 0, next_at = 0\n              WHERE next_at > 0\n                AND EXISTS (SELECT 1 FROM subtitle_settings\n                             WHERE (url, translating_model, listening_model) IS NOT (?1, ?2, ?3))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "5dbb96add6608667f4ade0bbaa64aa3719e9b505c361d85eaa7957b24840f1bf"
+}

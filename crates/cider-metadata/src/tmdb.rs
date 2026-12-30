@@ -3,6 +3,7 @@
 //! `get_movie` results are cached in-process for [`TmdbConfig::cache_ttl`]
 //! (default 24 h); every cache holds a bounded number of records. The API key is never logged.
 
+use std::cmp::Reverse;
 use std::fmt;
 use std::mem;
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -12,8 +13,8 @@ use async_trait::async_trait;
 use cider_common::base_url::BaseUrl;
 use cider_common::config::SECRET_DISPLAY;
 use cider_core::{
-    EpisodeDetail, ImdbId, MovieCandidate, MovieDetail, SeriesCandidate, SeriesDetail,
-    SeriesExternalId, SeriesFull, SeriesStatus, TmdbId, TvdbId,
+    CastMember, EpisodeDetail, ImdbId, MovieCandidate, MovieDetail, SeriesCandidate, SeriesDetail,
+    SeriesExternalId, SeriesFull, SeriesStatus, Sex, TmdbId, TvdbId,
 };
 use cider_http::client::{Builder, RedirectPolicy};
 use cider_http::rate_limit::{BucketConfig, PerHostBucket};
@@ -71,6 +72,8 @@ const PATH_TRENDING_TV: [&str; 3] = ["trending", "tv", "week"];
 const PATH_TV: &str = "tv";
 const SEGMENT_SEASON: &str = "season";
 const SEGMENT_EXTERNAL_IDS: &str = "external_ids";
+const SEGMENT_CREDITS: &str = "credits";
+const SEGMENT_AGGREGATE_CREDITS: &str = "aggregate_credits";
 
 const PARAM_API_KEY: &str = "api_key";
 const PARAM_QUERY: &str = "query";
@@ -101,6 +104,9 @@ const RELEASE_TYPE_THEATRICAL: u8 = 3;
 const RELEASE_TYPE_THEATRICAL_LIMITED: u8 = 2;
 const RELEASE_TYPE_DIGITAL: u8 = 4;
 const RELEASE_TYPE_PHYSICAL: u8 = 5;
+
+const GENDER_WOMAN: u8 = 1;
+const GENDER_MAN: u8 = 2;
 
 const STATUSES: StatusTable = &[
     (401, Status::AuthFailed),
@@ -672,6 +678,52 @@ impl TmdbProvider {
             })
             .await
     }
+
+    /// The characters of a movie in billing order, none for an id TMDB does
+    /// not know.
+    ///
+    /// # Errors
+    /// Returns [`MetadataError`] on auth / transport / shape failure.
+    pub async fn movie_cast(&self, id: TmdbId) -> Result<Vec<CastMember>, MetadataError> {
+        none_when_unknown(self.fetch_movie_cast(id).await)
+    }
+
+    /// The characters of a series in billing order, for each actor the one
+    /// played in the most episodes; none for an id TMDB does not know.
+    ///
+    /// # Errors
+    /// Returns [`MetadataError`] on auth / transport / shape failure.
+    pub async fn series_cast(&self, id: TvdbId) -> Result<Vec<CastMember>, MetadataError> {
+        none_when_unknown(self.fetch_series_cast(id).await)
+    }
+
+    async fn fetch_movie_cast(&self, id: TmdbId) -> Result<Vec<CastMember>, MetadataError> {
+        let id = id.to_string();
+        let url = self.request_url(&[PATH_MOVIE, &id, SEGMENT_CREDITS], &[]);
+        let TmdbMovieCredits { mut cast } = self.http.get(&url, "movie credits").await?;
+        cast.sort_by_key(|actor| actor.order);
+        Ok(cast
+            .into_iter()
+            .map(|actor| to_cast_member(actor.character, actor.gender))
+            .collect())
+    }
+
+    async fn fetch_series_cast(&self, id: TvdbId) -> Result<Vec<CastMember>, MetadataError> {
+        let tmdb_id = self.resolve_tvdb(id).await?.to_string();
+        let url = self.request_url(&[PATH_TV, &tmdb_id, SEGMENT_AGGREGATE_CREDITS], &[]);
+        let TmdbSeriesCredits { mut cast } = self.http.get(&url, "tv aggregate credits").await?;
+        cast.sort_by_key(|actor| actor.order);
+        Ok(cast
+            .into_iter()
+            .filter_map(|actor| {
+                actor
+                    .roles
+                    .into_iter()
+                    .min_by_key(|role| Reverse(role.episode_count))
+                    .map(|role| to_cast_member(role.character, actor.gender))
+            })
+            .collect())
+    }
 }
 
 #[async_trait]
@@ -830,6 +882,26 @@ fn top_cast(mut cast: Vec<TmdbCastMember>) -> Vec<String> {
         .collect()
 }
 
+fn none_when_unknown(
+    cast: Result<Vec<CastMember>, MetadataError>,
+) -> Result<Vec<CastMember>, MetadataError> {
+    match cast {
+        Err(MetadataError::NotFound) => Ok(Vec::new()),
+        read => read,
+    }
+}
+
+fn to_cast_member(character: String, gender: Option<u8>) -> CastMember {
+    CastMember {
+        name: character,
+        sex: match gender {
+            Some(GENDER_WOMAN) => Some(Sex::Woman),
+            Some(GENDER_MAN) => Some(Sex::Man),
+            _ => None,
+        },
+    }
+}
+
 fn region_certification(ratings: &[TmdbContentRating], region: &str) -> Option<String> {
     ratings
         .iter()
@@ -953,6 +1025,36 @@ struct TmdbCastMember {
     name: String,
     #[serde(default)]
     order: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbMovieCredits {
+    cast: Vec<TmdbMovieActor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbMovieActor {
+    character: String,
+    gender: Option<u8>,
+    order: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbSeriesCredits {
+    cast: Vec<TmdbSeriesActor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbSeriesActor {
+    roles: Vec<TmdbSeriesRole>,
+    gender: Option<u8>,
+    order: u32,
+}
+
+#[derive(Debug, Deserialize)]
+struct TmdbSeriesRole {
+    character: String,
+    episode_count: u32,
 }
 
 #[derive(Debug, Deserialize)]

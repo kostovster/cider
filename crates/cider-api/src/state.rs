@@ -29,6 +29,7 @@ use crate::restart::RestartTrigger;
 use crate::router::RouterDeps;
 use crate::scan_live::ScanLive;
 use crate::series_routes::SeriesLibrary;
+use crate::subtitles_live::SubtitlesLive;
 use crate::trust::TrustConfig;
 use crate::ws::EventHub;
 
@@ -176,6 +177,9 @@ pub struct ApiState {
     /// What the running library scan waits for and how far it got in each root
     /// folder, which the scan status and Home show.
     pub scan_live: ScanLive,
+    /// What the making of subtitles last said of itself, which the subtitle
+    /// routes and Home show; a save of its settings wakes it.
+    pub subtitles_live: SubtitlesLive,
     /// The judge of the library folders, which the root-folder routes, Home and
     /// the scan engine share.
     pub folder_judge: FolderJudge,
@@ -260,6 +264,7 @@ impl ApiState {
             events,
             hardlinks,
             scan_live,
+            subtitles_live,
             folder_judge,
             adapter_cache,
             movies,
@@ -286,6 +291,7 @@ impl ApiState {
             events,
             hardlinks,
             scan_live,
+            subtitles_live,
             folder_judge,
             movies,
             cleanup,

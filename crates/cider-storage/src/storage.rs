@@ -27,13 +27,13 @@ use crate::repo::{
     LeftNameRepo, LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo,
     MovieHistoryRepo, MovieRepo, PlexLookRepo, QualityProfileRepo, ReconcileSettingsRepo,
     RequestRepo, RootFolderRepo, ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo,
-    SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, TrackFileRepo,
-    TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
+    SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, SubtitleWorkRepo,
+    TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
     DownloadClientRepo, IndexerRepo, JellyfinSettingsRepo, MetadataSettingsRepo, PlexSettingsRepo,
-    SlskdRepo, SubscriberRepo, TrackerSessionRepo,
+    SlskdRepo, SubscriberRepo, SubtitleSettingsRepo, TrackerSessionRepo,
 };
 
 /// The persistence layer's public handle.
@@ -231,6 +231,12 @@ impl Storage {
         PlexLookRepo::new(&self.pool)
     }
 
+    /// What cider found of, and still makes for, the subtitles of each video.
+    #[must_use]
+    pub const fn subtitle_work(&self) -> SubtitleWorkRepo<'_> {
+        SubtitleWorkRepo::new(&self.pool)
+    }
+
     /// Grab-history repository. Holds no secrets, so it needs no encryptor.
     #[must_use]
     pub const fn grab_history(&self) -> GrabHistoryRepo<'_> {
@@ -398,6 +404,14 @@ impl Storage {
     #[must_use]
     pub fn jellyfin_settings(&self) -> JellyfinSettingsRepo<'_> {
         JellyfinSettingsRepo::new(&self.pool, &self.encryptor)
+    }
+
+    /// The singleton subtitle settings row. Its API key is never stored in
+    /// plaintext.
+    #[cfg(feature = "crypto")]
+    #[must_use]
+    pub fn subtitle_settings(&self) -> SubtitleSettingsRepo<'_> {
+        SubtitleSettingsRepo::new(&self.pool, &self.encryptor)
     }
 
     /// Root-folder repository. Holds no secret.

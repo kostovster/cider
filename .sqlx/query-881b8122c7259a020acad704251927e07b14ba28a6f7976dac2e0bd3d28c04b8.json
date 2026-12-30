@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT EXISTS (SELECT 1 FROM subtitle_work w\n                                LEFT JOIN movie_files mf ON mf.id = w.movie_file_id\n                                LEFT JOIN episode_files ef ON ef.id = w.episode_file_id\n                               WHERE w.id = ?1 AND COALESCE(mf.path, ef.path) = ?2)\n                      AS \"there!: bool\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "there!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "881b8122c7259a020acad704251927e07b14ba28a6f7976dac2e0bd3d28c04b8"
+}

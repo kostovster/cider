@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE subtitle_work\n                SET beside = ?2, english_beside = ?3, own = ?4, draft_language = NULL,\n                    draft = NULL, script = CASE WHEN ?5 = 1 THEN script END, failures = 0,\n                    next_at = 0, told = 0\n              WHERE id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "0498e5b37de9ac70717646576538010e2b60a3d5a2b30e40cc368b19c1021b31"
+}

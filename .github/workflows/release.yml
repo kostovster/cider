@@ -2,7 +2,8 @@ name: release
 
 # Pushing a version tag (v1.2.3) publishes it: the image goes to GHCR as the tag
 # and as :latest, and a GitHub release opens with the version's CHANGELOG.md
-# entry, the list of merged pull requests and an SBOM of the image.
+# entry, the list of merged pull requests, an SBOM of the image and the sources
+# of ffmpeg and the two libraries built into it.
 
 on:
   push:
@@ -17,8 +18,8 @@ concurrency:
 
 jobs:
   # Only a commit of main that passed CI is published: main's push run of `ci` on
-  # the tagged commit, with rust (its all-features run), web, checks and
-  # serial-tests green. `advisories` is not required: it can stay red on an
+  # the tagged commit, with rust (its all-features run), web, checks, serial-tests
+  # and media-tools green. `advisories` is not required: it can stay red on an
   # advisory with no fix yet. The gate looks once and never waits.
   ci-gate:
     runs-on: ubuntu-24.04
@@ -33,7 +34,7 @@ jobs:
       - name: Require a green ci run on the tagged commit
         run: |
           set -euo pipefail
-          required=("rust" "web" "checks" "serial-tests")
+          required=("rust" "web" "checks" "serial-tests" "media-tools")
           run=$(gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&branch=main&per_page=1" \
             --jq '.workflow_runs[0] | select(. != null) | "\(.id) \(.status) \(.head_sha)"')
           read -r run_id status run_sha <<<"$run"
@@ -113,7 +114,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/kostovster/cider
             org.opencontainers.image.version=${{ github.ref_name }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=GPL-3.0-only
+            org.opencontainers.image.licenses=GPL-3.0-only AND LGPL-2.1-or-later AND LGPL-2.0-or-later AND Zlib
 
       - name: Generate SBOM (Syft)
         uses: anchore/sbom-action@f325610c9f50a54015d37c8d16cb3b0e2c8f4de0 # v0.18.0
@@ -126,6 +127,13 @@ jobs:
           registry-username: ${{ github.actor }}
           registry-password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Name ffmpeg and its libraries in the SBOM
+        run: ./scripts/sbom-add-media-tools.sh cider-sbom.spdx.json
+
+      # The licence of ffmpeg and LAME asks for the source beside the program.
+      - name: Fetch the sources of ffmpeg and its libraries
+        run: docker build --target media-sources --output "type=local,dest=${RUNNER_TEMP}/sources" .
+
       # Last on purpose: a release that exists has its image pushed.
       - name: Create GitHub release
         env:
@@ -135,4 +143,5 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --notes-file "${RUNNER_TEMP}/notes.md" \
             --generate-notes \
-            cider-sbom.spdx.json
+            cider-sbom.spdx.json \
+            "${RUNNER_TEMP}"/sources/*

@@ -1,0 +1,3 @@
+ffmpeg 9.1 LGPL-2.1-or-later
+zlib 1.4 Zlib
+lame 3.100 LGPL-2.0-or-later

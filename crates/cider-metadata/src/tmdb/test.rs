@@ -6,7 +6,8 @@ use std::num::{NonZeroU32, NonZeroUsize};
 
 use cider_common::base_url::BaseUrl;
 use cider_core::{
-    ImdbId, MovieDetail, SeriesDetail, SeriesExternalId, SeriesStatus, TmdbId, TvdbId,
+    CastMember, ImdbId, MovieDetail, SeriesDetail, SeriesExternalId, SeriesStatus, Sex, TmdbId,
+    TvdbId,
 };
 use cider_http::rate_limit::{BucketConfig, PerHostBucket};
 use cider_http::test_util;
@@ -1491,6 +1492,183 @@ async fn trending_tv_candidates_maps_and_caches() {
     // The second call is served from cache.
     let second = provider.trending_tv_candidates().await.expect("cache hit");
     assert_eq!(first, second);
+}
+
+fn movie_credits_body() -> serde_json::Value {
+    let actor = |order: u32, name: &str, gender: Option<u8>, character: &str| {
+        serde_json::json!({
+            "adult": false,
+            "gender": gender,
+            "id": 9_000 + order,
+            "known_for_department": "Acting",
+            "name": name,
+            "original_name": name,
+            "popularity": 1.5,
+            "profile_path": null,
+            "cast_id": order + 4,
+            "character": character,
+            "credit_id": format!("60f0c0de00000000000000{order:02}"),
+            "order": order
+        })
+    };
+    serde_json::json!({
+        "id": 550,
+        "cast": [
+            actor(2, "Robin Vale", Some(0), "Dock Worker"),
+            actor(0, "Iris Holm", Some(1), "Clara Finch / The Keeper"),
+            actor(4, "Sam Orrin", None, "Radio Voice (voice)"),
+            actor(3, "Alex Thorne", Some(3), "Wren"),
+            actor(1, "Tomas Reed", Some(2), "Captain Moss")
+        ],
+        "crew": []
+    })
+}
+
+fn series_credits_body() -> serde_json::Value {
+    let actor = |order: u32, name: &str, gender: u8, roles: &[(&str, u32)]| {
+        let total: u32 = roles.iter().map(|(_, episodes)| episodes).sum();
+        let roles: Vec<serde_json::Value> = roles
+            .iter()
+            .map(|(character, episodes)| {
+                serde_json::json!({
+                    "credit_id": "60f0c0de0000000000000000",
+                    "character": character,
+                    "episode_count": episodes
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "adult": false,
+            "gender": gender,
+            "id": 9_100 + order,
+            "known_for_department": "Acting",
+            "name": name,
+            "original_name": name,
+            "popularity": 1.5,
+            "profile_path": null,
+            "roles": roles,
+            "total_episode_count": total,
+            "order": order
+        })
+    };
+    serde_json::json!({
+        "cast": [
+            actor(1, "Tomas Reed", 2, &[("Young Moss", 2), ("Captain Moss", 18), ("Moss's Twin", 1)]),
+            actor(0, "Iris Holm", 1, &[("Clara Finch", 6), ("The Keeper", 6)]),
+            actor(2, "Robin Vale", 0, &[])
+        ],
+        "crew": [],
+        "id": TV_TMDB_ID
+    })
+}
+
+fn character(name: &str, sex: Option<Sex>) -> CastMember {
+    CastMember {
+        name: name.to_owned(),
+        sex,
+    }
+}
+
+async fn serve_tv_find(server: &MockServer, answer: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/3/find/{TV_TVDB_ID}")))
+        .and(query_param("external_source", "tvdb_id"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_film_s_characters_come_with_man_or_woman_in_billing_order() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/3/movie/550/credits"))
+        .and(query_param("api_key", "test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(movie_credits_body()))
+        .mount(&server)
+        .await;
+    let cast = provider_for(&server)
+        .movie_cast(TmdbId::try_from(550_i64).expect("id"))
+        .await
+        .expect("the credits read");
+    assert_eq!(
+        vec![
+            character("Clara Finch / The Keeper", Some(Sex::Woman)),
+            character("Captain Moss", Some(Sex::Man)),
+            character("Dock Worker", None),
+            character("Wren", None),
+            character("Radio Voice (voice)", None),
+        ],
+        cast,
+    );
+}
+
+#[tokio::test]
+async fn a_series_role_is_the_one_played_most() {
+    let server = MockServer::start().await;
+    serve_tv_find(&server, find_tv_body()).await;
+    Mock::given(method("GET"))
+        .and(path(format!("/3/tv/{TV_TMDB_ID}/aggregate_credits")))
+        .and(query_param("api_key", "test-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(series_credits_body()))
+        .mount(&server)
+        .await;
+    let cast = provider_for(&server)
+        .series_cast(TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"))
+        .await
+        .expect("the credits read");
+    assert_eq!(
+        vec![
+            character("Clara Finch", Some(Sex::Woman)),
+            character("Captain Moss", Some(Sex::Man)),
+        ],
+        cast,
+        "of two roles played as often the first listed counts, and an actor without a role none",
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_title_has_no_cast() {
+    // The server knows no movie, so its credits answer 404 as TMDB's do.
+    let server = MockServer::start().await;
+    serve_tv_find(
+        &server,
+        serde_json::json!({ "movie_results": [], "tv_results": [] }),
+    )
+    .await;
+    let provider = provider_for(&server);
+    let movie = provider
+        .movie_cast(TmdbId::try_from(550_i64).expect("id"))
+        .await
+        .expect("an unknown movie is no error");
+    let series = provider
+        .series_cast(TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"))
+        .await
+        .expect("an unknown series is no error");
+    assert_eq!((Vec::new(), Vec::new()), (movie, series));
+}
+
+#[tokio::test]
+async fn a_cast_tmdb_does_not_answer_is_an_error_and_not_an_empty_one() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(429))
+        .mount(&server)
+        .await;
+    let provider = provider_for(&server);
+    let movie = provider
+        .movie_cast(TmdbId::try_from(550_i64).expect("id"))
+        .await
+        .expect_err("a refused movie read errors");
+    let series = provider
+        .series_cast(TvdbId::try_from(TV_TVDB_ID).expect("tvdb id"))
+        .await
+        .expect_err("a refused series read errors");
+    assert!(matches!(movie, MetadataError::RateLimited), "got {movie:?}");
+    assert!(
+        matches!(series, MetadataError::RateLimited),
+        "got {series:?}"
+    );
 }
 
 #[tokio::test]

@@ -1,0 +1,35 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT count(*) FROM movie_files) + (SELECT count(*) FROM episode_files)\n                          AS \"videos!: i64\",\n                      (SELECT count(*) FROM subtitle_work) AS \"looked!: i64\",\n                      (SELECT COALESCE(sum(json_array_length(own)), 0) FROM subtitle_work)\n                          AS \"made!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "videos!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "looked!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "made!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "33ba053d8de77d705347379c06844cbcb06e15875150e5b0a6946e3b4055e9b6"
+}

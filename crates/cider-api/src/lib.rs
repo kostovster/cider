@@ -41,6 +41,7 @@ pub mod search_routes;
 pub mod series_routes;
 pub mod spa;
 pub mod state;
+mod subtitles_live;
 #[cfg(feature = "test-util")]
 pub mod test_util;
 pub mod time;
@@ -97,6 +98,10 @@ pub use series_routes::{
 };
 pub use spa::spa_embedded;
 pub use state::{ApiKeyVerifier, ApiState, SecurityStatus};
+pub use subtitles_live::{
+    SubtitleLanguageCountView, SubtitleLanguageView, SubtitleModelsView, SubtitleStageView,
+    SubtitlesLive, SubtitlesNow, SubtitlesView,
+};
 pub use trust::{TrustConfig, TrustConfigError};
 pub use webhook_bus::{live_subscribers, refresh_subscribers};
 pub use ws::{EventHub, ScanProgressPayload, ServerEvent};

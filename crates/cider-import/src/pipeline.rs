@@ -734,6 +734,13 @@ impl<'a> ImportPipeline<'a> {
         landing: &Landing<'_>,
         size_bytes: u64,
     ) -> Result<RecordedMovieImport, ImportError> {
+        landing::drop_replaced_subtitles(
+            self.storage,
+            MediaType::Movies,
+            &landing.supersession.superseded,
+            landing.at.paths,
+        )
+        .await;
         let destination = landing.at.paths.destination;
         let settled = landing.supersession.settled(destination);
         let import = NewMovieImport {
