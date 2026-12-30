@@ -2,7 +2,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cider_core::{CastMember, Sex};
+use cider_core::{CastMember, Sex, SubtitleLanguage};
 use cider_models::{ModelError, Question, Translator};
 use serde_json::{Map, Value, json};
 
@@ -10,6 +10,7 @@ use crate::subtitles::rows::{At, Cue, Origin, Rows};
 
 use super::cast::Cast;
 use super::script::{self, About, Script};
+use super::{Draft, draft};
 
 const ROW_EVERY: Duration = Duration::from_secs(3);
 const ROW_LASTS: Duration = Duration::from_millis(2_500);
@@ -144,6 +145,32 @@ pub fn at(from_start: Duration) -> At {
     At::try_from(from_start).expect("a time within the video")
 }
 
+pub fn documentary(texts: &[&str]) -> Script {
+    Script::new(rows(texts), Cast::new(Vec::new()))
+}
+
+// A script whose people are known: the forms between them, and `speaker > listener` for each row.
+pub async fn known(
+    texts: &[&str],
+    forms: &[(&str, &str, &str)],
+    speakers: &'static [&'static str],
+) -> Script {
+    let story = story("They meet at the pier.", forms);
+    let model = Scripted::new(move |question, _turn| {
+        Ok(if is_about_the_story(question) {
+            story.clone()
+        } else {
+            self::texts(question, |row| {
+                let row: usize = row.parse().expect("a row is named by its number");
+                speakers[row - 1].to_owned()
+            })
+        })
+    });
+    let mut script = Script::new(rows(texts), cast());
+    read_whole(&model, &mut script, 4).await;
+    script
+}
+
 pub fn story(story: &str, forms: &[(&str, &str, &str)]) -> String {
     let pairs: Vec<Value> = forms
         .iter()
@@ -174,6 +201,28 @@ pub async fn read_whole(model: &Scripted, script: &mut Script, at_once: usize) {
             script.learn(learned);
         }
     }
+}
+
+// The whole of `script` in `language`, and what is doubtful in it.
+pub async fn translated(
+    model: &Scripted,
+    script: &Script,
+    language: SubtitleLanguage,
+) -> (Draft, Vec<String>) {
+    let mut translation = Draft::new(language);
+    let mut doubts = Vec::new();
+    for piece in translation.missing(script) {
+        let said = draft::say(model, script, language, &piece)
+            .await
+            .expect("the piece is translated");
+        doubts.extend(
+            said.doubts()
+                .iter()
+                .map(|doubt| format!("{} {:?}", doubt.key, doubt.about)),
+        );
+        translation.take(said);
+    }
+    (translation, doubts)
 }
 
 // The lines a request lists, without the words above them.

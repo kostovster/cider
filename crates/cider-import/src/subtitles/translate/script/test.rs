@@ -1,3 +1,4 @@
+use cider_core::SubtitleLanguage;
 use cider_models::ModelError;
 
 use crate::subtitles::translate::TranslateError;
@@ -85,6 +86,167 @@ async fn a_story_without_its_form_is_asked_for_once_more() {
         "{error:?}"
     );
     assert_eq!(2, model.asked().len());
+}
+
+#[tokio::test]
+async fn the_first_form_two_people_are_given_holds_both_ways() {
+    let long = "a".repeat(24_000);
+    let texts = ["Look.", "Where?", &long];
+    let mut script = Script::new(scripted::rows(&texts), scripted::cast());
+    let model = Scripted::new(|question, turn| {
+        Ok(if scripted::is_about_the_story(question) {
+            let form = if turn == 0 { "familiar" } else { "polite" };
+            scripted::story("They meet.", &[("Mara", "Tom", form), ("Tom", "Tom", form)])
+        } else {
+            scripted::texts(question, |row| {
+                if row == "1" {
+                    "Mara > Tom"
+                } else {
+                    "Tom > Mara"
+                }
+                .to_owned()
+            })
+        })
+    });
+    scripted::read_whole(&model, &mut script, 4).await;
+    assert_eq!(
+        vec![
+            "a woman speaks to a man, informal, with tú",
+            "a man speaks to a woman, informal, with tú",
+            "a man speaks to a woman, informal, with tú",
+        ],
+        notes(&script, SubtitleLanguage::Spanish).await,
+    );
+}
+
+#[tokio::test]
+async fn both_directions_told_keep_their_own_form() {
+    let script = scripted::known(
+        &["Look.", "Where?"],
+        &[
+            ("Mara", "Tom", "polite"),
+            ("Mara", "Tom", "familiar"),
+            ("Tom", "Mara", "polite"),
+        ],
+        &["Mara > Tom", "Tom > Mara"],
+    )
+    .await;
+    assert_eq!(
+        vec![
+            "a woman speaks to a man, informal, with du",
+            "a man speaks to a woman, formal, with Sie",
+        ],
+        notes(&script, SubtitleLanguage::German).await,
+        "of two forms in one answer the last one counts",
+    );
+}
+
+#[tokio::test]
+async fn the_form_everybody_uses_with_one_person_stands_in_for_a_pair_never_told() {
+    let script = scripted::known(
+        &["One.", "Two.", "Three.", "Four."],
+        &[
+            ("Mara", "Captain Vale", "polite"),
+            ("Captain Vale", "The Voice", "polite"),
+            ("Mara", "The Voice", "familiar"),
+        ],
+        &[
+            "Tom > Captain Vale",
+            "Captain Vale > Tom",
+            "Tom > Mara",
+            "unknown > Captain Vale",
+        ],
+    )
+    .await;
+    assert_eq!(
+        vec![
+            "a man speaks to a man, formal, with Вие",
+            "a man speaks to a man, formal, with Вие",
+            "a man speaks to a woman",
+            "to a man, formal, with Вие",
+        ],
+        notes(&script, SubtitleLanguage::Bulgarian).await,
+        "everybody is polite to the captain, and not everybody the same to Mara",
+    );
+}
+
+#[tokio::test]
+async fn a_row_that_says_sir_is_polite() {
+    let script = scripted::known(
+        &[
+            "Yes, Sir!",
+            "Siren.",
+            "My  lord, look.",
+            "- Your Honour?\n- What?",
+            "Ma'am.",
+        ],
+        &[("Mara", "Tom", "familiar")],
+        &[
+            "unknown > unknown",
+            "Mara > Captain Vale",
+            "The Voice > The Voice",
+            "The Voice > Tom / Tom > The Voice",
+            "Mara > Tom",
+        ],
+    )
+    .await;
+    assert_eq!(
+        vec![
+            "formal, with usted",
+            "a woman speaks to a man, informal, with tú",
+            "formal, with usted",
+            "to a man, informal, with tú",
+            "a man speaks, informal, with tú",
+            "a woman speaks to a man, informal, with tú",
+        ],
+        notes(&script, SubtitleLanguage::Spanish).await,
+        "a form that is told goes before the words of the row",
+    );
+}
+
+#[tokio::test]
+async fn several_listeners_get_no_form() {
+    let script = scripted::known(
+        &["Sir, all of you.", "Look.", "Hm.", "- Sir?\n- Me?"],
+        &[("Mara", "Tom", "polite")],
+        &[
+            "Mara > several",
+            "unknown > several",
+            "nobody",
+            "Mara > Tom",
+        ],
+    )
+    .await;
+    assert_eq!(
+        vec![
+            "a woman speaks to several people",
+            "to several people",
+            "",
+            "",
+            "",
+        ],
+        notes(&script, SubtitleLanguage::German).await,
+        "an answer for one speaker says nothing of a row with two",
+    );
+}
+
+#[tokio::test]
+async fn a_documentary_asks_only_for_its_translation() {
+    let script = scripted::documentary(&["This is the lamp, sir."]);
+    assert!(script.unread(4).is_empty(), "there is nobody to ask about");
+    let model = Scripted::with_texts(|_line, _turn| "Esta es la lámpara, señor.".to_owned());
+    scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+    let prompts = model.prompts();
+    assert_eq!(1, prompts.len());
+    assert!(
+        prompts[0].contains("\nThe text is film dialogue.\nProduce only"),
+        "no notes are told of: {}",
+        prompts[0],
+    );
+    assert_eq!(
+        vec!["1|This is the lamp, sir."],
+        scripted::listed(&prompts[0]),
+    );
 }
 
 #[tokio::test]
@@ -232,4 +394,19 @@ fn the_english_itself_needs_no_model() {
          others.\n",
         script.english(),
     );
+}
+
+// What the request for a translation says of each of its lines, without the brackets.
+async fn notes(script: &Script, language: SubtitleLanguage) -> Vec<String> {
+    let model = Scripted::with_texts(|line, _turn| line.to_owned());
+    scripted::translated(&model, script, language).await;
+    scripted::listed(&model.prompts()[0])
+        .into_iter()
+        .map(|line| {
+            let (_key, line) = line.split_once('|').expect("a line has its key");
+            line.strip_prefix('[')
+                .and_then(|line| line.split_once("] "))
+                .map_or_else(String::new, |(note, _english)| note.to_owned())
+        })
+        .collect()
 }

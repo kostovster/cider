@@ -212,3 +212,39 @@ const fn joining_words(language: SubtitleLanguage) -> &'static [&'static str] {
         SubtitleLanguage::Bulgarian => JOINING_BULGARIAN,
     }
 }
+
+#[cfg(test)]
+mod test {
+    use proptest::collection::vec;
+    use proptest::prelude::{prop_assert, prop_assert_eq, proptest};
+    use proptest::sample::select;
+
+    use cider_core::SubtitleLanguage;
+
+    use crate::subtitles::translate::scripted;
+
+    use super::over;
+
+    proptest! {
+        #[test]
+        fn dividing_loses_no_word(
+            words in vec("[a-zа-я]{1,12}[,.]?", 1..20),
+            english in vec("[a-z]{1,30}", 1..=4),
+            language in select(SubtitleLanguage::ALL.to_vec()),
+        ) {
+            let english: Vec<&str> = english.iter().map(String::as_str).collect();
+            let rows = scripted::rows(&english);
+            let rows: Vec<_> = rows.spoken().collect();
+            let text = words.join(" ");
+            let parts = over(&text, &rows, language);
+            prop_assert_eq!(rows.len(), parts.len());
+            let joined = parts.join(" ");
+            prop_assert_eq!(text, joined.trim_end());
+            prop_assert!(
+                words.len() < rows.len() || parts.iter().all(|part| !part.is_empty()),
+                "a row stays empty: {:?}",
+                parts,
+            );
+        }
+    }
+}

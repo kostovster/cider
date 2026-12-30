@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::subtitles::rows::At;
+use crate::subtitles::rows::{At, Cue, Origin, Rows};
 
 use super::{Shown, two_lines, write};
 
@@ -20,6 +20,24 @@ fn the_file_is_written_in_this_form() {
         ]),
     );
     assert_eq!("", write(&[]));
+}
+
+#[test]
+fn a_row_ends_before_the_next_and_never_lasts_over_seven_seconds() {
+    for ((start, end, next), (until, room), what) in [
+        ((1_000, 3_000, None), (4_500, 77), "it lingers at the end"),
+        ((1_000, 3_000, Some(9_000)), (4_500, 77), "it lingers"),
+        ((1_000, 3_000, Some(4_000)), (3_920, 64), "up to the next"),
+        ((1_000, 3_000, Some(3_010)), (3_000, 44), "to its own end"),
+        ((1_000, 3_000, Some(2_000)), (3_000, 44), "over the next"),
+        ((1_000, 7_500, None), (8_000, 84), "not over seven seconds"),
+        ((1_000, 20_000, None), (8_000, 84), "nor when it is longer"),
+        ((1_000, 1_200, Some(1_250)), (1_200, 16), "a short one"),
+    ] {
+        let rows = rows_at(&[Some((start, end)), next.map(|next| (next, next + 500))]);
+        let row = rows.spoken().next().expect("the first row is spoken");
+        assert_eq!((at(until), room), (row.until(), row.room()), "{what}");
+    }
 }
 
 #[test]
@@ -48,6 +66,19 @@ fn a_line_breaks_where_its_halves_are_even_or_at_a_comma() {
     ] {
         assert_eq!(shown, two_lines(text));
     }
+}
+
+fn rows_at(times: &[Option<(u64, u64)>]) -> Rows {
+    let cues = times
+        .iter()
+        .flatten()
+        .map(|(start, end)| Cue {
+            start: at(*start),
+            end: at(*end),
+            lines: vec!["Look.".to_owned()],
+        })
+        .collect();
+    Rows::try_new(cues, Origin::Written).expect("something is said")
 }
 
 fn at(millis: u64) -> At {

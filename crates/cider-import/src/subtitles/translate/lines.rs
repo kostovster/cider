@@ -13,6 +13,9 @@ use crate::subtitles::rows::{RowNumber, Rows, SpokenRow};
 
 use super::address::{Address, Form};
 
+#[cfg(test)]
+mod test;
+
 const PIECE_ROWS: usize = 40;
 const SENTENCE_ROWS: usize = 4;
 const SENTENCE_CHARS: usize = 220;
