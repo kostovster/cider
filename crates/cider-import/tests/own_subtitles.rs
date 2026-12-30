@@ -557,6 +557,27 @@ async fn someone_s_subtitles_follow_as_before() {
     }
 }
 
+#[tokio::test]
+async fn a_film_recorded_where_it_lies_keeps_them() {
+    for kind in KINDS {
+        let title = Title::seed(kind).await;
+        let video = title.folder().join(kind.name(Height::P1080));
+        put_video(&video, "held");
+        put(&video.with_extension(OWN), CIDER_S_TEXT);
+
+        title.adopt(&video).await;
+
+        assert_eq!(
+            (
+                BTreeMap::from([file(kind.name(Height::P1080), "held"), beside(&video, OWN),]),
+                vec![video],
+            ),
+            (below(&title.folder()), title.recorded().await),
+            "{kind:?}",
+        );
+    }
+}
+
 // The kept file takes the scheme's name once its copy went.
 #[tokio::test]
 async fn a_renamed_film_keeps_them() {
