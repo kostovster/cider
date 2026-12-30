@@ -226,3 +226,6 @@ where
         .filter(|length| *length <= LONGEST)
         .ok_or_else(|| D::Error::custom("the length is no time of up to a week"))
 }
+
+#[cfg(test)]
+mod test;

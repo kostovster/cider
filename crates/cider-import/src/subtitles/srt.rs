@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use super::rows::{At, Cue};
 
+#[cfg(test)]
+mod test;
+
 const BYTE_ORDER_MARK: char = '\u{feff}';
 const ARROW: &str = "-->";
 const PART_MARK: char = ':';

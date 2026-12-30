@@ -310,3 +310,6 @@ fn rate_of(length: Duration) -> u16 {
     let [.., least] = SOUND_RATES;
     SOUND_RATES.into_iter().find(fits).unwrap_or(least)
 }
+
+#[cfg(test)]
+mod test;

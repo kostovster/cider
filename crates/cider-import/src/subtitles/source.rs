@@ -117,3 +117,6 @@ impl Text {
         Rows::try_new(srt::read(&written), Origin::Written).ok_or(NoEnglish::Silent)
     }
 }
+
+#[cfg(test)]
+mod test;
