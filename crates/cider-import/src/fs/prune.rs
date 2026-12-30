@@ -10,6 +10,7 @@ use cider_core::AudioFormat;
 use super::leftover::{self, Leftover};
 use super::roots::ReachableRoots;
 use super::{self as fs, FileOpError, delete};
+use crate::subtitles::SubtitleName;
 
 // Plex reads it beside the media it names, so a prune never deletes or moves it.
 const PLEXMATCH: &str = ".plexmatch";
@@ -38,9 +39,10 @@ impl EmptiedFolder {
 
 /// Remove each emptied folder and those above it up to its top.
 ///
-/// One goes while it holds no media file, subfolder or `.plexmatch`: a leftover
-/// goes when `home` holds its bytes under its name, else moves into a free name
-/// there. Any other file, an unreadable entry, a root or `home` keeps it.
+/// One goes while it holds no media file, subfolder or `.plexmatch`: a subtitle
+/// cider made goes with it, any other leftover goes when `home` holds its bytes
+/// under its name, else moves into a free name there. Any other file, an
+/// unreadable entry, a root or `home` keeps it.
 ///
 /// # Errors
 /// The first delete, move or folder removal that fails.
@@ -189,8 +191,16 @@ where
     let settles = entry.file_type().inspect_err(unreadable).ok()?.is_file()
         && name != PLEXMATCH
         && name.to_str().is_some_and(|name| !is_media_name(name));
+    // Beside a video of `home` it could pass for that one's.
+    let is_own = name.to_str().and_then(SubtitleName::parse).is_some();
     settles
-        .then(|| leftover::leftover_blocking(entry.path(), home.join(&name)))
+        .then(|| {
+            if is_own {
+                Some(Leftover::Orphaned(entry.path()))
+            } else {
+                leftover::leftover_blocking(entry.path(), home.join(&name))
+            }
+        })
         .flatten()
 }
 

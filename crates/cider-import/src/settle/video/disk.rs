@@ -137,10 +137,12 @@ impl Disk {
             })
     }
 
+    // Before the step that replaces `video` or takes its name, which can still
+    // fail: cider makes a text again, a wrong one beside a film stays for good.
     pub async fn drop_own_subtitles(&self, video: &Path) {
         let videos = vec![video.to_path_buf()];
         if let Err(err) = fs::own_subtitles::drop_own_subtitles(self.roots.clone(), videos).await {
-            tracing::warn!(path = %video.display(), error = %err, "a subtitle cider made of a replaced video stays");
+            tracing::warn!(path = %video.display(), error = %err, "a subtitle cider made of an earlier video of this name stays");
         }
     }
 

@@ -380,6 +380,7 @@ where
             _ => None,
         };
         Ok(if let Some(target) = target {
+            self.disk.drop_own_subtitles(&target.path).await;
             self.disk
                 .stage(file, &target)
                 .await

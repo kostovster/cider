@@ -105,6 +105,43 @@ async fn a_folder_left_with_art_and_a_cue_is_removed() {
 }
 
 #[tokio::test]
+async fn a_subtitle_cider_made_goes_with_its_emptied_folder_and_stays_beside_a_video() {
+    let root = TempDir::new().expect("root");
+    let home = root.path().join("Heat (1995)");
+    let emptied = root.path().join("Heat.1995");
+    let kept = root.path().join("Heat.1995.Extended");
+    write(&home.join("Heat (1995).mkv"), b"video");
+    write(
+        &emptied.join("Heat (1995).cider.bg.srt"),
+        b"of a video gone",
+    );
+    write(&emptied.join("Heat (1995).de.srt"), b"somebody's");
+    write(&kept.join("Heat.mkv"), b"another video");
+    write(&kept.join("Heat.cider.bg.srt"), b"of that video");
+
+    prune_emptied_folders(
+        roots(&[&root]),
+        home.clone(),
+        [&emptied, &kept]
+            .map(|folder| EmptiedFolder::new(folder.clone(), folder.clone()))
+            .into(),
+    )
+    .await
+    .expect("the prune runs");
+
+    assert_eq!(
+        (false, false, true, true),
+        (
+            emptied.exists(),
+            home.join("Heat (1995).cider.bg.srt").exists(),
+            home.join("Heat (1995).de.srt").exists(),
+            kept.join("Heat.cider.bg.srt").exists(),
+        ),
+        "(the folder, cider's own beside the film, somebody's beside it, that of a standing video)",
+    );
+}
+
+#[tokio::test]
 async fn a_folder_holding_an_ape_file_is_kept() {
     let root = TempDir::new().expect("root");
     let home = root.path().join("Artist/Album");
