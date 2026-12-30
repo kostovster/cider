@@ -3,6 +3,9 @@
 use cider_core::{CastMember, Sex};
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod test;
+
 // The film in the trial with the most characters has 33; more only make a request longer.
 const MOST_NAMES: usize = 40;
 const DIALOGUE_NAMES: usize = 2;

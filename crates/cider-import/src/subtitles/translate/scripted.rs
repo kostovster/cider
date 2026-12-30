@@ -2,10 +2,14 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use cider_core::{CastMember, Sex};
 use cider_models::{ModelError, Question, Translator};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::subtitles::rows::{At, Cue, Origin, Rows};
+
+use super::cast::Cast;
+use super::script::{self, About, Script};
 
 const ROW_EVERY: Duration = Duration::from_secs(3);
 const ROW_LASTS: Duration = Duration::from_millis(2_500);
@@ -42,6 +46,13 @@ impl Scripted {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    pub fn prompts(&self) -> Vec<String> {
+        self.asked()
+            .into_iter()
+            .map(|question| question.prompt)
+            .collect()
     }
 
     // How many texts each question asked for, in their order.
@@ -89,6 +100,30 @@ pub fn keys(question: &Question) -> Vec<String> {
         .collect()
 }
 
+pub fn about() -> About {
+    About {
+        name: "Harbor Lights (2020)".to_owned(),
+        overview: Some("A keeper and her brother look after a lighthouse.".to_owned()),
+    }
+}
+
+// A woman, two men, and one the film database says nothing about.
+pub fn cast() -> Cast {
+    Cast::new(
+        [
+            ("Mara", Some(Sex::Woman)),
+            ("Tom", Some(Sex::Man)),
+            ("Captain Vale", Some(Sex::Man)),
+            ("The Voice", None),
+        ]
+        .map(|(name, sex)| CastMember {
+            name: name.to_owned(),
+            sex,
+        })
+        .to_vec(),
+    )
+}
+
 // One row for each text, its lines parted by `\n`: a row every three seconds, half a second between them.
 pub fn rows(texts: &[&str]) -> Rows {
     let cues = (0..)
@@ -107,4 +142,46 @@ pub fn rows(texts: &[&str]) -> Rows {
 
 pub fn at(from_start: Duration) -> At {
     At::try_from(from_start).expect("a time within the video")
+}
+
+pub fn story(story: &str, forms: &[(&str, &str, &str)]) -> String {
+    let pairs: Vec<Value> = forms
+        .iter()
+        .map(|(one, to, form)| json!({"one": one, "to": to, "form": form}))
+        .collect();
+    json!({"story": story, "pairs": pairs}).to_string()
+}
+
+pub fn is_about_the_story(question: &Question) -> bool {
+    question.schema["properties"].get("story").is_some()
+}
+
+pub async fn read_whole(model: &Scripted, script: &mut Script, at_once: usize) {
+    loop {
+        let parts = script.unread(at_once);
+        if parts.is_empty() {
+            break;
+        }
+        let mut learned = Vec::new();
+        for part in &parts {
+            learned.push(
+                script::read(model, &about(), script, part)
+                    .await
+                    .expect("the script is read"),
+            );
+        }
+        for learned in learned {
+            script.learn(learned);
+        }
+    }
+}
+
+// The lines a request lists, without the words above them.
+pub fn listed(prompt: &str) -> Vec<&str> {
+    prompt
+        .rsplit_once("\n\n")
+        .expect("the lines stand below the words")
+        .1
+        .lines()
+        .collect()
 }
