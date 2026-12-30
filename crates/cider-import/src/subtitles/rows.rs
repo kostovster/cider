@@ -226,8 +226,7 @@ impl Rows {
     /// where the one before it would stand for less than a second.
     ///
     /// # Errors
-    /// [`NoRows`] when nothing is said in the cues, or there are more than
-    /// 20,000 of them.
+    /// [`NoRows`] when nothing is said in the cues or there are too many.
     pub fn try_new(cues: Vec<Cue>, origin: Origin) -> Result<Self, NoRows> {
         if MOST_ROWS < cues.len() {
             return Err(NoRows::TooMany);
