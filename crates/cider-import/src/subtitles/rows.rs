@@ -358,7 +358,7 @@ fn is_speaker_name(name: &str) -> bool {
         && NAME_MIN_CHARS <= name.chars().count()
 }
 
-fn folded(text: &str) -> String {
+pub fn folded(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
