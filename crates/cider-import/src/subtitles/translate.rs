@@ -21,6 +21,9 @@ mod scripted;
 #[cfg(test)]
 mod test;
 
+pub use self::cast::Cast;
+pub use self::script::Script;
+
 const SAMPLE_ENGLISH: &str = "Did you miss me?";
 const SAMPLE_LIMITS: Limits = Limits {
     tokens_at_least: 200,

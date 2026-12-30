@@ -1,8 +1,14 @@
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use cider_models::{ModelError, Question, Translator};
 use serde_json::{Map, Value};
+
+use crate::subtitles::rows::{At, Cue, Origin, Rows};
+
+const ROW_EVERY: Duration = Duration::from_secs(3);
+const ROW_LASTS: Duration = Duration::from_millis(2_500);
 
 type Answers = dyn Fn(&Question, usize) -> Result<String, ModelError> + Send + Sync;
 
@@ -81,4 +87,24 @@ pub fn keys(question: &Question) -> Vec<String> {
         .keys()
         .cloned()
         .collect()
+}
+
+// One row for each text, its lines parted by `\n`: a row every three seconds, half a second between them.
+pub fn rows(texts: &[&str]) -> Rows {
+    let cues = (0..)
+        .zip(texts)
+        .map(|(row, text)| {
+            let start = ROW_EVERY * row;
+            Cue {
+                start: at(start),
+                end: at(start + ROW_LASTS),
+                lines: text.lines().map(ToOwned::to_owned).collect(),
+            }
+        })
+        .collect();
+    Rows::try_new(cues, Origin::Written).expect("something is said")
+}
+
+pub fn at(from_start: Duration) -> At {
+    At::try_from(from_start).expect("a time within the video")
 }
