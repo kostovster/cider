@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO subtitle_work (movie_file_id, episode_file_id)\n             SELECT ?1, ?2\n              WHERE EXISTS (SELECT 1 FROM movie_files WHERE id = ?1 AND path = ?3)\n                 OR EXISTS (SELECT 1 FROM episode_files WHERE id = ?2 AND path = ?3)\n             ON CONFLICT DO UPDATE\n                SET seen = NULL, in_file = NULL, english = NULL, beside = NULL,\n                    english_beside = NULL, own = NULL, failures = 0, next_at = 0, script = NULL,\n                    draft_language = NULL, draft = NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "c27e9120291eceda53de3b8beff8d5424ba2fdd60b69573536b67c0199071474"
+}

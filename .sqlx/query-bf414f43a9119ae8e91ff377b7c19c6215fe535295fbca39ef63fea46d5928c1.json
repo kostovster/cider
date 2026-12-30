@@ -1,0 +1,42 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT CAST(language.value AS TEXT) AS \"language!: String\",\n                      count(w.id) AS \"lacking!: i64\",\n                      COALESCE(sum(w.english_beside = 1 OR w.english IN ('track', 'captions')), 0)\n                          AS \"from_text!: i64\",\n                      COALESCE(sum(w.english_beside = 0 AND w.english = 'sound'), 0)\n                          AS \"from_sound!: i64\"\n                 FROM json_each(?1) AS language\n                 LEFT JOIN subtitle_work w\n                   ON w.seen IS NOT NULL\n                  AND language.value NOT IN (SELECT value FROM json_each(w.in_file)\n                                             UNION ALL SELECT value FROM json_each(w.beside)\n                                             UNION ALL SELECT value FROM json_each(w.own))\n                GROUP BY language.key\n                ORDER BY language.key",
+  "describe": {
+    "columns": [
+      {
+        "name": "language!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "lacking!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "from_text!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "from_sound!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "bf414f43a9119ae8e91ff377b7c19c6215fe535295fbca39ef63fea46d5928c1"
+}

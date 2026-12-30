@@ -8,7 +8,7 @@ use url::Url;
 
 use cider_core::MbId;
 use cider_core::TvdbId;
-use cider_core::{ImdbId, LanguageCode, QualityTier, TmdbId};
+use cider_core::{ImdbId, LanguageCode, QualityTier, SubtitleLanguage, TmdbId};
 
 use crate::error::StorageError;
 
@@ -175,6 +175,19 @@ pub(super) fn str_to_quality_opt(
     value
         .map(|stored| str_to_quality(&stored, table))
         .transpose()
+}
+
+/// Decode the code of a subtitle language.
+///
+/// # Errors
+/// [`StorageError::MalformedData`] if it is no language cider makes subtitles in.
+pub(super) fn str_to_subtitle_language(
+    stored: &str,
+    column: &str,
+) -> Result<SubtitleLanguage, StorageError> {
+    SubtitleLanguage::from_code(stored).ok_or_else(|| {
+        StorageError::MalformedData(format!("{column}: no subtitle language {stored:?}"))
+    })
 }
 
 /// Encode an optional `u16` (year, runtime) as the i64 stored in its column.

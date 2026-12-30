@@ -119,6 +119,7 @@ mod soulseek_expectation;
 mod subscriber;
 #[cfg(feature = "crypto")]
 mod subtitle_settings;
+mod subtitle_work;
 mod title_delete;
 mod track;
 mod track_file;
@@ -259,6 +260,9 @@ pub use subscriber::{NewSubscriber, SubscriberRecord, SubscriberRepo, Subscriber
 #[cfg(feature = "crypto")]
 pub use subtitle_settings::{
     MissingPart, SubtitleChoices, SubtitleSettings, SubtitleSettingsRepo, WorkOrder,
+};
+pub use subtitle_work::{
+    LanguageCount, LookedVideo, SubtitleCounts, SubtitleWorkRepo, Video, VideoFile,
 };
 pub use title_delete::{LeftDownload, LeftDownloads};
 pub use track::{

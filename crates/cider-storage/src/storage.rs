@@ -27,8 +27,8 @@ use crate::repo::{
     LeftNameRepo, LibrarySettingsRepo, LibraryTitleRepo, MetadataProfileRepo, MovieFileRepo,
     MovieHistoryRepo, MovieRepo, PlexLookRepo, QualityProfileRepo, ReconcileSettingsRepo,
     RequestRepo, RootFolderRepo, ScanReviewItemRepo, ScanRunRepo, SeasonRepo, SeriesRepo,
-    SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, TrackFileRepo,
-    TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
+    SessionRepo, SetupSettingsRepo, SitOutRepo, SoulseekExpectationRepo, SubtitleWorkRepo,
+    TrackFileRepo, TrackHistoryRepo, TrackRepo, UserRepo, WebhooksSettingsRepo,
 };
 #[cfg(feature = "crypto")]
 use crate::repo::{
@@ -229,6 +229,12 @@ impl Storage {
     #[must_use]
     pub const fn plex_looks(&self) -> PlexLookRepo<'_> {
         PlexLookRepo::new(&self.pool)
+    }
+
+    /// What cider found of, and still makes for, the subtitles of each video.
+    #[must_use]
+    pub const fn subtitle_work(&self) -> SubtitleWorkRepo<'_> {
+        SubtitleWorkRepo::new(&self.pool)
     }
 
     /// Grab-history repository. Holds no secrets, so it needs no encryptor.
