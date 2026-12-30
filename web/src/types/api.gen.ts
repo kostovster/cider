@@ -2823,7 +2823,8 @@ export interface paths {
          * Overwrite the subtitle settings, which apply at once. The API key follows
          *     the omit-keeps-stored merge.
          * @description The models are not asked: a save succeeds while they are away. Switched off,
-         *     a half-filled row is stored as it is.
+         *     a half-filled row is stored as it is, and so is an address in a home network
+         *     cider may not reach yet: it is refused once the switch goes on.
          */
         put: operations["update_subtitle_settings"];
         post?: never;
@@ -2845,6 +2846,7 @@ export interface paths {
         /**
          * Have the models translate one short sentence into each language of the
          *     supplied settings WITHOUT persisting them, whatever the switch says.
+         *     The English one is the sentence itself.
          * @description The API key follows the same omit-keeps-stored merge as the PUT. The verdict
          *     is a `200` body, not an HTTP error. With no address, translating model or
          *     language the verdict is `unhealthy` and names the first that is missing.
@@ -8271,7 +8273,10 @@ export interface components {
             /** @enum {string} */
             state: "not_answering";
         };
-        /** @description One short sentence as the translating model says it. */
+        /**
+         * @description One short sentence: the English one is cider's own, any other the
+         *     translating model's.
+         */
         SubtitleSample: {
             language: components["schemas"]["SubtitleLanguageView"];
             text: string;

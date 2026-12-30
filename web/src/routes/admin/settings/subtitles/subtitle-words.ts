@@ -50,7 +50,10 @@ export interface PlanWords {
   readonly rest: string;
 }
 
-/** What making `languages` would take; `null` with none chosen and while a title is in the making. */
+/**
+ * What making `languages` would take; `null` with none chosen, while a title is in the making
+ * and while the media programs are missing.
+ */
 export function planWords(
   view: SubtitlesView,
   languages: Languages,
