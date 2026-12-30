@@ -5,7 +5,7 @@ use proptest::option;
 use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq, proptest};
 use proptest::sample::select;
 
-use super::{At, Cue, Origin, Row, RowNumber, Rows};
+use super::{At, Cue, NoRows, Origin, Row, RowNumber, Rows};
 
 const START: u32 = 60_000;
 const END: u32 = 70_000;
