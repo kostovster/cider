@@ -174,15 +174,11 @@ impl Work {
     }
 
     async fn do_next(&mut self, job: &Job<'_>) -> Result<(), Failure> {
-        let lacking = job.lacking();
-        let Some(language) = lacking.first().copied() else {
+        let Some(language) = job.lacking().first().copied() else {
             return Ok(());
         };
         let Some(script) = &job.task.script else {
-            let is_translated = lacking
-                .iter()
-                .any(|language| !matches!(language, SubtitleLanguage::English));
-            return self.read_english(job, is_translated).await;
+            return self.read_english(job).await;
         };
         let Ok(kept) = serde_json::from_str::<Kept>(script) else {
             return self.start_over(job).await;
@@ -226,13 +222,10 @@ impl Work {
     }
 
     // The characters come first: a film takes long to read, and without an answer about them it is not opened.
-    async fn read_english(&mut self, job: &Job<'_>, is_translated: bool) -> Result<(), Failure> {
+    // English needs none, but another language can be chosen until it is made.
+    async fn read_english(&mut self, job: &Job<'_>) -> Result<(), Failure> {
         self.maker.show(job, SubtitleStageView::Reading).await;
-        let cast = if is_translated {
-            self.cast(job.title).await?
-        } else {
-            Vec::new()
-        };
+        let cast = self.cast(job.title).await?;
         let listening_model = job.order.listening_model.as_deref();
         let english = subtitles::english(job.tools, job.video(), listening_model.is_some())
             .await
@@ -287,9 +280,12 @@ impl Work {
         let client = self.client(job.order)?;
         let spoken = Turned::new(&client, &self.maker.turn)
             .hear(model, mp3)
-            .await?;
-        self.models_answered();
-        subtitles::heard(spoken).ok_or_else(|| Failure::of_the_title(NoEnglish::Silent))
+            .await
+            .map_err(Failure::from);
+        if !matches!(spoken, Err(Failure::Models(_))) {
+            self.models_answered();
+        }
+        subtitles::heard(spoken?).map_err(Failure::of_the_title)
     }
 
     async fn read_people(
@@ -309,12 +305,12 @@ impl Work {
         )
         .await;
         let (learned, failure) = sorted(answers);
+        self.note_answers(&learned, failure.as_ref());
         if !learned.is_empty() {
             for learned in learned {
                 kept.script.learn(learned);
             }
             self.save_script(job, &kept).await?;
-            self.models_answered();
         }
         failure.map_or(Ok(()), Err)
     }
@@ -343,6 +339,7 @@ impl Work {
         )
         .await;
         let (said, failure) = sorted(answers);
+        self.note_answers(&said, failure.as_ref());
         if !said.is_empty() {
             for said in said {
                 log_doubts(job.name, language, said.doubts());
@@ -360,7 +357,6 @@ impl Work {
                     },
                 )
                 .await?;
-            self.models_answered();
             self.maker.show(job, stage(&draft)).await;
         }
         failure.map_or(Ok(()), Err)
@@ -383,7 +379,7 @@ impl Work {
         language: SubtitleLanguage,
         text: String,
     ) -> Result<(), Failure> {
-        match self.maker.place(job, language, text).await? {
+        match self.place(job, language, text).await? {
             Placed::Written => {
                 let minutes = self
                     .begun
@@ -417,8 +413,59 @@ impl Work {
         Ok(())
     }
 
+    // On one turn, so no import and no settle moves the video between the last look at it and the record.
+    async fn place(
+        &self,
+        job: &Job<'_>,
+        language: SubtitleLanguage,
+        text: String,
+    ) -> Result<Placed, Failure> {
+        let work = self.maker.storage.subtitle_work();
+        let _turn = self.maker.adoptions.turn().await;
+        let _placing = self.placing.lock().await;
+        if !work.is_at(job.task.id, &job.task.video.path).await? {
+            return Ok(Placed::Elsewhere);
+        }
+        // A file that cannot be asked is looked at as well, which records why.
+        if !matches!(subtitles::stamp(job.video()).await, Ok(Some(present)) if present == job.task.seen)
+        {
+            return Ok(Placed::Replaced);
+        }
+        let had_it = has(&beside(job.video()).await?, language);
+        if !had_it {
+            let roots = self
+                .maker
+                .storage
+                .root_folders()
+                .paths_for(job.task.video.file.media_type())
+                .await?;
+            write_own_subtitle(roots, PathBuf::from(&job.task.video.path), language, text)
+                .await
+                .map_err(Failure::of_the_title)?;
+        }
+        let now = beside(job.video()).await?;
+        let lacks_another = job
+            .lacking()
+            .into_iter()
+            .any(|other| other != language && !has(&now, other));
+        work.finish_language(job.task.id, &now, lacks_another)
+            .await?;
+        Ok(if had_it {
+            Placed::HadIt
+        } else {
+            Placed::Written
+        })
+    }
+
     fn client(&self, order: &WorkOrder) -> Result<ModelsClient, ModelError> {
         adapters::build_models(order, self.maker.egress.clone())
+    }
+
+    // An answer that costs its title is one as well.
+    fn note_answers<T>(&mut self, came: &[T], failure: Option<&Failure>) {
+        if !came.is_empty() || matches!(failure, Some(Failure::Title(_))) {
+            self.models_answered();
+        }
     }
 
     fn models_answered(&mut self) {
@@ -498,48 +545,6 @@ impl SubtitleMaker {
             stage,
         }));
         self.publish().await;
-    }
-
-    // On one turn, so no import and no settle moves the video between the last look at it and the record.
-    async fn place(
-        &self,
-        job: &Job<'_>,
-        language: SubtitleLanguage,
-        text: String,
-    ) -> Result<Placed, Failure> {
-        let work = self.storage.subtitle_work();
-        let _turn = self.adoptions.turn().await;
-        if !work.is_at(job.task.id, &job.task.video.path).await? {
-            return Ok(Placed::Elsewhere);
-        }
-        // A file that cannot be asked is looked at as well, which records why.
-        if !matches!(subtitles::stamp(job.video()).await, Ok(Some(present)) if present == job.task.seen)
-        {
-            return Ok(Placed::Replaced);
-        }
-        let had_it = has(&beside(job.video()).await?, language);
-        if !had_it {
-            let roots = self
-                .storage
-                .root_folders()
-                .paths_for(job.task.video.file.media_type())
-                .await?;
-            write_own_subtitle(roots, PathBuf::from(&job.task.video.path), language, text)
-                .await
-                .map_err(Failure::of_the_title)?;
-        }
-        let now = beside(job.video()).await?;
-        let lacks_another = job
-            .lacking()
-            .into_iter()
-            .any(|other| other != language && !has(&now, other));
-        work.finish_language(job.task.id, &now, lacks_another)
-            .await?;
-        Ok(if had_it {
-            Placed::HadIt
-        } else {
-            Placed::Written
-        })
     }
 }
 

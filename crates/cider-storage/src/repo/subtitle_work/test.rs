@@ -654,6 +654,53 @@ async fn a_written_subtitle_is_untold_until_the_servers_are_asked() {
 }
 
 #[tokio::test]
+async fn a_subtitle_of_cider_s_own_the_row_did_not_know_is_untold() {
+    let library = Library::new().await;
+    let work = library.storage.subtitle_work();
+    let own = |languages: &[SubtitleLanguage]| {
+        SubtitlesBeside::new(BTreeSet::new(), false, languages.iter().copied().collect())
+    };
+    let looks = async |video: &Video, beside: &SubtitlesBeside| {
+        work.record_look(video, SEEN, &in_file(&[], None), beside)
+            .await
+            .expect("the look is stored");
+    };
+    let lists = async |id, beside: &SubtitlesBeside| {
+        work.record_beside(id, beside)
+            .await
+            .expect("the listing is stored");
+    };
+    let is_untold = async || {
+        !work
+            .untold(None)
+            .await
+            .expect("the untold work reads")
+            .is_empty()
+    };
+    let film = library.film(1, "Harbor Lights", 10).await;
+
+    looks(&film, &own(&[Spanish])).await;
+    let at_the_first_look = is_untold().await;
+    let id = work.looked().await.expect("the looked videos read")[0].id;
+    work.told(id).await.expect("the film is told");
+    looks(&film, &own(&[Spanish])).await;
+    lists(id, &own(&[Spanish])).await;
+    let known = is_untold().await;
+    lists(id, &own(&[German, Spanish])).await;
+    let listed = is_untold().await;
+    work.told(id).await.expect("the film is told");
+    lists(id, &own(&[German])).await;
+    let removed = is_untold().await;
+    looks(&film, &own(&[Bulgarian])).await;
+
+    assert_eq!(
+        [true, false, true, false, true],
+        [at_the_first_look, known, listed, removed, is_untold().await],
+    );
+    library.storage.close().await;
+}
+
+#[tokio::test]
 async fn a_film_s_title_is_its_movie_s() {
     let library = Library::new().await;
     // A movie without a file, so that the file's id is not its movie's.

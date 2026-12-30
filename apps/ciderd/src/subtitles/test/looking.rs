@@ -166,7 +166,7 @@ async fn a_look_at_a_film_replaced_under_the_same_id_and_name_is_not_kept() {
     let import = async {
         // The look is past its first question about the file by now, and waits for the turn.
         while film_was_not_asked(&film) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::task::yield_now().await;
         }
         std::fs::write(&film.path, "a better copy of the film").expect("the import lands");
         drop(turn);

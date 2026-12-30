@@ -6,14 +6,18 @@ use cider_core::MediaType;
 use cider_core::SubtitleLanguage::{Bulgarian, English, German, Spanish};
 use cider_storage::SubtitleChoices;
 use cider_test_support::{freeze_clock, media_files};
+use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::broadcast::Receiver;
 
 use super::{IDLE, SubtitleMaker, Then, Work, run};
 
-use self::stand_in::{ENGLISH_SOUND, Library, Models, PICTURE, TRANSLATION, busy, never};
+use self::stand_in::{
+    ENGLISH_SOUND, Library, Models, PICTURE, TRANSLATION, busy, completion, never,
+};
 
 mod looking;
+mod saves;
 mod stand_in;
 mod title;
 
@@ -244,6 +248,35 @@ async fn the_wait_grows_to_fifteen_minutes_and_ends_with_the_first_answer() {
 }
 
 #[tokio::test]
+async fn models_that_answer_again_are_not_called_silent() {
+    let library = Library::new().await;
+    library.film("Harbor Lights", 10).await;
+    library.choose(&[Spanish]).await;
+    library.models.answers_with(|asked| {
+        Some(if asked.nth == 0 {
+            busy()
+        } else {
+            completion(&json!({}))
+        })
+    });
+    let mut work = library.work();
+    let _frozen = freeze_clock();
+    until_rest(&mut work).await;
+    tokio::time::advance(Duration::from_mins(1)).await;
+    until_rest(&mut work).await;
+    assert_eq!(
+        None,
+        library.task().await,
+        "the title was answered and charged"
+    );
+
+    assert_eq!(
+        Some(SubtitleModelsView::Answering),
+        library.view(&work).await.models,
+    );
+}
+
+#[tokio::test]
 async fn a_new_address_is_tried_at_once_and_the_old_verdict_goes() {
     let library = Library::new().await;
     let film = library.film("Harbor Lights", 10).await;
@@ -293,6 +326,36 @@ async fn a_stop_before_the_servers_are_told_is_made_good_after_the_start() {
 
     until_rest(&mut library.work()).await;
 
+    assert_eq!([MediaType::Movies], *library.server.refreshes());
+}
+
+#[tokio::test]
+async fn a_stop_once_the_subtitle_stands_forgets_no_media_server() {
+    let library = Library::new().await;
+    let film = library.film("Harbor Lights", 10).await;
+    library.choose(&[Spanish]).await;
+    let maker = library.maker();
+    let stop = maker.stop.clone();
+    let running = tokio::spawn(run(maker));
+    let stands = async {
+        while film.subtitles().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), stands)
+        .await
+        .expect("the subtitle is put beside its video");
+    stop.give();
+    running.await.expect("the work ends");
+    assert_eq!(
+        Vec::<MediaType>::new(),
+        library.server.refreshes(),
+        "nobody was told yet",
+    );
+
+    until_rest(&mut library.work()).await;
+
+    assert_eq!(["cider.es.srt"], *film.subtitles());
     assert_eq!([MediaType::Movies], *library.server.refreshes());
 }
 
@@ -404,6 +467,16 @@ async fn next_frame(frames: &mut Receiver<ServerEvent>) -> SubtitlesView {
     match frame {
         ServerEvent::SubtitlesProgress(view) => view,
         other => panic!("only the subtitles are told of here, got {other:?}"),
+    }
+}
+
+// The first frame from now on with nothing in the making.
+async fn next_rest(frames: &mut Receiver<ServerEvent>) -> SubtitlesView {
+    loop {
+        let view = next_frame(frames).await;
+        if view.now.is_none() {
+            return view;
+        }
     }
 }
 

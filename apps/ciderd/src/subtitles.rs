@@ -16,6 +16,7 @@ use cider_mediaserver::{DEFAULT_REFRESH_TIMEOUT, LibraryNotifier};
 use cider_metadata::tmdb::TmdbProvider;
 use cider_storage::{Storage, StorageError, SubtitleSettings, WorkOrder};
 use jiff::Timestamp;
+use tokio::sync::Mutex;
 use tokio::time::Instant;
 
 use crate::model_turn::ModelTurn;
@@ -58,18 +59,24 @@ pub async fn run(maker: SubtitleMaker) {
     let stop = maker.stop.clone();
     let live = maker.live.clone();
     let mut work = Work::new(maker);
+    let placing = Arc::clone(&work.placing);
     let mut is_asked = false;
     loop {
-        // What is done is saved step by step, so a stop drops the round wherever it stands.
+        // A round saves at its end what it did, so dropping it costs its up to four answers and nothing before them.
         let then = tokio::select! {
             biased;
             () = stop.given() => return,
+            () = saved_between_files(&live, &placing) => {
+                is_asked = true;
+                Then::GoOn
+            }
             then = work.round(is_asked) => then,
         };
         if let Then::Rest(pause) = then {
             is_asked = tokio::select! {
                 biased;
                 () = stop.given() => return,
+                () = live.saved() => true,
                 () = live.woken() => true,
                 () = rest(pause) => false,
             };
@@ -93,6 +100,8 @@ struct Work {
     said_who_needs_a_listener: bool,
     said_that_tmdb_refuses: bool,
     begun: Option<Begun>,
+    // Held while a subtitle is put beside its video.
+    placing: Arc<Mutex<()>>,
 }
 
 // Since when the next language of a title is in the making.
@@ -112,6 +121,7 @@ impl Work {
             said_who_needs_a_listener: false,
             said_that_tmdb_refuses: false,
             begun: None,
+            placing: Arc::default(),
         }
     }
 
@@ -264,6 +274,12 @@ impl SubtitleMaker {
         }
         Ok(())
     }
+}
+
+// Dropped in the middle, a write would go on with no turn of the adoption lock, beside whatever an import puts there.
+async fn saved_between_files(live: &SubtitlesLive, placing: &Mutex<()>) {
+    live.saved().await;
+    drop(placing.lock().await);
 }
 
 async fn rest(pause: Option<Duration>) {

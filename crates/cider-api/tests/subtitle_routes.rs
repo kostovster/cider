@@ -237,13 +237,13 @@ async fn a_home_address_never_keeps_the_switch_on() {
 }
 
 #[tokio::test]
-async fn a_save_wakes_the_loop_and_restarts_nothing() {
+async fn a_save_is_told_to_the_loop_and_restarts_nothing() {
     let h = serve().await;
     let (status, _answer) = h.save(whole_with(&[("url", json!("no address"))])).await;
     assert_eq!(
         (StatusCode::BAD_REQUEST, None),
-        (status, h.live.woken().now_or_never()),
-        "a refused save wakes nothing",
+        (status, h.live.saved().now_or_never()),
+        "a refused save is none",
     );
 
     let (status, _stored) = h.save(whole()).await;
@@ -251,7 +251,7 @@ async fn a_save_wakes_the_loop_and_restarts_nothing() {
         (StatusCode::OK, Some(()), None),
         (
             status,
-            h.live.woken().now_or_never(),
+            h.live.saved().now_or_never(),
             h.restart.requested().now_or_never(),
         ),
     );
@@ -280,9 +280,9 @@ async fn the_counts_come_for_all_four_languages_whatever_is_saved() {
         "before anything is saved or known",
     );
     assert_eq!(
-        Some(()),
-        h.live.woken().now_or_never(),
-        "a read asks for a look at the videos",
+        (Some(()), None),
+        (h.live.woken().now_or_never(), h.live.saved().now_or_never(),),
+        "a read asks for a look at the videos and is no save",
     );
 
     h.save(whole()).await;

@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use tempfile::TempDir;
 
 use super::{English, NoEnglish, TextSource, english, heard};
 use crate::subtitles::media::MediaTools;
-use crate::subtitles::rows::Row;
+use crate::subtitles::rows::{NoRows, Row};
 
 const PICTURE: &str = r#"{"index":0,"codec_name":"h264","codec_type":"video"}"#;
 const DEAF: &str = r#"{"index":2,"codec_name":"subrip","codec_type":"subtitle","tags":{"language":"eng","title":"SDH"}}"#;
@@ -72,6 +73,36 @@ async fn a_silent_source_gives_way_to_the_next() {
 }
 
 #[tokio::test]
+async fn more_rows_than_a_subtitle_has_give_way_to_the_next_source() {
+    let film = Film::with(&[PICTURE, PLAIN]);
+    let beside = film.put("Harbor Lights.en.srt");
+    std::fs::write(
+        format!("{}.srt.out", beside.display()),
+        says("From beside."),
+    )
+    .expect("the text beside");
+    film.answer("frames.json", "{}");
+    film.answer("srt.out", &says_so_often(20_000));
+
+    let found = film.english(true).await.expect("the text of the film");
+    assert_eq!((TextSource::Track, "Yes.".to_owned()), first_line(found));
+
+    film.answer("srt.out", &says_so_often(20_001));
+    let found = film.english(true).await.expect("the text beside");
+    assert_eq!(
+        (TextSource::File, "From beside.".to_owned()),
+        first_line(found)
+    );
+
+    std::fs::remove_file(beside).expect("the text beside goes");
+    let none = film.english(true).await.expect_err("no source is left");
+    assert_eq!(
+        "the English of the video has more than 20000 rows, so it is no subtitle",
+        none.to_string(),
+    );
+}
+
+#[tokio::test]
 async fn what_was_wrong_with_the_last_source_is_told() {
     let film = Film::with(&[PICTURE, PLAIN, SOUND]);
     film.answer("srt.out", SILENT);
@@ -79,7 +110,7 @@ async fn what_was_wrong_with_the_last_source_is_told() {
 
     let silent = film.english(false).await;
     assert!(
-        matches!(silent, Err(NoEnglish::Silent)),
+        matches!(silent, Err(NoEnglish::Rows(NoRows::Silent))),
         "a picture without captions is no source: {silent:?}",
     );
     let unread = film.english(true).await;
@@ -130,7 +161,14 @@ fn what_was_heard_becomes_rows_by_its_ends() {
         serde_json::to_value(rows).expect("rows write"),
         "a row starts only as long before its end as its text needs",
     );
-    assert_eq!(None, heard(vec![spoken(1, 2, "[a horn blows]")]));
+    assert_eq!(
+        Err(NoRows::Silent),
+        heard(vec![spoken(1, 2, "[a horn blows]")]),
+    );
+    assert_eq!(
+        Err(NoRows::TooMany),
+        heard(vec![spoken(1, 2, "Yes."); 20_001]),
+    );
 }
 
 struct Film {
@@ -180,6 +218,29 @@ impl Film {
 
 fn says(text: &str) -> String {
     format!("1\n00:00:01,000 --> 00:00:03,000\n{text}\n")
+}
+
+fn says_so_often(rows: usize) -> String {
+    let mut srt = String::new();
+    for row in 0..rows {
+        let time = |second| {
+            format!(
+                "{:02}:{:02}:{:02},000",
+                second / 3600,
+                second / 60 % 60,
+                second % 60
+            )
+        };
+        writeln!(
+            srt,
+            "{}\n{} --> {}\nYes.\n",
+            row + 1,
+            time(row),
+            time(row + 1)
+        )
+        .expect("a text takes a line");
+    }
+    srt
 }
 
 fn first_line(found: English) -> (TextSource, String) {

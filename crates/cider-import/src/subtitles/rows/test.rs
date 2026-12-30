@@ -5,7 +5,7 @@ use proptest::option;
 use proptest::prelude::{Strategy, any, prop_assert, prop_assert_eq, proptest};
 use proptest::sample::select;
 
-use super::{At, Cue, Origin, Row, RowNumber, Rows};
+use super::{At, Cue, NoRows, Origin, Row, RowNumber, Rows};
 
 const START: u32 = 60_000;
 const END: u32 = 70_000;
@@ -123,7 +123,7 @@ fn a_video_with_nothing_said_has_no_rows() {
         vec![cue(0, 1_000, &["<i></i>", " "]), cue(2_000, 3_000, &[])],
         vec![cue(1_000, 1_000, &["Too short."]), cue(5, 4, &["Upside."])],
     ] {
-        assert_eq!(None, Rows::try_new(cues, Origin::Written));
+        assert_eq!(Err(NoRows::Silent), Rows::try_new(cues, Origin::Written));
     }
 }
 
@@ -300,7 +300,7 @@ fn a_row_number_is_written_as_a_number() {
 proptest! {
     #[test]
     fn any_cues_build_rows_in_order_with_a_letter_in_each_line(cues in any_cues(), heard in any::<bool>()) {
-        if let Some(rows) = Rows::try_new(cues, origin(heard)) {
+        if let Ok(rows) = Rows::try_new(cues, origin(heard)) {
             prop_assert!(rows.all().is_sorted_by_key(Row::start));
             prop_assert!(rows.spoken().next().is_some(), "something is said");
             for row in rows.all() {
@@ -318,7 +318,7 @@ proptest! {
 
     #[test]
     fn stored_rows_read_back_as_they_were(cues in any_cues(), heard in any::<bool>()) {
-        if let Some(rows) = Rows::try_new(cues, origin(heard)) {
+        if let Ok(rows) = Rows::try_new(cues, origin(heard)) {
             let stored = serde_json::to_string(&rows).expect("rows serialize");
             prop_assert_eq!(
                 rows,

@@ -7,7 +7,7 @@ use bytes::Bytes;
 use cider_models::Spoken;
 
 use super::media::{MediaError, MediaTools};
-use super::rows::{At, Cue, Origin, Rows};
+use super::rows::{At, Cue, NoRows, Origin, Rows};
 use super::{look, srt};
 use crate::fs::FileOpError;
 
@@ -52,8 +52,8 @@ pub enum NoEnglish {
     None,
     #[error("the last source of its English could not be read")]
     Unread(#[source] MediaError),
-    #[error("the English of the video holds no spoken line")]
-    Silent,
+    #[error(transparent)]
+    Rows(#[from] NoRows),
     #[error("the folder of the video could not be read")]
     Folder(#[source] FileOpError),
 }
@@ -107,10 +107,11 @@ pub async fn english(
     }
 }
 
-/// The rows of what a listening model wrote down of a video; [`None`] when
-/// nothing is said in it.
-#[must_use]
-pub fn heard(segments: Vec<Spoken>) -> Option<Rows> {
+/// The rows of what a listening model wrote down of a video.
+///
+/// # Errors
+/// [`NoRows`] when nothing is said in it, or it has too many of them.
+pub fn heard(segments: Vec<Spoken>) -> Result<Rows, NoRows> {
     let cues = segments
         .into_iter()
         .filter_map(|Spoken { from, until, text }| {
@@ -157,7 +158,7 @@ impl Text {
             },
         };
         let written = written.map_err(NoEnglish::Unread)?;
-        Rows::try_new(srt::read(&written), Origin::Written).ok_or(NoEnglish::Silent)
+        Rows::try_new(srt::read(&written), Origin::Written).map_err(NoEnglish::from)
     }
 }
 
