@@ -4,10 +4,11 @@ const JPEG_MARK: u8 = 0xff;
 // Bits a lossless WebP gives each side, stored less one.
 const LOSSLESS_SIDE_BITS: u32 = 14;
 
-// Points a grey copy keeps each way, whatever the proportions of its picture.
-const GREY_SIDE: u8 = 16;
+// Points a small copy keeps each way, whatever the proportions of its picture.
+const COPY_SIDE: usize = 16;
 const COLOURS: usize = 3;
-// What red, green and blue each add to how light a pixel looks, in thousandths.
+const THOUSANDTHS: u32 = 1_000;
+// What red, green and blue each add to how light a point looks, in thousandths.
 const LIGHTNESS: [u32; COLOURS] = [299, 587, 114];
 
 /// The size of a picture in pixels.
@@ -29,15 +30,15 @@ impl PictureSize {
     }
 }
 
-/// A small grey copy of a picture, by which it is compared with another.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GreyCopy {
-    // How much lighter each point is than all of them on average.
-    points: Vec<f64>,
+/// A small copy of a picture, by which it is compared with another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmallCopy {
+    // The red, green and blue of each point; never empty, and as many in every copy.
+    points: Vec<[u8; COLOURS]>,
 }
 
-impl GreyCopy {
-    /// The grey copy of `ppm`, a small picture in binary PPM of any proportions,
+impl SmallCopy {
+    /// The small copy of `ppm`, a small picture in binary PPM of any proportions,
     /// up to 255 pixels a side; `None` when it is none or is cut off.
     #[must_use]
     pub fn read(ppm: &[u8]) -> Option<Self> {
@@ -48,21 +49,14 @@ impl GreyCopy {
         let width = usize::from(width.parse::<u8>().ok()?);
         let height = usize::from(height.parse::<u8>().ok()?);
         let pixels = pixels.get(..width * height * COLOURS)?;
-        let side = usize::from(GREY_SIDE);
-        let greys = (0..side * side)
+        (0..COPY_SIDE * COPY_SIDE)
             .map(|point| {
-                let (row, column) = (point / side, point % side);
-                let pixel = row * height / side * width + column * width / side;
-                let colours: [u8; COLOURS] = array(pixels, pixel * COLOURS)?;
-                let weighed = colours.into_iter().zip(LIGHTNESS);
-                let grey: u32 = weighed.map(|(colour, part)| u32::from(colour) * part).sum();
-                Some(f64::from(grey))
+                let (row, column) = (point / COPY_SIDE, point % COPY_SIDE);
+                let pixel = row * height / COPY_SIDE * width + column * width / COPY_SIDE;
+                array(pixels, pixel * COLOURS)
             })
-            .collect::<Option<Vec<f64>>>()?;
-        let mean = greys.iter().sum::<f64>() / f64::from(u16::from(GREY_SIDE).pow(2));
-        Some(Self {
-            points: greys.into_iter().map(|grey| grey - mean).collect(),
-        })
+            .collect::<Option<_>>()
+            .map(|points| Self { points })
     }
 
     /// How alike the two are in where they are light and dark: 1 for one picture,
@@ -70,16 +64,71 @@ impl GreyCopy {
     /// and for a picture of one grey, down to -1 for a negative.
     #[must_use]
     pub fn likeness(&self, other: &Self) -> f64 {
-        let together = |one: &Self, two: &Self| -> f64 {
-            one.points.iter().zip(&two.points).map(|(a, b)| a * b).sum()
-        };
-        let scale = (together(self, self) * together(other, other)).sqrt();
+        let (one, two) = (self.light_and_dark(), other.light_and_dark());
+        let together =
+            |one: &[f64], two: &[f64]| -> f64 { one.iter().zip(two).map(|(a, b)| a * b).sum() };
+        let scale = (together(&one, &one) * together(&two, &two)).sqrt();
         if 0.0 < scale {
-            together(self, other) / scale
+            together(&one, &two) / scale
         } else {
             0.0
         }
     }
+
+    /// How far the colours of the two lie apart at one place, on average over
+    /// the picture and over red, green and blue: 0 for one picture, up to 255 for
+    /// black beside white.
+    #[must_use]
+    pub fn colour_distance(&self, other: &Self) -> f64 {
+        let colours = self.points.iter().flatten();
+        mean(
+            colours
+                .zip(other.points.iter().flatten())
+                .map(|(one, two)| f64::from(one.abs_diff(*two))),
+        )
+    }
+
+    /// How much light and dark and how much colour the picture has, taken
+    /// together: less for a faded, a darkened or a greyer copy of it, 0 for one
+    /// plain grey.
+    #[must_use]
+    pub fn strength(&self) -> f64 {
+        let contrast = mean(self.light_and_dark().into_iter().map(|grey| grey * grey));
+        let colour = mean(self.points.iter().map(|point| {
+            let grey = lightness(*point);
+            point
+                .iter()
+                .map(|&colour| (f64::from(u32::from(colour) * THOUSANDTHS) - grey).powi(2))
+                .sum::<f64>()
+        }));
+        (contrast + colour).sqrt() / f64::from(THOUSANDTHS)
+    }
+
+    // How much lighter each point is than all of them on average, in thousandths.
+    fn light_and_dark(&self) -> Vec<f64> {
+        let greys = self.points.iter().map(|point| lightness(*point));
+        let average = mean(greys.clone());
+        greys.map(|grey| grey - average).collect()
+    }
+}
+
+// In thousandths, so that a grey's is exactly a thousand times its red, green or blue.
+fn lightness(point: [u8; COLOURS]) -> f64 {
+    let weighed = point.into_iter().zip(LIGHTNESS);
+    f64::from(
+        weighed
+            .map(|(colour, part)| u32::from(colour) * part)
+            .sum::<u32>(),
+    )
+}
+
+fn mean<Values>(values: Values) -> f64
+where
+    Values: Iterator<Item = f64>,
+{
+    let (sum, count) = values.fold((0.0, 0.0), |(sum, count), value| (sum + value, count + 1.0));
+    debug_assert!(0.0 < count, "precondition: a copy has points");
+    sum / count
 }
 
 // The text up to the next line break, and what follows it.
@@ -161,7 +210,9 @@ fn webp(picture: &[u8]) -> Option<PictureSize> {
 
 #[cfg(test)]
 mod test {
-    use super::{GreyCopy, PictureSize};
+    use proptest::prelude::*;
+
+    use super::{PictureSize, SmallCopy};
 
     const SIZE: PictureSize = PictureSize {
         width: 1_200,
@@ -204,9 +255,32 @@ mod test {
         picture
     }
 
+    // Light and dark in turns, two columns of each.
+    fn stripes(light: [u8; 3], dark: [u8; 3]) -> Vec<u8> {
+        ppm(
+            32,
+            32,
+            move |x, _| if x / 2 % 2 == 0 { light } else { dark },
+        )
+    }
+
+    fn copy(picture: &[u8]) -> SmallCopy {
+        SmallCopy::read(picture).expect("a small picture")
+    }
+
     fn likeness(one: &[u8], other: &[u8]) -> f64 {
-        let read = |picture| GreyCopy::read(picture).expect("a small picture");
-        read(one).likeness(&read(other))
+        copy(one).likeness(&copy(other))
+    }
+
+    fn any_picture() -> impl Strategy<Value = Vec<u8>> {
+        (1_u8..=40, 1_u8..=40).prop_flat_map(|(width, height)| {
+            let pixels = usize::from(width) * usize::from(height);
+            prop::collection::vec(any::<[u8; 3]>(), pixels).prop_map(move |colours| {
+                ppm(width, height, |x, y| {
+                    colours[usize::from(y) * usize::from(width) + usize::from(x)]
+                })
+            })
+        })
     }
 
     #[test]
@@ -238,11 +312,80 @@ mod test {
     }
 
     #[test]
-    fn what_is_no_whole_small_picture_has_no_grey_copy() {
+    fn two_pictures_are_as_far_apart_as_their_colours_at_one_place_on_average() {
+        let (light, dark) = ([200; 3], [40; 3]);
+        let shown = stripes(light, dark);
+        for (kind, other, expected) in [
+            ("itself", shown.clone(), 0.0),
+            ("a paler copy", stripes([170; 3], [90; 3]), 40.0),
+            ("a darker copy", stripes([100; 3], [20; 3]), 60.0),
+            // Its greys are the same, to a fifth of one.
+            (
+                "a colour cast",
+                stripes([255, 161, 255], [120, 7, 0]),
+                302.0 / 6.0,
+            ),
+            ("one plain grey", stripes([90; 3], [90; 3]), 80.0),
+        ] {
+            let found = copy(&shown).colour_distance(&copy(&other));
+            assert!((expected - found).abs() < 1e-9, "{kind}: {found}");
+        }
+        let (black, white) = (stripes([0; 3], [0; 3]), stripes([255; 3], [255; 3]));
+        let furthest = copy(&black).colour_distance(&copy(&white));
+        assert!((255.0 - furthest).abs() < 1e-9, "{furthest}");
+    }
+
+    #[test]
+    fn a_picture_is_as_strong_as_its_light_and_dark_and_its_colours() {
+        for (kind, picture, expected) in [
+            ("a grey one", stripes([200; 3], [40; 3]), 80.0),
+            ("a paler copy", stripes([170; 3], [90; 3]), 40.0),
+            ("a darker copy", stripes([100; 3], [20; 3]), 40.0),
+            ("a lighter copy", stripes([240; 3], [80; 3]), 80.0),
+            ("black and white", stripes([0; 3], [255; 3]), 127.5),
+            ("one plain grey", stripes([90; 3], [90; 3]), 0.0),
+            // All colour, about a lightness of 76.245.
+            (
+                "one plain red",
+                stripes([255, 0, 0], [255, 0, 0]),
+                208.758_114,
+            ),
+            // Of the greys of the first, to a fifth of one, and with colours besides.
+            (
+                "a colour cast",
+                stripes([255, 161, 255], [120, 7, 0]),
+                121.364_779,
+            ),
+        ] {
+            let found = copy(&picture).strength();
+            assert!((expected - found).abs() < 1e-6, "{kind}: {found}");
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn every_measure_of_two_pictures_is_a_number_within_its_bounds_either_way(
+            one in any_picture(),
+            other in any_picture(),
+        ) {
+            let (one, other) = (copy(&one), copy(&other));
+            let (alike, apart) = (one.likeness(&other), one.colour_distance(&other));
+
+            prop_assert!((-1.000_001..=1.000_001).contains(&alike), "{alike}");
+            prop_assert!((0.0..=255.0).contains(&apart), "{apart}");
+            prop_assert!((0.0..f64::INFINITY).contains(&one.strength()), "{}", one.strength());
+            prop_assert!((alike - other.likeness(&one)).abs() < 1e-9);
+            prop_assert!((apart - other.colour_distance(&one)).abs() < 1e-9);
+            prop_assert!(one.colour_distance(&one).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn what_is_no_whole_small_picture_has_no_small_copy() {
         let whole = ppm(3, 2, |x, y| [x, y, 9]);
-        assert!(GreyCopy::read(&whole).is_some());
+        assert!(SmallCopy::read(&whole).is_some());
         for end in 0..whole.len() {
-            assert_eq!(None, GreyCopy::read(&whole[..end]), "cut at {end}");
+            assert_eq!(None, SmallCopy::read(&whole[..end]), "cut at {end}");
         }
         for (kind, bytes) in [
             ("a text ppm", b"P3\n1 1\n255\n9 9 9".as_slice()),
@@ -254,7 +397,7 @@ mod test {
                 b"P6\n99999999999999999999 9\n255\n\0\0\0",
             ),
         ] {
-            assert_eq!(None, GreyCopy::read(bytes), "{kind}");
+            assert_eq!(None, SmallCopy::read(bytes), "{kind}");
         }
     }
 

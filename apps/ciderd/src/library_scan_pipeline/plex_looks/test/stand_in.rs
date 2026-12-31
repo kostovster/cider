@@ -56,6 +56,10 @@ pub struct Picture {
     /// How many of its 256 points are turned round, from the top. An even number
     /// makes it alike to one with none by 1 less a 128th of that number.
     pub turned: usize,
+    /// The red, green and blue of its light points.
+    pub light: [u8; 3],
+    /// Those of its dark ones.
+    pub dark: [u8; 3],
 }
 
 impl Picture {
@@ -74,7 +78,7 @@ impl Picture {
         let pixels = (0..32 * 32).flat_map(|pixel| {
             let point = pixel / 64 * 16 + pixel % 32 / 2;
             let is_light = (point % 2 == 0) != (point < self.turned);
-            [if is_light { 200 } else { 40 }; 3]
+            if is_light { self.light } else { self.dark }
         });
         b"P6\n32 32\n255\n".iter().copied().chain(pixels).collect()
     }

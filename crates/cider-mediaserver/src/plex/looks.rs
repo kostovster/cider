@@ -230,7 +230,7 @@ impl PlexClient {
         self.transcoded(picture, &WHOLE_PICTURE).await
     }
 
-    /// The picture [`Self::picture`] hands over, as [`crate::GreyCopy::read`]
+    /// The picture [`Self::picture`] hands over, as [`crate::SmallCopy::read`]
     /// takes it.
     ///
     /// # Errors

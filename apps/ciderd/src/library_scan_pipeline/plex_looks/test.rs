@@ -314,7 +314,29 @@ const fn same(width: u32) -> Picture {
 
 // One alike to it by 1 less a 128th of `turned`.
 const fn alike(width: u32, turned: usize) -> Picture {
-    Picture { width, turned }
+    Picture {
+        turned,
+        ..greys(width, 200, 40)
+    }
+}
+
+// The same picture with these greys in place of its 200 and 40.
+const fn greys(width: u32, light: u8, dark: u8) -> Picture {
+    coloured(width, [light; 3], [dark; 3])
+}
+
+const fn coloured(width: u32, light: [u8; 3], dark: [u8; 3]) -> Picture {
+    Picture {
+        width,
+        turned: 0,
+        light,
+        dark,
+    }
+}
+
+// The greys of the small cover shown, to two of 255, with colours 30 away from it.
+const fn vivid(width: u32) -> Picture {
+    coloured(width, [240, 190, 160], [80, 30, 0])
 }
 
 fn chosen(cover: &str) -> (Option<String>, bool) {
@@ -669,17 +691,26 @@ async fn an_album_that_changed_this_week_is_looked_at_again_within_it() {
 }
 
 #[tokio::test]
-async fn a_small_cover_gives_way_to_the_most_alike_of_the_sharper_ones_then_to_the_widest() {
+async fn a_small_cover_gives_way_to_the_nearest_in_colour_of_the_sharper_ones_then_to_the_widest() {
     for (known, archived, now_shown) in [
-        (vec![(DISCOGS, same(600))], alike(2_000, 26), DISCOGS),
-        // Alike by the same tenth, so the widest.
-        (vec![(DISCOGS, same(600))], alike(1_200, 6), FRONT),
         (
-            vec![(DISCOGS, alike(600, 24)), (LASTFM, alike(1_000, 28))],
-            alike(900, 26),
+            vec![(DISCOGS, greys(600, 205, 45))],
+            greys(2_000, 212, 52),
+            DISCOGS,
+        ),
+        // Between ten and twenty away both, so the widest.
+        (
+            vec![(DISCOGS, greys(600, 211, 51))],
+            greys(1_200, 219, 59),
+            FRONT,
+        ),
+        // Of two less than ten away the widest, though less alike than the other.
+        (
+            vec![(DISCOGS, same(600)), (LASTFM, alike(1_000, 14))],
+            same(900),
             LASTFM,
         ),
-        // Of two as alike and as wide one Plex lists.
+        // Of two as near and as wide one Plex lists.
         (vec![(DISCOGS, same(1_200))], same(1_200), DISCOGS),
         // Plex cannot hand over one it lists.
         (
@@ -716,6 +747,55 @@ async fn a_sharper_cover_that_is_another_picture_is_never_taken() {
         home.pass(NOW).await;
 
         assert_eq!(now, home.cover(), "with {turned} points turned round");
+    }
+}
+
+#[tokio::test]
+async fn a_duller_copy_of_the_picture_never_takes_the_place_of_a_small_cover() {
+    for (kind, shown, offered) in [
+        // Its greys are those of the cover, to a fifth of one.
+        (
+            "a colour cast",
+            same(300),
+            coloured(900, [255, 161, 255], [120, 7, 0]),
+        ),
+        ("a paler one", same(300), greys(900, 184, 56)),
+        ("a darker one", same(300), greys(900, 160, 20)),
+        ("one of its greys alone", vivid(300), same(900)),
+        ("one lighter by 36", same(300), greys(900, 236, 76)),
+        ("one of a plain cover", greys(300, 90, 90), same(900)),
+    ] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, offered)]).await;
+        home.plex
+            .with(|plex| plex.pictures.insert(SMALL.to_owned(), shown));
+
+        home.pass(NOW).await;
+
+        assert_eq!(left_as_it_was(), home.cover(), "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_in_other_colours_that_is_no_duller_takes_the_place_of_a_small_cover() {
+    for (kind, offered) in [
+        ("a more vivid one, 30 away", vivid(900)),
+        ("one lighter by 35", greys(900, 235, 75)),
+        (
+            "one 15 away with eight tenths of the strength",
+            greys(900, 185, 55),
+        ),
+        (
+            "one 16 away with more than nine tenths of it",
+            greys(900, 210, 62),
+        ),
+    ] {
+        let home = Home::new().await;
+        home.small_cover(Some(300), &[(DISCOGS, offered)]).await;
+
+        home.pass(NOW).await;
+
+        assert_eq!(chosen(DISCOGS), home.cover(), "{kind}");
     }
 }
 
