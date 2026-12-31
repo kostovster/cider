@@ -15,8 +15,7 @@ use wiremock::matchers::path_regex;
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::stand_in::{
-    Asked, ENGLISH_SOUND, LISTENING_MODEL, Library, PICTURE, SAMPLE, SPEAKERS, STORY, TRANSLATION,
-    completion,
+    Asked, LISTENING_MODEL, Library, SAMPLE, SPEAKERS, STORY, TRANSLATION, completion,
 };
 use super::{rounds_until, until_rest};
 
@@ -180,8 +179,7 @@ async fn a_film_replaced_while_its_last_language_was_made_is_looked_at_again_and
 async fn sound_is_heard_only_with_a_listening_model() {
     let library = Library::new().await;
     let film = library.film("Harbor Lights", 10).await;
-    film.lists(&[PICTURE, ENGLISH_SOUND]);
-    film.answers("mp3.out", "the sound of the film");
+    film.sounds(500, &[]);
     library.choose(&[English, Spanish]).await;
     let mut work = library.work();
     until_rest(&mut work).await;
@@ -196,8 +194,9 @@ async fn sound_is_heard_only_with_a_listening_model() {
     until_rest(&mut work).await;
 
     let asked = library.models.asked();
-    assert!(
-        asked[0].body.contains(LISTENING_MODEL) && asked[0].body.contains("the sound of the film"),
+    assert_eq!(
+        (true, Some((0, 499))),
+        (asked[0].body.contains(LISTENING_MODEL), asked[0].frames()),
         "the sound goes out first",
     );
     assert_eq!(2, asked.len(), "a hearing and one piece");
@@ -213,8 +212,7 @@ async fn more_rows_than_a_subtitle_has_charge_their_title() {
     let log = crate::acquire::shared::test::capture();
     let library = Library::new().await;
     let film = library.film("Lanterns Without End", 10).await;
-    film.lists(&[PICTURE, ENGLISH_SOUND]);
-    film.answers("mp3.out", "the sound of the film");
+    film.sounds(1, &[]);
     library
         .store(SubtitleChoices {
             listening_model: Some(LISTENING_MODEL.to_owned()),
@@ -223,7 +221,7 @@ async fn more_rows_than_a_subtitle_has_charge_their_title() {
         .await;
     library.models.answers_with(|_asked| {
         let segments: Vec<Value> = (0..20_001)
-            .map(|at| json!({"start": at, "end": at + 1, "text": "Yes."}))
+            .map(|at| json!({"start": at, "end": at + 1, "text": format!("Row {at}.")}))
             .collect();
         Some(ResponseTemplate::new(200).set_body_json(json!({"segments": segments})))
     });
@@ -292,8 +290,7 @@ async fn a_language_ticked_while_the_english_is_read_has_the_characters_too() {
     let tmdb = tmdb(200, &ada_and_ben()).await;
     let library = Library::new().await.with_tmdb(tmdb.provider());
     let film = library.film("Harbor Lights", 10).await;
-    film.lists(&[PICTURE, ENGLISH_SOUND]);
-    film.answers("mp3.out", "the sound of the film");
+    film.sounds(500, &[]);
     let choices = |languages: &[SubtitleLanguage]| SubtitleChoices {
         listening_model: Some(LISTENING_MODEL.to_owned()),
         ..library.choices(languages)

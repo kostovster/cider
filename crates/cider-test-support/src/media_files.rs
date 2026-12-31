@@ -85,6 +85,9 @@ const MP3_SIDE_INFO_END: usize = 36;
 const MP3_RATE: u128 = 44_100;
 const MP3_FRAME_SAMPLES: u128 = 1_152;
 const XING_FRAMES_AND_BYTES: [u8; 4] = [0, 0, 0, 3];
+// An MPEG-2 layer III frame at 48 kbps and 16 kHz, one channel, no CRC.
+const SOUND_FRAME_HEADER: [u8; 4] = [0xFF, 0xF3, 0x68, 0xC4];
+const SOUND_FRAME_LEN: usize = 216;
 const RIFF: [u8; 4] = *b"RIFF";
 const WAVE_FORMAT: [u8; 8] = *b"WAVEfmt ";
 const WAVE_DATA: [u8; 4] = *b"data";
@@ -151,14 +154,28 @@ impl LengthAnswer {
 
 /// The folder of the stand-ins for `ffprobe` and `ffmpeg`.
 ///
-/// Asked about `<video>` they print `<video>.ffprobe.json`,
-/// `<video>.frames.json`, `<video>.srt.out`, `<video>.captions.out` or
-/// `<video>.mp3.out`, and fail where that file is missing. While
-/// `<video>.hangs` lies there they write their process id into it and give no
-/// answer; a `<video>.asked` that lies there gets each of their arguments.
+/// Asked about `<video>` they print the file named after it with
+/// `.ffprobe.json`, `.frames.json`, `.srt.out`, `.captions.out`, `.mp3.out` or
+/// `.pauses.out` added, and fail where it is missing. While `<video>.hangs` lies
+/// there they write their process id into it and give no answer; a
+/// `<video>.asked` that lies there gets each of their arguments.
 #[must_use]
 pub fn media_tools() -> PathBuf {
     PathBuf::from(MEDIA_TOOLS)
+}
+
+/// `frames` frames of an MP3 as a video's sound is written: 216 bytes and 36 ms
+/// each. No decoder reads them; each holds its number, from 0, as `#000042`.
+#[must_use]
+pub fn numbered_sound(frames: usize) -> Vec<u8> {
+    (0..frames)
+        .flat_map(|number| {
+            let mut frame = [SOUND_FRAME_HEADER.as_slice(), b"#"].concat();
+            frame.extend(format!("{number:06}").bytes());
+            frame.resize(SOUND_FRAME_LEN, b' ');
+            frame
+        })
+        .collect()
 }
 
 /// An MP4 file whose one track is an audio track `length` long.
