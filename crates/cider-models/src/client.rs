@@ -20,7 +20,7 @@ use crate::{AnswerForm, ModelError, Question, Spoken, Translator};
 
 // The first answer may wait for the server to load its model, behind another program's work.
 const ANSWER_LIMIT: Duration = Duration::from_mins(15);
-// A slow server takes many times the minutes a fast one takes for a whole film.
+// A server without a graphics card can take many times as long as the sound it is sent lasts.
 const HEARING_LIMIT: Duration = Duration::from_mins(30);
 
 const AUTH_SCHEME: &str = "Bearer";

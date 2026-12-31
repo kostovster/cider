@@ -44,12 +44,6 @@ impl Sound {
         Self { mp3, pauses }
     }
 
-    /// The whole of it.
-    #[must_use]
-    pub const fn mp3(&self) -> &Bytes {
-        &self.mp3
-    }
-
     /// The whole of it in pieces, the first one first; none for a sound of
     /// nothing.
     ///

@@ -2,7 +2,9 @@
 //! pieces in another language, or a finished subtitle beside its video.
 
 use std::error::Error;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -11,7 +13,7 @@ use cider_core::{CastMember, SubtitleLanguage, SubtitlesBeside};
 use cider_import::subtitles::translate::{
     self, About, Cast, Doubt, DoubtAbout, Draft, Script, TranslateError,
 };
-use cider_import::subtitles::{self, English, MediaTools, NoEnglish, Rows};
+use cider_import::subtitles::{self, English, Judged, MediaTools, NoEnglish, Rows, Sound};
 use cider_import::{FileOpError, write_own_subtitle};
 use cider_metadata::MetadataError;
 use cider_models::{ModelError, ModelsClient, Question, Spoken, Translator};
@@ -34,6 +36,7 @@ const AT_ONCE: usize = 4;
 // The language of the short question that tells a silent server from a title it cannot take. English asks nothing.
 const SAMPLE: SubtitleLanguage = SubtitleLanguage::Spanish;
 const SECONDS_A_MINUTE: u64 = 60;
+const SECONDS_AN_HOUR: u64 = 60 * SECONDS_A_MINUTE;
 // The one source of English that is no text.
 const SOUND: &str = "sound";
 
@@ -232,9 +235,7 @@ impl Work {
             .map_err(Failure::of_the_title)?;
         let (rows, source) = match (english, listening_model) {
             (English::Text { rows, source }, _) => (rows, source.as_str()),
-            (English::Sound(sound), Some(model)) => {
-                (self.hear(job, model, sound.mp3()).await?, SOUND)
-            }
+            (English::Sound(sound), Some(model)) => (self.hear(job, model, &sound).await?, SOUND),
             (English::Sound(_), None) => return Err(Failure::of_the_title(NoEnglish::None)),
         };
         let kept = Kept {
@@ -277,17 +278,20 @@ impl Work {
         }
     }
 
-    async fn hear(&mut self, job: &Job<'_>, model: &str, mp3: &Bytes) -> Result<Rows, Failure> {
+    async fn hear(&mut self, job: &Job<'_>, model: &str, sound: &Sound) -> Result<Rows, Failure> {
         self.maker.show(job, SubtitleStageView::Listening).await;
         let client = self.client(job.order)?;
-        let spoken = Turned::new(&client, &self.maker.turn)
-            .hear(model, mp3)
+        let heard = Turned::new(&client, &self.maker.turn)
+            .hear_out(model, sound)
             .await
             .map_err(Failure::from);
-        if !matches!(spoken, Err(Failure::Models(_))) {
+        // Not noted after each piece: a title that fails at a later one every time would never be found out.
+        if !matches!(heard, Err(Failure::Models(_))) {
             self.models_answered();
         }
-        subtitles::heard(spoken?).map_err(Failure::of_the_title)
+        let HeardOut { lines, left_out } = heard?;
+        log_left_out(job.name, &left_out);
+        subtitles::heard(lines).map_err(Failure::of_the_title)
     }
 
     async fn read_people(
@@ -561,6 +565,24 @@ impl<'round> Turned<'round> {
         Self { client, turn }
     }
 
+    // One piece after the other: on a server with one place each of several would wait for all of them within its limit.
+    async fn hear_out(&self, model: &str, sound: &Sound) -> Result<HeardOut, ModelError> {
+        let mut heard = HeardOut::default();
+        let mut unheard = sound.pieces();
+        unheard.reverse();
+        while let Some(piece) = unheard.pop() {
+            let answer = self.hear(model, &piece.mp3()).await?;
+            match Judged::of(&piece, answer) {
+                Judged::Stuck([first, second]) => unheard.extend([second, first]),
+                Judged::Heard { lines, left_out } => {
+                    heard.lines.extend(lines);
+                    heard.left_out.extend(left_out);
+                }
+            }
+        }
+        Ok(heard)
+    }
+
     async fn hear(&self, model: &str, mp3: &Bytes) -> Result<Vec<Spoken>, ModelError> {
         loop {
             let hearing = self.client.hear(model, mp3.clone());
@@ -569,6 +591,13 @@ impl<'round> Turned<'round> {
             }
         }
     }
+}
+
+// All that is said in a film, and from when to when the model only repeated itself.
+#[derive(Default)]
+struct HeardOut {
+    lines: Vec<Spoken>,
+    left_out: Vec<Range<Duration>>,
 }
 
 #[async_trait]
@@ -660,6 +689,31 @@ fn log_doubts(title: &str, language: SubtitleLanguage, doubts: &[Doubt]) {
         rows = rows.join(", "),
         "some lines of a translation look wrong and stay as they are"
     );
+}
+
+fn log_left_out(title: &str, stretches: &[Range<Duration>]) {
+    if stretches.is_empty() {
+        return;
+    }
+    let stretches: Vec<String> = stretches
+        .iter()
+        .map(|stretch| format!("{} to {}", clock(stretch.start), clock(stretch.end)))
+        .collect();
+    tracing::info!(
+        title,
+        stretches = stretches.join(", "),
+        "the listening model only repeated itself in some stretches of a title, so they get no text"
+    );
+}
+
+fn clock(time: Duration) -> String {
+    let seconds = time.as_secs();
+    format!(
+        "{}:{:02}:{:02}",
+        seconds / SECONDS_AN_HOUR,
+        seconds % SECONDS_AN_HOUR / SECONDS_A_MINUTE,
+        seconds % SECONDS_A_MINUTE,
+    )
 }
 
 const fn wrong(about: DoubtAbout) -> &'static str {

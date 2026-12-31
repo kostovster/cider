@@ -567,9 +567,16 @@ pub fn completion(answer: &Value) -> ResponseTemplate {
 }
 
 pub fn heard() -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "segments": [{"start": 1.0, "end": 3.0, "text": " Who left the lamp on?"}],
-    }))
+    transcript(&[(1.0, 3.0, "Who left the lamp on?")])
+}
+
+// Lines with their start and end, in seconds from the start of the sound.
+pub fn transcript(lines: &[(f64, f64, &str)]) -> ResponseTemplate {
+    let segments: Vec<Value> = lines
+        .iter()
+        .map(|(start, end, text)| json!({"start": start, "end": end, "text": format!(" {text}")}))
+        .collect();
+    ResponseTemplate::new(200).set_body_json(json!({ "segments": segments }))
 }
 
 pub fn busy() -> ResponseTemplate {
