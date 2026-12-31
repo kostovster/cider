@@ -1,7 +1,10 @@
+use cider_core::GrabTargetKind;
+
 use crate::config::DB_FILE_NAME;
 use crate::error::StorageError;
+use crate::repo::GrabTarget;
 use crate::storage::Storage;
-use crate::test_util::{TestStorage, storage};
+use crate::test_util::{self, TestStorage, storage};
 
 use super::{
     NewScanReviewItem, ParsedGuess, ReviewMedia, ReviewRefusal, ReviewStatus, ScanEnd, ScanPhase,
@@ -717,6 +720,149 @@ async fn replace_candidates_replaces_only_a_pending_rows_candidates() {
             (resolved.parsed_guess, resolved.candidates),
         ),
         "a pending row takes the new guess and candidates; a resolved one keeps its own",
+    );
+    storage.close().await;
+}
+
+// A film's file at `/movies/Held.mkv`, an episode's under `/tv/Held` and a
+// song's under `/music/Artist/Held` and under `/music/Artist/Album 2`.
+async fn record_files(storage: &Storage) {
+    for kind in [GrabTargetKind::Movie, GrabTargetKind::Album] {
+        test_util::seed_title(storage, GrabTarget { kind, id: 1 }).await;
+    }
+    sqlx::raw_sql(
+        "INSERT INTO movie_files (movie_id, path, size_bytes, quality, added_at)
+         VALUES (1, '/movies/Held.mkv', 1, 'Unknown', 1);
+         INSERT INTO episode_files (path, size_bytes, imported_at)
+         VALUES ('/tv/Held/Season 01/S01E01.mkv', 1, 1);
+         INSERT INTO tracks (id, album_id, disc_number, track_number, title)
+         VALUES (1, 1, 1, 1, 'Song');
+         INSERT INTO track_files (track_id, path, size_bytes, imported_at)
+         VALUES (1, '/music/Artist/Held/CD1/01 Song.flac', 1, 1),
+                (1, '/music/Artist/Album 2/01 Song.flac', 1, 1);",
+    )
+    .execute(storage.pool().write())
+    .await
+    .expect("the library records the files");
+}
+
+#[tokio::test]
+async fn reopen_undone_puts_back_the_adopted_units_the_library_records_no_file_of() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let reviews = storage.scan_review_items();
+    record_files(&storage).await;
+    let undone = ["/movies/Lost.mkv", "/tv/Lost", "/music/Artist/Album"];
+    let held = ["/movies/Held.mkv", "/tv/Held", "/music/Artist/Held"];
+    let skipped = "/music/Artist/Skipped";
+    let not_asked_about = "/music/Artist/Elsewhere";
+    for path in undone.into_iter().chain(held).chain([not_asked_about]) {
+        let row = reviews.upsert(&no_match_unit(path)).await.expect("upsert");
+        reviews
+            .resolve(row.id, ReviewStatus::Adopted, 2_000)
+            .await
+            .expect("adopt");
+    }
+    let row = reviews
+        .upsert(&no_match_unit(skipped))
+        .await
+        .expect("upsert");
+    reviews
+        .resolve(row.id, ReviewStatus::Skipped, 2_000)
+        .await
+        .expect("skip");
+    let asked: Vec<&str> = undone.into_iter().chain(held).chain([skipped]).collect();
+
+    let mut reopened = reviews.reopen_undone(&asked).await.expect("reopen");
+    let again = reviews.reopen_undone(&asked).await.expect("reopen again");
+
+    reopened.sort();
+    let mut expected = undone.map(str::to_owned).to_vec();
+    expected.sort();
+    let pending: Vec<(String, bool)> = reviews
+        .list_pending(10, 0)
+        .await
+        .expect("list")
+        .into_iter()
+        .map(|row| (row.path.clone(), row.is_adoption_undone()))
+        .collect();
+    assert_eq!(
+        (
+            expected,
+            Vec::<String>::new(),
+            undone.map(|path| (path.to_owned(), true)).to_vec(),
+        ),
+        (reopened, again, pending),
+        "a folder is not held by the files of one whose name goes on after its own",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn an_undone_adoption_forgets_its_refusal_is_never_due_and_can_be_adopted_again() {
+    let TestStorage { storage, dir: _dir } = storage().await;
+    let reviews = storage.scan_review_items();
+    let path = "/music/Artist/Album";
+    let id = reviews
+        .upsert(&music_unit(path, 1))
+        .await
+        .expect("upsert")
+        .id;
+    reviews
+        .record_refusal(
+            id,
+            &ReviewRefusal {
+                message: "the metadata provider did not answer".to_owned(),
+                refused_at: 1_000,
+                candidate_id: "mbid:a:b".to_owned(),
+                files: "[]".to_owned(),
+                retryable: true,
+            },
+        )
+        .await
+        .expect("record_refusal");
+    reviews
+        .resolve(id, ReviewStatus::Adopted, 2_000)
+        .await
+        .expect("adopt");
+
+    reviews.reopen_undone(&[path]).await.expect("reopen");
+
+    let undone = reviews.get(id).await.expect("get").expect("row");
+    let long_after = 9_000;
+    let due = (
+        reviews
+            .due_pending(ReviewMedia::Music, long_after)
+            .await
+            .expect("due"),
+        reviews.due(id, long_after).await.expect("due"),
+    );
+    let searched = reviews
+        .upsert(&music_unit(path, 3_000))
+        .await
+        .expect("a scan searches it again");
+    let adopted = reviews
+        .resolve(id, ReviewStatus::Adopted, 4_000)
+        .await
+        .expect("adopt again");
+    let decided = reviews.get(id).await.expect("get").expect("row");
+    assert_eq!(
+        (
+            (ReviewStatus::Pending, None),
+            (Vec::new(), None),
+            true,
+            (true, ReviewStatus::Adopted, Some(4_000), false),
+        ),
+        (
+            (undone.state, undone.last_refusal),
+            due,
+            searched.is_adoption_undone(),
+            (
+                adopted,
+                decided.state,
+                decided.resolved_at,
+                decided.is_adoption_undone(),
+            ),
+        ),
     );
     storage.close().await;
 }

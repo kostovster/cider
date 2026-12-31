@@ -154,6 +154,14 @@ pub trait ScanPipeline: Send + Sync {
     /// [`ScanError::Storage`] on a persistence failure.
     async fn process(&self, unit: &ScanUnit, now: i64) -> Result<UnitVerdict, ScanError>;
 
+    /// Search one unit and list what is found on its review row, for the
+    /// operator to adopt: never [`UnitVerdict::Confident`], and nothing is added
+    /// to the library.
+    ///
+    /// # Errors
+    /// [`ScanError::Storage`] on a persistence failure.
+    async fn list_for_operator(&self, unit: &ScanUnit, now: i64) -> Result<UnitVerdict, ScanError>;
+
     /// Resolve pending review row `id` as skipped when its folder is gone or
     /// holds no importable file under a mounted root folder, or the library
     /// records every file of it; `true` when this call resolved it.
@@ -182,7 +190,7 @@ pub enum RunEnd {
     Stopped,
 }
 
-// An adopted or skipped row stays terminal, whether the operator or the system resolved it.
+// An adopted or skipped row is terminal, whether the operator or the system resolved it, until an adoption is undone.
 fn is_reclassifiable(row: &ScanReviewItem) -> bool {
     row.state == ReviewStatus::Pending
 }
@@ -398,10 +406,11 @@ impl LibraryScanEngine {
                 if chunk.is_empty() {
                     break;
                 }
-                for unit in walk::build_units_on_pool(root, chunk, &roots)
+                let units = walk::build_units_on_pool(root, chunk, &roots)
                     .await
-                    .map_err(ScanError::Walk)?
-                {
+                    .map_err(ScanError::Walk)?;
+                self.reopen_undone(&units).await?;
+                for unit in units {
                     // A folder emptied since the walk, or on a disk that went away: the next tick's walk tells which, and resumes here.
                     if unit.files.is_empty() || self.stop.is_given() {
                         break 'roots;
@@ -559,6 +568,28 @@ impl LibraryScanEngine {
         }
     }
 
+    // One read for all the units, so that a folder whose adoption stands costs none of its own.
+    async fn reopen_undone(&self, units: &[ScanUnit]) -> Result<(), ScanError> {
+        let holding_files: Vec<&str> = units
+            .iter()
+            .filter(|unit| !unit.files.is_empty())
+            .map(|unit| unit.key.as_str())
+            .collect();
+        for folder in self
+            .storage
+            .scan_review_items()
+            .reopen_undone(&holding_files)
+            .await?
+        {
+            tracing::info!(
+                folder = %crate::acquire::shared::sanitize_release_title(&folder),
+                "[scan] the library records no file of a folder that was adopted; it waits on \
+                 Scan review again, and only an Adopt brings it back",
+            );
+        }
+        Ok(())
+    }
+
     // What the scan does for one unit; `None` for one it passes over: the library holds it, or its review row is no longer pending, whoever resolved it, the operator or the system.
     async fn step(&self, unit: &ScanUnit, now: i64) -> Result<Option<UnitVerdict>, ScanError> {
         let review_row = self.storage.scan_review_items().by_path(&unit.key).await?;
@@ -571,7 +602,15 @@ impl LibraryScanEngine {
             }
             return Ok(None);
         }
-        let verdict = self.pipeline.process(unit, now).await?;
+        // The operator took what was adopted here out of the library, or it was lost, so only the operator brings it back.
+        let undone = review_row
+            .as_ref()
+            .is_some_and(ScanReviewItem::is_adoption_undone);
+        let verdict = if undone {
+            self.pipeline.list_for_operator(unit, now).await?
+        } else {
+            self.pipeline.process(unit, now).await?
+        };
         // A re-searched row whose unit is now in the library must leave the review queue with it, or the operator is left looking at a pending decision for media cider already adopted.
         if matches!(verdict, UnitVerdict::Confident)
             && let Some(row) = review_row

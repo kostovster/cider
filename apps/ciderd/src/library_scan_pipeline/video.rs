@@ -24,7 +24,7 @@ use crate::tv::TvCollaborators;
 
 use super::answers;
 use super::reading::{self, Reading};
-use super::{Adoption, CiderScanPipeline, Halt};
+use super::{Adoption, CiderScanPipeline, Halt, PlacedBy};
 
 const NO_EPISODE_MATCHED: &str = "no file in the folder matched an episode of the chosen series";
 
@@ -67,6 +67,7 @@ impl CiderScanPipeline {
     pub(super) async fn process_movie(
         &self,
         unit: &ScanUnit,
+        placed_by: PlacedBy,
         now: Timestamp,
     ) -> Result<UnitVerdict, Halt> {
         let Some(bundle) = self.movie.clone() else {
@@ -87,6 +88,7 @@ impl CiderScanPipeline {
                 .await;
         self.judge_sidecar_verdict(
             unit,
+            placed_by,
             reading,
             searched,
             move |tmdb_id, root_folder_id| async move {
@@ -101,6 +103,7 @@ impl CiderScanPipeline {
     pub(super) async fn process_tv(
         &self,
         unit: &ScanUnit,
+        placed_by: PlacedBy,
         now: Timestamp,
     ) -> Result<UnitVerdict, Halt> {
         let Some(bundle) = self.tv.clone() else {
@@ -123,6 +126,7 @@ impl CiderScanPipeline {
             reading::series_verdict(&*bundle.series(), series_title, &reading.evidence).await;
         self.judge_sidecar_verdict(
             unit,
+            placed_by,
             reading,
             searched,
             move |tvdb_id, root_folder_id| async move {
@@ -137,6 +141,7 @@ impl CiderScanPipeline {
     async fn judge_sidecar_verdict<Id, Adopt, Adopting>(
         &self,
         unit: &ScanUnit,
+        placed_by: PlacedBy,
         reading: Reading<SidecarIds>,
         searched: Result<MatchVerdict<Id>, MetadataError>,
         adopt: Adopt,
@@ -150,8 +155,8 @@ impl CiderScanPipeline {
     {
         let verdict = searched.map_err(|err| Halt::of(unit.media_type, err))?;
         let parsed = reading.parsed;
-        match verdict {
-            MatchVerdict::Confident { pick, runners_up } => {
+        match (placed_by, verdict) {
+            (PlacedBy::Scan, MatchVerdict::Confident { pick, runners_up }) => {
                 match adopt(pick.id.clone(), reading.root_folder_id).await? {
                     Ok(_) => Ok(UnitVerdict::Confident),
                     // Never counted confident and searched again on every rescan.
@@ -162,14 +167,10 @@ impl CiderScanPipeline {
                     }
                 }
             }
-            MatchVerdict::NeedsReview(candidates) => {
-                self.enqueue_review(unit, parsed, &candidates, now).await?;
-                Ok(UnitVerdict::NeedsReview)
-            }
-            MatchVerdict::NoMatch => {
-                self.enqueue_listed(unit, parsed, &[], now).await?;
-                Ok(UnitVerdict::NoMatch)
-            }
+            (PlacedBy::Scan | PlacedBy::Operator, searched) => self
+                .leave_to_operator(unit, parsed, searched, now)
+                .await
+                .map_err(Halt::from),
         }
     }
 

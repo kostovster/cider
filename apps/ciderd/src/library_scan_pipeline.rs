@@ -218,6 +218,25 @@ impl CiderScanPipeline {
         Ok(row.id)
     }
 
+    async fn leave_to_operator<Id>(
+        &self,
+        unit: &ScanUnit,
+        parsed: Option<LibraryName>,
+        searched: MatchVerdict<Id>,
+        now: Timestamp,
+    ) -> Result<UnitVerdict, ScanError>
+    where
+        Id: Clone + Into<CandidateRef> + Send + Sync,
+    {
+        let candidates = review_order(searched);
+        self.enqueue_review(unit, parsed, &candidates, now).await?;
+        Ok(if candidates.is_empty() {
+            UnitVerdict::NoMatch
+        } else {
+            UnitVerdict::NeedsReview
+        })
+    }
+
     async fn enqueue_match<Id>(
         &self,
         unit: &ScanUnit,
@@ -350,21 +369,11 @@ impl ScanPipeline for CiderScanPipeline {
     }
 
     async fn process(&self, unit: &ScanUnit, now: i64) -> Result<UnitVerdict, ScanError> {
-        let now = Timestamp::from_second(now)
-            .ok()
-            .unwrap_or_else(Timestamp::now);
-        let judged = match unit.media_type {
-            MediaType::Movies => self.process_movie(unit, now).await,
-            MediaType::Tv => self.process_tv(unit, now).await,
-            MediaType::Music => self.process_music(unit, now).await,
-        };
-        match judged {
-            Ok(verdict) => Ok(verdict),
-            Err(Halt::Unanswered(unanswered)) => {
-                Ok(UnitVerdict::Deferred(Deferral::Unanswered(unanswered)))
-            }
-            Err(Halt::Failed(err)) => Err(err),
-        }
+        self.search_and_place(unit, PlacedBy::Scan, now).await
+    }
+
+    async fn list_for_operator(&self, unit: &ScanUnit, now: i64) -> Result<UnitVerdict, ScanError> {
+        self.search_and_place(unit, PlacedBy::Operator, now).await
     }
 
     // Takes its turn with the review decisions, then the adoptions, as a review Adopt does, so it never lands between a decision's read of its row and its resolve, nor beside an adoption recording the row's files.
@@ -428,6 +437,29 @@ impl ScanPipeline for CiderScanPipeline {
 }
 
 impl CiderScanPipeline {
+    async fn search_and_place(
+        &self,
+        unit: &ScanUnit,
+        placed_by: PlacedBy,
+        now: i64,
+    ) -> Result<UnitVerdict, ScanError> {
+        let now = Timestamp::from_second(now)
+            .ok()
+            .unwrap_or_else(Timestamp::now);
+        let judged = match unit.media_type {
+            MediaType::Movies => self.process_movie(unit, placed_by, now).await,
+            MediaType::Tv => self.process_tv(unit, placed_by, now).await,
+            MediaType::Music => self.process_music(unit, placed_by, now).await,
+        };
+        match judged {
+            Ok(verdict) => Ok(verdict),
+            Err(Halt::Unanswered(unanswered)) => {
+                Ok(UnitVerdict::Deferred(Deferral::Unanswered(unanswered)))
+            }
+            Err(Halt::Failed(err)) => Err(err),
+        }
+    }
+
     // Before a restart too; a run that does not read may have.
     async fn run_changed_songs(&self) -> bool {
         self.storage
@@ -470,6 +502,13 @@ impl CiderScanPipeline {
             .await;
         }
     }
+}
+
+// Who may adopt a searched unit: the scan, as far as its files and its score allow, or the operator alone.
+#[derive(Debug, Clone, Copy)]
+enum PlacedBy {
+    Scan,
+    Operator,
 }
 
 // What an adoption did to its title: whether it added a row it kept, and whether

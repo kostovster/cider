@@ -79,6 +79,7 @@ mod series;
 mod shelf;
 mod song_names;
 mod tidy_up;
+mod undone;
 
 const ADOPTION_DEADLOCK_GUARD: Duration = Duration::from_secs(10);
 
