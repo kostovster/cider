@@ -342,6 +342,59 @@ async fn a_page_without_an_entry_ends_the_reading_whatever_total_it_names() {
 }
 
 #[tokio::test]
+async fn a_server_that_answers_the_same_page_each_time_is_asked_twice_and_its_entries_count_once() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |_request| {
+        container(&json!({ "size": 2, "totalSize": 5_000, "Metadata": entries(2) }))
+    })
+    .await;
+    holding(&server, "1", &[&plex_file("01 Dogs.flac")]).await;
+    holding(&server, "2", &[&plex_file("02 Pigs.flac")]).await;
+    merges(&server, 200).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    let listing = format!("GET {LISTING}?file={FOLDER}&type=9");
+    assert_eq!(
+        vec![
+            "GET /library/sections".to_owned(),
+            listing.clone(),
+            listing,
+            "GET /library/metadata/1/children".to_owned(),
+            "GET /library/metadata/2/children".to_owned(),
+            "GET /library/metadata/1".to_owned(),
+            "GET /library/metadata/2".to_owned(),
+            "PUT /library/metadata/1/merge?ids=2".to_owned(),
+        ],
+        received(&server).await,
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_brings_new_entries_for_ever_is_asked_ten_times() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |request| {
+        let key = number_in(request, "X-Plex-Container-Start").to_string();
+        container(&json!({
+            "size": 1, "totalSize": 1_000_000, "Metadata": [{ "ratingKey": key }]
+        }))
+    })
+    .await;
+    of_no_songs(&server).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    let ten: Vec<_> = (0..10)
+        .map(|start| paging(&start.to_string(), "100"))
+        .collect();
+    assert_eq!(ten, pages_asked_for(&server).await);
+}
+
+#[tokio::test]
 async fn a_plex_entry_whose_track_lists_no_file_is_never_merged() {
     let server = plex_with_locations(&[PLEX_LOCATION]).await;
     listed(&server, &["101", "102", "103", "104"]).await;

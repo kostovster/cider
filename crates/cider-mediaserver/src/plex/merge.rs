@@ -25,6 +25,8 @@ const QUERY_FILE: &str = "file";
 const QUERY_IDS: &str = "ids";
 // More than any album was seen to have (11), so one request reads a folder's.
 const ENTRIES_PER_PAGE: u64 = 100;
+// No folder comes near a thousand entries, and a server that never ends its pages is not read for ever.
+const PAGES_READ: usize = 10;
 
 /// An album cider holds: its title, and the path of each of its files relative
 /// to the library root folder it lies under.
@@ -223,8 +225,7 @@ impl PlexClient {
             url.query_pairs_mut()
                 .append_pair(QUERY_TYPE, TYPE_ALBUM)
                 .append_pair(QUERY_FILE, &text);
-            let entries = self.every_entry(&url).await?;
-            for key in entries.into_iter().filter_map(|row| row.rating_key) {
+            for key in self.entry_keys(&url).await? {
                 let is_id = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
                 if is_id && !found.contains(&key) {
                     found.push(key);
@@ -234,19 +235,26 @@ impl PlexClient {
         Ok(found)
     }
 
-    async fn every_entry(&self, url: &Url) -> Result<Vec<EntryRow>, PlexError> {
-        let mut entries = Vec::new();
+    async fn entry_keys(&self, url: &Url) -> Result<Vec<String>, PlexError> {
+        let mut keys = Vec::new();
         let mut start = 0;
-        loop {
-            let page = self.fetch_page(url, start, ENTRIES_PER_PAGE).await?;
-            let brought = u64::try_from(page.rows.len()).unwrap_or(u64::MAX);
-            entries.extend(page.rows);
-            start += brought;
-            if brought == 0 || page.total <= start {
+        for _page in 0..PAGES_READ {
+            let page = self
+                .fetch_page::<EntryRow>(url, start, ENTRIES_PER_PAGE)
+                .await?;
+            start += u64::try_from(page.rows.len()).unwrap_or(u64::MAX);
+            let known = keys.len();
+            for key in page.rows.into_iter().filter_map(|row| row.rating_key) {
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+            // A server that takes no start answers the same page each time.
+            if keys.len() == known || page.total <= start {
                 break;
             }
         }
-        Ok(entries)
+        Ok(keys)
     }
 
     async fn entry_tracks(&self, key: &str) -> Result<Vec<TrackRow>, PlexError> {
