@@ -13,6 +13,36 @@ To go back, stop cider, put the snapshot in place of `cider.db`, delete `cider.d
 
 **Upgrading from a version before v0.68.0:** read the [upgrade notes of v0.68.0](https://github.com/kostovster/cider/blob/v0.69.0/UPGRADING-v0.68.0.md) first. They cover every earlier version. v0.68.0 is the last version before the source was published. Comments in the database migrations name documents that are not part of this repository, such as `RUNBOOK.md` and the ADRs; the upgrade notes they call `docs/cutover.md` are these.
 
+## v0.78.0
+
+This version runs migration 0144: take the snapshot above first. It changes only when cider looks at your albums in Plex the next time, and takes less than a second. Nothing else to do.
+
+**To go back to v0.77.0**, restore the snapshot. To keep what cider recorded since the update, or once cider has replaced, moved or deleted a file since, keep your database instead and take the migration out of it:
+
+```bash
+docker compose stop cider
+sqlite3 ./data/cider.db ".backup './cider.db.pre-rollback'"
+sqlite3 -bail ./data/cider.db "DELETE FROM _sqlx_migrations WHERE version = 144;"
+```
+
+Then start the v0.77.0 image. The subtitles and covers cider made stay.
+
+- **Subtitles made from the spoken English no longer lose minutes of a film.** Sent the sound of a whole film at once, a listening model can get stuck: it writes one line over and over while people go on talking, and what they say is missing. It had happened in 8 of 11 films and episodes of ours, for 46 minutes in the worst. cider now sends the sound in pieces of at most 110 seconds, cut where nobody speaks. When the answer to a piece only repeats itself, cider cuts that piece in two and has both heard again.
+  - The lines also stand closer to the moment they are spoken. In an episode and a film of ours with subtitles of their own to compare with, half of the words lay within 0.94 and 1.19 seconds of their place before, and within 0.24 and 0.91 now. It takes no longer than before.
+  - Where the model still only repeats itself, those lines get no text, and the log names the title and the time.
+  - Subtitles that are there already stay as they are. To have one made anew, delete it: cider makes it again within the hour, as before.
+- **One long sentence no longer keeps a film without subtitles.** A long sentence goes to the translating model as two lines. The model could take them for one, and then every text behind it stood one line too early and the last lines had none. cider asked again for fewer lines at a time but stopped at seven, gave up the title and failed the same way at each later try. It now goes down to a single line. A title that failed so is made when its wait is over, after a month at the latest.
+- **A second copy of the same quality leaves the download client.** When several copies of one movie or episode in the same quality were downloaded, one landed and the others stayed in the client for good, and Downloads went on listing them as completed. cider now ends such a download as it ends any copy that is no better than the file you have: it goes from the client, with its files. Those that wait since an earlier version go at cider's first look after the update.
+  - Nothing is overwritten, as before. A file at that place that cider does not know, or that belongs to another title, still stops the import, and the history says so.
+- **A series whose title holds an apostrophe is found by the automatic search.** cider asked for "Grey's Anatomy" as it is written, but releases leave such signs out, so seasons, episodes and better copies of such a series were never found, while the release list you open by hand found them. cider now asks the same way in both. A title without such signs is searched as before.
+- **Albums are no longer refused for small marks in the release name:** "READ NFO" in two words, "INT" behind the release group, or a catalogue number between dashes before the source or the year, as in `Artist-Title-ABC123-WEB-2023-GRP INT`.
+- **A music, movie or series folder comes back to Scan review once its title is gone.** When you delete an artist, a movie or a series and keep the files, the next library scan is meant to list the folder there. One you had adopted on Scan review before stayed hidden for good. Now the next scan lists every such folder; cider takes none of them in by itself, Adopt or Skip decides.
+- **Subtitles leave out more of what nobody says:** a stray colon at the start of a line, speakers' names such as `MAN 1:`, `McCOY:` or `ANNA & BEN:`, and now and then a number at the end of a line that had been shortened. A title whose subtitles are half done at the update starts over once.
+- **An album without a cover gets one in Plex,** while "Genres and sharper covers" is on. Plex shows such an album with the photo of its artist, and cider took that photo for the album's cover. For this cider looks at your albums in Plex once more after the update, up to 100 every 15 minutes; covers it put up itself stay.
+- **A small cover in Plex stays when the sharper copy looks worse.** Some copies are faded or dark scans, or have a colour cast, and until now cider put them up all the same. It now also compares the colours, and of several copies it takes the one nearest to the cover you see. A cover it swapped before stays; pick another in Plex if you like, cider leaves what you choose.
+- cider asks Plex for the entries of an album page by page, as Plex wants it. Plex's log no longer fills with "Missing X-Plex-Container-Size" warnings, and a later Plex that refuses such requests does not stop genres, covers and the joining of split albums.
+- **If a program reads cider's log:** a new line says "the listening model only repeated itself in some stretches of a title, so they get no text", with the title and the times.
+
 ## v0.77.0
 
 This version runs migration 0143: take the snapshot above first. It adds two tables, one for the settings of the subtitles and an empty one for the work on them, and changes no data. Nothing else to do: the new switch is off.
