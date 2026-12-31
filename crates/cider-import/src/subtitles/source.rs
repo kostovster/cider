@@ -3,11 +3,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use bytes::Bytes;
 use cider_models::Spoken;
 
 use super::media::{MediaError, MediaTools};
 use super::rows::{At, Cue, NoRows, Origin, Rows};
+use super::sound::Sound;
 use super::{look, srt};
 use crate::fs::FileOpError;
 
@@ -18,8 +18,8 @@ pub enum English {
         rows: Rows,
         source: TextSource,
     },
-    /// An MP3 of its sound, still to be heard.
-    Sound(Bytes),
+    /// Its sound, still to be heard.
+    Sound(Sound),
 }
 
 /// Where the text of a video's English was found.
@@ -101,18 +101,19 @@ pub async fn english(
         Some(track) => tools
             .sound(video, track, tracks.length())
             .await
-            .map(|sound| English::Sound(sound.into()))
+            .map(English::Sound)
             .map_err(NoEnglish::Unread),
         None => Err(missed),
     }
 }
 
-/// The rows of what a listening model wrote down of a video.
+/// The rows of the `lines` a listening model wrote down of a video, at its
+/// times.
 ///
 /// # Errors
 /// [`NoRows`] when nothing is said in it, or it has too many of them.
-pub fn heard(segments: Vec<Spoken>) -> Result<Rows, NoRows> {
-    let cues = segments
+pub fn heard(lines: Vec<Spoken>) -> Result<Rows, NoRows> {
+    let cues = lines
         .into_iter()
         .filter_map(|Spoken { from, until, text }| {
             let (start, end) = (At::try_from(from).ok()?, At::try_from(until).ok()?);

@@ -28,9 +28,9 @@ const FOLDER_VARIABLE: &str = "CIDER_MEDIA_TOOLS";
 const SOUND_RATE: u32 = 16_000;
 const TONE: f32 = 440.0;
 
-// Every format a video of a library is read from or written to, by the names
-// `ffmpeg` gives them.
-const FORMATS: [(&str, &[&str]); 4] = [
+// Every format a video of a library is read from or written to, and every
+// filter it goes through, by the names `ffmpeg` gives them.
+const FORMATS: [(&str, &[&str]); 5] = [
     (
         "-demuxers",
         &[
@@ -42,7 +42,7 @@ const FORMATS: [(&str, &[&str]); 4] = [
             "lavfi",
         ],
     ),
-    ("-muxers", &["srt", "mp3"]),
+    ("-muxers", &["srt", "mp3", "null"]),
     (
         "-decoders",
         &[
@@ -70,7 +70,11 @@ const FORMATS: [(&str, &[&str]); 4] = [
             "alac",
         ],
     ),
-    ("-encoders", &["libmp3lame"]),
+    ("-encoders", &["libmp3lame", "pcm_s16le"]),
+    (
+        "-filters",
+        &["movie", "pan", "aformat", "silencedetect", "ametadata"],
+    ),
 ];
 
 #[tokio::test]
@@ -296,7 +300,7 @@ async fn sound_of(video: &Path) -> Vec<f32> {
         "without a listening model there is no English: {unheard:?}",
     );
     match subtitles::english(&tools, video, true).await {
-        Ok(English::Sound(sound)) => decoded(sound),
+        Ok(English::Sound(sound)) => decoded(sound.mp3().clone()),
         other => panic!("expected the sound of {}: {other:?}", video.display()),
     }
 }

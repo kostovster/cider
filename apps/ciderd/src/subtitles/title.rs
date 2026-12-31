@@ -232,7 +232,9 @@ impl Work {
             .map_err(Failure::of_the_title)?;
         let (rows, source) = match (english, listening_model) {
             (English::Text { rows, source }, _) => (rows, source.as_str()),
-            (English::Sound(mp3), Some(model)) => (self.hear(job, model, &mp3).await?, SOUND),
+            (English::Sound(sound), Some(model)) => {
+                (self.hear(job, model, sound.mp3()).await?, SOUND)
+            }
             (English::Sound(_), None) => return Err(Failure::of_the_title(NoEnglish::None)),
         };
         let kept = Kept {

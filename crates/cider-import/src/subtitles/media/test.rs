@@ -6,9 +6,14 @@ use tempfile::TempDir;
 
 use super::{MediaError, MediaTools};
 use crate::settle::child::Failure;
+use crate::subtitles::sound::Sound;
 use crate::subtitles::tracks::SoundTrack;
 
 const EPISODE: Duration = Duration::from_mins(50);
+const SURROUND: SoundTrack = SoundTrack {
+    index: 4,
+    channels: 6,
+};
 
 #[tokio::test]
 async fn a_child_past_its_limit_is_killed() {
@@ -46,6 +51,7 @@ async fn a_title_never_stands_in_an_argument() {
     video.write("srt.out", "");
     video.write("captions.out", "");
     video.write("mp3.out", "");
+    video.write("pauses.out", "");
     video.write(
         "ffprobe.json",
         r#"{"streams":[],"format":{"duration":"60"}}"#,
@@ -61,18 +67,14 @@ async fn a_title_never_stands_in_an_argument() {
         .captions(&video.path, EPISODE)
         .await
         .expect("captions");
-    let track = SoundTrack {
-        index: 4,
-        channels: 6,
-    };
     tools
-        .sound(&video.path, track, EPISODE)
+        .sound(&video.path, SURROUND, EPISODE)
         .await
         .expect("the sound");
 
     let asked = std::fs::read_to_string(video.beside("asked")).expect("what was asked");
     assert_eq!(
-        (6, None),
+        (7, None),
         (
             asked.matches("/proc/self/fd/0").count(),
             ["film", "x.mkv", "%:", "isn't"]
@@ -106,22 +108,36 @@ async fn a_program_is_found_in_the_first_folder_that_holds_it() {
     );
 }
 
-#[test]
-fn the_rate_keeps_a_long_film_under_the_limit() {
-    for (minutes, rate) in [
-        (1, 48),
-        (66, 48),
-        (67, 40),
-        (100, 32),
-        (101, 24),
-        (200, 16),
-        (900, 16),
+#[tokio::test]
+async fn a_sound_has_the_middle_of_every_pause_it_is_told_of() {
+    let video = Video::named("Harbor Lights.mkv");
+    video.write("mp3.out", "the sound");
+    let tools = tools().await;
+    for (told, middles) in [
+        ("", &[][..]),
+        (
+            "frame:10   pts:15360   pts_time:0.32\n\
+             lavfi.silence_start=-0.02\n\
+             frame:67   pts:102912  pts_time:2.144\n\
+             lavfi.silence_end=2.5\n\
+             lavfi.silence_duration=2.52\n",
+            &[1_250],
+        ),
+        (
+            "lavfi.silence_start=5.82485\nlavfi.silence_end=10.9304\n\
+             lavfi.r128.M=-23.0\nlavfi.silence_start=2990\n",
+            &[8_377, 2_995_000],
+        ),
     ] {
-        assert_eq!(
-            rate,
-            super::rate_of(Duration::from_mins(minutes)),
-            "{minutes} minutes",
-        );
+        video.write("pauses.out", told);
+
+        let sound = tools
+            .sound(&video.path, SURROUND, EPISODE)
+            .await
+            .expect("the sound");
+
+        let middles: Vec<Duration> = middles.iter().copied().map(Duration::from_millis).collect();
+        assert_eq!(Sound::new("the sound".into(), &middles), sound, "{told:?}");
     }
 }
 
