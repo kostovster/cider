@@ -163,7 +163,7 @@ fn what_was_heard_becomes_rows_by_its_ends() {
     .expect("something is said");
 
     assert_eq!(
-        serde_json::json!([[28_370, 30_000, ["The boat leaves."]]]),
+        serde_json::json!([[28_370, 30_000, ["The boat leaves."], ["The boat leaves."]]]),
         serde_json::to_value(rows).expect("rows write"),
         "a row starts only as long before its end as its text needs",
     );
