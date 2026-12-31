@@ -19,7 +19,7 @@ use crate::music::{ListedTracks, MusicCollaborators};
 
 use super::answers::{self, MusicAdoption};
 use super::reading::{self, Reading};
-use super::{CiderScanPipeline, Halt, RecordedFiles};
+use super::{CiderScanPipeline, Halt, PlacedBy, RecordedFiles};
 
 // The most candidates of one music unit its files are tried against, in review
 // order, before it waits on the review screen; each try of an album the
@@ -65,6 +65,7 @@ impl CiderScanPipeline {
     pub(super) async fn process_music(
         &self,
         unit: &ScanUnit,
+        placed_by: PlacedBy,
         now: Timestamp,
     ) -> Result<UnitVerdict, Halt> {
         let Some(bundle) = self.music.clone() else {
@@ -81,6 +82,12 @@ impl CiderScanPipeline {
             self.enqueue_listed(unit, None, &[], now).await?;
             return Ok(UnitVerdict::NoMatch);
         };
+        if matches!(placed_by, PlacedBy::Operator) {
+            return self
+                .leave_to_operator(unit, parsed, verdict, now)
+                .await
+                .map_err(Halt::from);
+        }
 
         let judging = MusicJudging {
             bundle: bundle.as_ref(),

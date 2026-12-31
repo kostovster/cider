@@ -551,6 +551,117 @@ fn a_hyphenated_rate_pair_ending_the_name_is_a_rate_not_a_scene_group() {
     }
 }
 
+fn wrongly_judged<'name>(judged: TitledAlbum<'_>, cases: &[(bool, &'name str)]) -> Vec<&'name str> {
+    cases
+        .iter()
+        .filter(|(expected, name)| *expected != release_names_the_album(judged, name))
+        .map(|(_, name)| *name)
+        .collect()
+}
+
+#[test]
+fn read_nfo_in_two_words_is_the_copy_mark_it_is_in_one() {
+    assert_eq!(
+        Vec::<&str>::new(),
+        wrongly_judged(
+            album("Marlo Vane", "When the Rain Comes, Dance in It"),
+            &[
+                (
+                    true,
+                    "Marlo Vane-When the Rain Comes Dance in It-(Retail CD)-READNFO-2010-GRP",
+                ),
+                (
+                    true,
+                    "Marlo Vane-When the Rain Comes Dance in It-(Retail CD)-READ NFO-2010-GRP",
+                ),
+                (
+                    true,
+                    "Marlo_Vane-When_the_Rain_Comes_Dance_in_It-WEB-2010-READ_NFO-GRP",
+                ),
+                (
+                    false,
+                    "Marlo Vane-When the Rain Comes Dance in It-READ-2010-GRP",
+                ),
+                (
+                    false,
+                    "Marlo Vane-When the Rain Comes Dance in It-NFO-2010-GRP",
+                ),
+                (
+                    false,
+                    "Marlo Vane-When the Rain Comes Dance in It-NFO READ-2010-GRP",
+                ),
+            ],
+        ),
+        "only `read` straight before `nfo` is the mark",
+    );
+}
+
+#[test]
+fn the_scene_group_may_end_in_the_mark_of_an_internal_release() {
+    assert_eq!(
+        Vec::<&str>::new(),
+        wrongly_judged(
+            album("Kessel & Rook", "Thirty"),
+            &[
+                (true, "Kessel and Rook-Thirty-WEB-2023-GRP INT"),
+                (true, "Kessel and Rook-Thirty-WEB-2023-GRP_INT"),
+                (true, "Kessel and Rook - Thirty (2023) 24-96 INT"),
+                (false, "Kessel and Rook-Thirty-GRP INT"),
+                (false, "Kessel and Rook-Thirty-WEB-2023-Live INT"),
+                (false, "Kessel and Rook-Thirty-WEB-2023-Other Songs INT"),
+                (false, "Kessel and Rook-Thirty-WEB-2023-GRP EXT"),
+                (false, "Kessel and Rook-Thirty-WEB-2023- INT GRP"),
+            ],
+        ),
+        "a group of one word may carry the mark behind a space",
+    );
+}
+
+#[test]
+fn a_bare_catalogue_number_is_passed_over_only_before_a_source_or_a_year() {
+    assert_eq!(
+        Vec::<&str>::new(),
+        wrongly_judged(
+            album("Kessel & Rook", "Thirty"),
+            &[
+                (true, "Kessel and Rook-Thirty-QXV400D-WEB-2023-GRP INT"),
+                (true, "Kessel and Rook-Thirty-QXV400D-WEB-2023-GRP"),
+                (true, "Kessel and Rook-Thirty-QXV400-2023-GRP"),
+                (true, "Kessel and Rook-Thirty-QXV400D-WEB"),
+                (true, "Kessel and Rook - Thirty - QXV400D - Vinyl - 2023"),
+                (true, "Kessel and Rook-Thirty-[QXV40]-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-QXV400D-GRP"),
+                (false, "Kessel and Rook-Thirty-QXV400D-FLAC-2023-GRP"),
+                (false, "Kessel and Rook-Thirty QXV400D-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-QXV400D WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-QXV400D-QXV401-WEB-2023-GRP"),
+            ],
+        ),
+        "one catalogue number between two dashes, straight before a source or a year",
+    );
+}
+
+#[test]
+fn a_word_that_numbers_another_album_is_no_catalogue_number() {
+    assert_eq!(
+        Vec::<&str>::new(),
+        wrongly_judged(
+            album("Kessel & Rook", "Thirty"),
+            &[
+                (false, "Kessel and Rook-Thirty-PT2-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-VOL2-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-VOL12-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-400-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-LIVE1999-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-Q400-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-QXV400DE-WEB-2023-GRP"),
+                (false, "Kessel and Rook-Thirty-400QXV-WEB-2023-GRP"),
+            ],
+        ),
+        "a part, a volume, a bare number and a year glued to a word name another album",
+    );
+}
+
 #[test]
 fn a_name_past_the_length_cap_names_nothing() {
     let prefix = "Pink Floyd - Animals";
