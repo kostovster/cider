@@ -44,7 +44,9 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::held;
-use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
+use crate::landing::{
+    self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths, RejectImport,
+};
 use crate::length::Ruler;
 use crate::naming::episode_destination_path;
 use crate::place::{self, Destination};
@@ -111,10 +113,11 @@ pub enum TvImportOutcome {
         /// The destination path that already held the same bytes.
         path: String,
     },
-    /// The destination held another file — other bytes, or a file recorded for
-    /// another episode; nothing was imported. The
-    /// import emits a conflict event; the in-place adopt, whose source is its
-    /// destination, emits none.
+    /// The destination held another file, so nothing was imported: one no row
+    /// records, another episode's, or one of the file's own episodes', unless a
+    /// grab brought a copy that is no upgrade over it
+    /// ([`TvImportOutcome::NotAnUpgrade`]). The import emits a conflict event;
+    /// the in-place adopt, whose source is its destination, emits none.
     Conflict {
         /// The source path that could not be imported.
         source: String,
@@ -238,17 +241,17 @@ pub enum HeldFileKept {
     },
 }
 
-impl From<landing::RejectImport> for HeldFileKept {
-    fn from(refusal: landing::RejectImport) -> Self {
+impl From<RejectImport> for HeldFileKept {
+    fn from(refusal: RejectImport) -> Self {
         match refusal {
-            landing::RejectImport::NotAnUpgrade {
+            RejectImport::NotAnUpgrade {
                 candidate,
                 existing,
             } => Self::NotAnUpgrade {
                 candidate,
                 existing,
             },
-            landing::RejectImport::CutoffSatisfied {
+            RejectImport::CutoffSatisfied {
                 existing, cutoff, ..
             } => Self::CutoffSatisfied { existing, cutoff },
         }
@@ -543,7 +546,9 @@ impl<'a> TvImportPipeline<'a> {
                 program: self.lengths,
                 runtime: None,
             },
-            self.collision(at),
+            // A download no grab is behind has nothing to end, so its refusal
+            // would only be told again on every tick.
+            self.collision(at, arriving.grab.and(refusal)),
         )
         .await?;
         match (at_destination, refusal) {
@@ -567,10 +572,7 @@ impl<'a> TvImportPipeline<'a> {
                 self.record_landed(&request).await.map(Landed::Recorded)
             }
             (AtDestination::Free, Some(refusal)) => {
-                Ok(Landed::Settled(TvImportOutcome::NotAnUpgrade {
-                    source: arriving.source.display().to_string(),
-                    reason: refusal.into(),
-                }))
+                Ok(Landed::Settled(no_upgrade(arriving.source, refusal)))
             }
             (AtDestination::Free, None) => self.land_file(&request).await,
         }
@@ -601,10 +603,12 @@ impl<'a> TvImportPipeline<'a> {
     async fn land_file(&self, request: &LandRequest<'_>) -> Result<Landed, ImportError> {
         match landing::place(self.storage, MediaType::Tv, request.at.paths).await {
             Ok(()) => self.record_landed(request).await.map(Landed::Recorded),
-            Err(FileOpError::DestinationExists { .. }) => match self.collision(request.at).await? {
-                Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
-                Collided::TakeOver => self.record_landed(request).await.map(Landed::Recorded),
-            },
+            Err(FileOpError::DestinationExists { .. }) => {
+                match self.collision(request.at, None).await? {
+                    Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
+                    Collided::TakeOver => self.record_landed(request).await.map(Landed::Recorded),
+                }
+            }
             Err(err) => Err(ImportError::File(err)),
         }
     }
@@ -721,7 +725,12 @@ impl<'a> TvImportPipeline<'a> {
     }
 
     // A destination is taken over only while no row of any title records it.
-    async fn collision(&self, at: AtPath<'_>) -> Result<Collided<TvImportOutcome>, ImportError> {
+    // `refused` is the gate's refusal of a copy a grab brought.
+    async fn collision(
+        &self,
+        at: AtPath<'_>,
+        refused: Option<RejectImport>,
+    ) -> Result<Collided<TvImportOutcome>, ImportError> {
         let destination = at.paths.destination.display().to_string();
         let record = match self.path_record(&destination, at.episodes.ids).await? {
             DestinationRecord::Unrecorded
@@ -731,15 +740,21 @@ impl<'a> TvImportPipeline<'a> {
             }
             record => record,
         };
-        Ok(
-            match record.judge(at.paths.source, at.paths.destination).await? {
-                CollisionVerdict::AlreadyLanded => {
-                    Collided::Settled(TvImportOutcome::SkippedIdentical { path: destination })
-                }
-                CollisionVerdict::AdoptInPlace => Collided::TakeOver,
-                CollisionVerdict::Conflict => Collided::Settled(self.record_conflict(at).await?),
-            },
-        )
+        let verdict = record.judge(at.paths.source, at.paths.destination).await?;
+        match (verdict, record, refused) {
+            (CollisionVerdict::AlreadyLanded, _, _) => {
+                Ok(Collided::Settled(TvImportOutcome::SkippedIdentical {
+                    path: destination,
+                }))
+            }
+            (CollisionVerdict::AdoptInPlace, _, _) => Ok(Collided::TakeOver),
+            (CollisionVerdict::Conflict, DestinationRecord::Ours, Some(refusal)) => {
+                Ok(Collided::Settled(no_upgrade(at.paths.source, refusal)))
+            }
+            (CollisionVerdict::Conflict, _, _) => {
+                self.record_conflict(at).await.map(Collided::Settled)
+            }
+        }
     }
 
     async fn path_record(
@@ -1076,6 +1091,13 @@ enum LandedAs {
         previous_quality: Option<QualityTier>,
     },
     Imported,
+}
+
+fn no_upgrade(source: &Path, refusal: RejectImport) -> TvImportOutcome {
+    TvImportOutcome::NotAnUpgrade {
+        source: source.display().to_string(),
+        reason: refusal.into(),
+    }
 }
 
 async fn follow_into_home(
