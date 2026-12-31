@@ -110,8 +110,8 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-#[tokio::test]
-async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
+// A Plex whose one album is of one song, `01.flac`, and shown as `row`.
+async fn showing(row: Value) -> MockServer {
     let server = MockServer::start().await;
     answers(
         &server,
@@ -134,26 +134,28 @@ async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
         json!([{ "Media": [{ "Part": [{ "file": "/Music/Animals/01.flac" }] }] }]),
     )
     .await;
-    answers(
-        &server,
-        "/library/metadata/101",
-        "Metadata",
-        json!([{
-            "ratingKey": "101",
-            "thumb": "/library/metadata/101/thumb/17",
-            "Genre": [{ "id": 1, "tag": "Rock" }, { "id": 2, "tag": "Pop/Rock" }],
-            "Field": [{ "locked": true, "name": "thumb" }, { "locked": true, "name": "genre" }],
-        }]),
+    answers(&server, "/library/metadata/101", "Metadata", json!([row])).await;
+    server
+}
+
+fn album(file: &str) -> HeldAlbum {
+    HeldAlbum::new(
+        "Animals".to_owned(),
+        &[format!("/music/Animals/{file}")],
+        &[PathBuf::from("/music")],
     )
+}
+
+#[tokio::test]
+async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
+    let server = showing(json!({
+        "ratingKey": "101",
+        "thumb": "/library/metadata/101/thumb/17",
+        "Genre": [{ "id": 1, "tag": "Rock" }, { "id": 2, "tag": "Pop/Rock" }],
+        "Field": [{ "locked": true, "name": "thumb" }, { "locked": true, "name": "genre" }],
+    }))
     .await;
     let plex = client(&server);
-    let album = |file: &str| {
-        HeldAlbum::new(
-            "Animals".to_owned(),
-            &[format!("/music/Animals/{file}")],
-            &[PathBuf::from("/music")],
-        )
-    };
 
     let read = plex.music_section().await.expect("the section reads");
     let shown = plex
@@ -182,6 +184,40 @@ async fn an_album_s_entry_says_what_it_shows_and_what_is_locked() {
         None, of_other_files,
         "an entry of other files is not the album's"
     );
+}
+
+#[tokio::test]
+async fn an_entry_that_shows_its_artist_s_picture_has_no_cover_of_its_own() {
+    const ITS_OWN: &str = "/library/metadata/101/thumb/17";
+    const THE_ARTIST_S: &str = "/library/metadata/90/thumb/5";
+    for (row, cover) in [
+        (
+            json!({ "thumb": THE_ARTIST_S, "parentThumb": THE_ARTIST_S }),
+            None,
+        ),
+        (
+            json!({ "thumb": ITS_OWN, "parentThumb": THE_ARTIST_S }),
+            Some(ITS_OWN),
+        ),
+        (json!({ "thumb": ITS_OWN }), Some(ITS_OWN)),
+        (json!({ "parentThumb": THE_ARTIST_S }), None),
+    ] {
+        let server = showing(row.clone()).await;
+
+        let shown = client(&server)
+            .album_entry(&section(), &album("01.flac"))
+            .await
+            .expect("the entry reads");
+
+        assert_eq!(
+            Some(AlbumEntry {
+                cover: cover.map(ToOwned::to_owned),
+                ..entry(&[], &[])
+            }),
+            shown,
+            "{row}",
+        );
+    }
 }
 
 #[tokio::test]

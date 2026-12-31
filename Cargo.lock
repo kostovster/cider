@@ -547,6 +547,7 @@ dependencies = [
  "cider-core",
  "cider-http",
  "futures-util",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",

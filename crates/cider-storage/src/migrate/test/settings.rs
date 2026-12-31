@@ -1,12 +1,16 @@
+use cider_core::Genre;
 use sqlx::Row as _;
 use tempfile::TempDir;
 
 use crate::pool::Pool;
+use crate::repo::{DueLook, LooksDue, PlexLook, PlexLookRepo};
+use crate::test_util::at;
 
 use super::super::{MIGRATOR, run};
 use super::{
-    applied_versions, apply_through_version, migrated_pool, run_soft_rollback, schema_objects,
-    seed_album, seed_artist, seed_track_library, soft_rollback_through,
+    applied_versions, apply_through_version, insert_file, insert_track, migrated_pool,
+    run_soft_rollback, schema_objects, seed_album, seed_artist, seed_track_library,
+    soft_rollback_through,
 };
 
 // The quorum it held is derived from `watch_accounts` afterwards, so the drop must not disturb that JSON — or any other surviving field — on an upgraded row.
@@ -888,4 +892,101 @@ async fn the_plex_looks_come_switched_off_and_empty_and_go_leaving_the_settings_
              the server and the album",
     );
     pool.close().await;
+}
+
+const PLEX_LOOKS_ONCE_MORE_VERSION: u32 = 144;
+
+#[tokio::test]
+async fn an_album_whose_cover_cider_did_not_put_up_is_looked_at_once_more_its_covers_sought_anew() {
+    let dir = TempDir::new().expect("a temp dir is created");
+    let pool = Pool::open(dir.path().join("c.db"))
+        .await
+        .expect("the database opens");
+    apply_through_version(&pool, i64::from(PLEX_LOOKS_ONCE_MORE_VERSION) - 1).await;
+    let albums = seed_albums_of_a_song(&pool).await;
+    let put_up = PlexLook {
+        entry: Some("101".to_owned()),
+        cover_put_up: true,
+        ..PlexLook::default()
+    };
+    let sought_in_vain = PlexLook {
+        entry: Some("102".to_owned()),
+        genre: Some(vec![Genre::listed("house").expect("a genre")]),
+        covers_sought_at: Some(at(50)),
+        ..PlexLook::default()
+    };
+    let left_as_wide = PlexLook {
+        entry: Some("103".to_owned()),
+        ..PlexLook::default()
+    };
+    let looks = [&put_up, &sought_in_vain, &left_as_wide];
+    let repo = PlexLookRepo::new(&pool);
+    for (album, look) in albums_due(&repo, 100).await.iter().zip(looks) {
+        repo.record(album, look, at(2_000)).await.expect("a look");
+    }
+    let earlier = applied_versions(&pool).await;
+    let due_before = looks_due(&repo, 1_000).await;
+
+    run(&pool).await.expect("0144 applies");
+    let (at_once, in_time) = (looks_due(&repo, 1_000).await, looks_due(&repo, 2_000).await);
+    run_soft_rollback(&pool, &soft_rollback_through(PLEX_LOOKS_ONCE_MORE_VERSION)).await;
+
+    let sought_anew = PlexLook {
+        covers_sought_at: None,
+        ..sought_in_vain
+    };
+    let expected = [
+        (albums[1], Some(sought_anew)),
+        (albums[2], Some(left_as_wide)),
+        (albums[0], Some(put_up)),
+    ];
+    assert_eq!((vec![], &expected[..2]), (due_before, at_once.as_slice()));
+    assert_eq!(
+        expected.as_slice(),
+        in_time,
+        "a cover cider put up stays on record, and its album waits for its time",
+    );
+    assert_eq!(
+        (earlier, in_time),
+        (applied_versions(&pool).await, looks_due(&repo, 2_000).await),
+        "the rollback changes no row",
+    );
+    pool.close().await;
+}
+
+// Three albums a look can be due for: each holds a song, and its votes were read.
+async fn seed_albums_of_a_song(pool: &Pool) -> Vec<i64> {
+    let artist = seed_artist(pool, "83d91898-7763-47d7-b03b-b92132375c47").await;
+    let mut albums = Vec::new();
+    for release_group in [
+        "f22942a1-6f70-4f48-866e-238cb2308fb1",
+        "f22942a1-6f70-4f48-866e-238cb2308fb2",
+        "f22942a1-6f70-4f48-866e-238cb2308fb3",
+    ] {
+        let album = seed_album(pool, artist, release_group).await;
+        let track = insert_track(pool, album, None, 1, 1, "Airbag").await;
+        insert_file(pool, track, &format!("/data/music/{album}/01 Airbag.flac")).await;
+        albums.push(album);
+    }
+    sqlx::query("UPDATE albums SET genre_votes = '[]', genres_picked_over = 'files []'")
+        .execute(pool.write())
+        .await
+        .expect("the votes are read");
+    albums
+}
+
+async fn albums_due(repo: &PlexLookRepo<'_>, now: i64) -> Vec<DueLook> {
+    let when = LooksDue {
+        now: at(now),
+        settled_before: at(now),
+        unvoted_since: at(0),
+    };
+    repo.due(when, 10).await.expect("the due albums")
+}
+
+async fn looks_due(repo: &PlexLookRepo<'_>, now: i64) -> Vec<(i64, Option<PlexLook>)> {
+    let due = albums_due(repo, now).await;
+    due.into_iter()
+        .map(|album| (album.album_id, album.last))
+        .collect()
 }

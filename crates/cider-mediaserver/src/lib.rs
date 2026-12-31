@@ -15,7 +15,7 @@ pub use jellyfin::{JELLYFIN_PROBE_DEADLINE, JellyfinClient, JellyfinConfig, Jell
 pub use notifier::{
     DEFAULT_REFRESH_TIMEOUT, LibraryNotifier, RefreshError, RefreshOutcome, refresh_all,
 };
-pub use picture::{GreyCopy, PictureSize};
+pub use picture::{PictureSize, SmallCopy};
 pub use plex::{
     AlbumEntry, HeldAlbum, KnownCover, MusicSection, PlexAccount, PlexClient, PlexConfig,
     PlexError, PlexHistoryEntry, PlexHistoryPage, PlexItemMeta, PlexSection, PlexSections,

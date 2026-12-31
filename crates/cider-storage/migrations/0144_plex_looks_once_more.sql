@@ -1,0 +1,22 @@
+-- Every album whose cover in Plex is not one cider put up is looked at there
+-- once more, its covers sought anew.
+--
+-- cider took the photo of the artist, which Plex shows for an album without a
+-- cover, for the album's cover, so such an album got none. It now counts as one
+-- without a cover, but an album is looked at again only after a month, and
+-- covers that were sought in vain are not sought again within one. Nothing
+-- records which albums show the photo, so all of them are looked at.
+--
+-- Two columns of `plex_looks` change where `cover_put_up` is 0: `next_at` to 0,
+-- so the album is due at once, and `covers_sought_at` to NULL. What cider wrote
+-- into an entry stays on record, and a row whose cover cider put up stays as it
+-- is.
+--
+-- ROLLBACK: an older image does not start on a database that records this
+-- version. Restore the pre-upgrade snapshot, or, with ciderd stopped, run only
+-- the 0144 step of examples/sql/soft-rollback-to-v0.50.0.sql, which deletes this
+-- version and nothing else: no row has to change, and the older image looks at
+-- the albums still due like at any other. The rest of that file goes on down to
+-- v0.50.0. CHANGELOG.md names the version that runs it.
+
+UPDATE plex_looks SET next_at = 0, covers_sought_at = NULL WHERE cover_put_up = 0;

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use cider_common::redact;
 use cider_core::MbId;
-use cider_mediaserver::{AlbumEntry, GreyCopy, KnownCover, PictureSize, PlexClient, PlexError};
+use cider_mediaserver::{AlbumEntry, KnownCover, PictureSize, PlexClient, PlexError, SmallCopy};
 
 const ARCHIVE: &str = "https://coverartarchive.org";
 // The archive's largest sized picture, never drawn larger than the original.
@@ -13,6 +13,16 @@ const WIDE_ENOUGH: u32 = 500;
 
 // Two covers less alike than this show different pictures: a label's photo, say, or another edition's sleeve.
 const SAME_PICTURE: f64 = 0.7;
+
+// How far, of 255, a copy's colours may lie from those of the cover shown: of 264 replaced covers nine were dull, two of them told from good ones by this alone.
+const COLOURS_AT_MOST_APART: f64 = 35.0;
+// Colours this near are the cover's own, whatever the copy's strength: of the 264, the nearest of the nine lay at 19.6.
+const COLOURS_ALIKE: f64 = 15.0;
+// The part of the strength of the cover shown a copy further off must keep, or it is faded or darkened: of the 264, the other seven of the nine kept 0.64 to 0.87.
+const STRENGTH_KEPT: f64 = 0.9;
+
+// Copies are equally near in colour when as many whole ones of these lie between them and the cover shown.
+const NEARNESS_STEP: f64 = 10.0;
 
 // More than any album was seen to have (8); each costs Plex a fetch from the web.
 const COVERS_MEASURED: usize = 12;
@@ -30,7 +40,7 @@ pub enum Sharpened {
 
 enum Shown {
     Nothing,
-    Small { width: u32, grey: GreyCopy },
+    Small { width: u32, copy: SmallCopy },
 }
 
 #[derive(Clone, Copy)]
@@ -58,8 +68,8 @@ impl<'cover> Cover<'cover> {
 
 struct Candidate<'cover> {
     cover: Cover<'cover>,
-    // How alike to the cover shown, in whole tenths; 0 beside none.
-    likeness: f64,
+    // How far its colours lie from those of the cover shown, in whole steps; 0 beside none.
+    steps_apart: f64,
     width: u32,
 }
 
@@ -68,10 +78,10 @@ struct Measured<'cover> {
     all_answered: bool,
 }
 
-/// Give `entry`, when it shows a narrow cover, the sharper copy of the same
-/// picture among the covers Plex knows and the archive's front picture of
-/// `release_group`; one that shows none gets the archive's, else the first wide
-/// one Plex knows. Plex is given `covers_come_in` to ask its online sources.
+/// Give `entry`, when it shows a narrow cover, a sharper and no duller copy of
+/// the same picture among the covers Plex knows and the archive's front picture
+/// of `release_group`; one that shows none gets the archive's, else the first
+/// wide one Plex knows. Plex is given `covers_come_in` to ask its online sources.
 ///
 /// # Errors
 /// [`PlexError`] when a request to Plex fails, but for one about the archive's
@@ -117,8 +127,8 @@ async fn shown_small(plex: &PlexClient, cover: &str) -> Result<Option<Shown>, Pl
     else {
         return Ok(None);
     };
-    let grey = GreyCopy::read(&plex.small_picture(cover).await?);
-    Ok(grey.map(|grey| Shown::Small { width, grey }))
+    let copy = SmallCopy::read(&plex.small_picture(cover).await?);
+    Ok(copy.map(|copy| Shown::Small { width, copy }))
 }
 
 fn front_picture(release_group: &MbId) -> String {
@@ -155,11 +165,12 @@ async fn best<'cover>(
             break;
         }
         match sharper(plex, entry, Cover::Known(cover), shown).await {
-            // Of two as alike and as wide the later wins, so one Plex knows before the archive's.
+            // Of two as near and as wide the later wins, so one Plex knows before the archive's.
             Ok(candidate) => {
                 best = best.into_iter().chain(candidate).max_by(|one, other| {
-                    one.likeness
-                        .total_cmp(&other.likeness)
+                    other
+                        .steps_apart
+                        .total_cmp(&one.steps_apart)
                         .then(one.width.cmp(&other.width))
                 });
             }
@@ -179,7 +190,7 @@ async fn best<'cover>(
 }
 
 // `None` when `cover` is too narrow to take the place of what is shown, another
-// picture, or not there.
+// picture, a dull copy, or not there.
 async fn sharper<'cover>(
     plex: &PlexClient,
     entry: &AlbumEntry,
@@ -205,18 +216,25 @@ async fn measured<'cover>(
     let Some(width) = width.filter(|width| is_sharper(*width, shown)) else {
         return Ok(None);
     };
-    let likeness = match shown {
+    let steps_apart = match shown {
         Shown::Nothing => Some(0.0),
-        Shown::Small { grey, .. } => GreyCopy::read(&plex.small_picture(cover.picture()).await?)
-            .map(|small| small.likeness(grey))
-            .filter(|likeness| SAME_PICTURE <= *likeness)
-            .map(|likeness| (likeness * 10.0).round()),
+        Shown::Small { copy, .. } => SmallCopy::read(&plex.small_picture(cover.picture()).await?)
+            .filter(|offered| is_as_good(offered, copy))
+            .map(|offered| (offered.colour_distance(copy) / NEARNESS_STEP).floor()),
     };
-    Ok(likeness.map(|likeness| Candidate {
+    Ok(steps_apart.map(|steps_apart| Candidate {
         cover,
-        likeness,
+        steps_apart,
         width,
     }))
+}
+
+// Whether `offered` shows the picture `shown` does, and not in duller colours.
+fn is_as_good(offered: &SmallCopy, shown: &SmallCopy) -> bool {
+    let apart = offered.colour_distance(shown);
+    SAME_PICTURE <= offered.likeness(shown)
+        && apart <= COLOURS_AT_MOST_APART
+        && (apart <= COLOURS_ALIKE || STRENGTH_KEPT * shown.strength() <= offered.strength())
 }
 
 fn width_of(picture: &[u8]) -> Option<u32> {

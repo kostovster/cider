@@ -78,7 +78,8 @@ pub struct AlbumEntry {
     pub key: String,
     pub genre: Tags,
     pub style: Tags,
-    /// The picture it shows, as [`PlexClient::picture`] takes it.
+    /// The cover it shows, as [`PlexClient::picture`] takes it; `None` also when
+    /// it shows its artist's picture for want of one.
     pub cover: Option<String>,
     pub cover_locked: bool,
 }
@@ -229,7 +230,7 @@ impl PlexClient {
         self.transcoded(picture, &WHOLE_PICTURE).await
     }
 
-    /// The picture [`Self::picture`] hands over, as [`crate::GreyCopy::read`]
+    /// The picture [`Self::picture`] hands over, as [`crate::SmallCopy::read`]
     /// takes it.
     ///
     /// # Errors
@@ -315,6 +316,9 @@ struct LookRow {
     fields: Vec<FieldRow>,
     #[serde(default)]
     thumb: Option<String>,
+    // The artist's picture, which Plex also names as `thumb` of an album without a cover.
+    #[serde(default, rename = "parentThumb")]
+    parent_thumb: Option<String>,
 }
 
 impl LookRow {
@@ -333,7 +337,9 @@ impl LookRow {
             genre: tags(&self.genres, TagField::Genre),
             style: tags(&self.styles, TagField::Style),
             cover_locked: locked(FIELD_COVER),
-            cover: self.thumb.filter(|thumb| !thumb.is_empty()),
+            cover: self
+                .thumb
+                .filter(|thumb| !thumb.is_empty() && self.parent_thumb.as_ref() != Some(thumb)),
         }
     }
 }
