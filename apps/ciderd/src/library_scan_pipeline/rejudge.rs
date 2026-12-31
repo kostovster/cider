@@ -141,10 +141,10 @@ impl Rejudged {
 }
 
 impl CiderScanPipeline {
-    /// Settle every pending review row the system can, then judge each pending
-    /// music row not judged in the last 7 days: adopted when its files prove a
-    /// candidate, settled when the library holds every file's content, else
-    /// stamped, or left unstamped when the provider did not answer.
+    /// Settle every pending review row the system can, then judge the pending
+    /// music rows not judged in the last 7 days, but none whose adoption is
+    /// undone: adopted when its files prove a candidate, settled when the library
+    /// holds every file's content, else stamped, unless the provider did not answer.
     ///
     /// # Errors
     /// [`ScanError`] when the pending rows, their folders or the scan's state
