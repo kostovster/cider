@@ -17,5 +17,5 @@ pub use look::{beside, look_into, stamp};
 pub use media::{MediaError, MediaTools};
 pub use name::SubtitleName;
 pub use rows::{At, Cue, NoRows, Origin, Rows};
-pub use sound::Sound;
+pub use sound::{Piece, Sound};
 pub use source::{English, NoEnglish, TextSource, english, heard};

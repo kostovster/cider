@@ -1,11 +1,24 @@
-//! The sound of a video.
+//! The sound of a video and the pieces it is heard in.
 
+use std::iter;
+use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
 use bytes::Bytes;
 
-// At 48 kbit/s and 16 kHz every frame lasts so long.
+// At 48 kbit/s and 16 kHz every frame has this size and this length.
+const FRAME_BYTES: usize = 216;
 const FRAME_MILLIS: usize = 36;
+
+const MILLIS_A_SECOND: usize = 1_000;
+const PERCENT: usize = 100;
+
+// On a longer sound a listening model gets stuck or loses its clock.
+const LONGEST_MILLIS: usize = 110 * MILLIS_A_SECOND;
+const LONGEST: usize = LONGEST_MILLIS / FRAME_MILLIS;
+const EARLIEST_CUT: usize = LONGEST_MILLIS * 45 / PERCENT / FRAME_MILLIS;
+// A hosted service refuses a sound of next to nothing.
+const LEAST_LAST: usize = (10 * MILLIS_A_SECOND).div_ceil(FRAME_MILLIS);
 
 /// The sound of a video, an MP3 that can be cut between any two frames, with
 /// its pauses.
@@ -32,4 +45,63 @@ impl Sound {
     pub const fn mp3(&self) -> &Bytes {
         &self.mp3
     }
+
+    /// The whole of it in pieces, the first one first; none for a sound of
+    /// nothing.
+    ///
+    /// Each lasts at most 110 seconds and ends in the last pause after its
+    /// first 50, where there is one. None is shorter than ten seconds but one
+    /// that is the whole sound.
+    #[must_use]
+    pub fn pieces(&self) -> Vec<Piece<'_>> {
+        iter::successors(self.piece_from(0), |piece| {
+            self.piece_from(piece.frames.end)
+        })
+        .collect()
+    }
+
+    fn piece_from(&self, start: usize) -> Option<Piece<'_>> {
+        let film_end = self.mp3.len() / FRAME_BYTES;
+        let end = if film_end - start <= LONGEST {
+            film_end
+        } else {
+            let latest = (start + LONGEST).min(film_end - LEAST_LAST);
+            self.pauses_within(start + EARLIEST_CUT..=latest)
+                .max()
+                .unwrap_or(latest)
+        };
+        (start < end).then_some(Piece {
+            sound: self,
+            frames: start..end,
+        })
+    }
+
+    fn pauses_within(
+        &self,
+        frames: RangeInclusive<usize>,
+    ) -> impl Iterator<Item = usize> + use<'_> {
+        self.pauses
+            .iter()
+            .copied()
+            .filter(move |pause| frames.contains(pause))
+    }
 }
+
+/// A stretch of a [`Sound`], short enough for a listening model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Piece<'sound> {
+    sound: &'sound Sound,
+    frames: Range<usize>,
+}
+
+impl Piece<'_> {
+    /// An MP3 of the piece alone, without a copy of its bytes.
+    #[must_use]
+    pub fn mp3(&self) -> Bytes {
+        let Range { start, end } = self.frames;
+        self.sound.mp3.slice(start * FRAME_BYTES..end * FRAME_BYTES)
+    }
+}
+
+#[cfg(test)]
+mod test;
