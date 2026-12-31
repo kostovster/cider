@@ -63,7 +63,7 @@ async fn a_sample_of_english_alone_asks_nothing() {
 }
 
 #[tokio::test]
-async fn a_sample_that_never_has_its_form_names_the_languages() {
+async fn a_sample_that_never_has_its_form_names_the_language_that_never_came() {
     let model = Scripted::with_texts(|language, _turn| {
         if language == "es" { "Hola" } else { "" }.to_owned()
     });
@@ -78,8 +78,33 @@ async fn a_sample_that_never_has_its_form_names_the_languages() {
     .await
     .expect_err("two languages never come");
     assert!(
-        matches!(&error, TranslateError::Form { first, last } if first == "es" && last == "bg"),
-        "the request failed as a whole: {error:?}",
+        matches!(&error, TranslateError::Form { line } if line == "de"),
+        "{error:?}",
     );
-    assert_eq!(vec![3, 3], model.sizes(), "it is asked for twice");
+    assert_eq!(vec![3, 3, 1, 2, 2, 1, 1], model.sizes());
+    let named: Vec<String> = model
+        .prompts()
+        .iter()
+        .filter_map(|prompt| {
+            let (_before, named) = prompt.split_once("each of these languages: ")?;
+            named
+                .split_once(". ")
+                .map(|(named, _after)| named.to_owned())
+        })
+        .collect();
+    let all = "Spanish (es), German (de), Bulgarian (bg)";
+    let two = "German (de), Bulgarian (bg)";
+    assert_eq!(
+        vec![
+            all,
+            all,
+            "Spanish (es)",
+            two,
+            two,
+            "German (de)",
+            "German (de)"
+        ],
+        named,
+        "a request names the languages it asks for",
+    );
 }

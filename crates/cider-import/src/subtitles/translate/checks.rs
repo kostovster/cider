@@ -110,6 +110,24 @@ pub fn lack(english: &str, text: &str, language: SubtitleLanguage) -> Option<Lac
     }
 }
 
+/// `text` without a number of two digits or more at its end, bare or in round
+/// brackets, that none of `sources` holds.
+pub fn without_count<'text>(text: &'text str, sources: [&str; 2]) -> &'text str {
+    text.rsplit_once(' ')
+        .filter(|(_said, end)| {
+            let number = end
+                .strip_prefix('(')
+                .and_then(|number| number.strip_suffix(')'))
+                .unwrap_or(end);
+            // The `000` of `1 000` is no number of the text.
+            numbers(text).contains(number)
+                && !sources
+                    .iter()
+                    .any(|source| numbers(source).contains(number))
+        })
+        .map_or(text, |(said, _end)| said)
+}
+
 /// The places from which on three `texts` fit the English of the lines just
 /// above or below them clearly better than their own.
 pub fn slipped(english: &[&str], texts: &[&str]) -> Vec<usize> {

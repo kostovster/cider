@@ -166,6 +166,24 @@ async fn two_speakers_in_one_row_are_asked_apart_and_put_together() {
 }
 
 #[tokio::test]
+async fn a_colon_the_model_puts_before_a_line_is_no_text() {
+    for (answered, text) in [
+        ("[Mara > Tom]: Por favor.", "Por favor."),
+        (": Por favor.", "Por favor."),
+        ("- [Mara > Tom]: Por favor.", "Por favor."),
+        ("[Mara > Tom]: - Por favor.", "Por favor."),
+        ("[Mara > Tom]: Una cosa: ven.", "Una cosa: ven."),
+        ("Una cosa: ven.", "Una cosa: ven."),
+    ] {
+        let script = scripted::documentary(&["If you please."]);
+        let model = Scripted::with_texts(move |_line, _turn| answered.to_owned());
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        assert_eq!(vec![text], shown(&draft, &script), "{answered}");
+    }
+}
+
+#[tokio::test]
 async fn an_answer_with_a_missing_line_is_asked_again_then_in_halves() {
     let script = counted(16);
     let model = Scripted::new(|question, _turn| {
@@ -183,7 +201,31 @@ async fn an_answer_with_a_missing_line_is_asked_again_then_in_halves() {
 }
 
 #[tokio::test]
-async fn a_form_that_never_comes_names_the_lines() {
+async fn a_sentence_taken_for_one_over_two_lines_is_asked_for_down_to_a_line_alone() {
+    let script = counted(7);
+    // The whole sentence stands under the first number and every text behind it one number too early.
+    let model = Scripted::new(|question, _turn| {
+        let lines = scripted::keys(question);
+        let has_both = lines.starts_with(&["1".to_owned(), "2".to_owned()]);
+        let own = |at: usize| lines.get(at).map_or_else(String::new, |line| german(line));
+        Ok(scripted::texts(question, |line| {
+            let at = lines.iter().position(|asked| asked == line);
+            match at.expect("a line it was asked for") {
+                0 if has_both => format!("{} {}", own(0), own(1)),
+                at if has_both => own(at + 1),
+                at => own(at),
+            }
+        }))
+    });
+    let (draft, doubts) = scripted::translated(&model, &script, SubtitleLanguage::German).await;
+    assert_eq!(vec![7, 7, 3, 3, 1, 2, 4], model.sizes());
+    let each_its_own: Vec<String> = (1..=7).map(|line| german(&line.to_string())).collect();
+    assert_eq!(each_its_own, shown(&draft, &script));
+    assert_eq!([""; 0], doubts[..]);
+}
+
+#[tokio::test]
+async fn a_line_without_a_text_even_alone_is_named_and_ends_the_asking() {
     let script = counted(16);
     let model = Scripted::new(|question, _turn| {
         Ok(scripted::texts(question, |line| {
@@ -204,8 +246,13 @@ async fn a_form_that_never_comes_names_the_lines() {
     .await
     .expect_err("one line never comes");
     assert!(
-        matches!(&error, TranslateError::Form { first, last } if first == "5" && last == "8"),
+        matches!(&error, TranslateError::Form { line } if line == "5"),
         "{error:?}",
+    );
+    assert_eq!(
+        vec![16, 16, 8, 8, 4, 4, 4, 2, 2, 1, 1],
+        model.sizes(),
+        "the lines behind it are left alone",
     );
 }
 
@@ -550,6 +597,74 @@ async fn a_line_too_long_for_its_time_is_said_shorter() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn the_number_of_characters_behind_a_shorter_text_is_no_text() {
+    let plain = format!("{}.", "a".repeat(70));
+    // The first text has one of its two numbers, so it lacks none for the check.
+    let numbered = format!("60 {} 1,000.", "a".repeat(60));
+    let long = "b".repeat(80);
+    let long_with_60 = format!("60 {}", "b".repeat(77));
+    let short = "c".repeat(50);
+    for (english, first, count, stays) in [
+        (&plain, &long, " (48)", false),
+        (&plain, &long, " 60", false),
+        (&plain, &long, " 7", true),
+        (&plain, &long_with_60, " 60", true),
+        (&numbered, &long_with_60, " 1000", true),
+        (&numbered, &long_with_60, " 1 000", true),
+        (&numbered, &long_with_60, " (52)", false),
+    ] {
+        let script = scripted::documentary(&[english, "Good."]);
+        let (first, second) = (first.clone(), format!("{short}{count}"));
+        let expected = if stays { &second } else { &short }.clone();
+        let model = Scripted::with_texts(move |line, turn| match (line, turn) {
+            ("1", 0) => first.clone(),
+            ("1", _) => second.clone(),
+            _ => "Bien.".to_owned(),
+        });
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        assert_eq!(expected, shown(&draft, &script)[0], "{count} of {english}");
+    }
+}
+
+#[tokio::test]
+async fn a_shorter_text_is_measured_without_the_number_behind_it() {
+    let english = format!("{}.", "a".repeat(70));
+    let script = scripted::documentary(&[&english, "Good."]);
+    for (characters, is_taken) in [(35, false), (36, true)] {
+        let model = Scripted::with_texts(move |line, turn| match (line, turn) {
+            ("1", 0) => "b".repeat(71),
+            ("1", _) => format!("{} (48)", "c".repeat(characters)),
+            _ => "Bien.".to_owned(),
+        });
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        let expected = if is_taken {
+            "c".repeat(characters)
+        } else {
+            "b".repeat(71)
+        };
+        assert_eq!(expected, shown(&draft, &script)[0], "{characters}");
+    }
+}
+
+#[tokio::test]
+async fn a_line_that_gets_no_shorter_text_keeps_none_of_the_others_from_theirs() {
+    let english = format!("{}.", "a".repeat(70));
+    let script = scripted::documentary(&[&english, &english, &english, "Good."]);
+    let model = Scripted::with_texts(|line, turn| match (line, turn) {
+        (_line, 0) => "b".repeat(71),
+        ("2", _turn) => String::new(),
+        _ => "c".repeat(60),
+    });
+    let (draft, doubts) = scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+    assert_eq!(vec![4, 3, 3, 1, 2, 2, 1, 1, 1], model.sizes());
+    let lengths: Vec<usize> = shown(&draft, &script).iter().map(String::len).collect();
+    assert_eq!(vec![60, 71, 60, 71], lengths);
+    assert_eq!(vec!["2 TooLong"], doubts);
 }
 
 #[tokio::test]

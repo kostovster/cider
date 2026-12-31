@@ -16,6 +16,7 @@ use self::stand_in::{
     ENGLISH_SOUND, Library, Models, PICTURE, TRANSLATION, busy, completion, never,
 };
 
+mod hearing;
 mod looking;
 mod saves;
 mod stand_in;

@@ -456,7 +456,7 @@ async fn the_same_answers_give_the_same_script_whatever_goes_out_at_a_time() {
 }
 
 #[tokio::test]
-async fn speakers_that_never_come_name_the_rows() {
+async fn speakers_that_never_come_name_their_row() {
     let texts: Vec<String> = (1..=8).map(|row| format!("Row {row}.")).collect();
     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
     let mut script = Script::new(scripted::rows(&texts), scripted::cast());
@@ -477,7 +477,7 @@ async fn speakers_that_never_come_name_the_rows() {
         .await
         .expect_err("one row never has its speakers");
     assert!(
-        matches!(&error, TranslateError::Form { first, last } if first == "5" && last == "8"),
+        matches!(&error, TranslateError::Form { line } if line == "6"),
         "{error:?}",
     );
 }

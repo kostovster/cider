@@ -51,6 +51,79 @@ fn sounds_and_speaker_names_leave_the_line_and_stay_in_the_text() {
 }
 
 #[test]
+fn a_colon_behind_a_sound_goes_with_it() {
+    for (lines, said) in [
+        (&["(whispers): Quick."][..], &["Quick."][..]),
+        (&["[whispers]:", "Quick."], &["Quick."]),
+        (&["(whispers): MARA: Quick."], &["Quick."]),
+        (&["MARA (whispers): Quick."], &["Quick."]),
+        (&["MARA: (whispers): Quick."], &["Quick."]),
+        (
+            &["- (whispers): Quick.", "- [sighs] : Where?"],
+            &["Quick.", "Where?"],
+        ),
+        (&["(whispers):"], &[]),
+        (
+            &["(whispers): One thing: be quick."],
+            &["One thing: be quick."],
+        ),
+    ] {
+        assert_eq!(
+            said,
+            &to_strs(row_between_others(lines).said())[..],
+            "the lines {lines:?}",
+        );
+    }
+}
+
+#[test]
+fn a_name_in_capitals_leaves_the_line() {
+    for name in [
+        "MARA",
+        "DR. VALE",
+        "O'VALE",
+        "McVALE",
+        "MacVALE",
+        "KEEPER McVALE",
+        "MAN 1",
+        "MAN 2 ON PIER",
+        "MARA & TOM",
+        "MARA-LOU",
+        "JOSÉ ÁVILA",
+        "МАРА",
+        "MARA, TOM, VALE",
+    ] {
+        assert_eq!(
+            ["Quick."],
+            row_between_others(&[&format!("{name}: Quick.")]).said(),
+            "{name}",
+        );
+        assert_eq!(
+            [""; 0],
+            row_between_others(&[&format!("{name}:")]).said(),
+            "{name} with nothing said",
+        );
+    }
+}
+
+#[test]
+fn what_is_no_name_before_a_colon_stays() {
+    for text in [
+        "AB: quick.",
+        "Mara: quick.",
+        "Mac: quick.",
+        "McVale: quick.",
+        "2 MEN: quick.",
+        "AT 9:30 WE LEAVE.",
+        "MEET ME ON THE PIER AT 10:15.",
+        "STOP! ONE THING: BE QUICK.",
+        "LADIES AND GENTLEMEN, THE WINNER IS: MARA.",
+    ] {
+        assert_eq!([text], row_between_others(&[text]).said());
+    }
+}
+
+#[test]
 fn two_speakers_stay_apart() {
     for (lines, said) in [
         (
@@ -270,13 +343,26 @@ fn a_time_is_a_duration_in_whole_milliseconds() {
 #[test]
 fn a_stored_text_that_breaks_a_rule_does_not_decode() {
     for (stored, reads) in [
-        (r#"[[0,1000,["Yes."]],[1000,2000,["[wind]"]]]"#, true),
-        (r#"[[0,1000,["[wind]"]]]"#, false),
-        (r#"[[0,1000,["Yes."]],[1000,1000,["No."]]]"#, false),
-        (r#"[[1000,2000,["Yes."]],[0,1000,["No."]]]"#, false),
-        (r#"[[0,1000,["<i>Yes.</i>"]]]"#, false),
-        (r#"[[0,1000,["Yes.",""]]]"#, false),
+        (
+            r#"[[0,1000,["Yes."],["Yes."]],[1000,2000,["[wind]"],[]]]"#,
+            true,
+        ),
+        (r#"[[0,1000,["[wind]"],[]]]"#, false),
+        (
+            r#"[[0,1000,["Yes."],["Yes."]],[1000,1000,["No."],["No."]]]"#,
+            false,
+        ),
+        (
+            r#"[[1000,2000,["Yes."],["Yes."]],[0,1000,["No."],["No."]]]"#,
+            false,
+        ),
+        (r#"[[0,1000,["<i>Yes.</i>"],["Yes."]]]"#, false),
+        (r#"[[0,1000,["Yes.",""],["Yes."]]]"#, false),
         ("[]", false),
+        (r#"[[0,1000,["MAN 1: Yes."],["Yes."]]]"#, true),
+        // Read while a name could hold no digit, and stored without what is said.
+        (r#"[[0,1000,["MAN 1: Yes."],["MAN 1: Yes."]]]"#, false),
+        (r#"[[0,1000,["MAN 1: Yes."]]]"#, false),
     ] {
         assert_eq!(
             reads,
@@ -340,7 +426,7 @@ const fn origin(heard: bool) -> Origin {
 fn any_cues() -> impl Strategy<Value = Vec<Cue>> {
     let piece = select(vec![
         "- ", "-", "[", "]", "(", ")", "<", ">", "{", "}", "♪", ":", " / ", " ", "\n", "...",
-        "MARA", "Mara", "lamp", "7", "é", "\u{a0}",
+        "MARA", "Mara", "McVALE", "&", ",", "lamp", "7", "é", "\u{a0}",
     ]);
     let line = (vec(piece, 0..8), option::weighted(0.2, any::<String>()))
         .prop_map(|(pieces, free)| pieces.concat() + &free.unwrap_or_default());

@@ -151,11 +151,20 @@ pub struct ScanReviewItem {
     pub state: ReviewStatus,
     /// When the row was enqueued, Unix seconds.
     pub created_at: i64,
-    /// When the operator resolved the row, Unix seconds, or `None` while
-    /// pending.
+    /// When the row was last resolved, Unix seconds, or `None` when it never
+    /// was; a pending row holds one once its adoption is undone.
     pub resolved_at: Option<i64>,
     /// The last refused Apply of the row, or `None` when none was refused.
     pub last_refusal: Option<ReviewRefusal>,
+}
+
+impl ScanReviewItem {
+    /// Whether the unit was adopted and the library then lost every file of it:
+    /// such a row is pending for the operator alone to decide.
+    #[must_use]
+    pub const fn is_adoption_undone(&self) -> bool {
+        matches!(self.state, ReviewStatus::Pending) && self.resolved_at.is_some()
+    }
 }
 
 /// A refused Apply of a review row.
@@ -666,6 +675,46 @@ impl<'a> ScanReviewItemRepo<'a> {
         Ok(result.rows_affected() == 1)
     }
 
+    /// Put back on the queue every adopted row among the units at `paths` of
+    /// which the library records no file any more, its last refused Apply
+    /// cleared, and return their paths. No other row changes; with none to put
+    /// back nothing is written.
+    ///
+    /// # Errors
+    /// Returns [`StorageError::Query`] on a query failure.
+    pub async fn reopen_undone(&self, paths: &[&str]) -> Result<Vec<String>, StorageError> {
+        // A movie's unit is its file, any other a folder; `0` is the character after `/`, so the range holds what lies under it. The join is `CROSS` so that the units are gone through, not the queue.
+        let undone = sqlx::query_scalar::<_, String>(
+            "SELECT item.path FROM json_each(?1) AS unit
+             CROSS JOIN scan_review_item AS item ON item.path = unit.value
+             WHERE item.state = 'adopted'
+               AND NOT EXISTS (SELECT 1 FROM movie_files AS file WHERE file.path = item.path)
+               AND NOT EXISTS (SELECT 1 FROM episode_files AS file
+                                WHERE item.path || '/' < file.path AND file.path < item.path || '0')
+               AND NOT EXISTS (SELECT 1 FROM track_files AS file
+                                WHERE item.path || '/' < file.path AND file.path < item.path || '0')",
+        )
+        .bind(serde_json::to_string(paths)?)
+        .fetch_all(self.pool.read())
+        .await?;
+        if undone.is_empty() {
+            return Ok(undone);
+        }
+        // `resolved_at` stays: it is what tells such a row from one never decided.
+        sqlx::query_scalar::<_, String>(
+            "UPDATE scan_review_item
+             SET state = 'pending', last_refusal = NULL, last_refusal_at = NULL,
+                 last_refusal_candidate = NULL, last_refusal_files = NULL,
+                 last_refusal_retryable = 0
+             WHERE state = 'adopted' AND path IN (SELECT value FROM json_each(?1))
+             RETURNING path",
+        )
+        .bind(serde_json::to_string(&undone)?)
+        .fetch_all(self.pool.write())
+        .await
+        .map_err(StorageError::from)
+    }
+
     /// Replace the parse guess and the candidates of pending row `id` with
     /// `parsed_guess` and `candidates` (opaque JSON), together. Returns `true`
     /// when this call replaced them, `false` when no pending row has that
@@ -722,7 +771,8 @@ impl<'a> ScanReviewItemRepo<'a> {
 
     /// The ids of the pending `media_type` rows due a judgement, oldest first:
     /// no automatic judgement stamped them, or the last one before
-    /// `judged_before` (Unix seconds).
+    /// `judged_before` (Unix seconds). A row whose adoption is undone is never
+    /// due.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure.
@@ -733,7 +783,7 @@ impl<'a> ScanReviewItemRepo<'a> {
     ) -> Result<Vec<i64>, StorageError> {
         sqlx::query_scalar::<_, i64>(
             "SELECT id FROM scan_review_item
-             WHERE state = 'pending' AND media_type = ?1
+             WHERE state = 'pending' AND resolved_at IS NULL AND media_type = ?1
                AND (auto_judged_at IS NULL OR auto_judged_at < ?2)
              ORDER BY created_at, id",
         )
@@ -745,7 +795,8 @@ impl<'a> ScanReviewItemRepo<'a> {
     }
 
     /// Row `id` while it is pending and due a judgement (no automatic one
-    /// stamped it, or the last one before `judged_before`), or `None`.
+    /// stamped it, or the last one before `judged_before`), or `None`. A row
+    /// whose adoption is undone is never due.
     ///
     /// # Errors
     /// Returns [`StorageError::Query`] on a query failure, or
@@ -761,7 +812,7 @@ impl<'a> ScanReviewItemRepo<'a> {
                     created_at, resolved_at, last_refusal, last_refusal_at,
                     last_refusal_candidate, last_refusal_files, last_refusal_retryable
              FROM scan_review_item
-             WHERE id = ?1 AND state = 'pending'
+             WHERE id = ?1 AND state = 'pending' AND resolved_at IS NULL
                AND (auto_judged_at IS NULL OR auto_judged_at < ?2)",
         )
         .bind(id)

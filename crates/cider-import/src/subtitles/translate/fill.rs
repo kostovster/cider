@@ -9,8 +9,6 @@ use tracing::debug;
 
 use super::TranslateError;
 
-// Fewer texts than this are not asked for in halves any more.
-const FEWEST_TO_HALVE: usize = 8;
 // Ten times what a line needs. Only the model's server holds an answer to its length, and a text is divided in a
 // time that grows with the square of its words.
 const MOST_CHARS: usize = 2_000;
@@ -107,6 +105,45 @@ where
     K: Copy + Ord + Display + Send + Sync,
     P: Fn(&[K]) -> String + Send + Sync,
 {
+    filled(model, keys, limits, tidy, prompt, |_key| Ok(())).await
+}
+
+/// The texts for all of `keys`; the first that has none even alone fails them
+/// all.
+pub async fn all_texts<K, P>(
+    model: &dyn Translator,
+    keys: &[K],
+    limits: Limits,
+    tidy: fn(&str) -> String,
+    prompt: P,
+) -> Result<BTreeMap<K, String>, TranslateError>
+where
+    K: Copy + Ord + Display + Send + Sync,
+    P: Fn(&[K]) -> String + Send + Sync,
+{
+    filled(model, keys, limits, tidy, prompt, |key| {
+        Err(TranslateError::Form {
+            line: key.to_string(),
+        })
+    })
+    .await
+}
+
+// `without_a_text` is told of each key that has none even alone; its error ends the asking.
+async fn filled<K, P, W, E>(
+    model: &dyn Translator,
+    keys: &[K],
+    limits: Limits,
+    tidy: fn(&str) -> String,
+    prompt: P,
+    without_a_text: W,
+) -> Result<BTreeMap<K, String>, E>
+where
+    K: Copy + Ord + Display + Send + Sync,
+    P: Fn(&[K]) -> String + Send + Sync,
+    W: Fn(K) -> Result<(), E> + Send + Sync,
+    E: From<ModelError> + Send,
+{
     let mut texts = BTreeMap::new();
     let mut waiting: Vec<&[K]> = Some(keys)
         .filter(|keys| !keys.is_empty())
@@ -122,10 +159,13 @@ where
         };
         match answer(model, &question, |answer| read(answer, keys, tidy)).await {
             Ok(came) => texts.extend(came),
-            Err(Unanswered::Model(error)) => return Err(error),
+            Err(Unanswered::Model(error)) => return Err(error.into()),
             Err(error) => {
                 debug!(%error, texts = keys.len(), "a request never had an answer of its form");
-                if FEWEST_TO_HALVE <= keys.len() {
+                // A model can take a sentence over two lines for one; a request for each keeps them apart.
+                if let [key] = keys {
+                    without_a_text(*key)?;
+                } else {
                     let (first, second) = keys.split_at(keys.len() / 2);
                     waiting.extend([second, first]);
                 }
@@ -133,29 +173,6 @@ where
         }
     }
     Ok(texts)
-}
-
-/// The texts for all of `keys`.
-pub async fn all_texts<K, P>(
-    model: &dyn Translator,
-    keys: &[K],
-    limits: Limits,
-    tidy: fn(&str) -> String,
-    prompt: P,
-) -> Result<BTreeMap<K, String>, TranslateError>
-where
-    K: Copy + Ord + Display + Send + Sync,
-    P: Fn(&[K]) -> String + Send + Sync,
-{
-    let texts = texts(model, keys, limits, tidy, prompt).await?;
-    let mut given_up = keys.iter().filter(|key| !texts.contains_key(key));
-    match (given_up.next(), given_up.next_back()) {
-        (None, _) => Ok(texts),
-        (Some(first), last) => Err(TranslateError::Form {
-            first: first.to_string(),
-            last: last.unwrap_or(first).to_string(),
-        }),
-    }
 }
 
 fn form<K>(keys: &[K], most_chars: Option<u32>) -> AnswerForm

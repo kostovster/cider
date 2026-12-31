@@ -6,8 +6,8 @@ use cider_common::config::SecretString;
 use cider_http::retry::RetryPolicy;
 use cider_http::test_util;
 use serde_json::{Value, json};
-use wiremock::matchers::{method, path, query_param};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::matchers::{method, path, path_regex, query_param};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
 use crate::{PlexClient, PlexConfig, PlexSections};
 
@@ -16,6 +16,7 @@ use super::HeldAlbum;
 const TOKEN: &str = "plex-token-xyz";
 const SITE: &str = "merge_test";
 const MUSIC_SECTION: &str = "7";
+const LISTING: &str = "/library/sections/7/all";
 const TITLE: &str = "Animals";
 // The album's folder as the files Plex lists hold it.
 const FOLDER: &str = "/Pink Floyd/Animals/";
@@ -270,6 +271,130 @@ async fn a_folder_with_commas_is_asked_for_by_its_longest_piece_between_them() {
 }
 
 #[tokio::test]
+async fn an_album_s_entries_are_read_page_by_page_until_every_one_is_there() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |request| {
+        let start = number_in(request, "X-Plex-Container-Start");
+        // It gives two at a time, however many it is asked for.
+        let page: Vec<Value> = entries(3).into_iter().skip(start).take(2).collect();
+        container(&json!({ "size": page.len(), "totalSize": 3, "Metadata": page }))
+    })
+    .await;
+    holding(&server, "1", &[&plex_file("01 Dogs.flac")]).await;
+    holding(&server, "3", &[&plex_file("02 Pigs.flac")]).await;
+    of_no_songs(&server).await;
+    merges(&server, 200).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    assert_eq!(
+        vec![paging("0", "100"), paging("2", "100")],
+        pages_asked_for(&server).await,
+    );
+    assert_eq!(
+        Some(&"PUT /library/metadata/1/merge?ids=3".to_owned()),
+        received(&server).await.last(),
+        "the first entry of the first page and the only one of the second",
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_lists_every_entry_at_once_is_asked_once() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |_request| {
+        container(&json!({ "size": 3, "Metadata": entries(3) }))
+    })
+    .await;
+    of_no_songs(&server).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    assert_eq!(
+        vec![paging("0", "100")],
+        pages_asked_for(&server).await,
+        "an answer that names no total holds all there is",
+    );
+}
+
+#[tokio::test]
+async fn a_page_without_an_entry_ends_the_reading_whatever_total_it_names() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |request| {
+        let is_first = number_in(request, "X-Plex-Container-Start") == 0;
+        let page = if is_first { entries(1) } else { vec![] };
+        container(&json!({ "size": page.len(), "totalSize": 5, "Metadata": page }))
+    })
+    .await;
+    of_no_songs(&server).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    assert_eq!(
+        vec![paging("0", "100"), paging("1", "100")],
+        pages_asked_for(&server).await,
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_answers_the_same_page_each_time_is_asked_twice_and_its_entries_count_once() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |_request| {
+        container(&json!({ "size": 2, "totalSize": 5_000, "Metadata": entries(2) }))
+    })
+    .await;
+    holding(&server, "1", &[&plex_file("01 Dogs.flac")]).await;
+    holding(&server, "2", &[&plex_file("02 Pigs.flac")]).await;
+    merges(&server, 200).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    let listing = format!("GET {LISTING}?file={FOLDER}&type=9");
+    assert_eq!(
+        vec![
+            "GET /library/sections".to_owned(),
+            listing.clone(),
+            listing,
+            "GET /library/metadata/1/children".to_owned(),
+            "GET /library/metadata/2/children".to_owned(),
+            "GET /library/metadata/1".to_owned(),
+            "GET /library/metadata/2".to_owned(),
+            "PUT /library/metadata/1/merge?ids=2".to_owned(),
+        ],
+        received(&server).await,
+    );
+}
+
+#[tokio::test]
+async fn a_server_that_brings_new_entries_for_ever_is_asked_ten_times() {
+    let server = plex_with_locations(&[PLEX_LOCATION]).await;
+    listing_by(&server, |request| {
+        let key = number_in(request, "X-Plex-Container-Start").to_string();
+        container(&json!({
+            "size": 1, "totalSize": 1_000_000, "Metadata": [{ "ratingKey": key }]
+        }))
+    })
+    .await;
+    of_no_songs(&server).await;
+
+    client(&server)
+        .merge_split_albums(&[animals()], TIMEOUT, SITE)
+        .await;
+
+    let ten: Vec<_> = (0..10)
+        .map(|start| paging(&start.to_string(), "100"))
+        .collect();
+    assert_eq!(ten, pages_asked_for(&server).await);
+}
+
+#[tokio::test]
 async fn a_plex_entry_whose_track_lists_no_file_is_never_merged() {
     let server = plex_with_locations(&[PLEX_LOCATION]).await;
     listed(&server, &["101", "102", "103", "104"]).await;
@@ -400,6 +525,63 @@ async fn listed_for(server: &MockServer, text: &str, keys: &[&str]) {
         })))
         .mount(server)
         .await;
+}
+
+// The entries with a file in any folder, as `answer` tells them.
+async fn listing_by(
+    server: &MockServer,
+    answer: impl Fn(&Request) -> ResponseTemplate + Send + Sync + 'static,
+) {
+    Mock::given(method("GET"))
+        .and(path(LISTING))
+        .respond_with(answer)
+        .mount(server)
+        .await;
+}
+
+fn number_in(request: &Request, header: &str) -> usize {
+    let sent = request.headers.get(header).expect("a paging header");
+    let sent = sent.to_str().expect("a text");
+    sent.parse().expect("a number")
+}
+
+fn container(container: &Value) -> ResponseTemplate {
+    ResponseTemplate::new(200).set_body_json(json!({ "MediaContainer": container }))
+}
+
+fn entries(count: u32) -> Vec<Value> {
+    (1..=count)
+        .map(|key| json!({ "ratingKey": key.to_string() }))
+        .collect()
+}
+
+// Of every entry no mock mounted before this one answers for.
+async fn of_no_songs(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path_regex("^/library/metadata/[0-9]+/children$"))
+        .respond_with(container(&json!({ "size": 0 })))
+        .mount(server)
+        .await;
+}
+
+// Where a page starts and how many entries it may hold, as the headers say it.
+fn paging(start: &str, size: &str) -> [Option<String>; 2] {
+    [Some(start.to_owned()), Some(size.to_owned())]
+}
+
+async fn pages_asked_for(server: &MockServer) -> Vec<[Option<String>; 2]> {
+    let requests = server.received_requests().await;
+    requests
+        .expect("request recording is on")
+        .iter()
+        .filter(|request| request.url.path() == LISTING)
+        .map(|request| {
+            ["X-Plex-Container-Start", "X-Plex-Container-Size"].map(|name| {
+                let sent = request.headers.get(name)?;
+                sent.to_str().ok().map(ToOwned::to_owned)
+            })
+        })
+        .collect()
 }
 
 async fn holding(server: &MockServer, key: &str, files: &[&str]) {

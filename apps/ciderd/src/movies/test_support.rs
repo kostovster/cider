@@ -158,7 +158,7 @@ pub(super) async fn seed_four_k_movie(storage: &Storage, root_path: &str) -> i64
         .id
 }
 
-// A file of `tier` the movie holds on disk, named as the import names it.
+// A file of `tier` the movie holds on disk, under a name no import gives a file.
 pub(super) async fn hold_file(
     storage: &Storage,
     lib: &Path,
@@ -176,6 +176,16 @@ pub(super) async fn hold_file_as(
     extension: &str,
 ) -> PathBuf {
     let name = format!("Test Movie (2024)/Test Movie (2024) {tier:?}.{extension}");
+    hold_file_named(storage, lib, movie_id, tier, &name).await
+}
+
+pub(super) async fn hold_file_named(
+    storage: &Storage,
+    lib: &Path,
+    movie_id: i64,
+    tier: QualityTier,
+    name: &str,
+) -> PathBuf {
     let held = lib.join(name);
     std::fs::create_dir_all(held.parent().expect("a folder")).expect("mkdir");
     std::fs::write(&held, b"the held copy").expect("write the held file");

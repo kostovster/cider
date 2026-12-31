@@ -29,7 +29,7 @@ const TRANSLATION_LIMITS: Limits = Limits {
 const NOTES: &str = " In square brackets before some lines stands who speaks to whom, and the form of address between them; the brackets are not translated.";
 const BRACKETS: (char, char) = ('[', ']');
 const SLASH: &str = "/";
-const DASHES: [char; 3] = ['-', '–', '—'];
+const OPENING_SIGNS: [char; 5] = ['-', '–', '—', ':', ' '];
 
 type Texts = BTreeMap<Key, String>;
 
@@ -170,7 +170,7 @@ impl From<Lack> for DoubtAbout {
 ///
 /// # Errors
 /// What the model failed with; [`TranslateError::Form`] when it never gave a
-/// first translation of some lines.
+/// first translation of a line.
 pub async fn say(
     model: &dyn Translator,
     script: &Script,
@@ -239,7 +239,7 @@ impl Request<'_> {
             texts,
             |line, text| self.lack(line, text).is_some(),
             |keys, _texts| self.prompt(keys),
-            |line, _old, new| self.lack(line, new).is_none(),
+            |line, _old, new| self.lack(line, &new).is_none().then_some(new),
         )
         .await
     }
@@ -256,7 +256,9 @@ impl Request<'_> {
                 let lines = self.listed(keys, |key, line| format!("{key}|{}", line.english));
                 prompts::translate(self.language, &notes, &lines)
             },
-            |line, _old, new| !self.breaks_form(line, new) && self.lack(line, new).is_none(),
+            |line, _old, new| {
+                (!self.breaks_form(line, &new) && self.lack(line, &new).is_none()).then_some(new)
+            },
         )
         .await
     }
@@ -272,26 +274,28 @@ impl Request<'_> {
                 });
                 prompts::shorten(self.language, &lines)
             },
-            |_line, old, new| {
-                let (old, new) = (old.chars().count(), new.chars().count());
-                old < 2 * new && new < old
+            |line, old, new| {
+                // Asked for a number of characters, the model at times writes behind a text how many it has.
+                let new = checks::without_count(&new, [&line.english, old]);
+                let (before, after) = (old.chars().count(), new.chars().count());
+                (before < 2 * after && after < before).then(|| new.to_owned())
             },
         )
         .await
     }
 
-    // The lines whose text has a fault are asked for once more, each new text is taken only when it is better.
+    // The lines whose text has a fault are asked for once more; `better` gives what is taken of a new text, if any.
     async fn mended<F, P, B>(
         &self,
         mut texts: Texts,
         has_the_fault: F,
         prompt: P,
-        is_better: B,
+        better: B,
     ) -> Result<Texts, ModelError>
     where
         F: Fn(&Line, &str) -> bool + Send,
         P: Fn(&[Key], &Texts) -> String + Send + Sync,
-        B: Fn(&Line, &str, &str) -> bool + Send,
+        B: Fn(&Line, &str, String) -> Option<String> + Send,
     {
         let faulty: Vec<Key> = self
             .with_texts(&texts)
@@ -303,7 +307,7 @@ impl Request<'_> {
             .await?;
         for (key, new) in again {
             if let (Some(line), Some(text)) = (self.lines.get(&key), texts.get_mut(&key))
-                && is_better(line, text, &new)
+                && let Some(new) = better(line, text, new)
             {
                 *text = new;
             }
@@ -392,14 +396,15 @@ impl Request<'_> {
     }
 }
 
-// What a request shows beside a line and the model at times copies: brackets, the slash and the dash of a second speaker.
+// What a request shows beside a line and the model at times copies: brackets, the slash and the dash of a second
+// speaker. Behind a bracket it at times puts a colon of its own.
 fn tidy(text: &str) -> String {
     let text = rows::without(text, BRACKETS);
     let words: Vec<&str> = text.split_whitespace().collect();
     words
         .split(|word| *word == SLASH)
         .map(|words| words.join(" "))
-        .map(|part| part.strip_prefix(DASHES).unwrap_or(&part).trim().to_owned())
+        .map(|part| part.trim_start_matches(OPENING_SIGNS).to_owned())
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ")

@@ -184,6 +184,10 @@ impl ScanPipeline for FakePipeline {
         }
     }
 
+    async fn list_for_operator(&self, unit: &ScanUnit, now: i64) -> Result<UnitVerdict, ScanError> {
+        self.process(unit, now).await
+    }
+
     async fn settle_review(&self, _id: i64) -> Result<bool, ScanError> {
         Ok(false)
     }

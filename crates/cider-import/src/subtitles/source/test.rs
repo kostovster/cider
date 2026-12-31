@@ -9,6 +9,7 @@ use tempfile::TempDir;
 use super::{English, NoEnglish, TextSource, english, heard};
 use crate::subtitles::media::MediaTools;
 use crate::subtitles::rows::{NoRows, Row};
+use crate::subtitles::sound::Sound;
 
 const PICTURE: &str = r#"{"index":0,"codec_name":"h264","codec_type":"video"}"#;
 const DEAF: &str = r#"{"index":2,"codec_name":"subrip","codec_type":"subtitle","tags":{"language":"eng","title":"SDH"}}"#;
@@ -53,6 +54,10 @@ async fn a_silent_source_gives_way_to_the_next() {
     film.answer("frames.json", CAPTIONED);
     film.answer("captions.out", &says("From the picture."));
     film.answer("mp3.out", "sound");
+    film.answer(
+        "pauses.out",
+        "lavfi.silence_start=4.5\nlavfi.silence_end=5.5\n",
+    );
 
     let found = film.english(true).await.expect("the text beside");
     assert_eq!(
@@ -69,7 +74,8 @@ async fn a_silent_source_gives_way_to_the_next() {
 
     film.answer("captions.out", SILENT);
     let found = film.english(true).await.expect("the sound");
-    assert_eq!(English::Sound("sound".into()), found);
+    let sound = Sound::new("sound".into(), &[Duration::from_secs(5)]);
+    assert_eq!(English::Sound(sound), found);
 }
 
 #[tokio::test]
@@ -157,7 +163,7 @@ fn what_was_heard_becomes_rows_by_its_ends() {
     .expect("something is said");
 
     assert_eq!(
-        serde_json::json!([[28_370, 30_000, ["The boat leaves."]]]),
+        serde_json::json!([[28_370, 30_000, ["The boat leaves."], ["The boat leaves."]]]),
         serde_json::to_value(rows).expect("rows write"),
         "a row starts only as long before its end as its text needs",
     );

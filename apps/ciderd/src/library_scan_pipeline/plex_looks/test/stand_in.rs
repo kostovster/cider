@@ -27,11 +27,17 @@ pub struct Entry {
     pub locked: BTreeSet<String>,
     /// The identity of the cover it shows.
     pub cover: Option<String>,
+    /// The identity of its artist's picture, shown while there is no cover.
+    pub artist_s: Option<String>,
     /// The identities of the covers it lists, one shown among them included.
     pub covers: Vec<String>,
 }
 
 impl Entry {
+    fn shown(&self) -> Option<&str> {
+        self.cover.as_deref().or(self.artist_s.as_deref())
+    }
+
     // Shows and locks `cover`, or answers `otherwise` when there is none.
     fn choose(&mut self, cover: Option<String>, otherwise: u16) -> ResponseTemplate {
         if cover.is_none() {
@@ -50,6 +56,10 @@ pub struct Picture {
     /// How many of its 256 points are turned round, from the top. An even number
     /// makes it alike to one with none by 1 less a 128th of that number.
     pub turned: usize,
+    /// The red, green and blue of its light points.
+    pub light: [u8; 3],
+    /// Those of its dark ones.
+    pub dark: [u8; 3],
 }
 
 impl Picture {
@@ -68,7 +78,7 @@ impl Picture {
         let pixels = (0..32 * 32).flat_map(|pixel| {
             let point = pixel / 64 * 16 + pixel % 32 / 2;
             let is_light = (point % 2 == 0) != (point < self.turned);
-            [if is_light { 200 } else { 40 }; 3]
+            if is_light { self.light } else { self.dark }
         });
         b"P6\n32 32\n255\n".iter().copied().chain(pixels).collect()
     }
@@ -308,7 +318,8 @@ impl Shown {
                 "Metadata",
                 &[json!({
                     "ratingKey": key,
-                    "thumb": entry.cover.as_deref().map(picture_key),
+                    "thumb": entry.shown().map(picture_key),
+                    "parentThumb": entry.artist_s.as_deref().map(picture_key),
                     "Genre": tags(&entry.genre),
                     "Style": tags(&entry.style),
                     "Field": entry

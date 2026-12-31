@@ -6,20 +6,20 @@ use std::time::Duration;
 
 use cider_core::SubtitleLanguage::Spanish;
 use cider_storage::SubtitleChoices;
+use cider_test_support::media_files;
 use serde_json::json;
 use tokio::net::unix::pipe;
 
-use super::stand_in::{
-    Asked, ENGLISH_SOUND, LISTENING_MODEL, Library, Models, PICTURE, completion, in_capitals, never,
-};
+use super::stand_in::{Asked, LISTENING_MODEL, Library, Models, completion, in_capitals, never};
 use super::{drained, next_rest, run};
 
 #[tokio::test]
 async fn no_sound_goes_out_once_the_switch_went_off_while_it_was_read() {
     let library = Library::new().await;
     let film = library.film("Harbor Lights", 10).await;
-    film.lists(&[PICTURE, ENGLISH_SOUND]);
+    film.sounds(1, &[]);
     let sound = film.answer_file("mp3.out");
+    std::fs::remove_file(&sound).expect("the sound comes later");
     make_fifo(&sound);
     library
         .store(SubtitleChoices {
@@ -37,7 +37,7 @@ async fn no_sound_goes_out_once_the_switch_went_off_while_it_was_read() {
     library.store(switched_off(&library)).await;
     live.settings_saved();
     sound
-        .write_all(b"the sound of the film")
+        .write_all(&media_files::numbered_sound(1))
         .expect("the sound goes to its reader");
     drop(sound);
     next_rest(&mut frames).await;
