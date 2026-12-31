@@ -69,3 +69,8 @@ run -i "$made/picture.mkv" -f lavfi \
   -flags:a +bitexact surround.mkv
 
 run -i "$made/picture.mkv" -i "$made/high.mka" -map 0:v -map 1:a -c copy nothing.mkv
+
+run -i "$made/picture.mkv" -f lavfi \
+  -i "sine=frequency=440:sample_rate=8000:duration=20,volume=0:enable='between(t,12,13)'" \
+  -map 0:v -map 1:a -c:v copy -c:a aac -b:a 8k -metadata:s:a:0 language=eng \
+  -flags:a +bitexact paused.mkv

@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use cider_core::{EnglishSource, SubtitleLanguage, SubtitlesInFile};
-use cider_import::subtitles::{self, English, MediaTools, NoEnglish};
+use cider_import::subtitles::{self, English, Judged, MediaTools, NoEnglish, Sound};
+use cider_models::Spoken;
 use rustfft::FftPlanner;
 use rustfft::num_complex::Complex;
 use symphonia::core::codecs::CodecParameters;
@@ -28,9 +29,14 @@ const FOLDER_VARIABLE: &str = "CIDER_MEDIA_TOOLS";
 const SOUND_RATE: u32 = 16_000;
 const TONE: f32 = 440.0;
 
-// Every format a video of a library is read from or written to, by the names
-// `ffmpeg` gives them.
-const FORMATS: [(&str, &[&str]); 4] = [
+// The size of a frame of the sound, what each begins with, and where it says how much of itself lies in those before.
+const FRAME_BYTES: usize = 216;
+const FRAME_BEGINS: [u8; 2] = [0xFF, 0xF3];
+const LIES_BEFORE: usize = 4;
+
+// Every format a video of a library is read from or written to, and every
+// filter it goes through, by the names `ffmpeg` gives them.
+const FORMATS: [(&str, &[&str]); 5] = [
     (
         "-demuxers",
         &[
@@ -42,7 +48,7 @@ const FORMATS: [(&str, &[&str]); 4] = [
             "lavfi",
         ],
     ),
-    ("-muxers", &["srt", "mp3"]),
+    ("-muxers", &["srt", "mp3", "null"]),
     (
         "-decoders",
         &[
@@ -70,7 +76,11 @@ const FORMATS: [(&str, &[&str]); 4] = [
             "alac",
         ],
     ),
-    ("-encoders", &["libmp3lame"]),
+    ("-encoders", &["libmp3lame", "pcm_s16le"]),
+    (
+        "-filters",
+        &["movie", "pan", "aformat", "silencedetect", "ametadata"],
+    ),
 ];
 
 #[tokio::test]
@@ -207,6 +217,45 @@ async fn a_sound_without_a_language_is_heard_whole() {
 
 #[tokio::test]
 #[ignore = "needs ffmpeg and ffprobe: cargo xtask test:media"]
+async fn a_sound_can_be_cut_in_its_pause_and_each_part_is_heard_by_itself() {
+    let sound = to_hear(&sample("paused.mkv")).await;
+    let pieces = sound.pieces();
+    let [whole] = &*pieces else {
+        panic!("twenty seconds are one piece: {}", pieces.len());
+    };
+    assert!(
+        whole.mp3().chunks(FRAME_BYTES).all(|frame| {
+            frame.len() == FRAME_BYTES
+                && frame.starts_with(&FRAME_BEGINS)
+                && frame[LIES_BEFORE] == 0
+        }),
+        "all frames have one size and none needs the one before it",
+    );
+
+    let stuck = Spoken {
+        from: Duration::ZERO,
+        until: Duration::from_secs(1),
+        text: "The ferry leaves.".to_owned(),
+    };
+    let Judged::Stuck(halves) = Judged::of(whole, vec![stuck; 4]) else {
+        panic!("a model that repeats itself is to hear twenty seconds in two");
+    };
+
+    // The pause lies between the twelfth second and the thirteenth, the middle at ten.
+    for (half, millis) in halves.iter().zip([12_500, 7_500]) {
+        let samples = decoded(half.mp3());
+
+        assert_length(Duration::from_millis(millis), &samples);
+        assert!(
+            0.9 < share_of_the_tone(&samples),
+            "the part holds the tone: {}",
+            share_of_the_tone(&samples),
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs ffmpeg and ffprobe: cargo xtask test:media"]
 async fn a_file_that_is_no_video_is_an_error() {
     let folder = TempDir::new().expect("a folder");
     let video = folder.path().join("Harbor Lights.mkv");
@@ -289,6 +338,12 @@ async fn rows_of(video: &Path) -> serde_json::Value {
 
 // The samples of the MP3 a listening model gets, checked to be one channel.
 async fn sound_of(video: &Path) -> Vec<f32> {
+    let sound = to_hear(video).await;
+    let pieces = sound.pieces();
+    decoded(pieces.first().expect("the sound is not empty").mp3())
+}
+
+async fn to_hear(video: &Path) -> Sound {
     let tools = tools().await;
     let unheard = subtitles::english(&tools, video, false).await;
     assert!(
@@ -296,7 +351,7 @@ async fn sound_of(video: &Path) -> Vec<f32> {
         "without a listening model there is no English: {unheard:?}",
     );
     match subtitles::english(&tools, video, true).await {
-        Ok(English::Sound(sound)) => decoded(sound),
+        Ok(English::Sound(sound)) => sound,
         other => panic!("expected the sound of {}: {other:?}", video.display()),
     }
 }

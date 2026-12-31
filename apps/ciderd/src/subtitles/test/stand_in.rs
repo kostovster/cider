@@ -290,7 +290,7 @@ impl Film {
     pub fn lists(&self, tracks: &[&str]) {
         self.answers(
             "ffprobe.json",
-            &format!(
+            format!(
                 r#"{{"streams":[{}],"format":{{"duration":"600.0"}}}}"#,
                 tracks.join(",")
             ),
@@ -321,7 +321,28 @@ impl Film {
         self.answers("srt.out", &srt);
     }
 
-    pub fn answers(&self, question: &str, answer: &str) {
+    // Its only English is a sound of so many frames, 36 ms each, with a pause of a second around each of `pauses`, in
+    // seconds.
+    pub fn sounds(&self, frames: usize, pauses: &[f64]) {
+        self.lists(&[PICTURE, ENGLISH_SOUND]);
+        self.answers("mp3.out", media_files::numbered_sound(frames));
+        let pauses: Vec<String> = pauses
+            .iter()
+            .map(|middle| {
+                format!(
+                    "lavfi.silence_start={}\nlavfi.silence_end={}\n",
+                    middle - 0.5,
+                    middle + 0.5,
+                )
+            })
+            .collect();
+        self.answers("pauses.out", pauses.concat());
+    }
+
+    pub fn answers<A>(&self, question: &str, answer: A)
+    where
+        A: AsRef<[u8]>,
+    {
         std::fs::write(self.answer_file(question), answer).expect("a program's answer");
     }
 
@@ -399,6 +420,20 @@ pub struct Asked {
     pub prompt: String,
     pub schema: Value,
     pub body: String,
+}
+
+impl Asked {
+    // The first and the last frame of the sound that was sent.
+    pub fn frames(&self) -> Option<(usize, usize)> {
+        const DIGITS: usize = 6;
+        let mut numbers = self
+            .body
+            .split('#')
+            .skip(1)
+            .filter_map(|frame| frame.get(..DIGITS)?.parse().ok());
+        let first = numbers.next()?;
+        Some((first, numbers.last().unwrap_or(first)))
+    }
 }
 
 pub type Answers = dyn Fn(&Asked) -> Option<ResponseTemplate> + Send + Sync;
@@ -532,9 +567,16 @@ pub fn completion(answer: &Value) -> ResponseTemplate {
 }
 
 pub fn heard() -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({
-        "segments": [{"start": 1.0, "end": 3.0, "text": " Who left the lamp on?"}],
-    }))
+    transcript(&[(1.0, 3.0, "Who left the lamp on?")])
+}
+
+// Lines with their start and end, in seconds from the start of the sound.
+pub fn transcript(lines: &[(f64, f64, &str)]) -> ResponseTemplate {
+    let segments: Vec<Value> = lines
+        .iter()
+        .map(|(start, end, text)| json!({"start": start, "end": end, "text": format!(" {text}")}))
+        .collect();
+    ResponseTemplate::new(200).set_body_json(json!({ "segments": segments }))
 }
 
 pub fn busy() -> ResponseTemplate {

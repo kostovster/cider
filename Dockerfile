@@ -86,9 +86,10 @@ RUN cd /src/zlib \
 RUN cd /src/lame \
     && CFLAGS="$LIBRARY_CFLAGS" ./configure --disable-shared --disable-frontend --prefix=/deps \
     && make -j"$(nproc)" install
-# Only what reads the tracks, the text, the captions and the sound of a video, and
-# no network protocol. Without --enable-gpl and --enable-nonfree the programs stay
-# LGPL-2.1-or-later.
+# Only what reads the tracks, the text, the captions and the sound of a video and
+# finds the pauses in that sound (silencedetect and ametadata; the null muxer takes
+# the PCM encoder), and no network protocol. Without --enable-gpl and
+# --enable-nonfree the programs stay LGPL-2.1-or-later.
 RUN cd /src/ffmpeg \
     && ./configure --toolchain=hardened \
         --disable-everything --disable-autodetect --disable-network \
@@ -101,9 +102,9 @@ RUN cd /src/ffmpeg \
         --enable-decoder=subrip,srt,ass,ssa,movtext,webvtt,ccaption,h264,hevc,eac3,ac3,aac,dca,truehd,mlp,flac,opus,vorbis,mp3,pcm_s16le,pcm_s24le,pcm_s16be,alac \
         --enable-parser=h264,hevc,aac,ac3,dca,mlp,flac,opus,vorbis,mpegaudio \
         --enable-bsf=extract_extradata \
-        --enable-encoder=subrip,srt,libmp3lame \
-        --enable-muxer=srt,mp3 \
-        --enable-filter=movie,pan,aresample,aformat,anull,null,format,abuffer,abuffersink,buffer,buffersink \
+        --enable-encoder=subrip,srt,libmp3lame,pcm_s16le \
+        --enable-muxer=srt,mp3,null \
+        --enable-filter=movie,pan,aresample,aformat,silencedetect,ametadata,anull,null,format,abuffer,abuffersink,buffer,buffersink \
     && make -j"$(nproc)" ffmpeg ffprobe \
     && strip ffmpeg ffprobe
 RUN install -D -t /out/bin /src/ffmpeg/ffmpeg /src/ffmpeg/ffprobe \
