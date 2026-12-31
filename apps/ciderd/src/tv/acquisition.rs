@@ -12,27 +12,17 @@ use cider_search::{ReleaseView, SearchTarget, TvSearch};
 use crate::acquire::query::{AcquisitionQuery, SearchCategories};
 use crate::acquire::strategy::Candidate;
 
-/// Which entry point is issuing a TV query — the axis on which the two entry
-/// points deliberately differ.
-///
-/// Encoding the difference as data keeps each entry point's outbound queries byte-identical.
+/// Which entry point is issuing a TV query: both ask with the same words, each
+/// in a request of its own shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::tv) enum TvQueryForm {
-    /// The RSS / search-missing auto-loop: plain `t=search` on the raw title.
+    /// The RSS / search-missing auto-loop: plain `t=search`.
     Loop,
-    /// The interactive ranked picker: structured `t=tvsearch` on the cleaned
-    /// title.
+    /// The interactive ranked picker: structured `t=tvsearch`.
     Picker,
 }
 
 impl TvQueryForm {
-    fn title(self, series_title: &str) -> String {
-        match self {
-            Self::Loop => series_title.to_owned(),
-            Self::Picker => cider_core::clean_title(series_title),
-        }
-    }
-
     fn tv(self, title: &str, season: u16, episode: Option<u16>) -> Option<TvSearch> {
         match self {
             Self::Loop => None,
@@ -45,15 +35,16 @@ impl TvQueryForm {
     }
 }
 
-/// The Sonarr-style episode query for one episode: `"<title> SxxEyy"` text, plus
-/// the structured episode context under [`TvQueryForm::Picker`].
+/// The Sonarr-style episode query for one episode: `"<title> SxxEyy"` text, the
+/// title as release names write it, plus the structured episode context under
+/// [`TvQueryForm::Picker`].
 pub(in crate::tv) fn episode_query(
     series_title: &str,
     season: u16,
     episode: u16,
     form: TvQueryForm,
 ) -> AcquisitionQuery {
-    let title = form.title(series_title);
+    let title = cider_core::clean_title(series_title);
     let tv = form.tv(&title, season, Some(episode));
     AcquisitionQuery {
         text: format!("{title} S{season:02}E{episode:02}"),
@@ -64,13 +55,14 @@ pub(in crate::tv) fn episode_query(
 
 /// The Sonarr-style season-pack query: `"<title> Sxx"` text (no episode suffix)
 /// so a whole-season torrent — which carries no `Eyy` in its title — matches,
-/// plus the structured season context under [`TvQueryForm::Picker`].
+/// the title as release names write it, plus the structured season context under
+/// [`TvQueryForm::Picker`].
 pub(in crate::tv) fn season_pack_query(
     series_title: &str,
     season: u16,
     form: TvQueryForm,
 ) -> AcquisitionQuery {
-    let title = form.title(series_title);
+    let title = cider_core::clean_title(series_title);
     let tv = form.tv(&title, season, None);
     AcquisitionQuery {
         text: format!("{title} S{season:02}"),
@@ -346,17 +338,25 @@ mod test {
     }
 
     #[test]
-    fn the_loop_form_keeps_scene_punctuation_while_the_picker_cleans_it() {
-        // The auto-loop searches on the raw `series.title`; the picker cleans via
-        // `cider_core::clean_title`. Both forms are load-bearing (trackers index scene
-        // names differently), so the entry point is the only thing that changes.
-        let loop_q = season_pack_query("X-Men '97", 2, TvQueryForm::Loop);
-        assert_eq!("X-Men '97 S02", loop_q.text, "loop keeps the apostrophe");
-        let picker_q = season_pack_query("X-Men '97", 2, TvQueryForm::Picker);
-        assert_eq!(
-            "X-Men 97 S02", picker_q.text,
-            "picker cleans the apostrophe"
-        );
+    fn both_forms_ask_without_the_signs_release_names_leave_out() {
+        // The last two titles hold no such sign, so they go out as they are stored.
+        for (stored, asked) in [
+            ("The Keeper's Lantern", "The Keepers Lantern"),
+            ("Lantern & Pier: Harbor", "Lantern and Pier Harbor"),
+            ("The Lantern Keepers", "The Lantern Keepers"),
+            ("Semi-Dark 24", "Semi-Dark 24"),
+        ] {
+            for form in [TvQueryForm::Loop, TvQueryForm::Picker] {
+                assert_eq!(
+                    (format!("{asked} S02"), format!("{asked} S02E07")),
+                    (
+                        season_pack_query(stored, 2, form).text,
+                        episode_query(stored, 2, 7, form).text,
+                    ),
+                    "the pack and the episode of {stored} as the {form:?} asks",
+                );
+            }
+        }
     }
 
     #[test]
