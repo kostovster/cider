@@ -41,9 +41,9 @@ const SAMPLE_LIMITS: Limits = Limits {
 pub enum TranslateError {
     #[error(transparent)]
     Model(#[from] ModelError),
-    /// The lines are named as the request names them.
-    #[error("the model's answer for the lines {first} to {last} never had the asked form")]
-    Form { first: String, last: String },
+    /// The line is named as the request names it.
+    #[error("the model's answer for the line {line} never had the asked form")]
+    Form { line: String },
     #[error("the model's answer about the story never had the asked form")]
     Story(#[source] OtherForm),
 }
@@ -69,7 +69,11 @@ pub async fn sample(
         &codes,
         SAMPLE_LIMITS,
         rows::folded,
-        |_codes: &[&str]| prompts::sample(&asked),
+        |codes: &[&str]| {
+            let named = |language: &SubtitleLanguage| codes.contains(&language.code());
+            let languages: Vec<_> = asked.iter().copied().filter(named).collect();
+            prompts::sample(&languages)
+        },
     )
     .await?;
     sentences.insert(SubtitleLanguage::English.code(), SAMPLE_ENGLISH.to_owned());

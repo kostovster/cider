@@ -170,7 +170,7 @@ impl From<Lack> for DoubtAbout {
 ///
 /// # Errors
 /// What the model failed with; [`TranslateError::Form`] when it never gave a
-/// first translation of some lines.
+/// first translation of a line.
 pub async fn say(
     model: &dyn Translator,
     script: &Script,

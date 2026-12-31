@@ -183,7 +183,31 @@ async fn an_answer_with_a_missing_line_is_asked_again_then_in_halves() {
 }
 
 #[tokio::test]
-async fn a_form_that_never_comes_names_the_lines() {
+async fn a_sentence_taken_for_one_over_two_lines_is_asked_for_down_to_a_line_alone() {
+    let script = counted(7);
+    // The whole sentence stands under the first number and every text behind it one number too early.
+    let model = Scripted::new(|question, _turn| {
+        let lines = scripted::keys(question);
+        let has_both = lines.starts_with(&["1".to_owned(), "2".to_owned()]);
+        let own = |at: usize| lines.get(at).map_or_else(String::new, |line| german(line));
+        Ok(scripted::texts(question, |line| {
+            let at = lines.iter().position(|asked| asked == line);
+            match at.expect("a line it was asked for") {
+                0 if has_both => format!("{} {}", own(0), own(1)),
+                at if has_both => own(at + 1),
+                at => own(at),
+            }
+        }))
+    });
+    let (draft, doubts) = scripted::translated(&model, &script, SubtitleLanguage::German).await;
+    assert_eq!(vec![7, 7, 3, 3, 1, 2, 4], model.sizes());
+    let each_its_own: Vec<String> = (1..=7).map(|line| german(&line.to_string())).collect();
+    assert_eq!(each_its_own, shown(&draft, &script));
+    assert_eq!([""; 0], doubts[..]);
+}
+
+#[tokio::test]
+async fn a_line_without_a_text_even_alone_is_named_and_ends_the_asking() {
     let script = counted(16);
     let model = Scripted::new(|question, _turn| {
         Ok(scripted::texts(question, |line| {
@@ -204,8 +228,13 @@ async fn a_form_that_never_comes_names_the_lines() {
     .await
     .expect_err("one line never comes");
     assert!(
-        matches!(&error, TranslateError::Form { first, last } if first == "5" && last == "8"),
+        matches!(&error, TranslateError::Form { line } if line == "5"),
         "{error:?}",
+    );
+    assert_eq!(
+        vec![16, 16, 8, 8, 4, 4, 4, 2, 2, 1, 1],
+        model.sizes(),
+        "the lines behind it are left alone",
     );
 }
 
@@ -550,6 +579,22 @@ async fn a_line_too_long_for_its_time_is_said_shorter() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_line_that_gets_no_shorter_text_keeps_none_of_the_others_from_theirs() {
+    let english = format!("{}.", "a".repeat(70));
+    let script = scripted::documentary(&[&english, &english, &english, "Good."]);
+    let model = Scripted::with_texts(|line, turn| match (line, turn) {
+        (_line, 0) => "b".repeat(71),
+        ("2", _turn) => String::new(),
+        _ => "c".repeat(60),
+    });
+    let (draft, doubts) = scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+    assert_eq!(vec![4, 3, 3, 1, 2, 2, 1, 1, 1], model.sizes());
+    let lengths: Vec<usize> = shown(&draft, &script).iter().map(String::len).collect();
+    assert_eq!(vec![60, 71, 60, 71], lengths);
+    assert_eq!(vec!["2 TooLong"], doubts);
 }
 
 #[tokio::test]
