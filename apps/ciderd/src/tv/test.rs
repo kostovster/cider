@@ -1053,6 +1053,107 @@ async fn all_skipped_identical_series_grab_flips_to_imported_and_is_removed() {
     storage.close().await;
 }
 
+// The series' files on the disk below its library folder, by name, each with its
+// bytes.
+fn library_files(library: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut files: Vec<(String, Vec<u8>)> = std::fs::read_dir(library.join("Series/Season 01"))
+        .expect("the season's folder lists")
+        .map(|entry| {
+            let entry = entry.expect("an entry");
+            (
+                entry.file_name().to_string_lossy().into_owned(),
+                std::fs::read(entry.path()).expect("the file reads"),
+            )
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[tokio::test]
+async fn a_series_grab_under_the_held_file_s_quality_and_name_ends_imported_and_leaves_its_client()
+{
+    let (storage, series_id, episodes, (library, _db)) = seeded_tv(1).await;
+    let collaborators = tv_collaborators(&storage);
+    seed_series_grab(&storage, series_id, &episodes, "hash-1", "rid-1").await;
+    tick_over_episodes(&collaborators, "hash-1", &[1]).await;
+    let held = library_files(library.path());
+
+    seed_series_grab(&storage, series_id, &episodes, "hash-2", "rid-2").await;
+    let copy = "Series.S01E01.1080p.WEB-DL.mkv";
+    let (client, dl) = completed_download("hash-2", "Series.S01E01.1080p.WEB-DL", &[copy]);
+    let copy = dl.path().join("Series.S01E01.1080p.WEB-DL").join(copy);
+    std::fs::write(copy, b"another group's bytes").expect("write the other copy");
+    import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("import tick");
+
+    let removal = DownloadHandle {
+        client_id: client.id(),
+        external_id: "hash-2".to_owned(),
+    };
+    assert_eq!(
+        (GrabStatus::Imported, vec![(removal, true)], held, 0),
+        (
+            grab_status(&storage, "hash-2").await,
+            client.removed(),
+            library_files(library.path()),
+            failed_count(&storage, episodes[0]).await,
+        ),
+        "the grab ends and its download leaves the client; the held file stays, with no \
+             failure told of its episode",
+    );
+    storage.close().await;
+}
+
+#[tokio::test]
+async fn a_pack_whose_first_episode_is_held_under_its_name_lands_the_others() {
+    let (storage, series_id, episodes, (library, _db)) = seeded_tv(2).await;
+    let collaborators = tv_collaborators(&storage);
+    seed_series_grab(&storage, series_id, &episodes[..1], "hash-1", "rid-1").await;
+    tick_over_episodes(&collaborators, "hash-1", &[1]).await;
+    let held = library_files(library.path());
+
+    seed_series_grab(&storage, series_id, &episodes, "hash-pack", "rid-pack").await;
+    let (client, dl) = completed_download("hash-pack", "Series.S01.1080p.WEB-DL", &[]);
+    for number in [1, 2] {
+        let copy = format!("Series.S01.1080p.WEB-DL/Series.S01E{number:02}.1080p.WEB-DL.mkv");
+        std::fs::write(dl.path().join(copy), b"the pack's bytes").expect("write the pack's file");
+    }
+    import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("import tick");
+
+    let removal = DownloadHandle {
+        client_id: client.id(),
+        external_id: "hash-pack".to_owned(),
+    };
+    let landed = (
+        "Series - S01E02 WEBDL-1080p.mkv".to_owned(),
+        b"the pack's bytes".to_vec(),
+    );
+    assert_eq!(
+        (
+            GrabStatus::Imported,
+            vec![(removal, true)],
+            [held, vec![landed]].concat(),
+            [0, 0],
+        ),
+        (
+            grab_status(&storage, "hash-pack").await,
+            client.removed(),
+            library_files(library.path()),
+            [
+                failed_count(&storage, episodes[0]).await,
+                failed_count(&storage, episodes[1]).await,
+            ],
+        ),
+        "the second episode lands beside the held first one, no failure is told of either \
+             and the pack leaves the client",
+    );
+    storage.close().await;
+}
+
 #[tokio::test]
 async fn a_skipped_plus_unmatched_series_pack_flips_to_imported() {
     // A series-typed pack whose per-file outcomes MIX SkippedIdentical

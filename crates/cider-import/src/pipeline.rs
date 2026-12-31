@@ -29,7 +29,9 @@ use crate::AdoptionLock;
 use crate::error::ImportError;
 use crate::fs::{self, FileOpError};
 use crate::held;
-use crate::landing::{self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths};
+use crate::landing::{
+    self, AtDestination, Collided, CollisionVerdict, DestinationRecord, Paths, RejectImport,
+};
 use crate::length::{self, Ruler};
 use crate::naming::destination_path;
 use crate::place::{self, Destination, TitleFolder};
@@ -200,8 +202,10 @@ pub enum ImportOutcome {
         /// The destination path that already held the same bytes.
         path: String,
     },
-    /// The destination held another file — other bytes, or a file recorded for
-    /// another movie; nothing was imported. The
+    /// The destination held another file, so nothing was imported: one no row
+    /// records, another movie's, or the movie's own, unless a grab brought a
+    /// copy that is no upgrade over the movie's files
+    /// ([`ImportError::NotAnUpgrade`], [`ImportError::CutoffSatisfied`]). The
     /// import emits a conflict event; the in-place adopt, whose source is its
     /// destination, emits none.
     Conflict {
@@ -403,11 +407,10 @@ impl<'a> ImportPipeline<'a> {
     }
 
     // The movie's files are read on the turn, so the gate and the replacement
-    // see what a settle that held it left. A destination that already exists
-    // short-circuits before the upgrade gate: byte-identical content is an
-    // idempotent retry skip, different content is a conflict (unless a picked
-    // copy replaces that very file), so a re-run of the exact same completed
-    // download is a no-op, not a "not-an-upgrade" rejection.
+    // see what a settle that held it left. The destination is asked before the
+    // gate's refusal counts: the copy's own bytes there are an idempotent retry
+    // skip, so a re-run of the exact same completed download is a no-op, not a
+    // "not-an-upgrade" rejection.
     async fn land(
         &self,
         arriving: &Arriving<'_>,
@@ -460,7 +463,9 @@ impl<'a> ImportPipeline<'a> {
                 program: self.lengths,
                 runtime: length::stored_runtime(arriving.movie),
             },
-            self.collision(at),
+            // A download no grab is behind has nothing to end, so its refusal
+            // would only be told again on every tick.
+            self.collision(at, arriving.grab_id.and(refusal)),
         )
         .await?;
         let landing = Landing {
@@ -532,10 +537,12 @@ impl<'a> ImportPipeline<'a> {
     async fn land_file(&self, landing: &Landing<'_>) -> Result<Landed, ImportError> {
         match landing::place(self.storage, MediaType::Movies, landing.at.paths).await {
             Ok(()) => self.record_landed(landing).await.map(Landed::Recorded),
-            Err(FileOpError::DestinationExists { .. }) => match self.collision(landing.at).await? {
-                Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
-                Collided::TakeOver => self.record_landed(landing).await.map(Landed::Recorded),
-            },
+            Err(FileOpError::DestinationExists { .. }) => {
+                match self.collision(landing.at, None).await? {
+                    Collided::Settled(outcome) => Ok(Landed::Settled(outcome)),
+                    Collided::TakeOver => self.record_landed(landing).await.map(Landed::Recorded),
+                }
+            }
             Err(err) => Err(ImportError::File(err)),
         }
     }
@@ -597,7 +604,12 @@ impl<'a> ImportPipeline<'a> {
     }
 
     // A destination is taken over only while no row of any title records it.
-    async fn collision(&self, at: AtPath<'_>) -> Result<Collided<ImportOutcome>, ImportError> {
+    // `refused` is the gate's refusal of a copy a grab brought.
+    async fn collision(
+        &self,
+        at: AtPath<'_>,
+        refused: Option<RejectImport>,
+    ) -> Result<Collided<ImportOutcome>, ImportError> {
         let path = at.paths.destination.display().to_string();
         let record = match self.storage.movie_files().by_path(&path).await? {
             Some(file) if file.movie_id == at.movie.id => DestinationRecord::Ours,
@@ -607,15 +619,19 @@ impl<'a> ImportPipeline<'a> {
             }
             None => DestinationRecord::Unrecorded,
         };
-        Ok(
-            match record.judge(at.paths.source, at.paths.destination).await? {
-                CollisionVerdict::AlreadyLanded => {
-                    Collided::Settled(ImportOutcome::SkippedIdentical { path })
-                }
-                CollisionVerdict::AdoptInPlace => Collided::TakeOver,
-                CollisionVerdict::Conflict => Collided::Settled(self.record_conflict(at).await?),
-            },
-        )
+        let verdict = record.judge(at.paths.source, at.paths.destination).await?;
+        match (verdict, record, refused) {
+            (CollisionVerdict::AlreadyLanded, _, _) => {
+                Ok(Collided::Settled(ImportOutcome::SkippedIdentical { path }))
+            }
+            (CollisionVerdict::AdoptInPlace, _, _) => Ok(Collided::TakeOver),
+            (CollisionVerdict::Conflict, DestinationRecord::Ours, Some(refusal)) => {
+                Err(refusal.into_error(at.paths.source))
+            }
+            (CollisionVerdict::Conflict, _, _) => {
+                self.record_conflict(at).await.map(Collided::Settled)
+            }
+        }
     }
 
     // The event goes out only with the row, so a download polled again records and publishes its conflict once.

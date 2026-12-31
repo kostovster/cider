@@ -34,8 +34,8 @@ use crate::acquire::shared::test::seed_client;
 use crate::acquire::test_support::dialling_cache;
 use crate::acquire::{ClientList, ClientRouter as _, StoredClients};
 use crate::movies::test_support::{
-    FOUR_K_ORDER, UHD_COPY, hold_file, movie_target, quiet_collaborators, seed_four_k_movie,
-    seed_movie_wanting,
+    FOUR_K_ORDER, UHD_COPY, hold_file, hold_file_named, movie_target, quiet_collaborators,
+    seed_four_k_movie, seed_movie_wanting,
 };
 use crate::movies::{MovieCollaborators, SearchPortAdapter};
 use crate::shared_parts::SharedParts;
@@ -262,9 +262,9 @@ async fn a_movie_whose_flip_fails_stays_on_its_client() {
 }
 
 #[tokio::test]
-async fn a_movie_grab_over_a_file_other_than_the_librarys_stays_grabbed_and_on_its_client() {
-    // A second typed grab completes after the library's file of the movie
-    // was replaced by other bytes: the pass conflicts, so the loop never
+async fn a_movie_grab_whose_name_an_unrecorded_file_holds_stays_grabbed_and_on_its_client() {
+    // A second typed grab completes while a file cider has no record of, of
+    // other bytes, holds the name: the pass conflicts, so the loop never
     // finalizes it.
     let (_first, storage, (_lib, _db, dl)) = import_movie().await;
     let movie_id = storage
@@ -283,7 +283,10 @@ async fn a_movie_grab_over_a_file_other_than_the_librarys_stays_grabbed_and_on_i
         .expect("the imported file")
         .path;
     std::fs::remove_file(&held).expect("unlink the library's hard link");
-    std::fs::write(&held, b"other bytes").expect("the library holds other bytes");
+    std::fs::write(&held, b"other bytes").expect("another file takes the name");
+    for link in file_grab_links(&storage, FileTable::Movie).await {
+        forget_file_row(&storage, FileTable::Movie, link.file_id).await;
+    }
     record_movie_grab(&storage, Some(movie_id), "hash-again").await;
     let client = FakeDownloadClient::new();
     client.add_completed(
@@ -297,13 +300,14 @@ async fn a_movie_grab_over_a_file_other_than_the_librarys_stays_grabbed_and_on_i
         .expect("second import tick");
 
     assert_eq!(
-        (Vec::new(), GrabStatus::Grabbed),
+        (Vec::new(), GrabStatus::Grabbed, b"other bytes".to_vec()),
         (
             client.removed(),
-            removal_grab_status(&storage, "hash-again").await
+            removal_grab_status(&storage, "hash-again").await,
+            std::fs::read(&held).expect("the other file reads"),
         ),
-        "a pass that conflicts with the library's file is not finalized: the download \
-             stays on its client and its grab stays open",
+        "a pass that conflicts is not finalized: the download stays on its client, its \
+             grab stays open and the file at the name is never overwritten",
     );
     storage.close().await;
 }
@@ -1135,34 +1139,128 @@ fn removed_handles(client: &FakeDownloadClient) -> Vec<(String, bool)> {
 
 #[tokio::test]
 async fn a_claimed_movie_download_no_better_than_its_file_ends_imported_and_leaves_its_client() {
+    for (tier, name) in [
+        (
+            QualityTier::BluRay1080p,
+            "Test Movie (2024)/Test Movie (2024) Bluray-1080p.mkv",
+        ),
+        // The download's own quality, so the name its file would take.
+        (QualityTier::WebDl1080p, LANDED_TEST_MOVIE),
+    ] {
+        let lib = TempDir::new().expect("library dir");
+        let TestStorage { storage, dir: _db } = storage().await;
+        let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
+        let held = hold_file_named(&storage, lib.path(), movie_id, tier, name).await;
+        let before = std::fs::read(&held).expect("the held file reads");
+        record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
+        let (client, _dl) = stage_completed_download("hash-hd");
+
+        super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
+            .await
+            .expect("the import tick");
+
+        assert_eq!(
+            (
+                GrabStatus::Imported,
+                vec![("hash-hd".to_owned(), true)],
+                vec![tier],
+                before,
+                Vec::new(),
+            ),
+            (
+                removal_grab_status(&storage, "hash-hd").await,
+                removed_handles(&client),
+                held_tiers(&storage, movie_id).await,
+                std::fs::read(&held).expect("the held file still reads"),
+                history_events(&storage, movie_id).await,
+            ),
+            "a WEB-DL 1080p download over a held file of {tier:?} ends its grab as imported \
+                 and leaves its client, the held file, its row and the history as they were",
+        );
+        storage.close().await;
+    }
+}
+
+#[tokio::test]
+async fn of_several_copies_of_one_quality_the_newest_pick_stays_and_every_download_leaves() {
     let lib = TempDir::new().expect("library dir");
     let TestStorage { storage, dir: _db } = storage().await;
     let movie_id = seed_four_k_movie(&storage, &lib.path().to_string_lossy()).await;
-    let held = hold_file(&storage, lib.path(), movie_id, QualityTier::BluRay1080p).await;
-    record_movie_grab(&storage, Some(movie_id), "hash-hd").await;
-    let (client, _dl) = stage_completed_download("hash-hd");
+    let by_hand = GrabbedBy::Operator { episode_id: None };
+    let grabs = [
+        (100, "hash-cider", GrabbedBy::Cider),
+        (101, "hash-pick-1", by_hand),
+        (102, "hash-pick-2", by_hand),
+        (103, "hash-newest", by_hand),
+    ];
+    for (grabbed_at, handle, by) in grabs {
+        storage
+            .grab_history()
+            .insert(&NewGrab {
+                external_id: Some(handle.to_owned()),
+                media_target: Some(movie_target(movie_id)),
+                by,
+                ..test_util::new_grab(&format!("rid-{handle}"), "Test Movie 2024", grabbed_at)
+            })
+            .await
+            .expect("grab");
+    }
+    let downloads = TempDir::new().expect("download dir");
+    let client = FakeDownloadClient::new();
+    let completes = |handle: &str| {
+        let folder = downloads.path().join(handle);
+        std::fs::create_dir_all(&folder).expect("mkdir the download");
+        std::fs::write(folder.join("Test.Movie.2024.1080p.WEB-DL.mkv"), handle)
+            .expect("write the copy");
+        client.add_completed(handle, "Test Movie", folder);
+    };
+    let collaborators = quiet_collaborators(&storage);
 
-    super::import_completed_with_client(&quiet_collaborators(&storage), 1, &client)
+    completes("hash-newest");
+    super::import_completed_with_client(&collaborators, 1, &client)
         .await
-        .expect("the import tick");
+        .expect("the tick that lands the newest pick");
+    for older in ["hash-cider", "hash-pick-1", "hash-pick-2"] {
+        completes(older);
+    }
+    super::import_completed_with_client(&collaborators, 1, &client)
+        .await
+        .expect("the tick after the others finished");
 
+    let mut statuses = Vec::new();
+    for (_grabbed_at, handle, _by) in grabs {
+        statuses.push(removal_grab_status(&storage, handle).await);
+    }
     assert_eq!(
         (
-            GrabStatus::Imported,
-            vec![("hash-hd".to_owned(), true)],
-            vec![QualityTier::BluRay1080p],
-            true,
+            vec![GrabStatus::Imported; 4],
+            ["hash-newest", "hash-cider", "hash-pick-1", "hash-pick-2"]
+                .map(|handle| (handle.to_owned(), true))
+                .to_vec(),
+            b"hash-newest".to_vec(),
+            vec![MovieHistoryKind::Imported],
         ),
         (
-            removal_grab_status(&storage, "hash-hd").await,
+            statuses,
             removed_handles(&client),
-            held_tiers(&storage, movie_id).await,
-            held.exists(),
+            std::fs::read(lib.path().join(LANDED_TEST_MOVIE)).expect("the landed file reads"),
+            history_events(&storage, movie_id).await,
         ),
-        "a WEB-DL 1080p download over a held Blu-ray 1080p ends its grab as imported and \
-             leaves its client, the held file and row as they were",
+        "the newest pick is the movie's file, every grab ends as imported and every download \
+             leaves the client, with nothing told of the older copies",
     );
     storage.close().await;
+}
+
+async fn history_events(storage: &Storage, movie_id: i64) -> Vec<MovieHistoryKind> {
+    storage
+        .movie_history()
+        .by_movie(movie_id)
+        .await
+        .expect("history")
+        .into_iter()
+        .map(|row| row.event)
+        .collect()
 }
 
 #[tokio::test]
