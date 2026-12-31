@@ -42,33 +42,14 @@ const ALBUM_QUALIFIER_TOKENS: &[&str] = &[
     "xld",
     "scans",
     "artwork",
-    "web",
-    "webrip",
-    "webflac",
     "dl",
-    "cd",
-    "cdda",
-    "cdr",
-    "vinyl",
-    "vinylrip",
     "lp",
     "ep",
-    "tape",
-    "cassette",
-    "sacd",
-    "hdcd",
     "shm",
     "xrcd",
     "uhqcd",
     "mfsl",
-    "dvd",
-    "dvda",
-    "bluray",
     "bd",
-    "sat",
-    "dab",
-    "fm",
-    "dvb",
     "hdtracks",
     "itunes",
     "amazon",
@@ -124,6 +105,23 @@ const ALBUM_QUALIFIER_TOKENS: &[&str] = &[
     "nfofix",
     "real",
 ];
+
+// Where a copy was taken from. `lp` and `ep` also say what a release is, so they stay among the plain qualifiers.
+const ALBUM_SOURCE_TOKENS: &[&str] = &[
+    "web", "webrip", "webflac", "cd", "cdda", "cdr", "vinyl", "vinylrip", "tape", "cassette",
+    "sacd", "hdcd", "dvd", "dvda", "bluray", "sat", "dab", "fm", "dvb",
+];
+
+const READ_NFO: [&str; 2] = ["read", "nfo"];
+
+// Two digits number a part or a volume (`PT2`, `VOL12`).
+const CATALOGUE_MIN_DIGITS: usize = 3;
+
+const CATALOGUE_MIN_LETTERS: usize = 2;
+
+const CATALOGUE_MAX_SUFFIX: usize = 1;
+
+const INTERNAL_MARK: &str = "int";
 
 // `covers` is left out because a bracket says it far more often about the artwork scans.
 const OTHER_RELEASE_TOKENS: &[&str] = &[
@@ -197,11 +195,11 @@ pub struct TitledAlbum<'album> {
 
 /// Whether `release_name` names `album`, not another that shares its words.
 ///
-/// With all brackets dropped or all read as words, it is the artist, then the
-/// title, only years before each, then only years, copy words (`flac`) and,
-/// behind one of these, a scene group. A word for a recording not the album's
-/// (`live`) refuses in the group or a bracket past the title, save an edition's
-/// (`Deluxe`) and any after it. Over 4 KiB, written or folded, it names none.
+/// With brackets dropped or read as words, it is artist then title, only years
+/// before each, then only years, copy words (`flac`), one catalogue number
+/// before a source or year, and a scene group behind these. A word for another
+/// recording (`live`) refuses in the group or a bracket past the title, save an
+/// edition's and any after it. Over 4 KiB, written or folded, it names none.
 #[must_use]
 pub fn release_names_the_album(album: TitledAlbum<'_>, release_name: &str) -> bool {
     // One character can fold to 18 (U+FDFA), so the folded length is bounded too, or a short name would cost the work of a long one.
@@ -212,11 +210,12 @@ pub fn release_names_the_album(album: TitledAlbum<'_>, release_name: &str) -> bo
     }
     let runs = AlbumRuns::of(album);
     let group = scene_group(release_name);
+    let catalogue_numbers = bare_catalogue_numbers(release_name);
     !runs.names_another_release(release_name, &group)
         && bracket_forms(release_name).iter().any(|name| {
             runs.residuals(name)
                 .into_iter()
-                .any(|residual| is_qualifier_run(residual, &group))
+                .any(|residual| is_qualifier_run(residual, &group, &catalogue_numbers))
         })
 }
 
@@ -344,17 +343,28 @@ fn is_album_year(token: &str) -> bool {
             .is_ok_and(|year: u16| ALBUM_YEARS.contains(&year))
 }
 
-fn is_qualifier_run(residual: &[String], group: &[String]) -> bool {
+fn is_qualifier_run(residual: &[String], group: &[String], catalogue_numbers: &[String]) -> bool {
     let qualifiers = (!group.is_empty())
         .then(|| residual.strip_suffix(group))
         .flatten()
         // A lone word after the title cannot be told from an album word.
         .filter(|before_group| !before_group.is_empty())
         .unwrap_or(residual);
+    // One at most, and only straight before a source or a year: alone it reads like a word of another album's title.
+    let catalogue_number =
+        residual
+            .iter()
+            .zip(residual.iter().skip(1))
+            .position(|(number, after)| {
+                catalogue_numbers.contains(number)
+                    && (ALBUM_SOURCE_TOKENS.contains(&after.as_str()) || is_album_year(after))
+            });
     qualifiers.iter().enumerate().all(|(at, token)| {
         let before = at.checked_sub(1).and_then(|before| qualifiers.get(before));
         let after = qualifiers.get(at + 1);
         is_album_qualifier(token)
+            || catalogue_number == Some(at)
+            || is_half_of_read_nfo(before, token, after)
             || before.is_some_and(|before| is_rate_decimal(before, token))
             || (ALBUM_RATE_NUMBERS.contains(&token.as_str())
                 && before.is_some()
@@ -363,6 +373,36 @@ fn is_qualifier_run(residual: &[String], group: &[String]) -> bool {
                         is_rate_or_format(after) || is_rate_decimal(token, after)
                     })))
     })
+}
+
+fn is_half_of_read_nfo(before: Option<&String>, token: &str, after: Option<&String>) -> bool {
+    let [read, nfo] = READ_NFO;
+    (token == read && after.is_some_and(|after| after == nfo))
+        || (token == nfo && before.is_some_and(|before| before == read))
+}
+
+fn bare_catalogue_numbers(release_name: &str) -> Vec<String> {
+    release_name
+        .split_once(SCENE_GROUP_SEPARATOR)
+        .and_then(|(_, rest)| rest.rsplit_once(SCENE_GROUP_SEPARATOR))
+        .into_iter()
+        .flat_map(|(between_dashes, _)| between_dashes.split(SCENE_GROUP_SEPARATOR))
+        .filter_map(|piece| match album_tokens(piece).as_slice() {
+            [token] if is_catalogue_number(token) => Some(token.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// Letters, digits and at most one letter more, as in `ABC123D`. Digits that read as a year date a recording (`LIVE1999`).
+fn is_catalogue_number(token: &str) -> bool {
+    let numbered = token.trim_start_matches(|ch: char| ch.is_ascii_alphabetic());
+    let suffix = numbered.trim_start_matches(|ch: char| ch.is_ascii_digit());
+    let digits = numbered.strip_suffix(suffix).unwrap_or(numbered);
+    CATALOGUE_MIN_LETTERS <= token.len().strict_sub(numbered.len())
+        && CATALOGUE_MIN_DIGITS <= digits.len()
+        && suffix.len() <= CATALOGUE_MAX_SUFFIX
+        && !is_album_year(digits)
 }
 
 fn is_rate_or_format(token: &str) -> bool {
@@ -383,6 +423,7 @@ fn is_album_qualifier(token: &str) -> bool {
     ALBUM_FORMAT_TOKENS.contains(&token)
         || ALBUM_RATE_TOKENS.contains(&token)
         || ALBUM_QUALIFIER_TOKENS.contains(&token)
+        || ALBUM_SOURCE_TOKENS.contains(&token)
         || is_album_year(token)
         || has_unit(token, ALBUM_RATE_UNITS)
         || has_unit(token, ALBUM_COUNT_UNITS)
@@ -399,18 +440,25 @@ fn has_numbered_prefix(token: &str) -> bool {
     prefix.len() < token.len() && ALBUM_QUALIFIER_PREFIXES.contains(&prefix)
 }
 
-// A tail with a space in it is part of the name (`Animals Deluxe - Live At Knebworth`), not a group, and so is a lone rate number after another (`Animals (1977) 24-96`): one bit depth and sample rate pair.
+// A tail with a space in it is part of the name (`Animals Deluxe - Live At Knebworth`), not a group, unless the space sets off an internal release's mark (`-GRP INT`); and so is a lone rate number after another (`Animals (1977) 24-96`): one bit depth and sample rate pair.
 fn scene_group(release_name: &str) -> Vec<String> {
     release_name
         .trim_end()
         .rsplit_once(SCENE_GROUP_SEPARATOR)
         .filter(|(head, tail)| {
-            !tail.is_empty()
-                && !tail.contains(char::is_whitespace)
-                && !completes_a_rate_pair(head, tail)
+            let group = without_internal_mark(tail);
+            !group.is_empty()
+                && !group.contains(char::is_whitespace)
+                && !completes_a_rate_pair(head, group)
         })
         .map(|(_, tail)| album_tokens(tail))
         .unwrap_or_default()
+}
+
+fn without_internal_mark(tail: &str) -> &str {
+    tail.rsplit_once(char::is_whitespace)
+        .filter(|(_, mark)| mark.eq_ignore_ascii_case(INTERNAL_MARK))
+        .map_or(tail, |(group, _)| group)
 }
 
 fn completes_a_rate_pair(head: &str, tail: &str) -> bool {
