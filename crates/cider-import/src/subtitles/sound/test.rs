@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use cider_models::Spoken;
 use cider_test_support::media_files;
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -10,6 +11,7 @@ use super::Sound;
 const LONGEST: usize = 3_055;
 const EARLIEST_CUT: usize = 1_375;
 const TEN_SECONDS: usize = 278;
+const FIFTEEN_SECONDS: usize = 416;
 
 #[test]
 fn a_sound_is_cut_in_the_last_pause_of_the_second_half_of_a_piece() {
@@ -56,6 +58,39 @@ fn a_cut_that_would_leave_less_than_ten_seconds_moves_back() {
 }
 
 #[test]
+fn a_piece_is_cut_in_two_at_the_pause_nearest_its_middle() {
+    for (frames, pauses, cut) in [
+        (FIFTEEN_SECONDS, &[208][..], None),
+        (FIFTEEN_SECONDS + 1, &[], Some(208)),
+        (1_000, &[249, 751], Some(500)),
+        (1_000, &[250], Some(250)),
+        (1_000, &[750], Some(750)),
+        (1_000, &[300, 610, 740], Some(610)),
+    ] {
+        let sound = sound(frames, pauses);
+        let halves = sound.pieces()[0].halves();
+
+        assert_eq!(
+            cut.map(|cut| [0..cut, cut..frames]),
+            halves.map(|halves| halves.map(|half| half.frames)),
+            "{frames} frames with pauses at {pauses:?}",
+        );
+    }
+}
+
+#[test]
+fn a_later_piece_is_cut_in_two_within_itself() {
+    let sound = sound(4_000, &[100, LONGEST, 3_400]);
+
+    let halves = sound.pieces()[1].halves().expect("34 seconds can be cut");
+
+    assert_eq!(
+        [LONGEST..3_400, 3_400..4_000],
+        halves.map(|half| half.frames),
+    );
+}
+
+#[test]
 fn a_piece_is_the_frames_of_its_stretch() {
     let mp3 = media_files::numbered_sound(4_000);
     let sound = Sound::new(mp3.clone().into(), &[Duration::from_secs(72)]);
@@ -67,6 +102,31 @@ fn a_piece_is_the_frames_of_its_stretch() {
 
     assert_eq!(&mp3[..216 * 2_000], first.mp3(), "72 seconds");
     assert_eq!(&mp3[216 * 2_000..], second.mp3());
+}
+
+#[test]
+fn an_answer_is_moved_to_the_times_of_the_film_and_ends_with_its_piece() {
+    let sound = sound(4_000, &[2_000]);
+    let line = |from, until| Spoken {
+        from: Duration::from_secs(from),
+        until: Duration::from_secs(until),
+        text: "The boat leaves.".to_owned(),
+    };
+
+    let moved =
+        sound.pieces()[1].at_film_times(vec![line(1, 3), line(60, 90), line(u64::MAX, u64::MAX)]);
+
+    assert_eq!(
+        vec![
+            line(73, 75),
+            line(132, 144),
+            Spoken {
+                from: Duration::MAX,
+                ..line(0, 144)
+            },
+        ],
+        moved,
+    );
 }
 
 proptest! {
@@ -87,6 +147,27 @@ proptest! {
             covered = piece.frames.end;
         }
         prop_assert_eq!(frames, covered);
+    }
+
+    #[test]
+    fn the_halves_of_any_piece_cover_it_once(
+        frames in 1..6_000_usize,
+        pauses in vec(0..6_000_usize, 0..20),
+    ) {
+        let sound = sound(frames, &pauses);
+
+        for piece in sound.pieces() {
+            let halves = piece.halves();
+
+            prop_assert_eq!(FIFTEEN_SECONDS < piece.frames.len(), halves.is_some());
+            if let Some([first, second]) = halves {
+                prop_assert_eq!(piece.frames.start, first.frames.start);
+                prop_assert_eq!(first.frames.end, second.frames.start);
+                prop_assert_eq!(piece.frames.end, second.frames.end);
+                let least = piece.frames.len() / 4;
+                prop_assert!(least <= first.frames.len() && least <= second.frames.len());
+            }
+        }
     }
 }
 

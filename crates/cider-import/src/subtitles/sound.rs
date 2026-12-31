@@ -5,6 +5,7 @@ use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
 use bytes::Bytes;
+use cider_models::Spoken;
 
 // At 48 kbit/s and 16 kHz every frame has this size and this length.
 const FRAME_BYTES: usize = 216;
@@ -19,6 +20,9 @@ const LONGEST: usize = LONGEST_MILLIS / FRAME_MILLIS;
 const EARLIEST_CUT: usize = LONGEST_MILLIS * 45 / PERCENT / FRAME_MILLIS;
 // A hosted service refuses a sound of next to nothing.
 const LEAST_LAST: usize = (10 * MILLIS_A_SECOND).div_ceil(FRAME_MILLIS);
+const TOO_SHORT_TO_CUT: usize = 15 * MILLIS_A_SECOND / FRAME_MILLIS;
+// A piece cut in two keeps this part of itself on either side of the cut.
+const EDGE_PART: usize = 4;
 
 /// The sound of a video, an MP3 that can be cut between any two frames, with
 /// its pauses.
@@ -101,6 +105,41 @@ impl Piece<'_> {
         let Range { start, end } = self.frames;
         self.sound.mp3.slice(start * FRAME_BYTES..end * FRAME_BYTES)
     }
+
+    // Cut at the pause nearest its middle; `None` for a piece too short to cut.
+    pub(super) fn halves(&self) -> Option<[Self; 2]> {
+        let Range { start, end } = self.frames;
+        let length = end - start;
+        (TOO_SHORT_TO_CUT < length).then(|| {
+            let (middle, edge) = (start + length / 2, length / EDGE_PART);
+            let cut = self
+                .sound
+                .pauses_within(start + edge..=end - edge)
+                .min_by_key(|pause| pause.abs_diff(middle))
+                .unwrap_or(middle);
+            [start..cut, cut..end].map(|frames| Self { frames, ..*self })
+        })
+    }
+
+    // `answer`, whose times count from the start of the piece, at the times of the film; no line ends after the piece.
+    pub(super) fn at_film_times(&self, answer: Vec<Spoken>) -> Vec<Spoken> {
+        let (start, end) = (time_of(self.frames.start), time_of(self.frames.end));
+        answer
+            .into_iter()
+            // A server can name any time, so the sum may pass the last there is.
+            .map(|line| Spoken {
+                from: start.saturating_add(line.from),
+                until: start.saturating_add(line.until).min(end),
+                ..line
+            })
+            .collect()
+    }
+}
+
+// allow-reason: a count of frames only widens here, and `u64` has no `From<usize>`.
+#[allow(clippy::as_conversions)]
+const fn time_of(frames: usize) -> Duration {
+    Duration::from_millis((frames * FRAME_MILLIS) as u64)
 }
 
 #[cfg(test)]
