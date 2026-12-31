@@ -131,14 +131,8 @@ impl PlexClient {
     /// Maps exactly as [`PlexClient::accounts`].
     pub async fn history_page(&self, start: u64, size: u64) -> Result<PlexHistoryPage, PlexError> {
         let url = self.endpoint_url(&SEGMENTS_HISTORY);
-        let paging = [
-            (HEADER_CONTAINER_START, start.to_string()),
-            (HEADER_CONTAINER_SIZE, size.to_string()),
-        ];
-        let container: MediaContainer<HistoryRow> = self.fetch_container(&url, &paging).await?;
-        let total_size = container.total_size.unwrap_or(container.size);
-        let entries = container
-            .metadata
+        let Page { rows, total } = self.fetch_page::<HistoryRow>(&url, start, size).await?;
+        let entries = rows
             .into_iter()
             .map(|row| PlexHistoryEntry {
                 rating_key: row.rating_key,
@@ -149,7 +143,7 @@ impl PlexClient {
             .collect();
         Ok(PlexHistoryPage {
             entries,
-            total_size,
+            total_size: total,
         })
     }
 
@@ -171,6 +165,25 @@ impl PlexClient {
             Err(err) => return Err(err),
         };
         Ok(container.metadata.into_iter().next().map(to_item_meta))
+    }
+
+    /// `size` of the `Metadata` rows `url` lists, from the row `start` on. A
+    /// server that knows no paging answers all of them at once.
+    pub(crate) async fn fetch_page<T: serde::de::DeserializeOwned>(
+        &self,
+        url: &url::Url,
+        start: u64,
+        size: u64,
+    ) -> Result<Page<T>, PlexError> {
+        let paging = [
+            (HEADER_CONTAINER_START, start.to_string()),
+            (HEADER_CONTAINER_SIZE, size.to_string()),
+        ];
+        let container = self.fetch_container(url, &paging).await?;
+        Ok(Page {
+            total: container.total_size.unwrap_or(container.size),
+            rows: container.metadata,
+        })
     }
 
     /// GET `url` (with optional extra `headers`) expecting a JSON
@@ -252,6 +265,13 @@ pub struct MediaContainer<T> {
     pub metadata: Vec<T>,
     #[serde(default = "Vec::new", rename = "Directory")]
     pub directories: Vec<T>,
+}
+
+/// A part of the rows a read lists.
+pub struct Page<T> {
+    pub rows: Vec<T>,
+    /// How many rows the server names in all.
+    pub total: u64,
 }
 
 #[derive(Debug, Deserialize)]

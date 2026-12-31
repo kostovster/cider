@@ -7,6 +7,7 @@ use cider_common::redact;
 use cider_core::MediaType;
 use cider_http::error;
 use serde::Deserialize;
+use url::Url;
 
 use crate::{PlexClient, PlexError};
 
@@ -22,6 +23,8 @@ pub(super) const QUERY_TYPE: &str = "type";
 pub(super) const TYPE_ALBUM: &str = "9";
 const QUERY_FILE: &str = "file";
 const QUERY_IDS: &str = "ids";
+// More than any album was seen to have (11), so one request reads a folder's.
+const ENTRIES_PER_PAGE: u64 = 100;
 
 /// An album cider holds: its title, and the path of each of its files relative
 /// to the library root folder it lies under.
@@ -220,12 +223,8 @@ impl PlexClient {
             url.query_pairs_mut()
                 .append_pair(QUERY_TYPE, TYPE_ALBUM)
                 .append_pair(QUERY_FILE, &text);
-            let container: MediaContainer<EntryRow> = self.fetch_container(&url, &[]).await?;
-            for key in container
-                .metadata
-                .into_iter()
-                .filter_map(|row| row.rating_key)
-            {
+            let entries = self.every_entry(&url).await?;
+            for key in entries.into_iter().filter_map(|row| row.rating_key) {
                 let is_id = !key.is_empty() && key.bytes().all(|byte| byte.is_ascii_digit());
                 if is_id && !found.contains(&key) {
                     found.push(key);
@@ -233,6 +232,21 @@ impl PlexClient {
             }
         }
         Ok(found)
+    }
+
+    async fn every_entry(&self, url: &Url) -> Result<Vec<EntryRow>, PlexError> {
+        let mut entries = Vec::new();
+        let mut start = 0;
+        loop {
+            let page = self.fetch_page(url, start, ENTRIES_PER_PAGE).await?;
+            let brought = u64::try_from(page.rows.len()).unwrap_or(u64::MAX);
+            entries.extend(page.rows);
+            start += brought;
+            if brought == 0 || page.total <= start {
+                break;
+            }
+        }
+        Ok(entries)
     }
 
     async fn entry_tracks(&self, key: &str) -> Result<Vec<TrackRow>, PlexError> {
