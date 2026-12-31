@@ -27,11 +27,17 @@ pub struct Entry {
     pub locked: BTreeSet<String>,
     /// The identity of the cover it shows.
     pub cover: Option<String>,
+    /// The identity of its artist's picture, shown while there is no cover.
+    pub artist_s: Option<String>,
     /// The identities of the covers it lists, one shown among them included.
     pub covers: Vec<String>,
 }
 
 impl Entry {
+    fn shown(&self) -> Option<&str> {
+        self.cover.as_deref().or(self.artist_s.as_deref())
+    }
+
     // Shows and locks `cover`, or answers `otherwise` when there is none.
     fn choose(&mut self, cover: Option<String>, otherwise: u16) -> ResponseTemplate {
         if cover.is_none() {
@@ -308,7 +314,8 @@ impl Shown {
                 "Metadata",
                 &[json!({
                     "ratingKey": key,
-                    "thumb": entry.cover.as_deref().map(picture_key),
+                    "thumb": entry.shown().map(picture_key),
+                    "parentThumb": entry.artist_s.as_deref().map(picture_key),
                     "Genre": tags(&entry.genre),
                     "Style": tags(&entry.style),
                     "Field": entry

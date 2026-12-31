@@ -29,6 +29,7 @@ const RELEASE_GROUPS: [&str; 2] = [
     "f22942a1-6f70-4f48-866e-238cb2308fb2",
 ];
 const SMALL: &str = "/library/metadata/101/thumb/1";
+const PHOTO: &str = "/library/metadata/90/thumb/1";
 const DISCOGS: &str = "https://covers.example/discogs.jpg";
 const LASTFM: &str = "metadata://posters/lastfm";
 // The archive's front picture of the first release group.
@@ -229,6 +230,17 @@ impl Home {
                 .cloned()
                 .chain(known.iter().map(|&(cover, _)| cover.to_owned()))
                 .collect();
+        });
+    }
+
+    // Its first album's entry has no cover, so that Plex shows the artist's
+    // photo, the picture of the small cover `width` wide.
+    fn shows_its_artist(&self, width: u32) {
+        self.plex
+            .with(|shown| shown.pictures.insert(PHOTO.to_owned(), same(width)));
+        self.plex.change("101", |entry| {
+            entry.cover = None;
+            entry.artist_s = Some(PHOTO.to_owned());
         });
     }
 
@@ -729,6 +741,57 @@ async fn an_album_that_shows_no_cover_gets_the_archive_s_else_the_first_wide_one
 
         assert_eq!(chosen(now_shown), home.cover(), "{archived:?} archived");
     }
+}
+
+#[tokio::test]
+async fn an_album_that_shows_its_artist_s_photo_gets_a_cover_like_one_that_shows_none() {
+    // None is a copy of the photo.
+    let known = [(DISCOGS, alike(500, 128)), (LASTFM, alike(1_000, 128))];
+    for photo in [300, 1_000] {
+        for (archived, now_shown) in [(Some(alike(1_200, 128)), FRONT), (None, DISCOGS)] {
+            let home = Home::new().await;
+            home.small_cover(None, &known).await;
+            home.shows_its_artist(photo);
+            if let Some(archived) = archived {
+                home.archive_has(archived);
+            }
+
+            home.pass(NOW).await;
+
+            assert_eq!(
+                chosen(now_shown),
+                home.cover(),
+                "a photo {photo} wide, {archived:?} archived",
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_artist_s_photo_someone_locked_or_got_for_a_cover_given_back_stays() {
+    let (locked, given_back) = (Home::new().await, Home::new().await);
+    for home in [&locked, &given_back] {
+        home.small_cover(Some(300), &[(DISCOGS, same(900))]).await;
+    }
+    locked.shows_its_artist(300);
+    locked.plex.change("101", |entry| {
+        entry.locked.insert("thumb".to_owned());
+    });
+    given_back.pass(NOW).await;
+    let put_up = given_back.cover();
+    given_back.shows_its_artist(300);
+    given_back.plex.change("101", |entry| {
+        entry.locked.remove("thumb");
+    });
+
+    for home in [&locked, &given_back] {
+        home.pass(NOW + MONTH).await;
+    }
+
+    assert_eq!(
+        [chosen(DISCOGS), (None, true), (None, false)],
+        [put_up, locked.cover(), given_back.cover()],
+    );
 }
 
 #[tokio::test]
