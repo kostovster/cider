@@ -74,6 +74,7 @@ pub enum CollisionVerdict {
     Conflict,
 }
 
+#[derive(Debug, Clone, Copy)]
 pub enum RejectImport {
     NotAnUpgrade {
         candidate: QualityTier,
@@ -249,9 +250,9 @@ where
     })
 }
 
-// Only a pick takes the name of a file it replaces: to a copy cider chose, a
-// taken name is a conflict. `collision` is awaited for every other taken name.
-// Every answer that lets the file land has passed `ruler`.
+// Only a pick takes the name of a file it replaces; `collision` is awaited for
+// every other taken name. Every answer that lets the file land has passed
+// `ruler`.
 pub async fn at_destination<Row, Outcome, Colliding>(
     unfinished: Option<Row>,
     pick: Option<&Pick>,

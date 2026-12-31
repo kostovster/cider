@@ -203,8 +203,8 @@ proptest! {
             language: ProfileLanguage::Any,
         };
         prop_assert_eq!(
-            reference_decision(candidate, held.clone(), &profile).as_ref().map(verdict),
-            upgrade_decision(candidate, held, &profile).as_ref().map(verdict),
+            reference_decision(candidate, held.clone(), &profile).map(verdict),
+            upgrade_decision(candidate, held, &profile).map(verdict),
             "the gate refuses or accepts as the formula it replaced did",
         );
     }
@@ -562,8 +562,8 @@ where
     }
 }
 
-fn verdict(refusal: &RejectImport) -> (&'static str, QualityTier, QualityTier, QualityTier) {
-    match *refusal {
+fn verdict(refusal: RejectImport) -> (&'static str, QualityTier, QualityTier, QualityTier) {
+    match refusal {
         RejectImport::NotAnUpgrade {
             candidate,
             existing,
