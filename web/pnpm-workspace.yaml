@@ -15,8 +15,9 @@ overrides:
   brace-expansion@4: ^5.0.12
   brace-expansion@5: ^5.0.12
   # GHSA-5p4m-2wfm-xmqj (quadratic !!omap resolution) is patched in 4.3.1;
-  # GHSA-2883-xcg3-v3hh (merge-key CPU exhaustion) in 4.3.2.
-  js-yaml@4: ^4.3.2
+  # GHSA-2883-xcg3-v3hh (merge-key CPU exhaustion) in 4.3.2;
+  # GHSA-2xrw-5p2q-h55j (uncontrolled resource consumption) in 4.3.3.
+  js-yaml@4: ^4.3.3
   "@babel/core@7": ^7.29.1
 auditConfig:
   ignoreGhsas:
