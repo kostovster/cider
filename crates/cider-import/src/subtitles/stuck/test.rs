@@ -7,7 +7,6 @@ use cider_test_support::media_files;
 use super::Judged;
 use crate::subtitles::sound::{Piece, Sound};
 
-const FRAME: Duration = Duration::from_millis(36);
 // In frames: 14.4 seconds and 21.6.
 const TOO_SHORT_TO_CUT: usize = 400;
 const CUT_IN_TWO: usize = 600;
@@ -334,7 +333,7 @@ fn heard_out(
         Judged::Heard { lines, left_out } => (lines, left_out),
         Judged::Stuck([first, second]) => {
             let (mut lines, mut left_out) = heard_out(&first, start, film);
-            let (more, also) = heard_out(&second, start + length(&first), film);
+            let (more, also) = heard_out(&second, start + first.length(), film);
             lines.extend(more);
             left_out.extend(also);
             (lines, left_out)
