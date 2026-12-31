@@ -455,7 +455,7 @@ fn space_out(rows: &mut [Row]) {
     }
 }
 
-fn time_to_say(said: &[String]) -> Duration {
+pub(super) fn time_to_say(said: &[String]) -> Duration {
     let characters = said
         .iter()
         .flat_map(|text| text.chars())

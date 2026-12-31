@@ -8,10 +8,11 @@ use super::Judged;
 use crate::subtitles::sound::{Piece, Sound};
 
 const FRAME: Duration = Duration::from_millis(36);
-const FRAME_BYTES: usize = 216;
 // In frames: 14.4 seconds and 21.6.
 const TOO_SHORT_TO_CUT: usize = 400;
 const CUT_IN_TWO: usize = 600;
+// The most frames within half a minute.
+const TAKEN_IN_AT_ONCE: usize = 833;
 
 const TALK: [&str; 7] = [
     "The boat leaves at nine.",
@@ -82,6 +83,46 @@ fn a_model_that_lost_its_clock_is_stuck() {
     ] {
         assert_eq!(is_stuck, is_heard_again(answer), "{what}");
     }
+}
+
+#[test]
+fn a_line_that_covers_talk_the_model_left_out_is_heard_again() {
+    // 65 characters, which need 5.4 seconds.
+    let long = "The boat leaves at nine, and whoever has no key by then stays on.";
+    for (what, answer, expected) in [
+        (
+            "16 characters in ten seconds",
+            vec![(TALK[4], 10_000)],
+            false,
+        ),
+        ("in more", vec![(TALK[4], 10_001)], true),
+        ("65 in three times their need", vec![(long, 16_200)], false),
+        ("in more", vec![(long, 16_201)], true),
+        (
+            "among others",
+            [talk(3, 1_500), vec![(TALK[4], 12_000)]].concat(),
+            true,
+        ),
+    ] {
+        let sound = sound(TAKEN_IN_AT_ONCE + 1);
+        let judged = Judged::of(&sound.pieces()[0], on_end(&answer));
+
+        assert_eq!(expected, matches!(judged, Judged::Stuck(_)), "{what}");
+    }
+}
+
+#[test]
+fn a_piece_the_model_takes_in_at_once_is_not_heard_again_for_talk_left_out() {
+    let answer = on_end(&[(TALK[4], 13_000)]);
+    let sound = sound(TAKEN_IN_AT_ONCE);
+
+    assert_eq!(
+        Judged::Heard {
+            lines: answer.clone(),
+            left_out: Vec::new(),
+        },
+        Judged::of(&sound.pieces()[0], answer),
+    );
 }
 
 #[test]
@@ -190,7 +231,7 @@ fn a_refrain_stays_and_a_loop_goes_however_often_the_sound_is_cut() {
         let (said, unsaid) = heard_out(&piece, start, &film);
         lines.extend(said);
         left_out.extend(unsaid);
-        start += length(&piece);
+        start += piece.length();
     }
 
     let begins = |line: &Spoken| (line.from, line.text.clone());
@@ -274,18 +315,12 @@ fn heard(answer: Vec<Spoken>) -> (Vec<Spoken>, Vec<Range<Duration>>) {
     }
 }
 
-fn length(piece: &Piece<'_>) -> Duration {
-    (0..piece.mp3().len() / FRAME_BYTES)
-        .map(|_frame| FRAME)
-        .sum()
-}
-
 fn heard_out(
     piece: &Piece<'_>,
     start: Duration,
     film: &[Spoken],
 ) -> (Vec<Spoken>, Vec<Range<Duration>>) {
-    let stretch = start..start + length(piece);
+    let stretch = start..start + piece.length();
     let answer = film
         .iter()
         .filter(|line| stretch.contains(&line.from))

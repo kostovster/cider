@@ -2,10 +2,12 @@
 //! answer is kept.
 
 use std::ops::{Range, RangeInclusive};
+use std::slice;
 use std::time::Duration;
 
 use cider_models::Spoken;
 
+use super::rows;
 use super::sound::Piece;
 
 // How far apart two lines with the same text lie, and how many such lines on end no talk has.
@@ -18,13 +20,20 @@ const ITS_SECOND: RangeInclusive<Duration> =
 const ON_END: Duration = Duration::from_millis(400);
 const LINES_WITHOUT_A_CLOCK: usize = 6;
 
+// A line longer than this, and than so many times what its text needs, covers talk the model left out.
+const LONG_LINE: Duration = Duration::from_secs(10);
+const TIMES_ITS_NEED: u32 = 3;
+// What a model takes in at once: from a shorter piece it leaves out the same again.
+const TAKEN_IN_AT_ONCE: Duration = Duration::from_secs(30);
+
 // Nobody speaks faster.
 const MOST_CHARS_A_SECOND: u32 = 30;
 
 /// What the answer to one piece comes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Judged<'sound> {
-    /// The model got stuck: these halves are to be heard in the piece's place.
+    /// The model got stuck or left talk out: these halves are to be heard in
+    /// the piece's place.
     Stuck([Piece<'sound>; 2]),
     /// The piece is done with.
     Heard {
@@ -43,7 +52,8 @@ impl<'sound> Judged<'sound> {
     pub fn of(piece: &Piece<'sound>, answer: Vec<Spoken>) -> Self {
         let lines = piece.at_film_times(answer);
         let repeats = repeats(&lines);
-        let is_stuck = !repeats.is_empty() || is_without_a_clock(&lines);
+        let lacks_talk = TAKEN_IN_AT_ONCE < piece.length() && lines.iter().any(leaves_talk_out);
+        let is_stuck = !repeats.is_empty() || is_without_a_clock(&lines) || lacks_talk;
         piece
             .halves()
             .filter(|_halves| is_stuck)
@@ -96,6 +106,11 @@ fn is_without_a_clock(lines: &[Spoken]) -> bool {
                 && next.from.abs_diff(line.until) <= ON_END
         })
         .any(|on_end| LINES_WITHOUT_A_CLOCK <= on_end.len())
+}
+
+fn leaves_talk_out(line: &Spoken) -> bool {
+    let needed = rows::time_to_say(slice::from_ref(&line.text));
+    LONG_LINE.max(TIMES_ITS_NEED * needed) < length(line)
 }
 
 fn without_the_unsaid<'sound>(lines: Vec<Spoken>, repeats: Vec<Range<usize>>) -> Judged<'sound> {

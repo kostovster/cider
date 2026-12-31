@@ -100,6 +100,10 @@ impl Piece<'_> {
         self.sound.mp3.slice(start * FRAME_BYTES..end * FRAME_BYTES)
     }
 
+    pub(super) const fn length(&self) -> Duration {
+        time_of(self.frames.end - self.frames.start)
+    }
+
     // Cut at the pause nearest its middle; `None` for a piece too short to cut.
     pub(super) fn halves(&self) -> Option<[Self; 2]> {
         let Range { start, end } = self.frames;
