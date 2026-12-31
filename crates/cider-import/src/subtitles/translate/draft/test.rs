@@ -166,6 +166,24 @@ async fn two_speakers_in_one_row_are_asked_apart_and_put_together() {
 }
 
 #[tokio::test]
+async fn a_colon_the_model_puts_before_a_line_is_no_text() {
+    for (answered, text) in [
+        ("[Mara > Tom]: Por favor.", "Por favor."),
+        (": Por favor.", "Por favor."),
+        ("- [Mara > Tom]: Por favor.", "Por favor."),
+        ("[Mara > Tom]: - Por favor.", "Por favor."),
+        ("[Mara > Tom]: Una cosa: ven.", "Una cosa: ven."),
+        ("Una cosa: ven.", "Una cosa: ven."),
+    ] {
+        let script = scripted::documentary(&["If you please."]);
+        let model = Scripted::with_texts(move |_line, _turn| answered.to_owned());
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        assert_eq!(vec![text], shown(&draft, &script), "{answered}");
+    }
+}
+
+#[tokio::test]
 async fn an_answer_with_a_missing_line_is_asked_again_then_in_halves() {
     let script = counted(16);
     let model = Scripted::new(|question, _turn| {
@@ -578,6 +596,58 @@ async fn a_line_too_long_for_its_time_is_said_shorter() {
                 scripted::listed(&model.prompts()[1]),
             );
         }
+    }
+}
+
+#[tokio::test]
+async fn the_number_of_characters_behind_a_shorter_text_is_no_text() {
+    let plain = format!("{}.", "a".repeat(70));
+    // The first text has one of its two numbers, so it lacks none for the check.
+    let numbered = format!("60 {} 1,000.", "a".repeat(60));
+    let long = "b".repeat(80);
+    let long_with_60 = format!("60 {}", "b".repeat(77));
+    let short = "c".repeat(50);
+    for (english, first, count, stays) in [
+        (&plain, &long, " (48)", false),
+        (&plain, &long, " 60", false),
+        (&plain, &long, " 7", true),
+        (&plain, &long_with_60, " 60", true),
+        (&numbered, &long_with_60, " 1000", true),
+        (&numbered, &long_with_60, " 1 000", true),
+        (&numbered, &long_with_60, " (52)", false),
+    ] {
+        let script = scripted::documentary(&[english, "Good."]);
+        let (first, second) = (first.clone(), format!("{short}{count}"));
+        let expected = if stays { &second } else { &short }.clone();
+        let model = Scripted::with_texts(move |line, turn| match (line, turn) {
+            ("1", 0) => first.clone(),
+            ("1", _) => second.clone(),
+            _ => "Bien.".to_owned(),
+        });
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        assert_eq!(expected, shown(&draft, &script)[0], "{count} of {english}");
+    }
+}
+
+#[tokio::test]
+async fn a_shorter_text_is_measured_without_the_number_behind_it() {
+    let english = format!("{}.", "a".repeat(70));
+    let script = scripted::documentary(&[&english, "Good."]);
+    for (characters, is_taken) in [(35, false), (36, true)] {
+        let model = Scripted::with_texts(move |line, turn| match (line, turn) {
+            ("1", 0) => "b".repeat(71),
+            ("1", _) => format!("{} (48)", "c".repeat(characters)),
+            _ => "Bien.".to_owned(),
+        });
+        let (draft, _doubts) =
+            scripted::translated(&model, &script, SubtitleLanguage::Spanish).await;
+        let expected = if is_taken {
+            "c".repeat(characters)
+        } else {
+            "b".repeat(71)
+        };
+        assert_eq!(expected, shown(&draft, &script)[0], "{characters}");
     }
 }
 
