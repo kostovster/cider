@@ -126,8 +126,18 @@ async fn a_plain_track_reads_with_its_times() {
 async fn a_track_for_the_deaf_reads_where_it_is_the_only_one() {
     assert_eq!(
         serde_json::json!([
-            [1_000, 3_500, ["MARA: The ferry leaves at nine."]],
-            [5_000, 8_000, ["[a horn blows]", "Then we have an hour."]],
+            [
+                1_000,
+                3_500,
+                ["MARA: The ferry leaves at nine."],
+                ["The ferry leaves at nine."],
+            ],
+            [
+                5_000,
+                8_000,
+                ["[a horn blows]", "Then we have an hour."],
+                ["Then we have an hour."],
+            ],
         ]),
         rows_of(&sample("sdh.mkv")).await,
     );
@@ -151,8 +161,18 @@ async fn a_packed_track_reads() {
 async fn captions_in_the_picture_read_with_their_times() {
     assert_eq!(
         serde_json::json!([
-            [2_000, 5_000, ["THE FERRY LEAVES AT NINE."]],
-            [5_000, 8_000, ["[a horn blows]", "Then we have an hour."]],
+            [
+                2_000,
+                5_000,
+                ["THE FERRY LEAVES AT NINE."],
+                ["THE FERRY LEAVES AT NINE."],
+            ],
+            [
+                5_000,
+                8_000,
+                ["[a horn blows]", "Then we have an hour."],
+                ["Then we have an hour."],
+            ],
         ]),
         rows_of(&sample("captions.mkv")).await,
     );
@@ -324,8 +344,18 @@ fn sample(name: &str) -> PathBuf {
 
 fn plain_rows() -> serde_json::Value {
     serde_json::json!([
-        [1_000, 3_500, ["The ferry leaves at nine."]],
-        [5_000, 8_000, ["Then we have an hour."]],
+        [
+            1_000,
+            3_500,
+            ["The ferry leaves at nine."],
+            ["The ferry leaves at nine."],
+        ],
+        [
+            5_000,
+            8_000,
+            ["Then we have an hour."],
+            ["Then we have an hour."],
+        ],
     ])
 }
 

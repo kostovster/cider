@@ -21,7 +21,11 @@ const SONG_MARK: char = '♪';
 const TAGS: [(char, char); 2] = [('<', '>'), ('{', '}')];
 const SOUNDS: [(char, char); 2] = [('[', ']'), ('(', ')')];
 const NAME_MIN_CHARS: usize = 3;
-const NAME_PUNCTUATION: [char; 4] = [' ', '.', '\'', '’'];
+// `MAN 2 ON PIER` and four people at once have four; what is longer is a sentence in capitals.
+const NAME_MOST_WORDS: usize = 5;
+const NAME_PUNCTUATION: [char; 7] = [' ', '.', '\'', '’', '-', '&', ','];
+// What stands in small letters in a name in capitals: `McVALE`.
+const NAME_PREFIXES: [&str; 2] = ["Mc", "Mac"];
 const MOST_SPEAKERS: usize = 4;
 // A film has one to three thousand. A track made to hold hundreds of thousands would take the models for days.
 const MOST_ROWS: usize = 20_000;
@@ -147,6 +151,10 @@ impl Row {
         self.lines.join(SHOWN_BREAK)
     }
 
+    const fn stored(&self) -> (At, At, &Vec<String>, &Vec<String>) {
+        (self.start, self.end, &self.lines, &self.said)
+    }
+
     // Lets the row that starts at `before` stand for its second, as far as this one keeps a second itself.
     fn give_way(&mut self, before: At, next: Option<At>) {
         let start = (Duration::from(before) + HEARD_SHORTEST + GAP)
@@ -212,8 +220,8 @@ pub enum NoRows {
 /// of them spoken.
 ///
 /// # Wire format
-/// `[[start, end, [line, …]], …]`, the times in milliseconds. A text that is
-/// not exactly what some rows are written as does not decode.
+/// `[[start, end, [line, …], [said, …]], …]`, the times in milliseconds. A
+/// text that is not exactly what some rows are written as does not decode.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rows(Vec<Row>);
 
@@ -279,7 +287,7 @@ impl Serialize for Rows {
     where
         S: Serializer,
     {
-        serializer.collect_seq(self.0.iter().map(|row| (row.start, row.end, &row.lines)))
+        serializer.collect_seq(self.0.iter().map(Row::stored))
     }
 }
 
@@ -288,25 +296,23 @@ impl<'de> Deserialize<'de> for Rows {
     where
         D: Deserializer<'de>,
     {
-        let stored: Vec<(At, At, Vec<String>)> = Vec::deserialize(deserializer)?;
+        let stored: Vec<(At, At, Vec<String>, Vec<String>)> = Vec::deserialize(deserializer)?;
         let cues = stored
             .iter()
-            .map(|(start, end, lines)| Cue {
+            .map(|(start, end, lines, _said)| Cue {
                 start: *start,
                 end: *end,
                 lines: lines.clone(),
             })
             .collect();
-        // A row the rules would change or drop today would move the numbers of all after it.
+        // A row the rules would change or drop today would move the numbers of all after it, and a translation at hand
+        // belongs to what was said by the rules it was made under.
         Self::try_new(cues, Origin::Written)
             .ok()
             .filter(|rows| {
-                rows.0
+                rows.0.iter().map(Row::stored).eq(stored
                     .iter()
-                    .map(|row| (row.start, row.end, &row.lines))
-                    .eq(stored
-                        .iter()
-                        .map(|(start, end, lines)| (*start, *end, lines)))
+                    .map(|(start, end, lines, said)| (*start, *end, lines, said)))
             })
             .ok_or_else(|| D::Error::custom("the stored rows are not the rows of a video"))
     }
@@ -320,10 +326,11 @@ struct SpokenLine {
 impl SpokenLine {
     fn read(line: &str) -> Self {
         let line = line.trim();
-        let text = line.trim_start_matches([SPEAKER_DASH, ' ']);
+        // A colon here stood behind a sound, before a name or after it.
+        let text = line.trim_start_matches([SPEAKER_DASH, NAME_END, ' ']);
         Self {
             begins_a_speaker: line.starts_with(SPEAKER_DASH),
-            text: folded(without_name(text)),
+            text: folded(without_name(text).trim_start_matches([NAME_END, ' '])),
         }
     }
 }
@@ -393,16 +400,31 @@ fn without_songs(text: &str) -> String {
 
 fn without_name(text: &str) -> &str {
     text.split_once(NAME_END)
-        .filter(|(name, _rest)| is_speaker_name(name))
+        .filter(|(name, rest)| is_speaker_name(name) && !is_time(name, rest))
         .map_or(text, |(_name, rest)| rest)
 }
 
 fn is_speaker_name(name: &str) -> bool {
-    name.starts_with(|first: char| first.is_ascii_uppercase())
-        && name
-            .chars()
-            .all(|sign| sign.is_ascii_uppercase() || NAME_PUNCTUATION.contains(&sign))
+    name.starts_with(char::is_uppercase)
+        && name.split(NAME_PUNCTUATION).all(is_in_capitals)
         && NAME_MIN_CHARS <= name.chars().count()
+        && name.split_whitespace().count() <= NAME_MOST_WORDS
+}
+
+fn is_in_capitals(word: &str) -> bool {
+    NAME_PREFIXES
+        .iter()
+        .find_map(|prefix| word.strip_prefix(prefix))
+        .filter(|rest| rest.starts_with(char::is_uppercase))
+        .unwrap_or(word)
+        .chars()
+        .all(|sign| sign.is_uppercase() || sign.is_ascii_digit())
+}
+
+// `AT 9` and `30` around a colon.
+fn is_time(before: &str, after: &str) -> bool {
+    let is_digit = |sign: char| sign.is_ascii_digit();
+    before.ends_with(is_digit) && after.starts_with(is_digit)
 }
 
 pub fn folded(text: &str) -> String {
